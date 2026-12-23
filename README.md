@@ -141,7 +141,9 @@ copy of that library, or pick another part, and run it again.
 
 `kt audit` compares every symbol with its footprint. It reports pins without a pad, pads that
 no pin uses, diodes that would be fitted backwards, and chips whose pads run the wrong way
-round. It treats every part alike, whether you, a converter or an AI assistant made it.
+round. It treats every part alike, whether you, a converter or an AI assistant made it. Once a
+part is on the board, the board's own copy of the footprint counts, because that is what gets
+made.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/audit-dark.webp">

@@ -38,6 +38,8 @@ can use it.
 - Without a datasheet, `audit` finds pads that no pin uses, diodes that would be fitted
   backwards, and chips whose pads are numbered the wrong way round. A pin that KiCad marks as
   unconnected may have no pad.
+- `audit` compares the pins of a placed part with the board's own copy of its footprint. It warns
+  if the library's version has lost a pad since then, as KiCad's USB-C sockets did.
 - `kt mcp` lets AI assistants use the checks and previews over the Model Context Protocol.
   None of its tools writes a file. It needs Python 3.11 and `kicad-terrarium[mcp]`.
 - `--json` works on every command except `init`, `browse` and `mcp`. `docs/json.md` describes

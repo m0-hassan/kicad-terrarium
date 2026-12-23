@@ -72,6 +72,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `external-path` | a path or link that leaves the project |
 | `external-project-table` | the library table is a link that leaves the project |
 | `external-simulation-model` | a part's SPICE model is a file outside the project |
+| `footprint-changed` | a pin has its pad on the board, but the library's version of the footprint has none, so updating the footprint would disconnect it |
 | `inheritance-cycle` | symbols that extend each other in a circle |
 | `invalid-board` | a board that can't be read |
 | `invalid-datasheet-file` | a datasheet file that kt can't use |
@@ -109,7 +110,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `table-cycle` | library tables that include each other |
 | `unassigned-footprint` | a part without a footprint |
-| `unchecked-footprints` | parts on KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
+| `unchecked-footprints` | parts that aren't on the board yet and use KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
 | `unchecked-models` | kt has no list of this KiCad version's own 3D models |
 | `unknown-footprint-library` | the footprint library isn't available on this computer |
 | `unknown-format` | a file format that this version of kt doesn't know |

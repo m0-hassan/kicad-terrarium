@@ -292,6 +292,20 @@ def test_audit_goes_on_without_kicads_footprints_and_says_so(kicad, monkeypatch,
     ]
 
 
+@pytest.mark.parametrize(("pads", "code"), [("12", None), ("1", "pin-pad-mismatch")])
+def test_audit_without_kicad_compares_the_parts_that_are_on_the_board(
+    kicad, monkeypatch, pads, code
+):
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
+    _resistor(kicad)
+    drawn = "".join(f'(pad "{name}" smd)' for name in pads)
+    kicad.board.write_text(
+        f'(kicad_pcb (footprint "Resistor_SMD:{RESISTOR}" (property "Reference" "R1") {drawn}))'
+    )
+    expected = [] if code is None else [("error", code)]
+    assert _found(audit_project(kicad.root, Level.PORTABLE)) == expected
+
+
 @pytest.mark.parametrize("name", ["Resistor_SMD:Homemade", "Unknown:Part"])
 def test_audit_without_kicad_still_knows_what_kicad_lacks(kicad, monkeypatch, name):
     monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))

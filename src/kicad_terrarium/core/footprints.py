@@ -40,6 +40,32 @@ def board_footprints(board: Node) -> list[Node]:
     return board.all(*_FOOTPRINT_HEADS)
 
 
+def pad_names(footprint: Node) -> list[str]:
+    """Pad numbers or names in a footprint, each once; unnamed pads are left out."""
+    return list(dict.fromkeys(name for pad in footprint.all("pad") if (name := pad.text())))
+
+
+def placed_reference(footprint: Node) -> str:
+    """The reference of a part on the board, which KiCad 7 and older kept in a text."""
+    for field in footprint.all("property", "fp_text"):
+        if (field.text() or "").casefold() == "reference":
+            return field.text(1) or ""
+    return ""
+
+
+def placed_pads(board: Node) -> dict[tuple[str, str], frozenset[str]]:
+    """The pads of each part on a board, by its reference and footprint.
+
+    A part can be there several times, as on a panel. Then a pad has to be on every copy.
+    """
+    found: dict[tuple[str, str], frozenset[str]] = {}
+    for footprint in board_footprints(board):
+        part = placed_reference(footprint), footprint.text() or ""
+        pads = frozenset(pad_names(footprint))
+        found[part] = found.get(part, pads) & pads
+    return found
+
+
 def linked_library(footprint: Node) -> str:
     """The library a board footprint came from, or nothing for a one-off footprint."""
     library, separator, _name = (footprint.text() or "").partition(":")

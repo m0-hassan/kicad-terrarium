@@ -59,9 +59,10 @@ jobs:
 - **`kt audit`** can run the same way. It looks for missing footprints and for pins and pads
   that don't match, and it uses your [datasheet files](datasheets.md).
 
-The runner doesn't have KiCad's own footprints. `kt audit` can't compare the pads of parts
-that use them, and says in a warning how many that are. To check these too, add this step
-before it. It downloads 12 MB:
+The runner doesn't have KiCad's own footprints. `kt audit` compares the pins of parts that are on
+the board with the pads there, and says in a warning how many others it can't compare. To check
+these too, and everything that needs the position of the pads, add this step before it. It
+downloads 12 MB:
 
 ```yaml
       - name: Get KiCad's footprints
