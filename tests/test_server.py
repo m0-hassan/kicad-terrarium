@@ -122,18 +122,23 @@ def test_a_source_without_a_library_is_not_an_empty_answer(workspace):
     assert failed and "no readable symbol libraries found" in text
 
 
-def test_a_check_with_too_many_problems_names_the_errors_first(sample, monkeypatch):
+def test_a_check_with_too_many_problems_names_some_of_every_kind(sample, monkeypatch):
+    """A pad without a pin must not get lost behind a hundred parts without a footprint."""
     complete, _failed = _call("audit", project=str(sample))
-    levels = [item["level"] for item in complete["problems"]]
-    assert "truncated" not in complete and "error" in levels
-    monkeypatch.setattr(server, "MOST_PROBLEMS", 1)
-    monkeypatch.setattr(
-        server.report,
-        "audit_data",
-        lambda *_: {"problems": [{"level": "warning"}, {"level": "error"}]},
-    )
-    data, _failed = _call("audit", project=str(sample))
-    assert data["truncated"] is True and data["problems"] == [{"level": "error"}]
+    assert complete["problems"] and "truncated" not in complete
+    codes = ["one", "one", "two", "one", "three", "two"]
+    levels = ["warning", "warning", "warning", "warning", "error", "warning"]
+    problems = [
+        {"code": code, "level": level, "message": str(index)}
+        for index, (code, level) in enumerate(zip(codes, levels, strict=True))
+    ]
+    monkeypatch.setattr(server.report, "audit_data", lambda *_: {"problems": problems})
+    for most, shown in ((6, "012345"), (4, "4021"), (3, "402")):
+        monkeypatch.setattr(server, "MOST_PROBLEMS", most)
+        data, _failed = _call("audit", project=str(sample))
+        assert "".join(item["message"] for item in data["problems"]) == shown
+        assert data.get("truncated", False) is (most < 6)
+        assert data.get("problem_count", 6) == 6
 
 
 def test_long_symbol_lists_are_cut_and_can_be_searched(tmp_path, workspace, monkeypatch):

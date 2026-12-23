@@ -30,7 +30,13 @@ from kicad_terrarium.core.managed import (
     terrarium_library_nickname,
 )
 from kicad_terrarium.core.models import LibraryEntry, ResolutionResult, TableRow
-from kicad_terrarium.core.portable import PathError, ProjectFiles, path_in_project
+from kicad_terrarium.core.portable import (
+    PathError,
+    ProjectFiles,
+    are_twins,
+    existing_spelling,
+    path_in_project,
+)
 from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.resolve import (
     project_rows,
@@ -388,6 +394,7 @@ class SourceTables:
         listed = [(row.entry.nickname, row.path) for row in self.rows if row.path is not None]
         listed += [(name, library.path) for name, library in self.visible.libraries.items()]
         self._places = [(name, path.resolve(), _identity(path)) for name, path in listed]
+        self.claimed: list[Path] = []
         self.unregistered: dict[Path, str] = {}
 
     def row(self, nickname: str) -> TableRow | None:
@@ -438,7 +445,9 @@ class SourceTables:
         if nickname.startswith(TERRARIUM_LIBRARY_PREFIX):
             return None
         names = {f"{nickname}{suffix}" for suffix in (self.kind.suffix, self.kind.unpacked_suffix)}
-        managed = self.project_dir / TERRARIUM_LIBRARY_DIRECTORY
+        managed = existing_spelling(
+            self.project_dir, self.project_dir / TERRARIUM_LIBRARY_DIRECTORY
+        )
         found = [
             path
             for path in own_entries(self.project_dir)
@@ -517,13 +526,22 @@ class SourceTables:
             raise WorkflowError(
                 f"{nickname}: this reserved name already exists outside the project's own table"
             )
-        refuse_link(default, self.project_dir)
-        if default.exists():
-            self.unregistered[default] = (
-                f"{default} already exists, but {self.kind.table_name} doesn't register it as "
+        place = existing_spelling(self.project_dir, default)
+        twin = next((p for p in (place, *self.claimed) if are_twins(p.name, default.name)), None)
+        if twin is not None:
+            raise WorkflowError(
+                f"{twin.relative_to(self.project_dir)} and {default.name} differ only in upper and "
+                "lower case, which most Mac and Windows disks can't store side by side; rename one "
+                "of the two libraries in KiCad, or remove the one that the project doesn't need"
+            )
+        self.claimed.append(place)
+        refuse_link(place, self.project_dir)
+        if place.exists():
+            self.unregistered[place] = (
+                f"{place} already exists, but {self.kind.table_name} doesn't register it as "
                 f"{nickname}, so kt won't take it over; register it or move it away"
             )
-        return default, None
+        return place, None
 
     def target(self, used: UsedLibrary) -> tuple[str, Path, LibraryEntry | None]:
         """The managed library a source goes into: its name, place and current row."""

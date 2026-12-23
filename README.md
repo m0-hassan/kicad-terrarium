@@ -259,9 +259,9 @@ copy later. Seal it again with `--level sealed`.
 
 `portable` goes by the names in KiCad's official libraries: those of 10.0.0 to 10.0.9, or of
 the first release candidate for a project saved by KiCad 11. The lists come with kt, so
-`verify` gives the same answer with or without KiCad installed. `seal` leaves a library out
-only if each release on the list has every part you use from it. It still copies a library
-of your own that merely has the name of one of KiCad's.
+`verify` doesn't need KiCad. `seal` leaves a library out only if each release on the list has
+every part you use from it. It still copies a library of your own that merely has the name of
+one of KiCad's.
 
 KiCad can also save into its own libraries, and then only your computer has that version. So
 if a file there was saved after KiCad was installed, `seal` and `audit` compare the pins and

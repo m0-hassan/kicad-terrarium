@@ -206,14 +206,19 @@ def test_list_reads_nested_vault_libraries(tmp_path):
     assert "SHT41" in result.stdout
 
 
-def test_list_treats_an_empty_project_catalog_as_a_valid_result(monkeypatch):
+@pytest.mark.parametrize(
+    ("folders", "message"), [(0, "run 'kt init'"), (1, "no projects found in configured roots")]
+)
+def test_list_treats_an_empty_project_catalog_as_a_valid_result(
+    tmp_path, monkeypatch, folders, message
+):
     monkeypatch.setattr(
         "kicad_terrarium.commands.common.load_config",
-        lambda: Config(),
+        lambda: Config(project_roots=(tmp_path,) * folders),
     )
     result = runner.invoke(app, ["list"])
     assert result.exit_code == 0
-    assert "no projects found" in result.stdout
+    assert message in result.stdout
 
 
 def test_pluck_and_sprout_execute_complete_transfer_plans(tmp_path, monkeypatch):
@@ -401,15 +406,18 @@ def test_verify_says_when_it_only_checked_part_of_a_project(workspace):
     assert "only this part of the project was checked" in result.stdout.replace("\n", " ")
 
 
-def test_verify_fails_for_a_project_kt_would_only_partly_check(workspace):
+def test_verify_says_that_it_cannot_check_a_project_it_would_only_partly_see(workspace):
     workspace.sheet(path=workspace.project / "second.kicad_sch")
     (workspace.project / "board.kicad_pro").write_text(
         '{"schematic": {"top_level_sheets": [{"filename": "board.kicad_sch"},'
         ' {"filename": "second.kicad_sch"}]}}'
     )
     result = runner.invoke(app, ["verify", str(workspace.root)])
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "2 top-level sheets" in result.stdout.replace("\n", " ")
+    data = json.loads(runner.invoke(app, ["verify", str(workspace.root), "--json"]).stdout)
+    assert data["ok"] is False and "2 top-level sheets" in data["error"]
+    assert [item["code"] for item in data["problems"]] == ["invalid-project"]
 
 
 def test_ctrl_c_during_a_write_puts_everything_back(workspace, monkeypatch):
@@ -569,6 +577,7 @@ def test_seal_says_what_it_could_not_repair(workspace):
     assert preview.exit_code == 0
     assert result.exit_code == 1
     assert "can't fix 1 remaining problem" in result.stdout
+    assert "project sources are" not in result.stdout
     assert "ghost.step" in result.stdout
 
 

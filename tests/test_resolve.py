@@ -1,3 +1,5 @@
+import pytest
+
 from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.resolve import (
     project_rows,
@@ -13,8 +15,8 @@ def _write(folder, *rows, kind="sym"):
     (folder / f"{kind}-lib-table").write_text(f"({kind}_lib_table {' '.join(rows)})")
 
 
-def _resolve(workspace):
-    return resolve_library_details(find_setup(workspace.root))
+def _resolve(workspace, table="sym-lib-table"):
+    return resolve_library_details(find_setup(workspace.root), table_name=table)
 
 
 def _paths(result):
@@ -68,6 +70,14 @@ def test_a_broken_project_row_never_falls_back_to_the_global_library(workspace):
         _write(workspace.project, _row("team", "${KIPRJMOD}/team-table", kind="Table"))
         assert _resolve(workspace).problems["Dev"].code == code
         assert "Dev" not in _resolve(workspace).libraries
+
+
+@pytest.mark.parametrize(("kind", "part"), [("sym", "Symbol"), ("fp", "Footprint")])
+def test_an_old_library_can_be_converted_in_kicad(workspace, kind, part):
+    _write(workspace.settings, _row("Old", workspace.machine / "Old.lib", kind="Legacy"), kind=kind)
+    problem = _resolve(workspace, f"{kind}-lib-table").problems["Old"]
+    assert problem.code == "unsupported-library-type"
+    assert f"Migrate Libraries under Preferences > Manage {part} Libraries" in problem.message
 
 
 def test_unreadable_tables_are_reported(workspace):

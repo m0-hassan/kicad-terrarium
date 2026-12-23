@@ -12,8 +12,9 @@ libraries may have been changed:
 Give every release of one KiCad version, oldest first. The list has the name of each part,
 the first and last release with it, and the fingerprint of every version of it. The 3D
 models are listed by name only, so their clones need no files. ``named`` has the models that
-KiCad doesn't ship, but that its footprints ask for or that KiCad 4 to 9 had. After a change in
-``core/fingerprints.py`` all lists have to be written again.
+KiCad doesn't ship, but that its footprints ask for or that KiCad 5 to 9 had, and ``kicad_4``
+the folders that only KiCad 4 had, which called nearly all of its libraries differently. After
+a change in ``core/fingerprints.py`` all lists have to be written again.
 """
 
 import gzip
@@ -36,8 +37,8 @@ Part = tuple[str, str]
 DATA = Path(__file__).resolve().parents[1] / "src/kicad_terrarium/data"
 MODELS = "kicad-packages3D.git"
 MODEL = re.compile(r"([^/]+)\.3dshapes/([^/]+)\.step")
-EARLIER = ("5.1.12", "6.0.11", "7.0.11", "8.0.9", "9.0.9")
-KICAD_4_MODELS = "kicad-library.git"
+KICAD_4 = "kicad-library.git"
+KICAD_4_TABLE = "template/fp-lib-table.for-github"
 ASKED = re.compile(r'([^/"\s]+)\.3dshapes/([^/"]+?)\.(?:step|stp|wrl)\b')
 EARLIER_NAMES = (
     re.compile(r"(?:.+/)?([^/]+)\.3dshapes/([^/]+)\.(?:step|wrl)"),
@@ -124,15 +125,32 @@ def asked_models(repository: Path, folder: str) -> set[Part]:
     return {(m[1], m[2]) for text in files.values() for m in ASKED.finditer(text)}
 
 
-def names_of(repository: Path, release: str) -> set[Part]:
-    """Every model or footprint that a repository had, whatever the folders around it."""
-    paths = git(repository, "ls-tree", "-rz", "--name-only", release).decode().split("\0")
-    found = (pattern.fullmatch(path) for path in paths for pattern in EARLIER_NAMES)
+def names_among(paths: bytes) -> set[Part]:
+    """The models and the footprints among some paths, whatever the folders around them."""
+    lines = paths.decode().split("\0")
+    found = (pattern.fullmatch(line.strip()) for line in lines for pattern in EARLIER_NAMES)
     return {(match[1], match[2]) for match in found if match}
 
 
-def named_models(clones: Path, releases: list[str]) -> set[Part]:
-    """Models that KiCad's footprints ask for, and names that KiCad 4 to 9 used."""
+def names_of_5_to_9(repository: Path) -> set[Part]:
+    """Every name that a release of KiCad 5 to 9 had, also those of its release candidates."""
+    releases = git(repository, "tag", "--list", "[5-9].*").decode().split()
+    listings = (git(repository, "ls-tree", "-rz", "--name-only", tag) for tag in releases)
+    return set().union(*map(names_among, listings))
+
+
+def names_of_4(repository: Path) -> tuple[set[Part], set[str]]:
+    """Every model that KiCad 4 ever had, and every library, also of those without a model."""
+    models = names_among(git(repository, "log", "--no-renames", "--format=", "--name-only", "-z"))
+    libraries = {library for library, _name in models}
+    for release in ("HEAD", *git(repository, "tag", "--list", "4.*").decode().split()):
+        table = git(repository, "show", f"{release}:{KICAD_4_TABLE}").decode()
+        libraries |= set(re.findall(r"\(name (\S+)\)", table))
+    return models, libraries
+
+
+def named_models(clones: Path, releases: list[str]) -> tuple[set[Part], set[str]]:
+    """Models that KiCad's footprints ask for or older versions had, and KiCad 4's own folders."""
     footprints, suffix, _part_suffix = KINDS["footprints"]
     repository = clones / footprints
     folders = {
@@ -140,9 +158,9 @@ def named_models(clones: Path, releases: list[str]) -> set[Part]:
     }
     with ProcessPoolExecutor() as pool:
         found = set().union(*pool.map(asked_models, repeat(repository), sorted(folders)))
-    for release in EARLIER:
-        found |= names_of(repository, release) | names_of(clones / MODELS, release)
-    return found | names_of(clones / KICAD_4_MODELS, "HEAD")
+    found |= names_of_5_to_9(repository) | names_of_5_to_9(clones / MODELS)
+    models, libraries = names_of_4(clones / KICAD_4)
+    return found | models, libraries - {library for library, _name in found}
 
 
 def by_library(parts: Collection[Part]) -> dict[str, list[str]]:
@@ -165,9 +183,11 @@ def spans(found: Sequence[Collection[Part]]) -> tuple[list[Part], dict[str, list
 def main(clones: Path, releases: list[str]) -> None:
     content: dict[str, Any] = {"releases": releases}
     models = models_by_release(clones, releases)
-    named = named_models(clones, releases).difference(*models)
+    named, kicad_4 = named_models(clones, releases)
+    named = {part for part in named.difference(*models) if part[0] not in kicad_4}
     always, changed = spans(models)
     content["models"] = {"steady": by_library(always), "changed": changed}
+    content["models"]["kicad_4"] = sorted(kicad_4)
     print("models", len(always), "in every release,", len(changed), "in some")
     for kind in KINDS:
         found = parts_by_release(kind, clones, releases)

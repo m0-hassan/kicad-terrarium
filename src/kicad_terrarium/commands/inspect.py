@@ -116,7 +116,7 @@ def verify(
         say(DONE, _verified(result))
     emit(report.verify_data(project, result), ok=result.ok)
     if not result.ok:
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1 if result.stopped is None else 2)
 
 
 def _verified(result: VerificationReport) -> str:

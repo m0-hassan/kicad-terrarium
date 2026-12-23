@@ -80,6 +80,15 @@ class _TableReader:
         else:
             yield from self.rows(path, "project" if scope == "project" else "nested")
 
+    def _why_not(self, entry: LibraryEntry) -> str:
+        if entry.library_type != "Legacy":
+            return "which isn't stored in files kt can copy"
+        part = "Symbol" if self.table_name == "sym-lib-table" else "Footprint"
+        return (
+            "an old format; convert it in KiCad first, with Migrate Libraries under "
+            f"Preferences > Manage {part} Libraries..."
+        )
+
     def outcome(self, entry: LibraryEntry, table: Path) -> ResolvedLibrary | Diagnostic:
         """The library behind a row, or why KiCad or kt can't use it."""
         path = self.setup.expand(entry.uri, table.parent)
@@ -88,8 +97,8 @@ class _TableReader:
         if not entry.enabled:
             return Diagnostic("warning", f"{place}, but it is switched off", table, "disabled")
         if entry.library_type != KICAD_TYPE:
-            kind = f"type {entry.library_type!r}, which isn't stored in files kt can copy"
-            return Diagnostic("warning", f"{place} as {kind}", table, "unsupported-library-type")
+            message = f"{place} as type {entry.library_type!r}, {self._why_not(entry)}"
+            return Diagnostic("warning", message, table, "unsupported-library-type")
         if unknown:
             message = f"{place} at {entry.uri}, but {_undefined(unknown)}"
             return Diagnostic("warning", message, table, "unresolved-variable")

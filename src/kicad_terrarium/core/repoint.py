@@ -82,25 +82,38 @@ def _covers(pattern: str, footprint: str) -> bool:
 
 
 def _changed_cover(
-    written: str, new: str, mapping: Mapping[str, str], used: Iterable[str]
+    written: str,
+    new: str,
+    mapping: Mapping[str, str],
+    used: Iterable[str],
+    earlier: Mapping[str, str],
 ) -> str | None:
-    """How a pattern would treat a used footprint once libraries have their new names."""
+    """How a pattern would treat a used footprint once libraries have their new names.
+
+    It may still mean a footprint by the name that its library had before an earlier seal.
+    """
+    former = {new: old for old, new in earlier.items()}
     for footprint in used:
         library, _separator, name = footprint.partition(":")
+        before = f"{former.get(library, library)}:{name}"
         after = f"{mapping.get(library, library)}:{name}"
-        covered = _covers(written, footprint)
+        covered = _covers(written, before) or _covers(written, footprint)
         if covered != _covers(new, after):
             verb = "no longer" if covered else "suddenly"
-            return f"'{written}' would {verb} cover {footprint} under its new name {after}"
+            return f"'{written}' would {verb} cover {before} under its new name {after}"
     return None
 
 
 def check_component_classes(
-    rules: Iterable[tuple[str, str]], mapping: Mapping[str, str], used: Iterable[str]
+    rules: Iterable[tuple[str, str]],
+    mapping: Mapping[str, str],
+    used: Iterable[str],
+    earlier: Mapping[str, str],
 ) -> None:
     """Refuse new library names that would take parts out of a component class, or add some.
 
-    The conditions are in the project file, which kt never writes.
+    The conditions are in the project file, which kt never writes. ``earlier`` is explained
+    in ``repoint_rules``.
     """
     used = list(used)
     for name, rule in rules:
@@ -108,14 +121,16 @@ def check_component_classes(
             library, separator, _name = written.partition(":")
             if (not separator and not link) or library in mapping.values():
                 continue
-            if problem := _changed_cover(written, written, mapping, used):
+            if problem := _changed_cover(written, written, mapping, used, earlier):
                 raise RuleError(
                     f"the component class {name}: {problem}; write the new name in Board Setup > "
                     "Component Classes, or * instead of the library, and seal again"
                 )
 
 
-def repoint_rules(text: str, mapping: Mapping[str, str], used: Iterable[str]) -> str:
+def repoint_rules(
+    text: str, mapping: Mapping[str, str], used: Iterable[str], earlier: Mapping[str, str]
+) -> str:
     """Let custom design rules that name a footprint's library follow it to its new nickname.
 
     ``used`` are the footprints of the project under their old names. A pattern that would
@@ -123,18 +138,24 @@ def repoint_rules(text: str, mapping: Mapping[str, str], used: Iterable[str]) ->
     check that its designer wanted to fail. A rule that has the new nickname already is what
     a seal that was cut off has left.
 
+    ``earlier`` are the new names that libraries got when kt 0.2.0 sealed the project. It
+    left the rules behind, so an old name in a rule means the library that had it. If the
+    project uses the original again as well, no single name covers both.
+
     Quotes only belong together inside one word of the file. An apostrophe in a rule's name
     doesn't open one, and comments are left alone.
     """
     used = list(used)
+    kept = {footprint.partition(":")[0] for footprint in used} - mapping.keys()
+    names = {old: new for old, new in earlier.items() if old not in kept} | dict(mapping)
 
     def follow(match: re.Match[str]) -> str:
         link, written = match[1] or "", match[2]
         library, separator, name = written.partition(":")
         if (not separator and not link) or library in mapping.values():
             return match[0]
-        new = f"{mapping[library]}:{name}" if separator and library in mapping else written
-        if problem := _changed_cover(written, new, mapping, used):
+        new = f"{names[library]}:{name}" if separator and library in names else written
+        if problem := _changed_cover(written, new, mapping, used, earlier):
             raise RuleError(
                 f"the rule for {problem}; write the library's full name in the rule, or * for "
                 "any library"

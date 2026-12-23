@@ -94,14 +94,18 @@ class StockLibraries:
         """Whether KiCad has a name for this 3D model, even if no release has the file.
 
         Nearly half of KiCad's footprints ask for a model that nobody has drawn yet, mostly one
-        with the footprint's own name. Models that only an older KiCad had count as well.
+        with the footprint's own name. Models that only an older KiCad had count as well, and
+        so does everything in a folder that only KiCad 4 had.
         """
         model = _model_name(path)
         if model is None:
             return False
         library, name = model
-        return name in self.content["models"]["named"].get(library, ()) or (
-            self.releases_with("footprints", library, name) is not None
+        listed = self.content["models"]
+        return (
+            library in listed["kicad_4"]
+            or name in listed["named"].get(library, ())
+            or self.releases_with("footprints", library, name) is not None
         )
 
     def always_has(self, kind: StockKind, library: str, names: Iterable[str]) -> bool:

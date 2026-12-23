@@ -68,7 +68,9 @@ def list_(
         projects, copies = find_projects(
             config.project_roots, ignore=config.project_ignore, everything=everything
         )
-        if not projects:
+        if not config.project_roots:
+            say(UNCHANGED, "kt doesn't know your project folders yet; run 'kt init'")
+        elif not projects:
             say(UNCHANGED, "no projects found in configured roots")
         for project in projects:
             console().print(
@@ -245,11 +247,11 @@ def seal(
     if left_out:
         say(UNCHANGED, f"left out {counted(len(left_out), 'library')} of KiCad itself")
         console().print(f"  [dim]{escape(', '.join(left_out))}[/dim]")
+    left = [] if dry_run else _report_what_is_left(project, level)
     if not (result.libraries or result.model_files or left_out):
         say(UNCHANGED, "project uses no external library definitions")
-    elif not dry_run:
+    elif not dry_run and not left:
         say(DONE if result.plan.changes else UNCHANGED, f"project sources are {level.value}")
-    left = [] if dry_run else _report_what_is_left(project, level)
     emit(report.seal_data(project, result, left, dry_run=dry_run), ok=not left)
     if left:
         raise typer.Exit(code=1)

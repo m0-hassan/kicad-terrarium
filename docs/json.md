@@ -78,7 +78,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `invalid-footprint` | a footprint that can't be read; KiCad then drops the whole library |
 | `invalid-footprint-id` | a footprint name that isn't `Library:Name` |
 | `invalid-library` | a symbol library that can't be read |
-| `invalid-project` | the project couldn't be checked at all |
+| `invalid-project` | the project couldn't be checked at all; `error` is there too, and the exit code is 2 |
 | `invalid-schematic` | a sheet that can't be read |
 | `invalid-symbol-id` | a symbol name that isn't `Library:Name` |
 | `invalid-table` | a library table that KiCad can't read |

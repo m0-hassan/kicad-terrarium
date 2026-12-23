@@ -407,7 +407,7 @@ def test_sprout_refuses_vaults_it_would_break(workspace):
         plan_sprout(chosen, vault / "Unpacked.kicad_symdir")
     with pytest.raises(WorkflowError, match="unpacked library"):
         plan_sprout(chosen, vault, library="Unpacked")
-    with pytest.raises(WorkflowError, match="use that spelling"):
+    with pytest.raises(WorkflowError, match="--library Passives to use it"):
         plan_sprout(chosen, vault, library="passives")
 
 
@@ -530,6 +530,66 @@ def test_a_users_own_model_in_kicads_folder_is_copied(workspace, monkeypatch):
     assert verify_project(workspace.root).diagnostics == []
 
 
+def _borrowed_from_everywhere(workspace):
+    """A project with a symbol, a footprint, and a 3D model that only this machine has."""
+    symbols = workspace.library(workspace.machine / "Mine.kicad_sym", "A")
+    parts = workspace.machine / "Parts.pretty"
+    workspace.footprint(parts, "Pad", f'(model "{workspace.machine}/body.step")')
+    (workspace.machine / "body.step").write_text("solid")
+    workspace.table(("Mine", symbols, ""))
+    workspace.table(("Parts", parts, ""), kind="fp")
+    workspace.sheet("Mine:A", footprint="Parts:Pad")
+    return find_symbol_sources(symbols, "A")
+
+
+@pytest.mark.parametrize(
+    "folder", ["Library", "library/Terrarium", "LIBRARY/terrarium/Models/PARTS", "library/x"]
+)
+def test_kt_uses_the_folder_that_is_there_in_any_spelling(workspace, folder):
+    """On Linux it would create a second one beside it, and the tables would name the first."""
+    [chosen] = _borrowed_from_everywhere(workspace)
+    (workspace.project / "library").rmdir()
+    (workspace.project / folder).mkdir(parents=True)
+    plan_seal(workspace.root).plan.apply()
+    plan_pluck(chosen, workspace.root).plan.apply()
+    assert verify_project(workspace.root).diagnostics == []
+    assert plan_seal(workspace.root).plan.changes == []
+    folders = [item for item in workspace.project.rglob("*") if item.is_dir()]
+    names = [str(item.relative_to(workspace.project)) for item in folders]
+    assert folder in names and len({name.casefold() for name in names}) == len(names)
+
+
+@pytest.mark.parametrize("kind", ["sym", "fp"])
+@pytest.mark.parametrize("first", ["there already", "new as well"])
+def test_libraries_whose_names_differ_only_in_case_are_refused(workspace, kind, first):
+    """Most Mac and Windows disks would mix the two up, and Linux wouldn't."""
+    for name in ("Parts", "parts"):
+        folder = workspace.machine / name.replace("p", "small-p")
+        workspace.library(folder / f"{name}.kicad_sym", "A")
+        workspace.footprint(folder / f"{name}.pretty", name)
+        source = folder / f"{name}{'.kicad_sym' if kind == 'sym' else '.pretty'}"
+        table = workspace.settings / f"{kind}-lib-table"
+        rows = table.read_text().splitlines()[2:-1] if table.exists() else []
+        workspace.table((name, source, ""), kind=kind, where="machine")
+        lines = table.read_text().splitlines()
+        table.write_text("\n".join([*lines[:2], *rows, *lines[2:]]))
+        if name == "Parts" and first == "there already":
+            _place(workspace, kind, "Parts")
+            plan_seal(workspace.root).plan.apply()
+    held = "Terrarium__Parts" if first == "there already" else "Parts"
+    _place(workspace, kind, held, "parts")
+    _refused(workspace, "Parts.* and parts.* differ only in upper and lower case.*rename one")
+
+
+def _place(workspace, kind, *libraries):
+    if kind == "sym":
+        workspace.sheet(*(f"{name}:A" for name in libraries))
+        return
+    names = (f"{name}:{name.removeprefix('Terrarium__')}" for name in libraries)
+    placed = " ".join(f'(footprint "{name}")' for name in names)
+    workspace.board.write_text(f"(kicad_pcb {placed})")
+
+
 def _named_in_rules(workspace, rule):
     source = workspace.machine / "Parts.pretty"
     workspace.footprint(source, "Pad")
@@ -604,6 +664,74 @@ def test_a_seal_that_was_cut_off_after_the_design_rules_can_be_finished(workspac
     plan_seal(workspace.root).plan.apply()
     assert "'Terrarium__Parts:Pad'" in rules.read_text()
     assert verify_project(workspace.root).ok
+
+
+def _sealed_without_its_rules(workspace, rule):
+    """What kt 0.2.0 left: the library has its new name, and the design rules have the old one."""
+    rules = _named_in_rules(workspace, "")
+    plan_seal(workspace.root).plan.apply()
+    assert plan_seal(workspace.root).plan.changes == []
+    rules.write_text(f'(version 1)\n(rule "mine" (condition "{rule}"))\n')
+    return rules
+
+
+def test_design_rules_that_an_older_version_left_behind_catch_up(workspace):
+    rule = "A.memberOfFootprint('{0}:Pad') || A.memberOfFootprint('{0}:Other')"
+    rules = _sealed_without_its_rules(workspace, rule.format("Parts"))
+    [change] = plan_seal(workspace.root).plan.changes
+    assert change.path == rules
+    plan_seal(workspace.root).plan.apply()
+    assert rule.format("Terrarium__Parts") in rules.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+@pytest.mark.parametrize("where", ["machine", "project"])
+def test_an_old_name_in_a_rule_that_is_used_again(workspace, where):
+    """A new part of the old library goes to the same copy. A library of the project doesn't."""
+    rules = _sealed_without_its_rules(workspace, "A.memberOfFootprint('Parts:*')")
+    parts = getattr(workspace, where) / "Parts.pretty"
+    workspace.footprint(parts, "Hole")
+    workspace.table(("Parts", parts, ""), kind="fp", where="machine")
+    workspace.board.write_text(
+        '(kicad_pcb (footprint "Terrarium__Parts:Pad") (footprint "Parts:Hole"))'
+    )
+    plan_seal(workspace.root).plan.apply()
+    expected = "Parts:*" if where == "project" else "Terrarium__Parts:*"
+    assert f"'{expected}'" in rules.read_text()
+
+
+@pytest.mark.parametrize(("library", "covered"), [("Resistor_SMD", False), ("*", True)])
+def test_a_rule_has_to_cover_an_old_copy_beside_kicads_own_library(workspace, library, covered):
+    """kt 0.2.0 copied KiCad's parts too, and new ones come from KiCad again."""
+    name = "Resistor_SMD:R_0603_1608Metric"
+    copies = workspace.project / "library/terrarium/footprints/Resistor_SMD.pretty"
+    workspace.footprint(copies, "R_0603_1608Metric")
+    row = SEALED_PARTS.replace("Parts.pretty", "Resistor_SMD.pretty")
+    workspace.table(("Terrarium__Resistor_SMD", row, MANAGED), kind="fp")
+    workspace.board.write_text(f'(kicad_pcb (footprint "Terrarium__{name}") (footprint "{name}"))')
+    rules = workspace.root.with_suffix(".kicad_dru")
+    rules.write_text(f"""(rule "r" (condition "A.memberOfFootprint('{library}:R_*')"))""")
+    if covered:
+        assert plan_seal(workspace.root).plan.changes == []
+    else:
+        _refused(workspace, r"'Resistor_SMD:R_\*' would no longer cover Resistor_SMD:R_0603")
+
+
+@pytest.mark.parametrize(("pattern", "stays"), [("Par*:Pad", False), ("Terra*:Pad", True)])
+def test_a_pattern_that_an_older_version_disconnected_is_named(workspace, pattern, stays):
+    _sealed_without_its_rules(workspace, f"A.memberOfFootprint('{pattern}')")
+    if stays:
+        assert plan_seal(workspace.root).plan.changes == []
+        return
+    _refused(workspace, "'Par.*:Pad' would no longer cover Parts:Pad under its new name")
+
+
+def test_a_component_class_that_an_older_version_emptied_is_named(workspace):
+    _sealed_without_its_rules(workspace, "A.Reference == 'P*'")
+    named = {"component_class": "HOT", "conditions": {"FOOTPRINT": {"primary": "Parts:Pad"}}}
+    settings = {"component_class_settings": {"assignments": [named]}}
+    workspace.root.with_suffix(".kicad_pro").write_text(json.dumps(settings))
+    _refused(workspace, "the component class HOT: 'Parts:Pad' would no longer cover")
 
 
 def test_only_copies_that_everybody_has_an_original_of_are_hidden(workspace, monkeypatch):

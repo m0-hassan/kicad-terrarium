@@ -55,6 +55,12 @@ def _same_letters(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
+def are_twins(first: str, second: str) -> bool:
+    """Whether two names differ only in case, so that most Mac and Windows disks can't hold both."""
+    composed = {unicodedata.normalize("NFC", name) for name in (first, second)}
+    return len(composed) == 2 and len(set(map(_same_letters, composed))) == 1
+
+
 class ProjectFiles:
     """Lookups below one project folder, which must already be resolved."""
 
@@ -131,3 +137,12 @@ class ProjectFiles:
             name = step if step in self.names(current) else self._twin(current, step) or step
             current = current / name
         return current.relative_to(self.folder).as_posix()
+
+
+def existing_spelling(folder: Path, path: Path) -> Path:
+    """A path below ``folder`` in the spelling of what is there already.
+
+    A Mac finds an existing ``Library`` as ``library``. On Linux a second folder would be
+    created, and a copy of the project on a Mac or on Windows can't have both.
+    """
+    return folder / ProjectFiles(folder).spelled(path)

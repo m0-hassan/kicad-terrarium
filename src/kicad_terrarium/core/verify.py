@@ -91,6 +91,12 @@ class VerificationReport:
     def ok(self) -> bool:
         return not any(item.level == "error" for item in self.diagnostics)
 
+    @property
+    def stopped(self) -> str | None:
+        """Why the project couldn't be checked at all, if it couldn't."""
+        reasons = (item.message for item in self.diagnostics if item.code == "invalid-project")
+        return next(reasons, None)
+
 
 @dataclass(frozen=True)
 class _Row:

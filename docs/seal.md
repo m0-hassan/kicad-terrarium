@@ -15,6 +15,7 @@ From every library that doesn't come with KiCad it copies:
 
 It copies only the parts you use, never a complete library. Everything goes into
 `library/terrarium/`: symbols beside each other, footprints in `footprints/`, models in `models/`.
+If the project already has a folder `Library`, kt uses that one.
 
 The preview names the KiCad version and the file each part comes from. A library that lies in the
 project but isn't in a library table is registered where it is. A 3D model that can't be found is
@@ -67,7 +68,9 @@ all others:
 
 KiCad's own 3D models are a normal part of its installation, so kt leaves them there. They are on
 the list too, so a model of yours in KiCad's folder isn't taken for one of them. Nearly half of
-KiCad's footprints name a model that doesn't exist yet. kt knows these names and accepts them.
+KiCad's footprints name a model that doesn't exist yet, and old boards name models that newer
+versions no longer have. kt knows these names and accepts them. If you put such a file into KiCad's
+folder yourself, `verify` says so on your computer, because others don't have it.
 
 `seal` doesn't copy SPICE models and drawing sheets. If one lies outside the project, `verify`
 warns, but still passes.
@@ -84,6 +87,8 @@ A refusal changes nothing, exits with code 2, and says what to do next. `seal` s
 
 - the sheet isn't the project's only root sheet, or two projects share a folder;
 - two libraries define a used part differently and the project uses both;
+- two libraries have names that differ only in upper and lower case, which most disks can't store
+  side by side;
 - symbols in different file formats would change meaning in one library;
 - a symbol uses a KiCad 11 pin map, which kt doesn't support yet;
 - a file it would change is a link, wasn't created by kt, or is registered under a second name;
@@ -129,3 +134,9 @@ Older versions gave a copy the name of its original. Only entries whose descript
 Terrarium manages them are renamed, together with every place that uses them. The old files stay
 as `.bak`. Then open the project, and look whether its symbols are all there and whether you can
 find a part again in a library of yours that was hidden before.
+
+Custom design rules and component classes can name a footprint library, as in
+`A.memberOfFootprint('Parts:R_0603')`. kt 0.2.0 renamed the library and not the rule, which then
+applied to nothing, and KiCad doesn't say so. `seal` now writes the new name into such a rule, so
+run DRC again afterwards. Component classes are in the project file, which kt never changes. If one
+of them still has the old name, `seal` stops and says what to write.

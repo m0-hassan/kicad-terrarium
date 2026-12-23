@@ -202,7 +202,11 @@ MODELLED = '(kicad_pcb (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{
         ("/Resistor_SMD.3dshapes/R_0603_1608Metric.step", set()),
         ("Connector_USB.3dshapes/USB_A_Connfly_DS1095.step", set()),
         ("Connector_USB.3dshapes/USB_A_Connfly_DS1098_Horizontal.step", {"nonportable-model"}),
+        ("Capacitor_SMD.3dshapes/C_0603_1608Metric_Pad1.05x0.95mm_HandSolder.wrl", set()),
         ("Resistors_SMD.3dshapes/R_0603.wrl", set()),
+        ("Pin_Headers.3dshapes/Pin_Header_Straight_1x02.wrl", set()),
+        ("Connectors_WAGO.3dshapes/never drawn.wrl", set()),
+        ("Resistors_SMD.3dshapes/mine.step", {"nonportable-model"}),
         ("Resistor_SMD.3dshapes/gone.step", {"nonportable-model"}),
         ("Resistor_SMD.3dshapes/mine.step", {"nonportable-model"}),
         ("Mine.3dshapes/mine.step", {"nonportable-model"}),
@@ -214,13 +218,15 @@ def test_only_the_models_that_kicad_ships_can_stay_in_its_folder(
 ):
     """Neither a folder variable that was changed nor a file added to KiCad's folder travels.
 
-    A name that KiCad's own footprints use, now or in KiCad 4, says nothing about a project.
+    A name that KiCad's own footprints use, now or in an older version, says nothing about a
+    project, and neither does a folder of KiCad 4.
     """
     monkeypatch.setenv("KICAD10_3DMODEL_DIR", str(complete.machine))
     for mine in (
         "mine.step",
         "Mine.3dshapes/mine.step",
         "Resistor_SMD.3dshapes/mine.step",
+        "Resistors_SMD.3dshapes/mine.step",
         "Connector_USB.3dshapes/USB_A_Connfly_DS1098_Horizontal.step",
     ):
         (complete.machine / mine).parent.mkdir(exist_ok=True)

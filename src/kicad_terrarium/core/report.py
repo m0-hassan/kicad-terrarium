@@ -53,7 +53,9 @@ def diagnostics_data(items: Iterable[Diagnostic], folder: Path) -> list[Data]:
 
 
 def verify_data(root: Path, report: VerificationReport) -> Data:
+    stopped = {"error": report.stopped} if report.stopped is not None else {}
     return {
+        **stopped,
         "project": str(root),
         "level": report.level.value,
         "stock_release": report.stock_release,

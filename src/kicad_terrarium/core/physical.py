@@ -20,10 +20,15 @@ from kicad_terrarium.core.footprints import (
 from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, unresolved_variables
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.model_files import StockModel, StockModels
 from kicad_terrarium.core.models import FootprintId, by_library
-from kicad_terrarium.core.portable import PathError, ProjectFiles, content_problem
+from kicad_terrarium.core.portable import (
+    PathError,
+    ProjectFiles,
+    content_problem,
+    existing_spelling,
+)
 from kicad_terrarium.core.project import component_class_rules
 from kicad_terrarium.core.repoint import RuleError, check_component_classes, repoint_rules
 from kicad_terrarium.core.sexpr import SExprError
@@ -104,7 +109,9 @@ class _ModelVendor:
             digest.update(b"\0")
             digest.update(payload)
         destination_stem = f"{_model_stem(source)}-{digest.hexdigest()[:12]}"
-        directory = self.project_dir / TERRARIUM_MODEL_DIRECTORY / group
+        directory = existing_spelling(
+            self.project_dir, self.project_dir / TERRARIUM_MODEL_DIRECTORY / group
+        )
         destination = directory / f"{destination_stem}{source.suffix.casefold()}"
         outputs = [
             (directory / f"{destination_stem}{path.suffix.casefold()}", payload)
@@ -352,20 +359,30 @@ def _build_footprint_library(
 
 
 def _keep_rules(
-    root: Path, wanted: Mapping[str, set[str]], renamed: Mapping[str, str], plan: OperationPlan
+    root: Path, wanted: Mapping[str, set[str]], sources: SealSources, plan: OperationPlan
 ) -> None:
-    """Design rules and component classes can name footprints, which seal may have renamed."""
+    """Design rules and component classes can name footprints, which seal may have renamed.
+
+    A sealed library had its original's name before. A library of the project that has this
+    name now is another one, and the rules mean that.
+    """
     file, rules = root.with_suffix(".kicad_pro"), root.with_suffix(".kicad_dru")
     plan.guard(rules)
-    if not renamed:
+    renamed, owned = sources.renamed, {used.nickname for used in sources.owned}
+    earlier = {
+        old: name
+        for name in wanted
+        if (old := name.removeprefix(TERRARIUM_LIBRARY_PREFIX)) != name and old not in owned
+    }
+    if not renamed and not earlier:
         return
     used = [f"{library}:{name}" for library, names in wanted.items() for name in sorted(names)]
     try:
-        check_component_classes(component_class_rules(file), renamed, used)
+        check_component_classes(component_class_rules(file), renamed, used, earlier)
         if rules.is_file():
             file = rules
-            output = repoint_rules(plan.read_text(rules), renamed, used)
-            plan.write(rules, output, "point custom design rules at sealed footprints")
+            output = repoint_rules(plan.read_text(rules), renamed, used, earlier)
+            plan.write(rules, output, "use the copied footprints in the design rules")
     except RuleError as error:
         raise WorkflowError(f"{file.name}: {error}") from error
 
@@ -423,13 +440,13 @@ def extend_seal_plan(
             )
 
         board_output = rewrite_board_assets(board_text, sources.renamed, board_model)
-        plan.write(board, board_output, "point board at sealed footprints and models")
-    _keep_rules(root, wanted, sources.renamed, plan)
+        plan.write(board, board_output, "use the copied footprints and 3D models")
+    _keep_rules(root, wanted, sources, plan)
 
     table = project_dir / FOOTPRINTS.table_name
     updated_table = sources.table.apply(plan.read_text(table) if table.is_file() else None)
     if updated_table is not None:
-        plan.write(table, updated_table, "activate namespaced Terrarium footprints")
+        plan.write(table, updated_table, "register the copied footprint libraries")
 
     changed_model_files = vendor.add_writes()
     return PhysicalSealResult(

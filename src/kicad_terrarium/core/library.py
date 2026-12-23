@@ -14,6 +14,7 @@ from kicad_terrarium.core.extract import (
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup, KicadVersion
 from kicad_terrarium.core.models import Diagnostic
+from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.tables import validate_library_nickname
@@ -126,7 +127,7 @@ def discover_libraries(
     project = _project_folder(source)
     if project is None:
         return _libraries_below(source, problems)
-    folder = project / "library"
+    folder = existing_spelling(project, project / "library")
     found = _libraries_below(folder, problems) if folder.is_dir() else []
     found += _registered_libraries(project.resolve(), problems)
     return found or _collect(own_entries(project), project, problems)
@@ -143,11 +144,12 @@ def _registered_libraries(project: Path, problems: list[Diagnostic] | None) -> l
             raise ValueError(diagnostic.message)
         problems.append(diagnostic)
     paths = {library.path.resolve() for library in resolved.libraries.values()}
+    folder = existing_spelling(project, project / "library")
     return [
         _library_at(path, path.relative_to(project).parts[:-1])
         for path in sorted(paths)
         if path.is_relative_to(project)
-        and not path.is_relative_to(project / "library")
+        and not path.is_relative_to(folder)
         and path.suffix in {".kicad_sym", ".kicad_symdir"}
     ]
 

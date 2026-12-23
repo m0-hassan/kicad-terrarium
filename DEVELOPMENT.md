@@ -172,6 +172,10 @@ Sealing uses namespaced project-local dependencies:
   `library/terrarium/Sensors.kicad_sym`;
 - rewrite only matching `lib_id` and cached-symbol identifiers;
 - register the namespaced source with a portable `${KIPRJMOD}` URI;
+- write to the folders that are there, in the spelling they have (`portable.existing_spelling`).
+  A Mac finds `Library` as `library`; on Linux the files would go to a second folder while the
+  table names the first. For the same reason two libraries whose names differ only in case are
+  refused everywhere;
 - keep the original global nickname unshadowed and searchable;
 - hide sealed external dependencies from the chooser while keeping them loaded;
 - keep actively plucked workbench libraries visible;
@@ -209,6 +213,10 @@ Footprint sealing mirrors those principles:
   if a pattern in them would then cover other footprints. A single quote only opens a text
   inside a condition, never in a comment or a rule's name. Component classes can name
   footprints too. They are in the project file, which kt never writes, so the plan fails;
+- repair the rules that kt 0.2.0 left behind. A library that is called `Terrarium__Parts` was
+  called `Parts` when they were written, so `Parts` means that library, unless the project
+  has one of its own with this name. If the board uses the original again beside the copy, no
+  name covers both, and the plan fails;
 - fail the complete plan if an assigned footprint or custom model is unavailable.
 
 The standard KiCad 3D-model catalog is an accepted installation dependency. Do
@@ -216,6 +224,12 @@ not mirror it into projects. This is the physical equivalent of depending on
 KiCad itself, not on one engineer's private filesystem. The list of KiCad's own parts
 names every model that a release ships, so a user's own file in KiCad's folder counts
 as theirs, and KiCad doesn't have to be installed for the answer.
+
+The list also names models that KiCad doesn't ship but knows: those its own footprints ask
+for, those of KiCad 5 to 9, and all folders that only KiCad 4 had. An old board is full of
+them, nobody has the files, and its designer can't do anything about it, so they are accepted.
+If such a file is there after all, somebody added it, and others don't have it. That is the only
+answer of `verify` that depends on the computer.
 
 A copy is hidden in KiCad's chooser only when the original is one of KiCad's own. A copy
 of the user's library is the only one that others have, so they have to find it.
@@ -247,8 +261,8 @@ nickname means there, and `sources.kicads_own` whether it means the same one her
 - A project row travels with the project, so its path decides, not its nickname.
 - A global row to anywhere else is a library that others don't have, whatever it is called.
 
-`verify` only looks at the project, so it gives the same answer everywhere and can't see the
-last case. `seal` copies that library and `audit` reports it.
+`verify` only looks at the project, so it can't see the last case. `seal` copies that library
+and `audit` reports it.
 
 `seal` leaves a library out if every release in the list ships every used part. Otherwise it
 copies all used parts of that library. A copy from an earlier seal stays, and kt doesn't say

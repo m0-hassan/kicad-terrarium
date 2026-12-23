@@ -32,6 +32,7 @@ from kicad_terrarium.core.managed import (
 )
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol, SymbolId, by_library
 from kicad_terrarium.core.physical import extend_seal_plan
+from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import (
     ProjectRoot,
     locate_root,
@@ -141,6 +142,7 @@ def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
     )
     tables = SourceTables(SYMBOLS, find_setup(project.sheet), plan)
     claimed, _entry = tables.claim(nickname, destination)
+    destination = existing_spelling(project_dir, destination)
     if claimed.resolve() != destination.resolve():
         raise WorkflowError(
             f"{nickname!r} already points at a different project-local library: {claimed}"
@@ -226,8 +228,8 @@ def _safe_vault_destination(vault: Path, library: str | None, fallback: str) -> 
             )
         if existing.selector != selector:
             raise WorkflowError(
-                f"the vault already has a library called {existing.selector}; "
-                f"use that spelling instead of {selector}"
+                f"the vault already has a library called {existing.selector}; add "
+                f"--library {existing.selector} to use it, or choose another name"
             )
     return destination, nickname
 
@@ -444,14 +446,14 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     table = project.sheet.parent / SYMBOLS.table_name
     updated = sources.table.apply(plan.read_text(table) if table.is_file() else None)
     if updated is not None:
-        plan.write(table, updated, "activate namespaced Terrarium libraries")
+        plan.write(table, updated, "register the copied symbol libraries")
     for path in sources.retired:
-        plan.delete(path, "retire migrated Terrarium shadow")
+        plan.delete(path, "remove the copy that an older version made")
 
     repointed = _repoint_sheets(sheets, sources.renamed)
     physical = extend_seal_plan(project.sheet, plan, repointed, setup, stock)
     for sheet, output in physical.sheets.items():
-        plan.write(sheet, output, "point project at namespaced Terrarium sources")
+        plan.write(sheet, output, "use the copied parts")
 
     return SealResult(
         plan,

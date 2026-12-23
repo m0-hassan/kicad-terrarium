@@ -14,7 +14,8 @@ can use it.
   that come with it, so it doesn't need KiCad for that. `--level sealed` brings the full copy
   back, for all three commands.
 - **Exit codes.** `kt` exits with 2 whenever it can't go on, also when a symbol or library
-  isn't found. 1 only means that a check found a problem.
+  isn't found, or when `verify` can't check a project at all. 1 only means that a check found
+  a problem.
 - **`fit` is stricter.** It reads values exactly and only fills plain R and C parts from
   KiCad's `Device` library. `10;2W`, `100nF 50V` and `DNP` are left alone. Every part it leaves
   alone is listed with the reason. `sizing.libraries` adds other libraries.
@@ -62,7 +63,8 @@ can use it.
 - parts that somebody changed inside KiCad's own library. Nobody else has that version, so
   `seal` copies it and `audit` reports it as `edited-kicad-part`;
 - your own 3D models inside KiCad's model folder, also on a computer that doesn't have them.
-  Every model that KiCad ships is on kt's list;
+  Every model that KiCad ships is on kt's list. Models that KiCad's footprints ask for in vain,
+  or that only an older KiCad had, are no problem of your project, so kt accepts them;
 - a part whose sheet has no copy of its symbol, so KiCad can't draw or connect it;
 - SPICE models and drawing sheets outside the project, as a warning;
 - a sealed symbol that would lose its footprint when it is placed again.
@@ -76,8 +78,8 @@ can use it.
 - KiCad 11 pin maps, because renaming a library under one can connect pins to other pads;
 - to write through links, or to a library that it didn't create or that is registered under
   a second name;
-- a 3D-model path that matches two different files, and footprints whose names differ only in
-  upper and lower case;
+- a 3D-model path that matches two different files, and footprints or libraries whose names
+  differ only in upper and lower case;
 - to change a project or vault while another kt does. Before, two `kt seal` runs could undo
   half of each other's work and delete the backups.
 
@@ -103,8 +105,10 @@ can use it.
 - Links, properties and model paths written without quotes, and sub-sheets saved by KiCad 6,
   are read. They used to be skipped without a word.
 - A part keeps its connections after `seal` when its `lib_name` has the library in it, as in
-  some files of KiCad 8. Custom design rules that name a footprint library keep working too. If a
-  component class names one, `seal` stops and says what to change.
+  some files of KiCad 8. Custom design rules that name a footprint library keep working too, and
+  `seal` repairs those that 0.2.0 disconnected. If a component class names a library that gets a
+  new name, `seal` stops and says what to change.
+- If a project has a folder called `Library`, `seal` on a Mac writes paths that work on Linux too.
 - A note such as "N/A" in the footprint field of a part that isn't on the board no longer
   stops `seal`.
 - An error about a damaged file names the file.
