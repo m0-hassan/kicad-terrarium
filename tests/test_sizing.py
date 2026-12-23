@@ -1,7 +1,10 @@
 from decimal import Decimal
 
 import pytest
+from typer.testing import CliRunner
 
+from kicad_terrarium.cli import app
+from kicad_terrarium.core.config import Config
 from kicad_terrarium.core.discover import reassign_footprints
 from kicad_terrarium.core.models import SymbolId
 from kicad_terrarium.core.sizing import (
@@ -257,3 +260,13 @@ def test_reassign_footprints_leaves_assigned_alone():
 
     _, applied = reassign_footprints(filled, decide)
     assert ("C1", "SHOULD_NOT_APPLY") not in applied
+
+
+def test_fit_shows_the_whole_name_of_a_footprint_with_brackets(workspace, monkeypatch):
+    rules = {"resistor": "Mine:R_0603[hand]"}
+    settings = Config(sizing=rules, fit_profile="custom")
+    monkeypatch.setattr("kicad_terrarium.commands.common.load_config", lambda: settings)
+    workspace.root.write_text(f"(kicad_sch (lib_symbols) {_part('R1', '10k')})")
+    result = CliRunner().invoke(app, ["fit", str(workspace.root), "--dry-run"])
+    assert result.exit_code == 0
+    assert "1  Mine:R_0603[hand]" in result.stdout

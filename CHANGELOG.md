@@ -126,6 +126,7 @@ can use it.
   is no longer called "not a .kicad_sch file".
 - Output to a file or another program is no longer wrapped, and a character such as `Ω` no
   longer stops kt on Windows.
+- `fit` shows the whole name of a footprint that has square brackets in it.
 
 ## 0.2.0 — 2026-08-27
 

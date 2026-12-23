@@ -155,7 +155,7 @@ def fit(
     else:
         used = Counter(footprint for _reference, footprint in result.applied)
         for footprint, count in sorted(used.items()):
-            console().print(f"  {count:>3}  {footprint}")
+            console().print(f"  {count:>3}  {escape(footprint)}")
     assigned = counted(len(result.applied), "empty footprint")
     say(outcome(result.applied, dry_run=dry_run), f"{assigned} assigned")
     for reason, parts in sorted(result.skipped.items()):
