@@ -79,9 +79,11 @@ class ProjectFiles:
         return self._names[folder]
 
     def _twin(self, folder: Path, name: str) -> str | None:
-        """An entry that differs only in case or in how accents are stored."""
+        """An entry that differs only in case or in how accents are stored, always the same one."""
         wanted = _same_letters(name)
-        return next((item for item in self.names(folder) if _same_letters(item) == wanted), None)
+        return min(
+            (item for item in self.names(folder) if _same_letters(item) == wanted), default=None
+        )
 
     def find(self, written: str, start: Path | None = None) -> Path:
         """The file or folder a relative path leads to on any computer.

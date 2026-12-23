@@ -66,6 +66,14 @@ def test_a_project_offers_registered_libraries_outside_its_library_folder(worksp
         assert found == ["Main", "symbols/Custom"]
 
 
+def test_a_library_folder_in_another_spelling_is_offered_once(workspace):
+    """A Mac finds it as ``library`` as well, and then no symbol in it would be unambiguous."""
+    (workspace.project / "library").rmdir()
+    workspace.library(workspace.project / "Library/Main.kicad_sym", "A")
+    workspace.table(("Main", "${KIPRJMOD}/Library/Main.kicad_sym", ""))
+    assert [library.selector for library in discover_libraries(workspace.root)] == ["Main"]
+
+
 def test_a_project_without_a_library_folder_is_searched_but_not_its_backups(workspace):
     (workspace.project / "library").rmdir()
     for name in ("parts/P", "board-backups/old/P", ".history/P", "panel/P"):

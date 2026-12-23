@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from itertools import permutations
 
 import pytest
 
@@ -11,6 +12,7 @@ from kicad_terrarium.core.extract import SymbolConflictError, symbol_blocks
 from kicad_terrarium.core.io import MutationError
 from kicad_terrarium.core.library import find_symbol_sources
 from kicad_terrarium.core.models import Level
+from kicad_terrarium.core.portable import ProjectFiles, existing_spelling
 from kicad_terrarium.core.project import ProjectError
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import WorkflowError, plan_pluck, plan_seal, plan_sprout
@@ -557,6 +559,13 @@ def test_kt_uses_the_folder_that_is_there_in_any_spelling(workspace, folder):
     folders = [item for item in workspace.project.rglob("*") if item.is_dir()]
     names = [str(item.relative_to(workspace.project)) for item in folders]
     assert folder in names and len({name.casefold() for name in names}) == len(names)
+
+
+def test_kt_always_takes_the_same_one_of_several_spellings(tmp_path, monkeypatch):
+    """Only Linux can have them side by side, and it names them in no order."""
+    for names in permutations(("Library", "LIBRARY", "LiBrary")):
+        monkeypatch.setattr(ProjectFiles, "names", lambda *_, names=names: names)
+        assert existing_spelling(tmp_path, tmp_path / "library") == tmp_path / "LIBRARY"
 
 
 @pytest.mark.parametrize("kind", ["sym", "fp"])
