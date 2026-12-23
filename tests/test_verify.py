@@ -296,8 +296,11 @@ def test_forms_without_quotes_are_not_skipped(complete):
     ],
 )
 def test_every_sheet_is_followed_or_reported(complete, child, codes):
+    """A disk that tells upper and lower case apart can't open the sheet with the wrong spelling."""
     complete.sheet("Elsewhere:R", path=complete.project / "sub.kicad_sch")
     complete.sheet("Parts:R", extra=SHEET.format(child.format(project=complete.project)))
+    if child == "Sub.kicad_sch" and not (complete.project / child).exists():
+        codes = {"wrong-spelling"}
     assert _codes(complete) == codes
 
 
