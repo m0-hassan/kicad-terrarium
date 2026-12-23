@@ -13,13 +13,9 @@ from enum import Enum
 from pathlib import Path
 
 from kicad_terrarium.core.installed import InstalledLibraries
-from kicad_terrarium.core.installed import edited_parts as edited_parts
-from kicad_terrarium.core.installed import kicads_own as kicads_own
 from kicad_terrarium.core.io import OperationPlan, refuse_link
 from kicad_terrarium.core.kicad import KicadSetup
-from kicad_terrarium.core.kinds import FOOTPRINTS as FOOTPRINTS
-from kicad_terrarium.core.kinds import SYMBOLS as SYMBOLS
-from kicad_terrarium.core.kinds import LibraryKind as LibraryKind
+from kicad_terrarium.core.kinds import LibraryKind
 from kicad_terrarium.core.managed import (
     TERRARIUM_LIBRARY_DIRECTORY,
     TERRARIUM_LIBRARY_PREFIX,

@@ -37,8 +37,10 @@ from kicad_terrarium.core.footprints import (
     shared_pads,
 )
 from kicad_terrarium.core.formats import kicad_for_sheets
+from kicad_terrarium.core.installed import edited_parts, kicads_own
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import find_setup
+from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.matching import Matcher, Pair, listed, number_order, shortened
@@ -67,7 +69,6 @@ from kicad_terrarium.core.project import (
 )
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.sexpr import Node, SExprError
-from kicad_terrarium.core.sources import FOOTPRINTS, SYMBOLS, LibraryKind, edited_parts, kicads_own
 from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 
 _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}

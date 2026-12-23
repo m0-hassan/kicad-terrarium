@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from kicad_terrarium import __version__
 from kicad_terrarium.core.audit import audit_project
 
 REPO = Path(__file__).parents[1]
@@ -151,3 +152,8 @@ def test_the_step_for_kicads_footprints_puts_them_where_kt_looks(workspace, monk
     [(variable, folder)] = [line.split("=") for line in settings.read_text().splitlines()]
     monkeypatch.setenv(variable, folder)
     assert audit_project(workspace.root).findings == []
+
+
+def test_the_two_version_numbers_agree():
+    project = (REPO / "pyproject.toml").read_text()
+    assert f'\nversion = "{__version__}"\n' in project

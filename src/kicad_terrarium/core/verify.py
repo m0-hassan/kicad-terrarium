@@ -38,6 +38,7 @@ from kicad_terrarium.core.formats import (
 )
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
+from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.model_files import ModelChecker
 from kicad_terrarium.core.models import (
     DEFAULT_LEVEL,
@@ -63,7 +64,6 @@ from kicad_terrarium.core.project import (
     root_to_check,
 )
 from kicad_terrarium.core.sexpr import Node, parse
-from kicad_terrarium.core.sources import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.stock import stock_libraries, stock_name
 from kicad_terrarium.core.tables import (
     KICAD_TYPE,

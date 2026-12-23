@@ -223,7 +223,7 @@ Sealing uses namespaced project-local dependencies:
 
 `core.sources` makes these decisions for symbols and footprints alike.
 `SourceCase` names every situation a used library can be in. Add a new situation
-there, not as a branch in `workflows.py` or `physical.py`.
+there, not as a branch in `workflows.py` or one of the `seal_*.py` modules.
 
 There is at most one managed output library per logical source. Never create
 one file per symbol. Multiple per-source files preserve collision domains and
@@ -348,7 +348,7 @@ doesn't change what gets made:
 ### Parts changed inside KiCad
 
 Where a user may write to KiCad's folder, as on a Mac, KiCad saves edited parts into its own
-libraries. Nobody else has them, although the names are on the list. `sources.edited_parts`
+libraries. Nobody else has them, although the names are on the list. `installed.edited_parts`
 finds such parts, by the same rule for `seal` and `audit`:
 
 - The list has an 18-bit fingerprint for each version of each part. It covers the pins, or

@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from kicad_terrarium.commands.layout import INDENT, Layout
+from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS
 from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.model_files import MODELS
 from kicad_terrarium.core.models import Diagnostic
-from kicad_terrarium.core.sources import FOOTPRINTS, SYMBOLS
 
 MOST_LINES, MOST_NAMES = 8, 12
 ELSEWHERE, NOWHERE = "missing on other computers", "missing on this computer too"

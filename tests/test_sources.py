@@ -4,9 +4,8 @@ import pytest
 
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import find_setup
+from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS
 from kicad_terrarium.core.sources import (
-    FOOTPRINTS,
-    SYMBOLS,
     SourceCase,
     SourceTables,
     WorkflowError,
