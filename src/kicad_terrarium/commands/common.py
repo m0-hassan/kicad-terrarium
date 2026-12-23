@@ -29,6 +29,8 @@ from kicad_terrarium.presentation import (
     status_line,
 )
 
+SHORT_LIST = 8
+
 
 @dataclass
 class Runtime:
@@ -48,6 +50,10 @@ def _start_json(ctx: typer.Context, value: bool) -> bool:
     return value
 
 
+PROJECT_ARGUMENT = typer.Argument(
+    None, help="The project's folder or its top .kicad_sch; defaults to the project here."
+)
+DRY_RUN_OPTION = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing.")
 JSON_OPTION = typer.Option(
     False,
     "--json",

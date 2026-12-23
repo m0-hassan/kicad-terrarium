@@ -11,7 +11,10 @@ import typer
 from rich.markup import escape
 
 from kicad_terrarium.commands.common import (
+    DRY_RUN_OPTION,
     JSON_OPTION,
+    PROJECT_ARGUMENT,
+    SHORT_LIST,
     apply_plan,
     console,
     emit,
@@ -30,8 +33,6 @@ from kicad_terrarium.core.library import check_vault, discover_libraries
 from kicad_terrarium.core.sizing import chosen_rules
 from kicad_terrarium.core.workflows import plan_fit
 from kicad_terrarium.presentation import DONE, UNCHANGED, WARNING, counted, outcome
-
-_SHOWN = 8
 
 
 def _full_path(value: str | Path) -> Path:
@@ -76,7 +77,7 @@ def init(
         "--projects",
         help="Folders with your KiCad projects, separated by commas.",
     ),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
+    dry_run: bool = DRY_RUN_OPTION,
 ) -> None:
     """Choose your vault and the folders with your projects."""
     existing = load_user_config(allow_relative=True)
@@ -129,15 +130,13 @@ def init(
 
 
 def fit(
-    root: Path | None = typer.Argument(
-        None, help="The project's folder or its top .kicad_sch; defaults to the project here."
-    ),
+    root: Path | None = PROJECT_ARGUMENT,
     profile: str | None = typer.Option(
         None,
         "--profile",
         help="The rules to use: hand-solder or custom; defaults to the saved ones.",
     ),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
+    dry_run: bool = DRY_RUN_OPTION,
     precise: bool = typer.Option(False, "--precise", help="List every component."),
     as_json: bool = JSON_OPTION,
 ) -> None:
@@ -159,7 +158,7 @@ def fit(
     assigned = counted(len(result.applied), "empty footprint")
     say(outcome(result.applied, dry_run=dry_run), f"{assigned} assigned")
     for reason, parts in sorted(result.skipped.items()):
-        shown = parts if precise else parts[:_SHOWN]
+        shown = parts if precise else parts[:SHORT_LIST]
         names = ", ".join(f"{part.reference} {part.value}".strip() for part in shown)
         more = f" and {len(parts) - len(shown)} more" if len(parts) > len(shown) else ""
         console().print(f"[dim]left unassigned: {escape(names)}{more}; {escape(reason)}[/dim]")
