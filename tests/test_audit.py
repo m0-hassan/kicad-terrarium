@@ -79,24 +79,55 @@ def test_a_footprint_library_that_is_not_here_is_one_finding(workspace):
     assert finding.message.startswith("R2, R3, R4 and 1 more: footprint library 'Gone' is")
 
 
-def test_nested_projects_and_backups_are_not_orphaned_sheets(workspace):
-    kicads_own = ("board-backups/old", "_autosave-x", "_restore_backup_2026-10-09T10-21-07/board")
-    for name in (*kicads_own, "panel/panel", "stray"):
-        sheet = workspace.project / f"{name}.kicad_sch"
-        sheet.parent.mkdir(exist_ok=True)
-        sheet.write_text("(kicad_sch)")
-    (workspace.project / "panel/panel.kicad_pro").write_text("{}")
+def _loose(workspace, name, *symbols, extra=""):
+    sheet = workspace.project / f"{name}.kicad_sch"
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    return workspace.sheet(*symbols, path=sheet, extra=extra)
+
+
+def test_a_sheet_that_nothing_opens_may_have_been_forgotten(workspace):
+    _loose(workspace, "stray", "Device:R")
     [finding] = audit_project(workspace.root).findings
     assert finding.code == "orphaned-sheet" and finding.path.name == "stray.kicad_sch"
     assert finding.message == "sheet is not reachable from board.kicad_sch: stray.kicad_sch"
 
-    (workspace.project / "old").mkdir()
-    (workspace.project / "old/power.kicad_sch").write_text("(kicad_sch)")
+    (workspace.project / "gold").mkdir()
+    (workspace.project / "gold/broken.kicad_sch").write_text("(kicad_sch")
     [finding] = audit_project(workspace.root).findings
     assert finding.path == workspace.root
     assert finding.message == (
-        "2 sheets are not reachable from board.kicad_sch: stray.kicad_sch and old/power.kicad_sch"
+        "2 sheets are not reachable from board.kicad_sch: stray.kicad_sch and gold/broken.kicad_sch"
     )
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "board-backups",
+        "_restore_backup_2026-10-09T10-21-07",
+        "BACK_UP/board",
+        "Archive",
+        "history/2026-09-08-draft-sheets",
+        "old",
+        "v1_old",
+        "drafts",
+    ],
+)
+def test_earlier_versions_are_not_forgotten_sheets(workspace, folder):
+    _loose(workspace, f"{folder}/power", "Device:R")
+    assert _codes(workspace) == []
+
+
+def test_empty_sheets_and_those_of_other_projects_are_not_forgotten(workspace):
+    _loose(workspace, "_autosave-power", "Device:R")
+    _loose(workspace, "empty")
+    for name in ("panel/panel", "lamps"):
+        _loose(workspace, name, "Device:R", extra='(sheet (property "Sheetfile" "led.kicad_sch"))')
+        (workspace.project / f"{name}.kicad_pro").write_text("{}")
+    _loose(workspace, "led", "Device:LED")
+    (workspace.project / "only-a-board.kicad_pro").write_text("{}")
+    (workspace.project / "only-a-board.kicad_pcb").write_text("(kicad_pcb)")
+    assert _codes(workspace) == []
 
 
 def test_an_unreadable_board_is_a_finding_rather_than_a_crash(workspace):
@@ -176,6 +207,53 @@ def test_a_part_with_two_stored_copies_is_one_finding(workspace, second, asks_fo
     assert finding.message == (
         f"Parts:R: placed again, it asks for {asks_for}, which others don't have"
     )
+
+
+def test_a_default_footprint_comes_from_the_library_and_not_from_the_old_copy(workspace):
+    def asked(written, footprint="Parts:Pad"):
+        return f'(symbol "{written}" (property "Footprint" "{footprint}"))'
+
+    def codes(*library, used="Parts:R", old="Mine:Old"):
+        workspace.library(workspace.project / "library/Parts.kicad_sym", *library)
+        text = placed.replace("Parts:R", used)
+        stored = f'(symbol "{used}" '
+        assert text.count(stored) == 1
+        workspace.root.write_text(text.replace(stored, f"{asked(used, old)[:-1]} "))
+        return _codes(workspace)
+
+    _part(workspace, cache={"Parts:R": "12"})
+    placed = workspace.root.read_text()
+    assert codes("Other") == ["lost-default-footprint"]
+    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.kicad_sym", ""))
+    assert codes("Other") == ["lost-default-footprint"]
+    assert codes(asked("R")) == []
+    assert codes(asked("R", "")) == []
+    assert codes(asked("R", "Mine:New"), old="Parts:Pad") == ["lost-default-footprint"]
+    child = '(symbol "R" (extends "Base") (property "Footprint" ""))'
+    assert codes(asked("Base", "Mine:New"), child) == ["lost-default-footprint"]
+    assert codes(asked("Base"), child) == []
+    assert codes("(broken") == ["lost-default-footprint"]
+    assert codes(used="Device:R") == []
+    assert codes(used="Device:MyOwn") == ["lost-default-footprint"]
+
+
+def test_a_missing_footprint_is_not_reported_again_as_a_default(workspace):
+    _part(workspace, cache={"Parts:R": "12"})
+    text = workspace.root.read_text().replace("Parts:Pad", "Parts:Gone")
+    stored = '(symbol "Parts:R" '
+    asks = text.replace(stored, f'{stored}(property "Footprint" "Parts:Gone") ')
+    assert text.count(stored) == 1
+    workspace.root.write_text(asks)
+    assert _codes(workspace) == ["missing-footprint"]
+
+
+def test_a_symbol_that_only_exists_in_the_simulation_needs_no_footprint(workspace):
+    _part(workspace, cache={"Simulation_SPICE:VDC": "12"}, placed="Simulation_SPICE:VDC")
+    text = workspace.root.read_text().replace('"Parts:Pad"', '""')
+    workspace.root.write_text(text)
+    assert _codes(workspace) == []
+    workspace.root.write_text(text.replace("Simulation_SPICE", "Parts"))
+    assert _codes(workspace) == ["unassigned-footprint"]
 
 
 def _parts_that_ask(workspace, *wanted):

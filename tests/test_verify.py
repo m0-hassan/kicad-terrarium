@@ -8,6 +8,7 @@ import pytest
 
 from kicad_terrarium.core import sexpr
 from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import plan_seal
 
 SYMBOLS = "${KIPRJMOD}/library/Parts.kicad_sym"
 FOOTPRINTS = "${KIPRJMOD}/library/Parts.pretty"
@@ -278,6 +279,26 @@ def test_files_that_kt_does_not_copy_are_a_warning(complete):
     assert _codes(complete) == {"external-drawing-sheet"} and _errors(complete) == set()
 
 
+def test_a_model_that_only_windows_finds_is_not_called_missing(complete):
+    placed = '(symbol (lib_id "Parts:R") (property "Reference" "U1") (property "Sim.Library" "{}"))'
+    (complete.project / "spice").mkdir()
+    (complete.project / "spice/opamp.lib").write_text(".model")
+
+    def said(written):
+        file = placed.format(written.replace("\\", "\\\\"))
+        complete.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:R")) {file})')
+        return [item.message for item in verify_project(complete.root).diagnostics]
+
+    assert said("spice/opamp.lib") == []
+    [message] = said("spice\\opamp.lib")
+    assert message == (
+        "the simulation model of U1 is only found on Windows, because its path has backslashes: "
+        "spice\\opamp.lib"
+    )
+    [message] = said("spice\\gone.lib")
+    assert message == "the simulation model of U1 isn't in the project: spice\\gone.lib"
+
+
 def test_a_leftover_sheet_is_not_checked_in_place_of_the_real_one(complete):
     """Its good result would be taken for the project's, for example in CI."""
     complete.sheet("Elsewhere:R", path=complete.project / "main.kicad_sch")
@@ -292,6 +313,18 @@ def test_a_board_that_is_spelled_differently_is_reported(complete):
     complete.board.write_text("(kicad_pcb)")
     complete.board.rename(complete.project / "Board.kicad_pcb")
     assert _codes(complete) == {"wrong-spelling"}
+
+
+@pytest.mark.parametrize("written", ["old:", "N/A", ":R_0603"])
+def test_a_power_symbol_needs_no_footprint_whatever_its_field_says(complete, written):
+    field = f'(property "Footprint" "{written}")'
+    placed = '(symbol (lib_id "Parts:R") (property "Reference" "{}")' + field + ")"
+    sheet = f'(kicad_sch (lib_symbols (symbol "Parts:R")) {placed})'
+    complete.root.write_text(sheet.format("#PWR01"))
+    assert _codes(complete) == set()
+    plan_seal(complete.root).plan.apply()
+    complete.root.write_text(sheet.format("R1"))
+    assert _codes(complete) == {"invalid-footprint-id"}
 
 
 def test_a_note_in_place_of_a_footprint_only_matters_on_the_board(complete):

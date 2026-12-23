@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from kicad_terrarium.core.discover import read_schematic
 from kicad_terrarium.core.io import content_digest, home_path, read_utf8
-from kicad_terrarium.core.project import project_settings
+from kicad_terrarium.core.project import project_file_of, project_settings
 
 VERSION_VARIABLE = "KICAD_TERRARIUM_KICAD"
 SHARE_VARIABLE = "KICAD_TERRARIUM_SHARE"
@@ -326,13 +326,13 @@ def _saved_variables(settings: Path, inputs: dict[Path, str | None]) -> dict[str
 
 def _text_variables(root: Path) -> dict[str, str]:
     """The project's own text variables, which KiCad also accepts in paths."""
-    project_file = root.with_suffix(".kicad_pro")
+    project_file = project_file_of(root)
     if not project_file.is_file():
         return {}
     values: object = None
     with suppress(OSError, ValueError):
         values = project_settings(project_file).get("text_variables")
-    found = {"PROJECTNAME": root.stem}
+    found = {"PROJECTNAME": project_file.stem}
     if isinstance(values, dict):
         found.update({key: value for key, value in values.items() if isinstance(value, str)})
     return found

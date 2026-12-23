@@ -157,7 +157,7 @@ def test_audit_excludes_virtual_power_references_after_seal_namespacing(tmp_path
 def test_audit_reports_warning_only_findings_without_failing(tmp_path):
     root = _project(tmp_path / "project", library="Terrarium__power", symbol="GND")
     root.write_text(root.read_text().replace('"U1"', '"#PWR01"'))
-    (root.parent / "alternate.kicad_sch").write_text("(kicad_sch)")
+    (root.parent / "alternate.kicad_sch").write_text('(kicad_sch (symbol (lib_id "Device:R")))')
 
     result = runner.invoke(app, ["audit", str(root), "--precise"])
 

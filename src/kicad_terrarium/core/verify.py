@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -57,6 +58,7 @@ from kicad_terrarium.core.portable import (
 from kicad_terrarium.core.project import (
     drawing_sheets,
     placed_ids,
+    project_file_of,
     read_sheet_tree,
     root_to_check,
 )
@@ -110,6 +112,7 @@ class _Verifier:
     def __init__(self, root: Path, report: VerificationReport) -> None:
         self.portable = report.level is Level.PORTABLE
         self.root = root
+        self.project_file = project_file_of(root)
         self.report = report
         self.files = ProjectFiles(root.parent)
         self.kicad = OLDEST_SUPPORTED
@@ -142,7 +145,7 @@ class _Verifier:
             self._valid_ids(words, FootprintId.parse, "invalid-footprint-id", owners)
         )
         self._check_board_models(placed)
-        self.report.diagnostics += self.models.notes(self.root.with_suffix(".kicad_pro"))
+        self.report.diagnostics += self.models.notes(self.project_file)
         self.report.model_files = len(self.models.found)
 
     def _is_readable_format(self, sheet: Path) -> bool:
@@ -191,47 +194,42 @@ class _Verifier:
                     sheet,
                 )
 
-    def _travels(self, written: str) -> bool:
-        """Whether a file that KiCad looks up from the project folder is there for others."""
-        if is_embedded_model_path(written) or _KICADS_FOLDER.match(written):
-            return True
-        try:
+    def _find(self, written: str) -> None:
+        """Raise unless others find a file that KiCad looks up from the project folder."""
+        if not is_embedded_model_path(written) and not _KICADS_FOLDER.match(written):
             inside = written.startswith(PROJECT_PREFIXES)
             self.files.find(path_in_project(written) if inside else written)
+
+    def _check_companion(self, written: str, what: str, code: str, path: Path) -> None:
+        """A file that kt doesn't copy, but that others will miss."""
+        try:
+            self._find(written)
+            return
         except PathError:
-            return False
-        return True
+            problem = "isn't in the project"
+        with suppress(PathError):
+            self._find(written.replace("\\", "/"))
+            problem = "is only found on Windows, because its path has backslashes"
+        self.note(code, f"{what} {problem}: {written}", path, "warning")
 
     def _check_other_files(self, texts: Mapping[Path, str]) -> None:
-        """Files that kt doesn't copy, but that others will miss."""
         for written, parts in parts_by_field(texts.values(), "sim.library").items():
-            if not self._travels(written):
-                self.note(
-                    "external-simulation-model",
-                    f"the simulation model of {', '.join(parts)} isn't in the project: {written}",
-                    self.root,
-                    "warning",
-                )
-        project_file = self.root.with_suffix(".kicad_pro")
-        for written in drawing_sheets(project_file):
-            if not self._travels(written):
-                self.note(
-                    "external-drawing-sheet",
-                    f"the drawing sheet isn't in the project: {written}",
-                    project_file,
-                    "warning",
-                )
+            what = f"the simulation model of {', '.join(parts)}"
+            self._check_companion(written, what, "external-simulation-model", self.root)
+        for written in drawing_sheets(self.project_file):
+            code = "external-drawing-sheet"
+            self._check_companion(written, "the drawing sheet", code, self.project_file)
 
     def _board(self) -> str | None:
         """The board's text, or None when the project has none or it can't be used."""
-        board = self.root.with_suffix(".kicad_pcb")
+        board = self.project_file.with_suffix(".kicad_pcb")
         names = self.files.names(board.parent)
         if board.name not in names:
             twin = next((name for name in names if name.casefold() == board.name.casefold()), None)
             if twin is not None:
                 self.note(
                     "wrong-spelling",
-                    f"{twin} has to be spelled {board.name}, like the schematic; it wasn't checked",
+                    f"{twin} has to be spelled {board.name}, like the project; it wasn't checked",
                     board.with_name(twin),
                 )
             return None
@@ -516,7 +514,7 @@ class _Verifier:
                 self.report.diagnostics.append(problem)
 
     def _check_board_models(self, placed: list[tuple[Node, dict[str, bool]]]) -> None:
-        path = self.root.with_suffix(".kicad_pcb")
+        path = self.project_file.with_suffix(".kicad_pcb")
         for footprint, embedded in placed:
             self._check_models(footprint, path, embedded)
 

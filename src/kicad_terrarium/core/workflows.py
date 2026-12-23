@@ -22,8 +22,8 @@ from kicad_terrarium.core.library import (
     LibrarySource,
     SymbolSource,
     discover_libraries,
+    registered_library,
     source_definitions,
-    symbol_files,
 )
 from kicad_terrarium.core.managed import (
     TERRARIUM_LIBRARY_DIRECTORY,
@@ -36,6 +36,7 @@ from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import (
     ProjectRoot,
     locate_root,
+    project_file_of,
     project_schematics,
     projects_sharing_folder,
     require_own_root,
@@ -93,8 +94,9 @@ class FitResult:
 def _open_project(root: Path) -> tuple[ProjectRoot, OperationPlan]:
     """A project kt may change, and an empty plan limited to its folder."""
     sheet = locate_root(root)
-    plan = OperationPlan(sheet.parent, protected_projects=(sheet,))
-    plan.guard(sheet.with_suffix(".kicad_pro"))
+    project_file = project_file_of(sheet)
+    plan = OperationPlan(sheet.parent, protected_projects=(sheet, project_file))
+    plan.guard(project_file)
     return require_own_root(sheet), plan
 
 
@@ -108,10 +110,7 @@ def _definitions_at(path: Path, nickname: str, plan: OperationPlan) -> dict[str,
     """Every definition in a packed file or an unpacked library folder."""
     if path.is_dir():
         plan.list_folder(path, "*.kicad_sym")
-        source = LibrarySource(nickname, symbol_files(path), unpacked=True)
-    else:
-        source = LibrarySource(nickname, (path,))
-    return source_definitions(source, plan.read_text)
+    return source_definitions(registered_library(nickname, path), plan.read_text)
 
 
 def _refuse_unsupported(definitions: Mapping[str, SymbolDefinition], action: str) -> None:

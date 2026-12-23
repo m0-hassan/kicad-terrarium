@@ -73,7 +73,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `external-model` | a 3D model outside the project |
 | `external-path` | a path or link that leaves the project |
 | `external-project-table` | the library table is a link that leaves the project |
-| `external-simulation-model` | a part's SPICE model is a file outside the project |
+| `external-simulation-model` | a part's SPICE model is a file outside the project, or its path has backslashes, which only Windows follows |
 | `footprint-changed` | a pin has its pad on the board, but the library's version of the footprint has none, so updating the footprint would disconnect it |
 | `inheritance-cycle` | symbols that extend each other in a circle |
 | `invalid-board` | a board that can't be read |
@@ -98,11 +98,11 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `newer-stock-part` | one of KiCad's own parts that older releases don't have yet |
 | `nonportable-model` | a 3D model that others don't have: its path only works here, or it is in KiCad's folder but doesn't come with KiCad |
 | `nonportable-path` | a table path that only works on this computer |
-| `orphaned-sheet` | sheet files that the project never opens |
+| `orphaned-sheet` | sheet files with parts that no project here opens |
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |
 | `package-mismatch` | the footprint isn't the package that the datasheet file names |
 | `package-not-compared` | this computer lacks KiCad's own footprint for that package, or its file is damaged |
-| `pad-without-pin` | a pad that no pin of the symbol uses |
+| `pad-without-pin` | a pad of a chip or a pin header that no pin of the symbol uses |
 | `pin-map-not-checked` | a part with a KiCad 11 pin map, which `audit` can't judge |
 | `pin-name-differs` | a pin has another name in the datasheet file, or none in the symbol |
 | `pin-pad-mismatch` | a pin without a pad |

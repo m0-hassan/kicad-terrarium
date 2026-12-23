@@ -453,13 +453,31 @@ and sometimes flipped.
 report what is wrong for nearly every part:
 
 - `pad-without-pin` is a warning because many symbols leave out pins that the maker doesn't
-  connect. A datasheet file that calls such a pin `NC` silences it. Pads
-  called `MP…`, KiCad's name for pads that only hold a part, don't count.
+  connect. A datasheet file that calls such a pin `NC` silences it. It only looks at chips and
+  other active parts, and at pin headers with more contacts than their symbol. Plugs, switches
+  and coils have tabs and contacts that are often left open. In 150 public projects, leaving
+  them out took away 32 of 49 warnings and none of the useful ones. Pads that only hold a part,
+  called `MP…`, `MH…` or `MECH…`, don't count, and neither does one that somebody connected on
+  the board.
 - `reversed-diode` looks at KiCad's own diode and LED footprints only, because their pad 1 is
   always the cathode. Other people's footprints may number them the other way.
 - `mirrored-footprint` is a warning, because a few real packages do count clockwise. Some of
   KiCad's own footprints do so without saying it, and people copy them into their own
-  libraries. So kt first looks at KiCad's footprint of the same name, in whatever library.
+  libraries. So kt first looks at KiCad's footprint of the same name, in whatever library. Pads
+  much larger than most are left out, because the tabs of a plug say nothing about its numbering.
+
+**All units of a part are one part.** An op-amp can have its amplifiers on one sheet and its supply
+on another, and an edited unit has a symbol copy of its own. KiCad joins them by their reference
+and takes the footprint from any unit that has one, so kt does the same.
+
+**The footprint a symbol asks for** when somebody places it again comes from its library, not from
+the older copy in the sheet. That copy only counts while the library isn't here, because `seal`
+takes the symbol from there. KiCad's own symbols are left out: a new KiCad has new names for some
+footprints, and its symbols ask for those.
+
+**Forgotten sheets.** A folder can hold two projects, earlier versions and empty sheets. None of
+these is worth a warning. kt recognises earlier versions by the name of their folder, such as
+`old`, `archive` or `backup`.
 
 **The datasheet file is the second opinion.** kt must never write it, not even as a draft:
 a file made from the symbol always agrees with the symbol. The MCP instructions tell

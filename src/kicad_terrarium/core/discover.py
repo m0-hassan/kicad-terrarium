@@ -153,7 +153,8 @@ def _is_footprint(written: str) -> bool:
 def footprint_words(text: str) -> list[Word]:
     """Every place in a schematic that names a footprint.
 
-    A part that isn't on the board can have any note in that field, such as "N/A".
+    A part that isn't on the board can have any note in that field, such as "N/A". The
+    symbols for power and ground, whose references start with ``#``, never are.
     """
     root = read_schematic(text)
     words: list[Word] = []
@@ -161,13 +162,17 @@ def footprint_words(text: str) -> list[Word]:
         named = list(_own_footprints(placement))
         for path in _instance_paths(placement):
             named += variant_footprints(path)
-        on_board = _switched_on(placement, "on_board", True)
+        on_board = _switched_on(placement, "on_board", True) and not _is_virtual(placement)
         words += (word for word in named if on_board or _is_footprint(word.text))
     for instances in root.all("symbol_instances"):
         for path in instances.all("path"):
             words += (node.words[0] for node in path.all("footprint") if node.words)
     blank = _means_blank(root)
     return [word for word in words if word.text not in blank]
+
+
+def _is_virtual(placement: Node) -> bool:
+    return _fields(placement).get("reference", "").startswith("#")
 
 
 def _switched_on(placement: Node, head: str, default: bool) -> bool:

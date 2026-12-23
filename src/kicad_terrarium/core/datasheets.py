@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -96,10 +97,20 @@ def file_name(part: str) -> str:
     return _NOT_IN_FILE_NAMES.sub("_", part).strip().casefold()
 
 
-def read_datasheets(project: Path) -> tuple[dict[str, Datasheet | None], list[Diagnostic]]:
+def _has_pins(path: Path) -> bool:
+    """Whether a file has a pin table, however broken it is."""
+    with suppress(OSError, UnicodeError):
+        return '"pins"' in read_utf8(path)
+    return False
+
+
+def read_datasheets(
+    project: Path, parts: Collection[str]
+) -> tuple[dict[str, Datasheet | None], list[Diagnostic]]:
     """The project's datasheet files by part, and what is wrong with the unusable ones.
 
-    A part whose file can't be used has None.
+    A part whose file can't be used has None. Other programs may keep JSON files there too, so
+    an unusable one only counts if it has a pin table or is named after one of the ``parts``.
     """
     found: dict[str, Datasheet | None] = {}
     files: dict[str, Path] = {}
@@ -115,6 +126,8 @@ def read_datasheets(project: Path) -> tuple[dict[str, Datasheet | None], list[Di
             files[part], found[part] = path, None
             found[part] = _read(path)
         except (OSError, ValueError) as error:
+            if part not in parts and not _has_pins(path):
+                continue
             message = f"{_shown(path)}: {error}"
             problems.append(Diagnostic("error", message, path, "invalid-datasheet-file"))
     return found, problems

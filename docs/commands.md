@@ -46,8 +46,9 @@ They are the same for every command, so scripts and CI can rely on them:
 ## Which parts `scan` and `audit` look at
 
 Both count a part once for each schematic file, also when the design uses the same sheet several
-times. `audit` leaves out what doesn't go on the board and what isn't fitted (DNP). Once a part is on
-the board, the board's own copy of the footprint counts, because that is what gets made.
+times. For `audit`, all units of a part are one part. It leaves out what doesn't go on the board and
+what isn't fitted (DNP). Once a part is on the board, the board's own copy of the footprint counts,
+because that is what gets made.
 
 ## The levels portable and sealed
 

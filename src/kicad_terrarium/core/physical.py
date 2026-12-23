@@ -30,7 +30,7 @@ from kicad_terrarium.core.portable import (
     content_problem,
     existing_spelling,
 )
-from kicad_terrarium.core.project import component_class_rules
+from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
 from kicad_terrarium.core.repoint import RuleError, check_component_classes, repoint_rules
 from kicad_terrarium.core.sexpr import SExprError
@@ -432,7 +432,8 @@ def _keep_rules(
     A sealed library had its original's name before. A library of the project that has this
     name now is another one, and the rules mean that.
     """
-    file, rules = root.with_suffix(".kicad_pro"), root.with_suffix(".kicad_dru")
+    file = project_file_of(root)
+    rules = file.with_suffix(".kicad_dru")
     plan.guard(rules)
     renamed, owned = sources.renamed, {used.nickname for used in sources.owned}
     earlier = {
@@ -465,7 +466,7 @@ def extend_seal_plan(
     With ``stock``, the footprint libraries that KiCad itself ships stay outside.
     """
     project_dir = root.parent
-    board = root.with_suffix(".kicad_pcb")
+    board = project_file_of(root).with_suffix(".kicad_pcb")
     plan.guard(board)
     board_text = plan.read_text(board) if board.is_file() else None
     try:

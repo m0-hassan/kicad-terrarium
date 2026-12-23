@@ -40,6 +40,7 @@ can use it.
   unconnected may have no pad.
 - `audit` compares the pins of a placed part with the board's own copy of its footprint. It warns
   if the library's version has lost a pad since then, as KiCad's USB-C sockets did.
+- The root sheet of a project may have another name than the project, as KiCad 10 allows.
 - `seal` no longer stops at a part that KiCad has renamed or removed, or whose library is lost. It
   takes the part from the project's own sheets and board and names it. If you keep the library in
   the project, it gets what it lacks. `docs/seal.md` says when this isn't possible.

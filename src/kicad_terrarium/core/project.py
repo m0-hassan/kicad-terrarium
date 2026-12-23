@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
@@ -17,6 +19,8 @@ from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.sexpr import SExprError
 
 ReadText = Callable[[Path], str]
+
+_EARLIER = re.compile(r"back.?up|archive|history|(?<![a-z])(?:old|draft)s?(?![a-z])", re.IGNORECASE)
 
 
 class ProjectError(ValueError):
@@ -136,6 +140,27 @@ def _top_level_sheets(project_file: Path) -> tuple[list[Path], list[str]]:
     return sheets or [default], notes
 
 
+def root_sheet_of(project_file: Path) -> Path:
+    """The sheet that a project opens first. Since KiCad 10 it may have a name of its own."""
+    with suppress(OSError, ProjectError):
+        return _top_level_sheets(project_file)[0][0]
+    return project_file.with_suffix(".kicad_sch")
+
+
+def project_file_of(sheet: Path) -> Path:
+    """The project that opens a root sheet. Its board and its rules are named after it.
+
+    While no project opens the sheet, this is the file that KiCad would look for.
+    """
+    named = sheet.with_suffix(".kicad_pro")
+    others = (path for path in sorted(sheet.parent.glob("*.kicad_pro")) if path != named)
+    for project_file in (named, *others):
+        with suppress(OSError, ProjectError):
+            if any(root.samefile(sheet) for root in _top_level_sheets(project_file)[0]):
+                return project_file
+    return named
+
+
 def require_own_root(root: Path) -> ProjectRoot:
     """Check that ``root`` is the only root sheet of the project in its folder.
 
@@ -143,7 +168,7 @@ def require_own_root(root: Path) -> ProjectRoot:
     would remove parts that the rest of the project still uses.
     """
     sheet = locate_root(root)
-    project_file = sheet.with_suffix(".kicad_pro")
+    project_file = project_file_of(sheet)
     if not project_file.is_file():
         owners = sorted(path.name for path in sheet.parent.glob("*.kicad_pro"))
         if owners:
@@ -167,7 +192,7 @@ def require_own_root(root: Path) -> ProjectRoot:
     if not sheets[0].samefile(sheet):
         raise NotRootError(
             f"{sheet.name} isn't the root sheet of {project_file.name}, which opens "
-            f"{sheets[0].name}"
+            f"{sheets[0].name}; run kt on that sheet or on the project folder"
         )
     return ProjectRoot(sheet, project_file, tuple(notes))
 
@@ -175,8 +200,8 @@ def require_own_root(root: Path) -> ProjectRoot:
 def find_root(path: Path) -> Path:
     """The root sheet meant by a project folder, a project file, or a sheet."""
     if not path.is_dir():
-        return path.with_suffix(".kicad_sch") if path.suffix == ".kicad_pro" else path
-    sheets = [item.with_suffix(".kicad_sch") for item in sorted(path.glob("*.kicad_pro"))]
+        return root_sheet_of(path) if path.suffix == ".kicad_pro" else path
+    sheets = [root_sheet_of(project_file) for project_file in sorted(path.glob("*.kicad_pro"))]
     roots = [sheet for sheet in sheets if sheet.is_file()]
     if len(roots) != 1:
         raise ProjectError(f"{path} does not contain exactly one KiCad project")
@@ -187,17 +212,17 @@ def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:
     """The sheet a read-only check starts from, and why it may not be the whole project.
 
     A sheet that is called like the project, but isn't the one that KiCad opens, is a
-    leftover. Its result would be taken for the project's.
+    leftover. Its result would be taken for the project's, so there is none.
     """
     sheet = locate_root(root)
     if not any(sheet.parent.glob("*.kicad_pro")):
         return sheet, []
-    project_file = sheet.with_suffix(".kicad_pro")
+    project_file = project_file_of(sheet)
     try:
         notes = require_own_root(sheet).notes
     except NotRootError as error:
         if project_file.is_file():
-            raise ProjectError(f"{error}; kt can't check such a project yet") from error
+            raise
         notes = (f"only this part of the project was checked: {error}",)
         project_file = sheet
     return sheet, [Diagnostic("warning", note, project_file, "project-root") for note in notes]
@@ -206,6 +231,11 @@ def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:
 def is_side_copy(name: str) -> bool:
     """Whether a folder or file name marks something hidden or one of KiCad's own copies."""
     return name.endswith("-backups") or name.startswith((".", "_autosave", "_restore_"))
+
+
+def is_earlier_version(relative: Path) -> bool:
+    """Whether a file lies in a folder for earlier versions, going by the folder's name."""
+    return any(_EARLIER.search(folder) for folder in relative.parts[:-1])
 
 
 def own_entries(folder: Path) -> Iterator[Path]:
@@ -258,8 +288,8 @@ def projects_sharing_folder(project_file: Path) -> list[Path]:
     return [
         other
         for other in sorted(project_file.parent.glob("*.kicad_pro"))
-        if not other.samefile(project_file)
-        and any(other.with_suffix(suffix).is_file() for suffix in (".kicad_sch", ".kicad_pcb"))
+        if not (project_file.is_file() and other.samefile(project_file))
+        and (root_sheet_of(other).is_file() or other.with_suffix(".kicad_pcb").is_file())
     ]
 
 

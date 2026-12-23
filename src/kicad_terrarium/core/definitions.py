@@ -1,13 +1,14 @@
-"""What the symbol copies in a schematic say about their pins and footprint."""
+"""What symbols say about their pins and their footprint, in a schematic or in a library."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from kicad_terrarium.core.discover import cached_symbols
-from kicad_terrarium.core.sexpr import Node
+from kicad_terrarium.core.extract import SymbolDefinition, pluck_symbols
+from kicad_terrarium.core.sexpr import Node, parse
 
 _STACKED = re.compile(r"\[(.+)\]")
 _RANGE = re.compile(r"(\D*)(\d+)-(\D*)(\d+)")
@@ -65,6 +66,18 @@ def pin_numbers(written: str) -> set[str]:
     return numbers
 
 
+def _asked_for(symbol: Node) -> str | None:
+    written = [item.text(1) or "" for item in symbol.all("property") if item.text() == "Footprint"]
+    return written[-1] if written else None
+
+
+def default_footprint(library: Mapping[str, SymbolDefinition], name: str) -> str | None:
+    """What a library's symbol asks for. Where it says nothing itself, its parent decides."""
+    parts, _missing = pluck_symbols(library, {name})
+    asked = [_asked_for(parse(part.block, "symbol")) for part in parts.values()]
+    return next((footprint for footprint in reversed(asked) if footprint), None)
+
+
 def _definition(symbol: Node) -> Definition:
     """One copy. A pin can be drawn in several units, with another name or type in each."""
     names: dict[str, dict[str, None]] = {}
@@ -77,14 +90,11 @@ def _definition(symbol: Node) -> Definition:
                 if name not in {"", "~"}:
                     known[name] = None
                 types.setdefault(number, set()).add(pin.text())
-    footprints = [
-        item.text(1) or "" for item in symbol.all("property") if item.text() == "Footprint"
-    ]
     return Definition(
         pins={number: "/".join(known) for number, known in names.items()},
         unconnected=frozenset(number for number, kinds in types.items() if kinds == {"no_connect"}),
         mapped=symbol.first("pin_maps") is not None,
-        footprint=footprints[-1] if footprints else None,
+        footprint=_asked_for(symbol),
     )
 
 

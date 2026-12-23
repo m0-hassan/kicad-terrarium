@@ -77,6 +77,12 @@ def _library_at(path: Path, group: tuple[str, ...] = ()) -> LibrarySource:
     )
 
 
+def registered_library(nickname: str, path: Path) -> LibrarySource:
+    """What a row of a library table points to: one file, or a folder with a file per symbol."""
+    unpacked = path.is_dir()
+    return LibrarySource(nickname, symbol_files(path) if unpacked else (path,), unpacked=unpacked)
+
+
 def _library_paths(folder: Path) -> list[Path]:
     """Packed and unpacked libraries below a vault folder, leaving out hidden ones."""
     found: list[Path] = []

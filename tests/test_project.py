@@ -3,11 +3,15 @@ import pytest
 from kicad_terrarium.core.project import (
     NotRootError,
     ProjectError,
+    find_root,
     locate_root,
     placed_ids,
+    project_file_of,
     project_schematics,
+    projects_sharing_folder,
     read_sheet_tree,
     require_own_root,
+    root_to_check,
 )
 
 CHILD = '(sheet (property "Sheetfile" "{}"))'
@@ -81,11 +85,39 @@ def test_the_sheet_named_after_the_project_is_its_root(workspace, names):
     assert require_own_root(workspace.root).sheet == workspace.root
 
 
-def test_a_different_listed_root_is_not_mixed_up_with_the_project_name(workspace):
-    workspace.sheet(path=workspace.project / "main.kicad_sch")
+def test_the_root_sheet_may_have_a_name_of_its_own(workspace):
+    main = workspace.sheet(path=workspace.project / "main.kicad_sch")
     _listed(workspace, "main.kicad_sch")
-    with pytest.raises(NotRootError, match="which opens main.kicad_sch"):
-        require_own_root(workspace.root)
+    project_file = workspace.project / "board.kicad_pro"
+    assert find_root(workspace.project) == find_root(project_file) == main
+    assert project_file_of(main) == project_file
+    assert require_own_root(main).project_file == project_file
+    assert root_to_check(main) == (main, [])
+
+    for check in (require_own_root, root_to_check):
+        with pytest.raises(NotRootError, match="which opens main.kicad_sch; run kt on that sheet"):
+            check(workspace.root)
+
+
+def test_a_project_with_several_roots_is_named_for_each_of_them(workspace):
+    first, second = (
+        workspace.sheet(path=workspace.project / f"{name}.kicad_sch") for name in ("one", "two")
+    )
+    _listed(workspace, "one.kicad_sch", "two.kicad_sch")
+    assert find_root(workspace.project) == first
+    for sheet in (first, second):
+        assert project_file_of(sheet).name == "board.kicad_pro"
+        with pytest.raises(ProjectError, match="has 2 top-level sheets"):
+            require_own_root(sheet)
+
+
+def test_other_projects_in_the_folder_are_found_by_their_own_root(workspace):
+    workspace.sheet(path=workspace.project / "main.kicad_sch")
+    other = workspace.project / "lamps.kicad_pro"
+    other.write_text('{"schematic": {"top_level_sheets": [{"filename": "main.kicad_sch"}]}}')
+    (workspace.project / "leftover.kicad_pro").write_text("{}")
+    assert projects_sharing_folder(workspace.project / "board.kicad_pro") == [other]
+    assert projects_sharing_folder(workspace.project / "gone.kicad_pro")[-1] == other
 
 
 def test_a_listed_name_in_other_letter_case_is_only_a_note(workspace):

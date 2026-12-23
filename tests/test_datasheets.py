@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from kicad_terrarium.core.datasheets import file_name, read_datasheets
+from kicad_terrarium.core import datasheets
+from kicad_terrarium.core.datasheets import file_name
 
 GOOD = {"source": "ds.pdf, page 4", "pins": {"1": "OUT", "2": "GND"}}
 
@@ -11,6 +12,10 @@ def write(folder, name, content):
     (folder / "datasheets").mkdir(exist_ok=True)
     text = content if isinstance(content, str) else json.dumps(content)
     (folder / "datasheets" / name).write_text(text, encoding="utf-8")
+
+
+def read_datasheets(folder):
+    return datasheets.read_datasheets(folder, parts={"x"})
 
 
 def test_a_project_without_datasheet_files_has_none(tmp_path):
@@ -102,3 +107,13 @@ def test_the_mark_that_windows_editors_put_first_does_no_harm(tmp_path):
     write(tmp_path, "X.json", "\ufeff" + json.dumps({**GOOD, "pins": {"1": "\u03a9 \U0001f4a1"}}))
     found, problems = read_datasheets(tmp_path)
     assert problems == [] and found["x"].pins == {"1": "\u03a9 \U0001f4a1"}
+
+
+@pytest.mark.parametrize("content", ["{", "[1]", '{"source": "x"}', '{"opa320.pdf": 51200}'])
+def test_the_json_files_of_other_programs_are_left_alone(tmp_path, content):
+    write(tmp_path, "manifest.json", content)
+    assert read_datasheets(tmp_path) == ({"manifest": None}, [])
+    write(tmp_path, "X.json", content)
+    assert [item.path.name for item in read_datasheets(tmp_path)[1]] == ["X.json"]
+    write(tmp_path, "manifest.json", content + '"pins"')
+    assert len(read_datasheets(tmp_path)[1]) == 2
