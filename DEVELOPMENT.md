@@ -21,12 +21,17 @@ size proves electrical suitability is not.
 ```text
 src/kicad_terrarium/
   cli.py                  Typer assembly and global terminal options only
-  presentation.py         palettes, NO_COLOR, restrained statuses
+  presentation.py         colours for dark and light terminals, NO_COLOR, named styles
   server.py               MCP tools: the same checks and previews, never a write
   commands/
-    common.py              output/config/project/error boundaries
+    common.py              settings, the chosen project, errors, carrying out a plan
+    layout.py              the shape of every result: headline, lists, next step
+    findings.py            what a check found, as titled lists
+    overview.py            --help, and the few words that say what a command is for
+    garden.py              pictures that move for a moment
     inspect.py             scan, audit, verify
-    transfer.py            list, pluck, sprout, seal
+    seal.py                seal: its preview and its result
+    transfer.py            list, pluck, sprout
     setup.py               init and fit
     browser.py             what browse offers; no transfer logic
     view.py                what browse looks like, and its curses loop
@@ -548,10 +553,28 @@ remain human decisions.
 
 ## Terminal UI
 
-The status system colors only a short semantic word (`done`, `plan`, `warning`,
-`error`, `unchanged`). Avoid emoji/checkmark/cross ornament and rainbow output.
-`NO_COLOR`, `--color`, and light/dark botanical palettes are part of the public
-behavior.
+Every result has the same shape, so people find what they need without reading all of it.
+`commands/layout.py` draws the shape, and `commands/findings.py` turns findings into lists:
+
+| Part | Rule |
+|---|---|
+| Headline | the project's name in bold and one verdict in colour |
+| List | a bold title, its contents two columns in, the entries in one column; each name once, in the order people count |
+| Message | one sentence where a name isn't enough |
+| Warning | like any list, but last and with a quiet `warning` behind its title |
+| Note | quiet, one sentence |
+| Next step | the command in green and what it does, only if it helps with what was found |
+| Long list | 12 names or 8 messages and how many more there are; `--precise` shows every message |
+| Width | at most 100 columns; a long line goes on below its own start, but stays whole in a file |
+
+Colour never says anything that the words don't say. There are no emoji and no check marks.
+`NO_COLOR`, `--color`, `--theme` and the palettes for dark and light terminals are part of the
+public behaviour. `row` and `name` of a `Diagnostic` only serve the lists; the JSON output has the
+whole message instead.
+
+When `seal` has copied something and nothing is left to fix, a fern grows beside the result for
+1.4 seconds. Any key ends the movement and still reaches the shell. A file, a window without room
+for a whole fern and `"fern": false` get the words alone.
 
 The curses browser remains a thin view over the pure navigation state in
 `core/browse.py`; symbol transfer belongs in workflows rather than the UI loop.

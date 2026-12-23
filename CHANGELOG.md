@@ -56,6 +56,9 @@ can use it.
   the wind beside the list; `"fern": false` in the settings takes it out.
 - `kt` without a command shows the first steps, and a fern grows over its name. Any key ends the
   movement. Where text can't move, or `"fern": false` is set, it is a still picture.
+- Results are easier to read. The verdict comes first, then short lists that name each thing once,
+  then the command that helps. `--precise` shows every message, now also for `verify`. A fern grows
+  beside a project that `seal` has just completed.
 - `examples/borrowed-parts` is a small project to try kt on.
 - `sprout` adds to the vault's library of the same name, also when it is in a subfolder.
 - `list` and `browse` leave out backup folders and what matches the new `project_ignore`

@@ -85,7 +85,8 @@ doesn't know, a limit that is wrong or there twice (`1uF` and `1000nF` are the s
 a last entry for everything else, and a footprint name that isn't `Library:Name` are errors. kt
 doesn't quietly use something else instead.
 
-`"fern": false` takes the fern out of `browse` and of what `kt` shows without a command.
+`"fern": false` takes the fern out of `browse`, of what `kt` shows without a command, and of the
+result of `seal`.
 
 `list` and `browse` leave out projects in folders with "backup" in their name and anything that
 matches `project_ignore`. `list` says how many it left out.

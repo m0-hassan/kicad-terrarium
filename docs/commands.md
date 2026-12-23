@@ -24,8 +24,8 @@
   except `browse`, where Enter copies the part at once.
 - **`--level`** says how much has to be inside the project, for `audit`, `seal` and `verify`. See
   [below](#the-levels-portable-and-sealed).
-- **`--precise`** shows more: every symbol for `scan`, every part for `fit`, and every finding
-  for `audit`.
+- **`--precise`** shows more: every symbol for `scan`, every part for `fit`, and the full message
+  of every finding for `audit` and `verify`.
 - **`--json`** prints one JSON object instead of text. Every command except `init`, `browse`, and
   `mcp` has it. [The JSON output](json.md) lists the fields and the problem codes.
 

@@ -68,8 +68,8 @@ A footprint may be turned, have another origin, or have longer pads for hand sol
 For the comparison kt needs KiCad's own footprints on the computer. Without them it says so
 in a warning and still compares the pins.
 
-When everything fits, `kt audit` says how many parts had a file:
-`audit clean; 18 placed parts checked, 2 against a datasheet`.
+`kt audit` says at the end how many parts had a file:
+`18 parts checked, 2 of them against a datasheet.`
 
 ## Let an assistant write it
 
