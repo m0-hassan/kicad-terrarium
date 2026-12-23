@@ -22,7 +22,8 @@ can use it.
   project again at the end, and exits with 1 if something is left that it can't fix. A 3D
   model that can't be found is one of these; it no longer stops the rest.
 - **Sealed copies of your libraries show up in KiCad's chooser**, so the people you send the
-  project to can place more of these parts. Only copies of KiCad's own libraries are hidden.
+  project to can place more of these parts. Only copies of KiCad's own libraries are hidden. A
+  copy that 0.2.0 made stays hidden until you make it visible in KiCad's library list.
 - **Backups** are called `<file>.bak`, `<file>.1.bak`, and so on, so one ignore rule for `*.bak`
   covers them all.
 - **`init`** saves full paths, refuses a vault that kt couldn't use later, and leaves it to
