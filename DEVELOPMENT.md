@@ -207,7 +207,8 @@ Footprint sealing mirrors those principles:
 - leave project-contained, embedded, and standard KiCad model paths in place;
 - let the custom design rules in `.kicad_dru` follow a renamed library, and fail the plan
   if a pattern in them would then cover other footprints. A single quote only opens a text
-  inside a condition, never in a comment or a rule's name;
+  inside a condition, never in a comment or a rule's name. Component classes can name
+  footprints too. They are in the project file, which kt never writes, so the plan fails;
 - fail the complete plan if an assigned footprint or custom model is unavailable.
 
 The standard KiCad 3D-model catalog is an accepted installation dependency. Do

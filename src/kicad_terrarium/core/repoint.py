@@ -18,7 +18,7 @@ class CacheConflictError(ValueError):
 
 
 class RuleError(ValueError):
-    """A design rule would mean other footprints after a library gets a new name."""
+    """A rule or a component class would mean other footprints after a library gets a new name."""
 
 
 def _with_leading_space(text: str, node: Node) -> tuple[int, int]:
@@ -81,6 +81,40 @@ def _covers(pattern: str, footprint: str) -> bool:
     return fnmatchcase(footprint.casefold(), pattern.casefold().replace("[", "[[]"))
 
 
+def _changed_cover(
+    written: str, new: str, mapping: Mapping[str, str], used: Iterable[str]
+) -> str | None:
+    """How a pattern would treat a used footprint once libraries have their new names."""
+    for footprint in used:
+        library, _separator, name = footprint.partition(":")
+        after = f"{mapping.get(library, library)}:{name}"
+        covered = _covers(written, footprint)
+        if covered != _covers(new, after):
+            verb = "no longer" if covered else "suddenly"
+            return f"'{written}' would {verb} cover {footprint} under its new name {after}"
+    return None
+
+
+def check_component_classes(
+    rules: Iterable[tuple[str, str]], mapping: Mapping[str, str], used: Iterable[str]
+) -> None:
+    """Refuse new library names that would take parts out of a component class, or add some.
+
+    The conditions are in the project file, which kt never writes.
+    """
+    used = list(used)
+    for name, rule in rules:
+        for link, written in _RULE_TEXT.findall(rule):
+            library, separator, _name = written.partition(":")
+            if (not separator and not link) or library in mapping.values():
+                continue
+            if problem := _changed_cover(written, written, mapping, used):
+                raise RuleError(
+                    f"the component class {name}: {problem}; write the new name in Board Setup > "
+                    "Component Classes, or * instead of the library, and seal again"
+                )
+
+
 def repoint_rules(text: str, mapping: Mapping[str, str], used: Iterable[str]) -> str:
     """Let custom design rules that name a footprint's library follow it to its new nickname.
 
@@ -92,7 +126,7 @@ def repoint_rules(text: str, mapping: Mapping[str, str], used: Iterable[str]) ->
     Quotes only belong together inside one word of the file. An apostrophe in a rule's name
     doesn't open one, and comments are left alone.
     """
-    moved = [(name, name.partition(":")[0]) for name in used]
+    used = list(used)
 
     def follow(match: re.Match[str]) -> str:
         link, written = match[1] or "", match[2]
@@ -100,14 +134,10 @@ def repoint_rules(text: str, mapping: Mapping[str, str], used: Iterable[str]) ->
         if (not separator and not link) or library in mapping.values():
             return match[0]
         new = f"{mapping[library]}:{name}" if separator and library in mapping else written
-        for footprint, old in moved:
-            after = f"{mapping[old]}{footprint[len(old) :]}" if old in mapping else footprint
-            if _covers(written, footprint) == _covers(new, after):
-                continue
-            verb = "no longer" if _covers(written, footprint) else "suddenly"
+        if problem := _changed_cover(written, new, mapping, used):
             raise RuleError(
-                f"the rule for '{written}' would {verb} cover {footprint} under its new name "
-                f"{after}; write the library's full name in the rule, or * for any library"
+                f"the rule for {problem}; write the library's full name in the rule, or * for "
+                "any library"
             )
         return f"{link}'{new}'"
 

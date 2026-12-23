@@ -31,7 +31,9 @@ the few parts in it that this project uses.
 So the copy is called `Terrarium__Sensors`, and `Sensors:SHT41_DFN-4` becomes
 `Terrarium__Sensors:SHT41_DFN-4` in the schematics and on the board. Custom design rules that name
 the library follow it. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same
-footprints. There is at most one such library of symbols and one of footprints for each of yours.
+footprints. It also stops if a component class names the library, because it never changes the
+project file, and says what to write there instead. There is at most one such library of symbols
+and one of footprints for each of yours.
 [Why sealed libraries get their own names](namespaced-vendoring.md) has the details.
 
 Everybody who opens the project finds `Terrarium__Sensors` in KiCad's chooser and can place more of

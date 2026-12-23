@@ -90,6 +90,22 @@ def drawing_sheets(project_file: Path) -> list[str]:
     return sorted({file for file in named if isinstance(file, str) and file})
 
 
+def component_class_rules(project_file: Path) -> list[tuple[str, str]]:
+    """Each component class with a condition that can name a footprint, as KiCad's own rule."""
+    settings = _settings(project_file).get("component_class_settings")
+    assignments = settings.get("assignments") if isinstance(settings, dict) else None
+    rules: list[tuple[str, str]] = []
+    for item in assignments if isinstance(assignments, list) else []:
+        conditions = item.get("conditions") if isinstance(item, dict) else None
+        for kind, condition in conditions.items() if isinstance(conditions, dict) else []:
+            written = condition.get("primary") if isinstance(condition, dict) else None
+            kind = kind.partition("-")[0]
+            if isinstance(written, str) and kind in {"FOOTPRINT", "CUSTOM"}:
+                rule = written if kind == "CUSTOM" else f"A.Library_Link == '{written.strip()}'"
+                rules.append((str(item.get("component_class")), rule))
+    return rules
+
+
 def _top_level_sheets(project_file: Path) -> tuple[list[Path], list[str]]:
     """Every root sheet KiCad opens for a project, each once, and remarks about the list.
 

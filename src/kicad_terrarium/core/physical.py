@@ -24,7 +24,8 @@ from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
 from kicad_terrarium.core.model_files import StockModel, StockModels
 from kicad_terrarium.core.models import FootprintId, by_library
 from kicad_terrarium.core.portable import PathError, ProjectFiles, content_problem
-from kicad_terrarium.core.repoint import RuleError, repoint_rules
+from kicad_terrarium.core.project import component_class_rules
+from kicad_terrarium.core.repoint import RuleError, check_component_classes, repoint_rules
 from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
     FOOTPRINTS,
@@ -350,19 +351,23 @@ def _build_footprint_library(
     )
 
 
-def _repoint_rules(
-    rules: Path, wanted: Mapping[str, set[str]], renamed: Mapping[str, str], plan: OperationPlan
+def _keep_rules(
+    root: Path, wanted: Mapping[str, set[str]], renamed: Mapping[str, str], plan: OperationPlan
 ) -> None:
-    """Custom design rules can name footprints, which seal may have given a new library."""
+    """Design rules and component classes can name footprints, which seal may have renamed."""
+    file, rules = root.with_suffix(".kicad_pro"), root.with_suffix(".kicad_dru")
     plan.guard(rules)
-    if not renamed or not rules.is_file():
+    if not renamed:
         return
     used = [f"{library}:{name}" for library, names in wanted.items() for name in sorted(names)]
     try:
-        output = repoint_rules(plan.read_text(rules), renamed, used)
+        check_component_classes(component_class_rules(file), renamed, used)
+        if rules.is_file():
+            file = rules
+            output = repoint_rules(plan.read_text(rules), renamed, used)
+            plan.write(rules, output, "point custom design rules at sealed footprints")
     except RuleError as error:
-        raise WorkflowError(f"{rules.name}: {error}") from error
-    plan.write(rules, output, "point custom design rules at sealed footprints")
+        raise WorkflowError(f"{file.name}: {error}") from error
 
 
 def extend_seal_plan(
@@ -419,7 +424,7 @@ def extend_seal_plan(
 
         board_output = rewrite_board_assets(board_text, sources.renamed, board_model)
         plan.write(board, board_output, "point board at sealed footprints and models")
-    _repoint_rules(root.with_suffix(".kicad_dru"), wanted, sources.renamed, plan)
+    _keep_rules(root, wanted, sources.renamed, plan)
 
     table = project_dir / FOOTPRINTS.table_name
     updated_table = sources.table.apply(plan.read_text(table) if table.is_file() else None)

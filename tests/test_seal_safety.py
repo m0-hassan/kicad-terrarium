@@ -1,5 +1,6 @@
 """Sealing either finishes correctly or refuses and leaves the project unchanged."""
 
+import json
 import os
 import subprocess
 import sys
@@ -566,6 +567,33 @@ def test_a_rule_that_would_cover_other_footprints_stops_the_seal(workspace, patt
     _named_in_rules(workspace, f"A.Library_Link == '{pattern}'")
     before = workspace.snapshot()
     with pytest.raises(WorkflowError, match="board.kicad_dru: the rule for"):
+        plan_seal(workspace.root)
+    assert workspace.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    ("kind", "condition", "stays"),
+    [
+        ("FOOTPRINT", "Parts:Pad", False),
+        ("CUSTOM", "A.memberOfFootprint('Parts:Pad')", False),
+        ("FOOTPRINT-1", "*:Pad", True),
+        ("FOOTPRINT", "Terrarium__Parts:Pad", True),
+        ("CUSTOM", "A.Reference == 'P*'", True),
+        ("FOOTPRINT_FIELD", "Parts:Pad", True),
+    ],
+)
+def test_a_component_class_never_loses_its_parts_silently(workspace, kind, condition, stays):
+    """KiCad turns the condition into a rule on the footprint's library name."""
+    _named_in_rules(workspace, "A.Reference == 'P*'")
+    named = {"component_class": "HOT", "conditions": {kind: {"primary": condition}}}
+    settings = {"component_class_settings": {"assignments": [named]}}
+    workspace.root.with_suffix(".kicad_pro").write_text(json.dumps(settings))
+    before = workspace.snapshot()
+    if stays:
+        plan_seal(workspace.root).plan.apply()
+        assert verify_project(workspace.root).ok
+        return
+    with pytest.raises(WorkflowError, match="the component class HOT: 'Parts:Pad' would"):
         plan_seal(workspace.root)
     assert workspace.snapshot() == before
 

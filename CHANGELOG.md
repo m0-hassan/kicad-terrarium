@@ -102,7 +102,8 @@ can use it.
 - Links, properties and model paths written without quotes, and sub-sheets saved by KiCad 6,
   are read. They used to be skipped without a word.
 - A part keeps its connections after `seal` when its `lib_name` has the library in it, as in
-  some files of KiCad 8. Custom design rules that name a footprint library keep working too.
+  some files of KiCad 8. Custom design rules that name a footprint library keep working too. If a
+  component class names one, `seal` stops and says what to change.
 - A note such as "N/A" in the footprint field of a part that isn't on the board no longer
   stops `seal`.
 - An error about a damaged file names the file.
