@@ -14,7 +14,10 @@ import pytest
 from kicad_terrarium.core.audit import audit_project
 
 REPO = Path(__file__).parents[1]
-DOCUMENTS = [REPO / "README.md", REPO / "DEVELOPMENT.md", *sorted((REPO / "docs").glob("*.md"))]
+DOCUMENTS = [
+    *(REPO / f"{name}.md" for name in ("README", "CONTRIBUTING", "DEVELOPMENT")),
+    *sorted((REPO / "docs").glob("*.md")),
+]
 ON_GITHUB = (
     "https://github.com/m0-hassan/kicad-terrarium/blob/main/",
     "https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/",

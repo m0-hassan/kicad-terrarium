@@ -256,7 +256,6 @@ pin maps, because their pins would connect to other pads.
 
 - [All commands, options and exit codes](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md)
 - [How `seal` and `verify` work](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md)
-- [Why sealed libraries get their own names](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/namespaced-vendoring.md)
 - [Vaults, `fit` and the settings file](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md)
 - [Check a part against its datasheet](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/datasheets.md)
 - [Check every push with GitHub Actions](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/ci.md)
@@ -265,6 +264,6 @@ pin maps, because their pins would connect to other pads.
 - [The JSON output](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/json.md)
 
 If kt is wrong about your project, please [open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose). To work on kt itself, start with
-[DEVELOPMENT.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/DEVELOPMENT.md).
+[CONTRIBUTING.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/CONTRIBUTING.md).
 
 [MIT license](https://github.com/m0-hassan/kicad-terrarium/blob/main/LICENSE).

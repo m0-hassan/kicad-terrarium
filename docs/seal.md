@@ -53,15 +53,18 @@ the library, that placement was different from the others before, too.
 
 KiCad knows a library by its nickname, and a project's library hides one with the same nickname on
 your computer. If the copy of your `Sensors` library were called `Sensors` too, you would only see
-the few parts in it that this project uses.
+the few parts in it that this project uses, and you couldn't add another sensor. So the copy gets a
+name of its own:
 
-So the copy is called `Terrarium__Sensors`, and `Sensors:SHT41_DFN-4` becomes
-`Terrarium__Sensors:SHT41_DFN-4` in the schematics and on the board. Custom design rules that name
-the library follow it. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same
-footprints. It also stops if a component class names the library, because it never changes the
-project file, and says what to write there instead. There is at most one such library of symbols
-and one of footprints for each of yours.
-[Why sealed libraries get their own names](namespaced-vendoring.md) has the details.
+```text
+Sensors:SHT41                 your library with all its parts, on your computer
+Terrarium__Sensors:SHT41      the project's copy with the parts it uses
+```
+
+The new name goes into the schematics, onto the board, and into custom design rules that name the
+library. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same footprints. It
+also stops if a component class names the library, because it never changes the project file, and
+says what to write there instead.
 
 Everybody who opens the project finds `Terrarium__Sensors` in KiCad's chooser and can place more of
 its parts. Your complete `Sensors` library stays in your own list. If only the project's table
@@ -70,6 +73,20 @@ nowhere any more. The preview says so. To keep using the rest of a library, add 
 global libraries.
 
 A library that is already inside the project keeps its name and its place.
+
+A copy is a snapshot. You work on a part in your library or vault, and `pluck` and `seal` copy it
+into the project. Nothing happens on its own, so a later change of yours never changes a finished
+project. A part that you plucked but didn't place stays until the design uses another one from the
+same library. Then the next `seal` lists it and removes it.
+
+There are simpler ways, and each has a price:
+
+- **Copying complete libraries** brings hundreds of parts that nobody uses, and still hides later
+  changes in the original.
+- **One library for everything** looks tidy, but parts of the same name collide, and nobody can see
+  where a part came from.
+- **The copies in the schematics and on the board** are enough to open the project anywhere. But
+  nobody can choose such a part again, edit it in a library, or update it.
 
 ## What `verify` checks
 
