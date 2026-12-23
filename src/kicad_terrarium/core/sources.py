@@ -6,22 +6,19 @@ plan share this module. It reads library tables and decides; it writes nothing.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from statistics import median_low
 
-from kicad_terrarium.core.extract import SymbolDefinition, pluck_symbols, symbol_definitions
-from kicad_terrarium.core.fingerprints import (
-    fingerprints_in_sheet,
-    fingerprints_on_board,
-    footprint_fingerprint,
-    symbol_fingerprint,
-)
-from kicad_terrarium.core.io import OperationPlan, read_utf8, refuse_link
+from kicad_terrarium.core.installed import InstalledLibraries
+from kicad_terrarium.core.installed import edited_parts as edited_parts
+from kicad_terrarium.core.installed import kicads_own as kicads_own
+from kicad_terrarium.core.io import OperationPlan, refuse_link
 from kicad_terrarium.core.kicad import KicadSetup
-from kicad_terrarium.core.library import symbol_files
+from kicad_terrarium.core.kinds import FOOTPRINTS as FOOTPRINTS
+from kicad_terrarium.core.kinds import SYMBOLS as SYMBOLS
+from kicad_terrarium.core.kinds import LibraryKind as LibraryKind
 from kicad_terrarium.core.managed import (
     TERRARIUM_LIBRARY_DIRECTORY,
     TERRARIUM_LIBRARY_PREFIX,
@@ -29,7 +26,7 @@ from kicad_terrarium.core.managed import (
     managed_description,
     terrarium_library_nickname,
 )
-from kicad_terrarium.core.models import LibraryEntry, ResolutionResult, TableRow
+from kicad_terrarium.core.models import LibraryEntry, TableRow
 from kicad_terrarium.core.portable import (
     PathError,
     ProjectFiles,
@@ -42,7 +39,7 @@ from kicad_terrarium.core.resolve import (
     project_rows,
     resolve_library_details,
 )
-from kicad_terrarium.core.stock import StockKind, StockLibraries, stock_libraries, stock_name
+from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 from kicad_terrarium.core.tables import (
     KICAD_TYPE,
     TABLE_TYPE,
@@ -52,63 +49,9 @@ from kicad_terrarium.core.tables import (
     validate_library_nickname,
 )
 
-_CLEARLY_LATER = 3600
-
 
 class WorkflowError(ValueError):
     """A complete operation cannot be planned without risking bad output."""
-
-
-@dataclass(frozen=True)
-class LibraryKind:
-    """What differs between symbol libraries and footprint libraries.
-
-    ``copies`` finds the fingerprints of the project's own copies of a part, which are in
-    its sheets or on its board. ``home`` names that place.
-    """
-
-    part: str
-    stock: StockKind
-    contacts: str
-    noun: str
-    table_name: str
-    suffix: str
-    unpacked_suffix: str
-    is_folder: bool
-    sealed_folder: Path
-    sealed_mode: str
-    home: str
-    copies: Callable[[str, str], set[str]]
-
-
-SYMBOLS = LibraryKind(
-    part="symbol",
-    stock="symbols",
-    contacts="pins",
-    noun="symbol library",
-    table_name="sym-lib-table",
-    suffix=".kicad_sym",
-    unpacked_suffix=".kicad_symdir",
-    is_folder=False,
-    sealed_folder=TERRARIUM_LIBRARY_DIRECTORY,
-    sealed_mode="sealed",
-    home="sheets",
-    copies=fingerprints_in_sheet,
-)
-FOOTPRINTS = LibraryKind(
-    part="footprint",
-    stock="footprints",
-    contacts="pads",
-    noun="footprint library",
-    table_name="fp-lib-table",
-    suffix=".pretty",
-    unpacked_suffix=".pretty",
-    is_folder=True,
-    sealed_folder=TERRARIUM_LIBRARY_DIRECTORY / "footprints",
-    sealed_mode="sealed-footprints",
-    home="board",
-    copies=fingerprints_on_board,
-)
 
 
 class SourceCase(Enum):
@@ -283,113 +226,6 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return status.st_dev, status.st_ino
 
 
-def kicads_own(
-    setup: KicadSetup, kind: LibraryKind, nickname: str, row: TableRow | None
-) -> str | None:
-    """The library of KiCad itself that a nickname means here and on other computers.
-
-    ``row`` is the one that decides here. A library of the user's own behind the same name,
-    or behind a folder variable that was changed here, is not what others would find. That
-    KiCad isn't installed here, or that the user switched its library off, changes nothing.
-    """
-    if row is None:
-        return nickname
-    library = stock_name(nickname, row.entry if row.entry.scope == "project" else None)
-    if library is None:
-        return None
-    folder = setup.share / kind.stock
-    shipped = {
-        (folder / f"{library}{suffix}").resolve() for suffix in (kind.suffix, kind.unpacked_suffix)
-    }
-    return library if row.path is not None and row.path.resolve() in shipped else None
-
-
-def _saved(path: Path) -> float:
-    """When a file or folder was last changed. One that isn't there counts as very old."""
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def _fingerprints_here(
-    kind: LibraryKind,
-    path: Path,
-    names: Collection[str],
-    since: float,
-    read_text: Callable[[Path], str],
-) -> dict[str, str]:
-    """The parts of one library whose file was saved after ``since``, with fingerprints."""
-    if kind.is_folder:
-        modules = {name: path / f"{name}.kicad_mod" for name in names}
-        return {
-            name: footprint_fingerprint(read_text(module))
-            for name, module in modules.items()
-            if _saved(module) > since
-        }
-    files = symbol_files(path) if path.is_dir() else (path,)
-    later = {file for file in files if _saved(file) > since}
-    definitions: dict[str, SymbolDefinition] = {}
-    for file in files if later else ():
-        definitions.update(symbol_definitions(read_text(file), file))
-    found: dict[str, str] = {}
-    for name in names:
-        parts, missing = pluck_symbols(definitions, {name})
-        if not missing and any(part.origin in later for part in parts.values()):
-            found[name] = symbol_fingerprint(part.block for part in parts.values())
-    return found
-
-
-def edited_parts(
-    setup: KicadSetup,
-    kind: LibraryKind,
-    visible: ResolutionResult,
-    wanted: Mapping[str, Collection[str]],
-    stock: StockLibraries | None,
-    documents: Collection[str],
-    read_text: Callable[[Path], str] = read_utf8,
-) -> dict[str, list[str]]:
-    """Used parts that somebody changed in KiCad's own libraries on this computer, by library.
-
-    The files of an installation are all about equally old. Only those that were saved
-    clearly later are compared with the releases, so an untouched KiCad is never read.
-    ``stock`` is for the KiCad that the project needs, and the one that is installed here
-    may be another.
-
-    ``documents`` are the sheets or the board. While they hold KiCad's own version of a
-    part, the project doesn't need the changed one, and everybody has what it uses.
-    """
-    folder = setup.share / kind.stock
-    suffixes = {kind.suffix, kind.unpacked_suffix}
-    libraries = [path for path in folder.glob("*") if path.suffix in suffixes]
-    if stock is None or not libraries:
-        return {}
-    since = median_low(map(_saved, libraries)) + _CLEARLY_LATER
-    edited: dict[str, list[str]] = {}
-    for nickname, names in wanted.items():
-        library = kicads_own(setup, kind, nickname, visible.rows.get(nickname))
-        if library is None or nickname not in visible.libraries:
-            continue
-        path = visible.libraries[nickname].path
-        try:
-            here = _fingerprints_here(kind, path, names, since, read_text)
-        except (OSError, ValueError):
-            continue
-        for name, fingerprint in sorted(here.items()):
-            released = {
-                item
-                for listed in (stock, stock_libraries(setup.version.major) or stock)
-                for item in listed.fingerprints(kind.stock, library, name)
-            }
-            if not released or fingerprint in released:
-                continue
-            part = f"{nickname}:{name}"
-            copies = {item for text in documents for item in kind.copies(text, part)}
-            if not copies or not copies <= released:
-                edited.setdefault(nickname, []).append(name)
-    return edited
-
-
 class SourceTables:
     """The libraries of one kind that a project can see, and who owns each file.
 
@@ -402,6 +238,7 @@ class SourceTables:
         self.project_dir = setup.project_dir
         self.visible = resolve_library_details(setup, table_name=kind.table_name)
         plan.expect(self.visible.inputs)
+        self.installed = InstalledLibraries(setup, kind, self.visible, plan.read_text)
         self.rows = project_rows(setup, table_name=kind.table_name)
         listed = [(row.entry.nickname, row.path) for row in self.rows if row.path is not None]
         listed += [(name, library.path) for name, library in self.visible.libraries.items()]
@@ -458,7 +295,7 @@ class SourceTables:
         self, nickname: str, names: Collection[str], stock: StockLibraries
     ) -> bool:
         """Whether everybody who has this version of KiCad has the used parts already."""
-        library = kicads_own(self.setup, self.kind, nickname, self.visible.rows.get(nickname))
+        library = self.installed.original(nickname)
         return library is not None and stock.always_has(self.kind.stock, library, names)
 
     def _unregistered(self, nickname: str) -> Path | None:
@@ -590,8 +427,8 @@ class SourceTables:
         Then the copy can be hidden there. One of the user's own library can't, because
         for everybody else it is the only one.
         """
-        row = None if used.case is SourceCase.LEGACY else self.visible.rows.get(used.nickname)
-        library = kicads_own(self.setup, self.kind, used.nickname, row)
+        name = used.nickname
+        library = name if used.case is SourceCase.LEGACY else self.installed.original(name)
         stock = stock_libraries(self.setup.version.major)
         if library is None or stock is None:
             return False
@@ -675,20 +512,17 @@ def plan_sources(
     wanted: Mapping[str, Collection[str]],
     stock: StockLibraries | None = None,
     documents: Collection[str] = (),
-    read_text: Callable[[Path], str] = read_utf8,
 ) -> SealSources:
     """Decide what sealing does with every used library.
 
     ``wanted`` holds the used parts of each library. With ``stock``, the libraries that
     KiCad itself ships stay where they are, unless one of these parts was changed here; see
-    ``edited_parts``, which also explains ``documents``.
+    ``InstalledLibraries.edited``, which also explains ``documents``.
     """
     table = tables.project_dir / tables.kind.table_name
     if wanted and table.is_file() and not table.resolve().is_relative_to(tables.project_dir):
         raise WorkflowError(f"project {table.name} resolves outside the project")
-    edited = edited_parts(
-        tables.setup, tables.kind, tables.visible, wanted, stock, documents, read_text
-    )
+    edited = tables.installed.edited(wanted, stock, documents) if stock is not None else {}
     result = SealSources(TableEdit(tables.kind.table_name), edited=edited)
     for nickname, names in wanted.items():
         validate_library_nickname(nickname)

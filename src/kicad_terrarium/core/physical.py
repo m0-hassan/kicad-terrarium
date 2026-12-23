@@ -475,7 +475,7 @@ def extend_seal_plan(
         raise WorkflowError(f"cannot read {board.name}: {error}") from error
     tables = SourceTables(FOOTPRINTS, setup, plan)
     boards = [board_text] if board_text is not None else []
-    sources = plan_sources(tables, wanted, stock, boards, plan.read_text)
+    sources = plan_sources(tables, wanted, stock, boards)
 
     vendor = _ModelVendor(setup, plan, kicad_for_sheets(sheets.values()))
     lost = _LostFootprints(sheets, board_text)

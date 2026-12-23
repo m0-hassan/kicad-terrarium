@@ -59,6 +59,8 @@ src/kicad_terrarium/
     fingerprints.py        whether a part still has the pins or pads that KiCad released
     report.py              every result as plain data, for --json and MCP
     managed.py             shared Terrarium namespaces and provenance
+    kinds.py               what differs between symbol and footprint libraries
+    installed.py           KiCad's own libraries here, and the parts changed in them
     sources.py             which libraries seal keeps, copies, rebuilds, or refuses
     physical.py            footprint/model half of the seal plan
     recover.py             parts that only the project's own sheets and board still have

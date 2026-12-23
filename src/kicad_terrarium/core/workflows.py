@@ -502,7 +502,7 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
     tables = SourceTables(SYMBOLS, setup, plan)
     copies = SymbolCopies(sheets)
-    sources = plan_sources(tables, wanted, stock, sheets.values(), plan.read_text)
+    sources = plan_sources(tables, wanted, stock, sheets.values())
     results = [
         _check_owned_symbols(used, wanted[used.nickname], sources, tables, copies, plan)
         for used in sources.owned

@@ -222,7 +222,7 @@ def test_the_list_of_the_installed_kicad_counts_too(kicad, monkeypatch):
         "other_fingerprints": {},
     }
     newer = StockLibraries(("11.0.0",), {"symbols": listed, "footprints": listed})
-    monkeypatch.setattr("kicad_terrarium.core.sources.stock_libraries", lambda _kicad: newer)
+    monkeypatch.setattr("kicad_terrarium.core.installed.stock_libraries", lambda _kicad: newer)
     assert _is_left_alone(kicad)
 
 
