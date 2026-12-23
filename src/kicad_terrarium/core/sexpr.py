@@ -27,12 +27,18 @@ Replacement = tuple[int, int, str]
 
 _COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.MULTILINE)
 UNREAD = ("xy", "uuid", "layer", "width", "net", "at", "size")
-_UNREAD_FORM = (
-    rf"\((?:{'|'.join(UNREAD)})"
-    r'(?:[ \t\r\n]+[^ \t\r\n\0()"]+|[ \t\r\n]*"[^"\\\n]*")*[ \t\r\n]*\)'
-)
+
+
+def simple_forms(*heads: str) -> str:
+    """A pattern for the forms with these heads that have nothing but values in them."""
+    return (
+        rf"\((?:{'|'.join(heads)})"
+        r'(?:[ \t\r\n]+[^ \t\r\n\0()"]+|[ \t\r\n]*"[^"\\\n]*")*[ \t\r\n]*\)'
+    )
+
+
 _ANY_TOKEN = r'"(?:[^"\\\n]|\\.)*"|[()]|[^ \t\r\n\0()"]+|"'
-_TOKEN = re.compile(f"{_UNREAD_FORM}|{_ANY_TOKEN}")
+_TOKEN = re.compile(f"{simple_forms(*UNREAD)}|{_ANY_TOKEN}")
 _EVERY_TOKEN = re.compile(_ANY_TOKEN)
 _ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|.)", re.DOTALL)
 _ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
@@ -196,7 +202,11 @@ def _read_document(text: str, *, everything: bool = False) -> Node:
 
 
 class _RecentDocuments:
-    """Documents read lately, up to a total size, because commands reread them often."""
+    """Documents read lately, up to a total size, because commands reread them often.
+
+    The last one always stays. So does the largest, which doesn't count: it is usually the
+    board, and takes the longest to read again.
+    """
 
     def __init__(self, limit: int) -> None:
         self.limit = limit
@@ -210,11 +220,17 @@ class _RecentDocuments:
                 root = _read_document(text)
             self.size += len(text)
         self.roots[text] = root
-        while self.size > self.limit and len(self.roots) > 1:
-            oldest = next(iter(self.roots))
-            del self.roots[oldest]
-            self.size -= len(oldest)
+        if self.size > self.limit:
+            self._make_room()
         return root
+
+    def _make_room(self) -> None:
+        largest = max(self.roots, key=len)
+        *older, _last = self.roots
+        for text in older:
+            if text is not largest and self.size - len(largest) > self.limit:
+                del self.roots[text]
+                self.size -= len(text)
 
     def clear(self) -> None:
         self.size = 0

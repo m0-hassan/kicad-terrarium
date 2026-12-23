@@ -40,6 +40,7 @@ from kicad_terrarium.core.project import (
     projects_sharing_folder,
     require_own_root,
 )
+from kicad_terrarium.core.recover import RecoveryError, SymbolCopies
 from kicad_terrarium.core.repoint import CacheConflictError, repoint_libraries
 from kicad_terrarium.core.sizing import Rules, choose_footprint
 from kicad_terrarium.core.sources import (
@@ -255,25 +256,78 @@ def plan_sprout(
     return TransferResult(nickname, folder.resolve(), destination, parents, plan)
 
 
+def _own_copies(
+    names: set[str],
+    available: Mapping[str, SymbolDefinition],
+    asked: Mapping[str, set[str]],
+    copies: SymbolCopies,
+) -> dict[str, SymbolDefinition]:
+    """The sheets' own copies of the symbols that no library here has, or not completely.
+
+    ``asked`` has the names by the libraries that the project takes them from.
+    """
+    if not pluck_symbols(available, names)[1]:
+        return {}
+    found: dict[str, SymbolDefinition] = {}
+    for name in sorted(name for name in names if pluck_symbols(available, {name})[1]):
+        libraries = sorted(library for library, wanted in asked.items() if name in wanted)
+        try:
+            copy = copies.library_part([f"{library}:{name}" for library in libraries])
+        except RecoveryError as error:
+            raise WorkflowError(
+                f"{', '.join(libraries)}: cannot seal {name}. No library here has it, and {error}"
+            ) from error
+        if copy is not None:
+            found[name] = copy
+    return found
+
+
+def _add_lost_symbols(
+    used: UsedLibrary, lost: dict[str, SymbolDefinition], tables: SourceTables, plan: OperationPlan
+) -> None:
+    """Give a library that the user keeps in the project the used symbols it lacks."""
+    assert used.path is not None
+    if used.path.is_dir():
+        raise WorkflowError(
+            f"{used.nickname}: {used.path} lacks {', '.join(lost)}, and it is an unpacked library, "
+            "which kt can't add to. In KiCad, choose Edit with Symbol Editor on a part that uses "
+            "it, save the symbol to this library with File > Save Copy As..., and seal again"
+        )
+    refuse_shared_change(used.path, tables.other_users(used.path, ignoring={used.nickname}))
+    output = merge_symbols(plan.read_text(used.path), lost, used.path)
+    plan.write(used.path, output, f"add what {used.nickname} lacks")
+
+
 def _check_owned_symbols(
-    used: UsedLibrary, wanted: set[str], sources: SealSources, plan: OperationPlan
+    used: UsedLibrary,
+    wanted: set[str],
+    sources: SealSources,
+    tables: SourceTables,
+    copies: SymbolCopies,
+    plan: OperationPlan,
 ) -> SealedLibrary:
-    """Confirm that a library the user keeps in the project has every used symbol."""
+    """Confirm that a library the user keeps in the project has every used symbol, or add it."""
     assert used.path is not None
     definitions = _definitions_at(used.path, used.nickname, plan)
-    needed, missing = pluck_symbols(definitions, wanted)
+    own = _own_copies(wanted, definitions, {used.nickname: wanted}, copies)
+    lost = {name: item for name, item in own.items() if name not in definitions}
+    needed, missing = pluck_symbols({**definitions, **lost}, wanted)
     if missing:
         raise WorkflowError(
-            f"{used.nickname}: project-local library is missing {', '.join(sorted(missing))}"
+            f"{used.nickname}: {used.path} lacks {', '.join(sorted(missing))}, which used symbols "
+            "need; add it in KiCad's symbol editor, and seal again"
         )
     _refuse_unsupported(needed, "seal")
+    if lost:
+        _add_lost_symbols(used, lost, tables, plan)
     return SealedLibrary(
         SYMBOLS,
         used.nickname,
         len(wanted),
-        len(definitions),
-        used.nickname in sources.table.rows,
+        len(definitions) + len(lost),
+        bool(lost) or used.nickname in sources.table.rows,
         (used.nickname,),
+        recovered=tuple(f"{used.nickname}:{name}" for name in lost),
         registered=used.path if used.case is SourceCase.UNREGISTERED else None,
     )
 
@@ -283,14 +337,16 @@ def _choose_definitions(
     wanted: Mapping[str, set[str]],
     current: Mapping[str, SymbolDefinition],
     pools: Mapping[str, Mapping[str, SymbolDefinition]],
-) -> dict[str, SymbolDefinition]:
+    copies: SymbolCopies,
+) -> tuple[dict[str, SymbolDefinition], list[str]]:
     """Take each used symbol from the library that was asked for it.
 
-    The other sources of the group only fill gaps. When two libraries are both
-    asked for one name and define it differently, neither is right for every
-    placement, so nothing is chosen.
+    The other sources of the group only fill gaps, and the sheets' own copies only those that
+    are left then. Their IDs are the second result. When two libraries are both asked for one
+    name and define it differently, neither is right for every placement, so nothing is chosen.
     """
     chosen: dict[str, SymbolDefinition] = {}
+    recovered: list[str] = []
     missing: set[str] = set()
     clashes: set[str] = set()
     for member in group.members:
@@ -298,7 +354,10 @@ def _choose_definitions(
         for other in (current, *pools.values()):
             for name, definition in other.items():
                 available.setdefault(name, definition)
-        needed, absent = pluck_symbols(available, wanted[member.nickname])
+        names = wanted[member.nickname]
+        own = {} if member.switched_off else _own_copies(names, available, wanted, copies)
+        needed, absent = pluck_symbols({**available, **own}, names)
+        recovered += [f"{member.nickname}:{name}" for name in own]
         missing |= absent
         for name, definition in needed.items():
             if not chosen.setdefault(name, definition).same_as(definition):
@@ -317,11 +376,15 @@ def _choose_definitions(
         )
     everything = {name for names in wanted.values() for name in names}
     ordered, _ = extends_closure(everything, {name: d.block for name, d in chosen.items()})
-    return {name: chosen[name] for name in ordered}
+    return {name: chosen[name] for name in ordered}, recovered
 
 
 def _build_symbol_library(
-    group: SealGroup, wanted: Mapping[str, set[str]], sources: SealSources, plan: OperationPlan
+    group: SealGroup,
+    wanted: Mapping[str, set[str]],
+    sources: SealSources,
+    copies: SymbolCopies,
+    plan: OperationPlan,
 ) -> SealedLibrary:
     """Plan one managed library holding exactly the symbols the project uses."""
     current = (
@@ -334,8 +397,10 @@ def _build_symbol_library(
         for member in group.members
     }
     asked = {member.nickname: wanted[member.nickname] for member in group.members}
-    chosen = _choose_definitions(group, asked, current, pools)
+    chosen, recovered = _choose_definitions(group, asked, current, pools, copies)
     _refuse_unsupported(chosen, "seal")
+    if recovered:
+        sources.offer(group.nickname)
     rebuilt = current.keys() != chosen.keys() or any(
         not current[name].same_as(definition) for name, definition in chosen.items()
     )
@@ -356,8 +421,9 @@ def _build_symbol_library(
         rebuilt or any(sources.renamed.get(name) == group.nickname for name in group.sources),
         group.sources,
         origins=group.origins,
-        dropped=group.dropped,
+        dropped=tuple(sorted(group.dropped)),
         edited=tuple(group.edited),
+        recovered=tuple(recovered),
         removed=tuple(sorted(held - set(chosen))),
         replaced=tuple(
             sorted(
@@ -436,12 +502,15 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     setup = find_setup(project.sheet)
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
     tables = SourceTables(SYMBOLS, setup, plan)
+    copies = SymbolCopies(sheets)
     sources = plan_sources(tables, wanted, stock, sheets.values(), plan.read_text)
     results = [
-        _check_owned_symbols(used, wanted[used.nickname], sources, plan) for used in sources.owned
+        _check_owned_symbols(used, wanted[used.nickname], sources, tables, copies, plan)
+        for used in sources.owned
     ]
     results += [
-        _build_symbol_library(group, wanted, sources, plan) for group in sources.groups.values()
+        _build_symbol_library(group, wanted, sources, copies, plan)
+        for group in sources.groups.values()
     ]
     table = project.sheet.parent / SYMBOLS.table_name
     updated = sources.table.apply(plan.read_text(table) if table.is_file() else None)

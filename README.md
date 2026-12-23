@@ -133,9 +133,10 @@ KiCad's own parts stay where they are, because everybody who has KiCad has them 
 them into the project as well, add `--level sealed` to `seal`, `verify`, and `audit`;
 [here is what each level is good for](#portable-or-sealed).
 
-If a source no longer exists, `seal` changes nothing and says what is missing, for
-example `cannot seal missing definition(s): SHT41`. Point KiCad's library table at a
-copy of that library, or pick another part, and run it again.
+If no library here has a part any more, because KiCad renamed it or the library is on another
+computer, `seal` takes it from the project's own sheets and board and says so. A footprint that
+isn't on the board yet can't come from there. In that case `seal` changes nothing, names the
+parts, and says [what you can do](docs/seal.md#parts-that-no-library-here-has).
 
 ## Check symbols, footprints and datasheets
 

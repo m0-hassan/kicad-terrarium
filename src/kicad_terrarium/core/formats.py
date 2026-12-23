@@ -25,6 +25,7 @@ SYMBOL_LIBRARY_VERSIONS = {10: 20251024, 11: 20261130}
 SCHEMATIC_VERSIONS = {10: 20260306, 11: 20261130}
 BOARD_VERSIONS = {10: 20260206, 11: 20261031}
 NEWEST_KNOWN_VERSION = SYMBOL_LIBRARY_VERSIONS[11]
+_LIBRARY_VERSIONS_OF_SCHEMATICS = {20211123: 20211014, 20230121: 20220914, 20250114: 20241209}
 
 _DRAWING = frozenset(
     "arc bezier circle ellipse ellipse_arc pin polyline rectangle text text_box".split()
@@ -62,6 +63,17 @@ def kicad_needed(version: int, limits: dict[int, int]) -> int:
         if version <= newest:
             return kicad
     raise SExprError(f"its format version {version} is newer than this version of kt knows")
+
+
+def library_version_for(schematic: int) -> int:
+    """The symbol library format for a symbol that is copied out of a sheet with this format.
+
+    KiCad reads the symbols in both kinds of files with the same code, but it numbers the
+    formats apart. Each release gets the number that it writes itself, so that it can open the
+    library. None of the rules below starts between two numbers that belong together.
+    """
+    newest = SYMBOL_LIBRARY_VERSIONS[kicad_needed(schematic, SCHEMATIC_VERSIONS)]
+    return _LIBRARY_VERSIONS_OF_SCHEMATICS.get(schematic, min(schematic or newest, newest))
 
 
 def kicad_for_schematic(text: str) -> int:

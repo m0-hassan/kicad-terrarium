@@ -176,6 +176,11 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         "libraries": [_sealed_library(item) for item in result.libraries],
         "custom_models": result.model_files,
         "missing_models": list(result.missing_models),
+        "recovered": [
+            {"kind": item.kind.stock, "library": library, "name": name}
+            for item in result.libraries
+            for library, _colon, name in (part.partition(":") for part in item.recovered)
+        ],
         **plan_data(result.plan, root.parent, dry_run=dry_run),
         "problems": diagnostics_data(left, root.parent),
     }

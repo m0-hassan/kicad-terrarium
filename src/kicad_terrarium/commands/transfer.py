@@ -30,6 +30,8 @@ from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import plan_pluck, plan_seal, plan_sprout
 from kicad_terrarium.presentation import DONE, UNCHANGED, WARNING, counted, outcome
 
+_MOST_NAMES = 8
+
 
 def show_skipped(problems: list[Diagnostic]) -> None:
     """Say which libraries were left out, without mixing it into the results."""
@@ -196,7 +198,8 @@ def _print_sealed_library(library: SealedLibrary, *, dry_run: bool) -> None:
         console().print(f"  [dim]from {escape(short_path(origin))}[/dim]")
     if library.dropped:
         rows = escape(" and ".join(library.dropped))
-        console().print(f"  removes {rows} from the project's table: the path only works here")
+        leads = "it leads" if len(library.dropped) == 1 else "they lead"
+        console().print(f"  removes {rows} from the project's table: {leads} out of the project")
     if library.edited:
         edited = escape(", ".join(library.edited))
         console().print(
@@ -209,6 +212,22 @@ def _print_sealed_library(library: SealedLibrary, *, dry_run: bool) -> None:
     for action, names in (("removes", library.removed), ("replaces", library.replaced)):
         if names:
             console().print(f"  {action} {len(names)}: {escape(', '.join(names))}")
+
+
+def _print_recovered(libraries: list[SealedLibrary], *, dry_run: bool) -> None:
+    """The parts that only the project's own sheets and board still had."""
+    parts = [part for library in libraries for part in library.recovered]
+    if not parts:
+        return
+    homes = dict.fromkeys(library.kind.home for library in libraries if library.recovered)
+    verbs = ("is", "it comes") if len(parts) == 1 else ("are", "they come")
+    more = len(parts) - _MOST_NAMES
+    names = ", ".join(parts[:_MOST_NAMES]) + (f", and {more} more" if more > 0 else "")
+    say(
+        outcome(True, dry_run=dry_run),
+        f"{counted(len(parts), 'part')} {verbs[0]} in no library here, so {verbs[1]} from the "
+        f"project's own {' and '.join(homes)}: {names}",
+    )
 
 
 def seal(
@@ -228,11 +247,12 @@ def seal(
     project = resolve_root(root)
     with fail_on_error():
         result = plan_seal(project, level)
-    if any(library.origins for library in result.libraries):
+    if any(library.origins or library.recovered for library in result.libraries):
         _print_setup(result.setup)
     apply_plan(result.plan, dry_run=dry_run)
     for library in result.libraries:
         _print_sealed_library(library, dry_run=dry_run)
+    _print_recovered(result.libraries, dry_run=dry_run)
     if result.model_files:
         say(
             outcome(result.changed_model_files, dry_run=dry_run),

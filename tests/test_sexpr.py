@@ -154,7 +154,8 @@ def test_no_code_looks_for_a_form_that_is_passed_over():
         for path in source.rglob("*.py")
     }
     reads_everything = {path for path, text in texts.items() if "everything=True" in text}
-    assert reads_everything == {"core/sexpr.py", "core/pads.py", "core/fingerprints.py"}
+    names = ("fingerprints", "pads", "placement", "recover", "sexpr")
+    assert reads_everything == {f"core/{name}.py" for name in names}
     used = {
         (path, name)
         for path in texts.keys() - reads_everything
@@ -190,9 +191,19 @@ def test_replacements_may_touch_but_not_overlap():
 
 def test_only_recent_documents_are_remembered_up_to_a_total_size():
     recent = _RecentDocuments(limit=30)
-    first = recent.read("(first 1234567890)")
-    assert recent.read("(first 1234567890)") is first
-    recent.read("(second 1234567890)")
-    assert list(recent.roots) == ["(second 1234567890)"]
+    board = recent.read("(board 1234567890 1234567890)")
+    for name in ("first", "second", "third"):
+        latest = recent.read(f"({name} 1234567890)")
+    assert list(recent.roots) == ["(board 1234567890 1234567890)", "(third 1234567890)"]
+    assert recent.read("(third 1234567890)") is latest
+    assert recent.read("(board 1234567890 1234567890)") is board
     recent.clear()
     assert recent.size == 0 and not recent.roots
+
+
+def test_the_last_document_is_remembered_however_large_it_is():
+    recent = _RecentDocuments(limit=1)
+    board, sheet = recent.read("(board 1234567890)"), recent.read("(sheet 12345)")
+    assert recent.read("(sheet 12345)") is sheet and recent.read("(board 1234567890)") is board
+    recent.read("(other)")
+    assert list(recent.roots) == ["(board 1234567890)", "(other)"]

@@ -200,6 +200,7 @@ def preview_seal(project: str, level: LevelName = "portable") -> Data:
     """Show what 'kt seal' would copy into a project and change in it. Writes nothing.
 
     "portable" copies what KiCad itself doesn't ship. "sealed" copies every used part.
+    "recovered" lists parts that no library here has, taken from the project's own copies.
     """
 
     def work() -> tuple[bool, Data]:

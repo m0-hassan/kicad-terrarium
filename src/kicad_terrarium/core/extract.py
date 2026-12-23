@@ -131,11 +131,12 @@ def shared_version(definitions: Mapping[str, SymbolDefinition]) -> str:
     for name, definition in definitions.items():
         reason = changed_reading(definition.block, int(definition.version), int(newest))
         if reason is not None:
-            older = str(definition.origin) if definition.origin else "the older library"
+            older = definition.origin or Path("the older library")
+            kind = "sch" if older.suffix == ".kicad_sch" else "sym"
             raise FormatVersionError(
                 f"{name} is in the older {definition.version} format and can't share a library "
                 f"with {newest} symbols: {reason}. Update the older file with "
-                f'kicad-cli sym upgrade "{older}", then try again'
+                f'kicad-cli {kind} upgrade "{older}", then try again'
             )
     return newest
 

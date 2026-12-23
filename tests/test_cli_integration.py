@@ -585,7 +585,7 @@ def test_seal_says_which_library_leaves_the_projects_table(workspace):
     mine = workspace.library(workspace.machine / "Mine.kicad_sym", "A")
     workspace.table(("Mine", mine, ""))
     workspace.sheet("Mine:A")
-    line = "removes Mine from the project's table: the path only works here"
+    line = "removes Mine from the project's table: it leads out of the project"
     for options in (["--dry-run"], []):
         result = runner.invoke(app, ["seal", str(workspace.root), *options])
         assert result.exit_code == 0

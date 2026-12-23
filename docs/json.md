@@ -39,7 +39,9 @@ project are relative to it.
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
   stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
-  `missing_models`, `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix.
+  `missing_models`, `recovered` (parts that no library here has, taken from the project's own
+  sheets and board, with `kind`, `library` and `name`), `dry_run`, `changes`, and `problems`,
+  which lists what `seal` couldn't fix.
   In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
   this computer, and `no_longer_registered` the libraries that leave the project's table.
 

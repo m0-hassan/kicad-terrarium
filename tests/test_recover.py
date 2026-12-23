@@ -1,0 +1,410 @@
+"""A part that no library here has comes from the project's own sheets and board."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from kicad_terrarium.cli import app
+from kicad_terrarium.core.extract import symbol_blocks
+from kicad_terrarium.core.models import Level
+from kicad_terrarium.core.recover import FootprintCopies, RecoveryError, SymbolCopies
+from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import plan_seal
+
+PLACED = Path(__file__).parent / "fixtures/kicad10/placed/board.kicad_pcb"
+PIN = '(pin passive line (at 0 {} 90) (length 1.27) (name "{}") (number "{}"))'
+SENSOR = f"""\
+		(symbol "Old:Sensor"
+			(property "Value" "Sensor"
+				(at 0 0 0)
+			)
+			(symbol "Sensor_1_1"
+				{PIN.format("2.54", "A", 1)}
+			)
+		)"""
+SENSOR_IN_A_LIBRARY = f"""\
+(symbol "Sensor"
+		(property "Value" "Sensor"
+			(at 0 0 0)
+		)
+		(symbol "Sensor_1_1"
+			{PIN.format("2.54", "A", 1)}
+		)
+	)"""
+PAD = '(pad "1" smd rect (at 0 {}) (size {} 1) (layers "F.Cu" "F.Mask") (net 1 "GND"))'
+
+
+def _sheet(*copies, parts, version=20260306):
+    """A schematic with these copies, and parts given as (reference, library ID, copy)."""
+    placed = "\n".join(
+        f'\t(symbol (lib_name "{copy}") (lib_id "{symbol}") (property "Reference" "{reference}"))'
+        for reference, symbol, copy in parts
+    )
+    body = "\n".join(copies)
+    return f"(kicad_sch\n\t(version {version})\n\t(lib_symbols\n{body}\n\t)\n{placed}\n)\n"
+
+
+def _board(*footprints, version=20260206):
+    return f"(kicad_pcb (version {version})\n" + "\n".join(footprints) + "\n)\n"
+
+
+def _placed(reference, body, name="Old:Pad", angle=0):
+    return (
+        f'\t(footprint "{name}" (layer "F.Cu") (at 20 10 {angle})'
+        f' (property "Reference" "{reference}" (at 0 0 {angle}) (layer "F.Fab")) {body})'
+    )
+
+
+def _symbol(*sheets, symbols=("Old:Sensor",)):
+    texts = {Path(f"/project/{index}.kicad_sch"): text for index, text in enumerate(sheets)}
+    return SymbolCopies(texts).library_part(symbols)
+
+
+def _seal(workspace, level=Level.PORTABLE):
+    result = plan_seal(workspace.root, level)
+    result.plan.apply()
+    return result
+
+
+def _refused(workspace, message):
+    before = workspace.snapshot()
+    with pytest.raises(ValueError, match=message):
+        plan_seal(workspace.root)
+    assert workspace.snapshot() == before
+
+
+@pytest.fixture
+def lost(workspace):
+    """A project with a symbol and a footprint from the library Old, which isn't here."""
+    workspace.root.write_text(
+        f"(kicad_sch (version 20260306) (lib_symbols\n{SENSOR}\n\t)\n"
+        '\t(symbol (lib_id "Old:Sensor") (property "Reference" "U1")'
+        ' (property "Footprint" "Old:Pad")))\n'
+    )
+    workspace.board.write_text(_board(_placed("U1", PAD.format(0, 1))))
+    return workspace
+
+
+def test_a_symbol_comes_out_the_way_a_library_has_it():
+    found = _symbol(_sheet(SENSOR, parts=[("U1", "Old:Sensor", "Old:Sensor")]))
+    assert (found.block, found.version) == (SENSOR_IN_A_LIBRARY, "20251024")
+
+
+def test_a_symbol_that_was_edited_in_the_sheet_gets_its_real_name_back():
+    edited = SENSOR.replace('"Old:Sensor"', '"Sensor_3"').replace("Sensor_1_1", "Sensor_3_1_1")
+    found = _symbol(_sheet(edited, parts=[("U1", "Old:Sensor", "Sensor_3")]))
+    assert found.block == SENSOR_IN_A_LIBRARY
+
+
+@pytest.mark.parametrize(
+    ("version", "library", "value"),
+    [(20230121, "20220914", '""'), (20250114, "20241209", '""'), (20260306, "20251024", '"~"')],
+)
+def test_an_older_sheet_writes_a_tilde_for_nothing(version, library, value):
+    copy = SENSOR.replace('"Value" "Sensor"', '"Value" "~"').replace('(name "A")', '(name "~")')
+    found = _symbol(_sheet(copy, parts=[("U1", "Old:Sensor", "Old:Sensor")], version=version))
+    assert found.version == library
+    assert f'"Value" {value}' in found.block and f"(name {value})" in found.block
+
+
+def test_of_symbols_that_connect_alike_the_one_that_most_parts_have_is_taken():
+    edited = SENSOR.replace('"Old:Sensor"', '"Sensor_1"').replace("(at 0 0 0)", "(at 9 9 0)")
+    typed = SENSOR.replace('"Old:Sensor"', '"Sensor_2"').replace("pin passive", "pin input")
+    first = _sheet(SENSOR, edited, parts=[("U1", "Old:Sensor", "Old:Sensor")])
+    second = _sheet(
+        edited,
+        typed,
+        parts=[(name, "Old:Sensor", "Sensor_1") for name in ("U2", "U3")]
+        + [("U4", "Old:Sensor", "Sensor_2")],
+    )
+    assert "(at 9 9 0)" in _symbol(first, second).block
+    assert "(at 0 0 0)" in _symbol(first).block
+
+
+def test_a_copy_that_no_part_uses_does_not_count():
+    unused = SENSOR.replace('"Old:Sensor"', '"Sensor_1"').replace('(number "1")', '(number "2")')
+    sheet = _sheet(SENSOR, unused, parts=[("U1", "Old:Sensor", "Old:Sensor")])
+    assert _symbol(sheet).block == SENSOR_IN_A_LIBRARY
+    assert _symbol(sheet, symbols=["Old:Other"]) is None
+    assert _symbol(_sheet(parts=[("U1", "Old:Sensor", "Old:Sensor")])) is None
+
+
+def test_symbols_with_different_pins_are_refused_with_the_parts_that_have_them():
+    other = SENSOR.replace('"Old:Sensor"', '"Sensor_1"').replace('(number "1")', '(number "2")')
+    parts = [
+        ("U10", "Old:Sensor", "Sensor_1"),
+        ("U2", "Old:Sensor", "Old:Sensor"),
+        ("U1", "Old:Sensor", "Old:Sensor"),
+    ]
+    with pytest.raises(RecoveryError, match=r"one for U1 and U2, one for U10\. In KiCad, ch"):
+        _symbol(_sheet(SENSOR, other, parts=parts))
+
+
+def test_the_placement_on_the_front_without_an_angle_stands_for_its_twins():
+    text = FootprintCopies(PLACED.read_text()).library_part("Everything", ["Parts:Everything"])
+    assert '(property "Reference" "REF**"\n\t\t(at 0 -4 0)' in text
+    assert "fp_rect" in text and '(pad "2" thru_hole oval\n\t\t(at 1 -0.75 90)' in text
+
+
+def test_the_version_that_most_placements_have_is_taken():
+    parts = [_placed("U1", PAD.format(0, 1))]
+    parts += [_placed(f"U{index}", PAD.format("0 90", 2), angle=90) for index in (2, 3)]
+    copies = FootprintCopies(_board(*parts))
+    assert "(size 2 1)" in copies.library_part("Pad", ["Old:Pad"])
+    assert "(size 1 1)" in FootprintCopies(_board(*parts[:2])).library_part("Pad", ["Old:Pad"])
+    assert copies.library_part("Pad", ["Other:Pad"]) is None
+    assert FootprintCopies(None).library_part("Pad", ["Old:Pad"]) is None
+
+
+def test_a_loose_copy_does_not_count_beside_a_part_of_the_design():
+    loose = [_placed("R3", ""), _placed("R3", "")]
+    linked = _placed("R3", '(path "/1") ' + PAD.format(0, 1))
+    copies = FootprintCopies(_board(*loose, linked))
+    assert "(size 1 1)" in copies.library_part("Pad", ["Old:Pad"])
+    assert "(pad" not in FootprintCopies(_board(*loose)).library_part("Pad", ["Old:Pad"])
+
+
+def test_the_pads_count_before_the_drawing_and_the_drawing_before_the_texts():
+    line = '(fp_line (start 0 0) (end {} 0) (layer "F.Fab"))'
+    note = '(fp_text user "{}" (at 0 0) (layer "F.Fab"))'
+    bodies = [
+        PAD.format(0, 1) + line.format(5) + note.format("odd"),
+        PAD.format(0, 1) + line.format(6) + note.format("odd"),
+        PAD.format(0, 1) + line.format(6) + note.format("usual"),
+        PAD.format(0, 1) + line.format(6) + note.format("usual"),
+        PAD.format(0, 2) + line.format(5) + note.format("odd"),
+        PAD.format(0, 2) + line.format(5) + note.format("odd"),
+        PAD.format(0, 2) + line.format(5) + note.format("odd"),
+    ]
+    board = _board(*(_placed(f"U{index}", body) for index, body in enumerate(bodies)))
+    text = FootprintCopies(board).library_part("Pad", ["Old:Pad"])
+    assert "(size 1 1)" in text and "(end 6 0)" in text and '"usual"' in text
+
+
+def test_pads_that_look_alike_only_because_the_part_is_turned_are_not():
+    turned, original = (_placed(f"U{a}", PAD.format("0 90", 1), angle=a) for a in (90, 0))
+    text = FootprintCopies(_board(turned, original)).library_part("Pad", ["Old:Pad"])
+    assert '(pad "1" smd rect (at 0 0 90)' in text
+
+
+def test_a_placement_that_kt_cannot_turn_back_does_not_count_beside_others():
+    dimension = '(dimension (type aligned) (layer "F.Fab"))'
+    odd = _placed("U1", dimension)
+    copies = FootprintCopies(_board(odd, odd, _placed("U2", PAD.format(0, 1))))
+    assert "(size 1 1)" in copies.library_part("Pad", ["Old:Pad"])
+    with pytest.raises(RecoveryError, match=r"it has a \(dimension \.\.\.\) form.*Footprints\.\."):
+        FootprintCopies(_board(odd)).library_part("Pad", ["Old:Pad"])
+
+
+@pytest.mark.parametrize(
+    ("version", "reason"),
+    [(20200623, "saved before KiCad 6. Open the board"), (20261031, "a board of KiCad 11 yet")],
+)
+def test_a_board_in_another_format_is_refused_with_the_next_step(version, reason):
+    copies = FootprintCopies(_board(_placed("U1", PAD.format(0, 1)), version=version))
+    with pytest.raises(RecoveryError, match=reason):
+        copies.library_part("Pad", ["Old:Pad"])
+    assert copies.library_part("Pad", ["Other:Pad"]) is None
+
+
+@pytest.mark.parametrize("where", ["project", "machine"])
+@pytest.mark.parametrize("reason", ["no row", "no file", "no part", "old format", "no variable"])
+def test_seal_takes_a_lost_part_from_the_project(lost, reason, where):
+    for kind, uri in (("sym", "Old.kicad_sym"), ("fp", "Old.pretty")):
+        path = lost.machine / uri
+        if reason == "no part" and kind == "sym":
+            lost.library(path, "Renamed")
+        elif reason == "no part":
+            lost.footprint(path, "Renamed")
+        if reason != "no row":
+            row = ("Old", f"${{NOPE}}/{uri}" if reason == "no variable" else path, "")
+            table = lost.table(row, kind=kind, where=where)
+            if reason == "old format":
+                table.write_text(table.read_text().replace('"KiCad"', '"Legacy"'))
+    result = _seal(lost)
+    assert [library.recovered for library in result.libraries] == [("Old:Sensor",), ("Old:Pad",)]
+    kept = {library.kind.stock: (library.kept, library.changed) for library in result.libraries}
+    assert kept == {"symbols": (1, True), "footprints": (1, True)}
+
+    sealed = lost.project / "library/terrarium"
+    assert symbol_blocks((sealed / "Old.kicad_sym").read_text()) == {"Sensor": SENSOR_IN_A_LIBRARY}
+    part = (sealed / "footprints/Old.pretty/Pad.kicad_mod").read_text()
+    assert '"REF**"' in part and "net" not in part
+    for name in ("sym-lib-table", "fp-lib-table"):
+        table = (lost.project / name).read_text()
+        assert '(name "Old")' not in table and "hidden" not in table
+        assert '(name "Terrarium__Old")' in table
+    assert verify_project(lost.root, Level.PORTABLE).diagnostics == []
+    before = lost.snapshot()
+    again = _seal(lost)
+    assert again.plan.changes == [] and lost.snapshot() == before
+    assert not any(library.recovered for library in again.libraries)
+
+
+def test_a_library_that_is_here_comes_first(lost):
+    mine = lost.library(lost.machine / "Old.kicad_sym", '(symbol "Sensor" (property "Value" "2"))')
+    lost.footprint(lost.machine / "Old.pretty", "Pad", '(descr "2")')
+    lost.table(("Old", mine, ""), where="machine")
+    lost.table(("Old", lost.machine / "Old.pretty", ""), kind="fp", where="machine")
+    result = _seal(lost)
+    assert not any(library.recovered for library in result.libraries)
+    sealed = lost.project / "library/terrarium"
+    assert '"Value" "2"' in (sealed / "Old.kicad_sym").read_text()
+    assert '(descr "2")' in (sealed / "footprints/Old.pretty/Pad.kicad_mod").read_text()
+
+
+def test_the_other_parts_still_come_from_the_library(lost):
+    mine = lost.library(lost.machine / "Old.kicad_sym", "Relay", "Unused")
+    lost.table(("Old", mine, ""), where="machine")
+    relay = '\t(symbol (lib_id "Old:Relay") (property "Reference" "K1"))\n'
+    text = lost.root.read_text().replace("\n\t)\n", '\n\t\t(symbol "Old:Relay")\n\t)\n' + relay)
+    lost.root.write_text(text)
+    [symbols, _footprints] = _seal(lost).libraries
+    assert (symbols.kept, symbols.recovered, symbols.origins) == (2, ("Old:Sensor",), (mine,))
+    sealed = lost.project / "library/terrarium/Old.kicad_sym"
+    assert symbol_blocks(sealed.read_text())["Relay"] == '(symbol "Relay" (property "Value" "x"))'
+
+
+def test_a_lost_part_that_was_added_later_joins_the_others(lost):
+    _seal(lost)
+    relay = '\t(symbol (lib_id "Old:Relay") (property "Reference" "K1"))\n'
+    text = lost.root.read_text().replace("\n\t)\n", '\n\t\t(symbol "Old:Relay")\n\t)\n' + relay)
+    lost.root.write_text(text)
+    board = lost.board.read_text()
+    lost.board.write_text(board.replace("\n)\n", _placed("K1", PAD.format(1, 1), "Old:Coil") + ")"))
+    assert [library.recovered for library in _seal(lost).libraries] == [
+        ("Old:Relay",),
+        ("Old:Coil",),
+    ]
+    sealed = lost.project / "library/terrarium"
+    assert set(symbol_blocks((sealed / "Old.kicad_sym").read_text())) == {"Relay", "Sensor"}
+    assert {path.stem for path in sealed.rglob("*.kicad_mod")} == {"Coil", "Pad"}
+    assert verify_project(lost.root, Level.PORTABLE).diagnostics == []
+    assert _seal(lost).plan.changes == []
+
+
+def test_a_library_that_the_user_keeps_in_the_project_gets_what_it_lacks(lost):
+    mine = lost.library(lost.project / "parts/Old.kicad_sym", "Mine")
+    folder = lost.project / "parts/Old.pretty"
+    own = lost.footprint(folder, "Mine")
+    lost.table(("Old", "${KIPRJMOD}/parts/Old.kicad_sym", ""))
+    lost.table(("Old", "${KIPRJMOD}/parts/Old.pretty", ""), kind="fp")
+    before = own.read_bytes()
+    result = _seal(lost)
+    assert [library.recovered for library in result.libraries] == [("Old:Sensor",), ("Old:Pad",)]
+    assert [(library.kept, library.nickname) for library in result.libraries] == [(2, "Old")] * 2
+    blocks = symbol_blocks(mine.read_text())
+    assert blocks["Mine"] == '(symbol "Mine" (property "Value" "x"))'
+    assert blocks["Sensor"] == SENSOR_IN_A_LIBRARY
+    assert own.read_bytes() == before and '"REF**"' in (folder / "Pad.kicad_mod").read_text()
+    assert not (lost.project / "library/terrarium").exists()
+    assert verify_project(lost.root, Level.PORTABLE).diagnostics == []
+    assert _seal(lost).plan.changes == []
+
+
+def test_a_model_of_a_footprint_from_the_board_comes_in_too(lost):
+    model = lost.machine / "knob.step"
+    model.write_text("ISO-10303-21;")
+    lost.board.write_text(_board(_placed("U1", f'{PAD.format(0, 1)} (model "{model}")')))
+    assert _seal(lost).model_files == 1
+    part = lost.project / "library/terrarium/footprints/Old.pretty/Pad.kicad_mod"
+    assert "${KIPRJMOD}/library/terrarium/models/Terrarium__Old/knob-" in part.read_text()
+    assert verify_project(lost.root, Level.PORTABLE).diagnostics == []
+
+
+def test_kicads_own_library_without_the_part_is_no_reason_to_stop(lost, monkeypatch):
+    """KiCad renames and removes parts, and a project keeps the names that it was made with."""
+    share = lost.machine / "share"
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
+    lost.library(share / "symbols/Device.kicad_sym", "R")
+    lost.table(("Device", "${KICAD10_SYMBOL_DIR}/Device.kicad_sym", ""), where="machine")
+    for file in (lost.root, lost.board):
+        file.write_text(file.read_text().replace("Old:", "Device:"))
+    symbols = _seal(lost).libraries[0]
+    assert (symbols.nickname, symbols.recovered) == ("Terrarium__Device", ("Device:Sensor",))
+    assert verify_project(lost.root, Level.PORTABLE).diagnostics == []
+
+
+def test_a_library_that_is_switched_off_is_not_lost(lost):
+    lost.table(("Old", lost.library(lost.machine / "Old.kicad_sym", "Sensor"), "(disabled)"))
+    _refused(lost, "missing definition.*: Sensor; .*switched off")
+    lost.table(("Old", lost.machine / "Old.kicad_sym", ""))
+    lost.footprint(lost.machine / "Old.pretty", "Pad")
+    lost.table(("Old", lost.machine / "Old.pretty", "(disabled)"), kind="fp")
+    _refused(lost, "missing footprint Pad; .*switched off")
+
+
+def test_a_footprint_that_is_nowhere_on_the_board_is_refused_with_its_parts(lost):
+    lost.board.write_text(_board())
+    _refused(
+        lost,
+        r"cannot seal missing footprint Pad; Old isn't registered .*; the board has no copy of it "
+        r"either\. If you can't get it back, give U1 another footprint or none in KiCad",
+    )
+
+
+def test_a_lost_footprint_that_only_a_design_variant_names_is_refused_too(lost):
+    variant = (
+        '(instances (project "board" (path "/1" (variant (name "B")'
+        ' (field (name "Footprint") (value "Old:Other"))))))'
+    )
+    lost.root.write_text(lost.root.read_text().replace('"Old:Pad")))', f'"Old:Pad") {variant}))'))
+    _refused(lost, "missing footprint Other; .* give its parts another footprint or none in KiCad")
+
+
+def test_a_symbol_without_a_copy_is_refused(lost):
+    lost.root.write_text(lost.root.read_text().replace('"Old:Sensor"\n', '"Old:Other"\n'))
+    _refused(lost, "cannot seal missing definition.*: Sensor")
+
+
+def test_a_used_symbol_in_the_project_that_lacks_its_parent_is_refused(lost):
+    child = '(symbol "Sensor" (extends "Base"))'
+    mine = lost.library(lost.project / "parts/Old.kicad_sym", child)
+    lost.table(("Old", mine, ""))
+    _refused(lost, r"parts/Old\.kicad_sym lacks Base, which used symbols need; add it in KiCad's")
+
+
+def test_a_library_of_single_files_and_one_that_others_use_are_not_changed(lost):
+    folder = lost.project / "parts/Old"
+    lost.library(folder / "Mine.kicad_sym", "Mine")
+    lost.table(("Old", "${KIPRJMOD}/parts/Old", ""))
+    _refused(lost, "lacks Sensor, and it is an unpacked library.*Save Copy As")
+    packed = lost.library(lost.project / "parts/Old.kicad_sym", "Mine")
+    lost.table(("Old", packed, ""), ("Second", packed, ""))
+    _refused(lost, "Second")
+
+
+def test_seal_says_in_one_sentence_what_it_took(lost):
+    run = CliRunner()
+    sentence = (
+        "2 parts are in no library here, so they come from the project's own sheets and board: "
+        "Old:Sensor, Old:Pad"
+    )
+    preview = run.invoke(app, ["seal", str(lost.root), "--dry-run", "--json"])
+    assert json.loads(preview.stdout)["recovered"] == [
+        {"kind": "symbols", "library": "Old", "name": "Sensor"},
+        {"kind": "footprints", "library": "Old", "name": "Pad"},
+    ]
+    for options in (["--dry-run"], []):
+        answer = run.invoke(app, ["seal", str(lost.root), *options])
+        assert answer.exit_code == 0
+        assert sentence in " ".join(answer.stdout.split())
+    assert "no library here" not in run.invoke(app, ["seal", str(lost.root)]).stdout
+    done = run.invoke(app, ["seal", str(lost.root), "--json"])
+    assert json.loads(done.stdout)["recovered"] == []
+
+
+def test_a_long_list_of_parts_is_cut_short(workspace):
+    names = [f"Old:P{index}" for index in range(12)]
+    workspace.sheet(*names)
+    answer = CliRunner().invoke(app, ["seal", str(workspace.root)])
+    shown = " ".join(answer.stdout.split())
+    assert re.search(r"12 parts are .* own sheets: Old:P0, Old:P1, .*, and 4 more", shown)
+    workspace.sheet("New:One")
+    answer = CliRunner().invoke(app, ["seal", str(workspace.root)])
+    assert "1 part is in no library here, so it comes from the project's own sheets: New:One" in (
+        " ".join(answer.stdout.split())
+    )

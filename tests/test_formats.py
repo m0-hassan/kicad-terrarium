@@ -1,6 +1,11 @@
 import pytest
 
-from kicad_terrarium.core.formats import changed_reading, unsupported_feature
+from kicad_terrarium.core.formats import (
+    _RULES,
+    changed_reading,
+    library_version_for,
+    unsupported_feature,
+)
 
 OVERBAR = '(symbol "A" (property "Value" "~RESET~"))'
 BLANK = '(symbol "A" (symbol "A_1_1" (pin (name "~") (number "1"))))'
@@ -50,3 +55,22 @@ def test_pin_maps_and_symbol_variants_are_recognized_but_not_mentions_of_them():
     assert unsupported_feature('(kicad_sch (symbol (pin_map_override "x")))')
     assert unsupported_feature('(kicad_sch (symbol (variant (symbol_override "L:B"))))')
     assert unsupported_feature('(symbol "A" (property "Note" "(pin_maps)"))') is None
+
+
+@pytest.mark.parametrize(
+    ("schematic", "library"),
+    [
+        (20211123, 20211014),
+        (20230121, 20220914),
+        (20231120, 20231120),
+        (20250114, 20241209),
+        (20260306, 20251024),
+        (20261130, 20261130),
+        (20240602, 20240602),
+        (0, 20251024),
+    ],
+)
+def test_a_symbol_from_a_sheet_gets_the_library_format_of_the_same_kicad(schematic, library):
+    assert library_version_for(schematic) == library
+    if schematic:
+        assert not [rule.detail for rule in _RULES if library < rule.version <= schematic]
