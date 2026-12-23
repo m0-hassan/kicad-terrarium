@@ -39,7 +39,9 @@ project are relative to it.
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
   stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
-  `missing_models`, `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix.
+  `missing_models`, `recovered` (parts that no library here has, taken from the project's own
+  sheets and board, with `kind`, `library` and `name`), `dry_run`, `changes`, and `problems`,
+  which lists what `seal` couldn't fix.
   In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
   this computer, and `no_longer_registered` the libraries that leave the project's table.
 
@@ -72,6 +74,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `external-path` | a path or link that leaves the project |
 | `external-project-table` | the library table is a link that leaves the project |
 | `external-simulation-model` | a part's SPICE model is a file outside the project |
+| `footprint-changed` | a pin has its pad on the board, but the library's version of the footprint has none, so updating the footprint would disconnect it |
 | `inheritance-cycle` | symbols that extend each other in a circle |
 | `invalid-board` | a board that can't be read |
 | `invalid-datasheet-file` | a datasheet file that kt can't use |
@@ -82,7 +85,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `invalid-schematic` | a sheet that can't be read |
 | `invalid-symbol-id` | a symbol name that isn't `Library:Name` |
 | `invalid-table` | a library table that KiCad can't read |
-| `lost-default-footprint` | a part whose default footprint other people don't have; it matters when the part is placed again |
+| `lost-default-footprint` | symbols whose default footprint other people don't have; it matters when one of them is placed again |
 | `mirrored-footprint` | a chip's pads are numbered clockwise, as if drawn from below |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |
 | `missing-footprint` | a used footprint isn't in its library |
@@ -95,7 +98,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `newer-stock-part` | one of KiCad's own parts that older releases don't have yet |
 | `nonportable-model` | a 3D model that others don't have: its path only works here, or it is in KiCad's folder but doesn't come with KiCad |
 | `nonportable-path` | a table path that only works on this computer |
-| `orphaned-sheet` | a sheet file that the project never opens |
+| `orphaned-sheet` | sheet files that the project never opens |
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |
 | `package-mismatch` | the footprint isn't the package that the datasheet file names |
 | `package-not-compared` | this computer lacks KiCad's own footprint for that package, or its file is damaged |
@@ -109,7 +112,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `table-cycle` | library tables that include each other |
 | `unassigned-footprint` | a part without a footprint |
-| `unchecked-footprints` | parts on KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
+| `unchecked-footprints` | parts that aren't on the board yet and use KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
 | `unchecked-models` | kt has no list of this KiCad version's own 3D models |
 | `unknown-footprint-library` | the footprint library isn't available on this computer |
 | `unknown-format` | a file format that this version of kt doesn't know |

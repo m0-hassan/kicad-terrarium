@@ -16,6 +16,8 @@ import pytest
 
 from kicad_terrarium.core.extract import extends_closure, symbol_blocks
 from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fingerprint
+from kicad_terrarium.core.footprints import board_footprints, placed_reference, read_board
+from kicad_terrarium.core.sexpr import apply_replacements
 from kicad_terrarium.core.stock import stock_libraries
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import WorkflowError, plan_seal
@@ -182,6 +184,42 @@ def test_kicad_accepts_a_footprint_that_only_the_board_uses(kicad, tmp_path):
     drawings.mkdir()
     kicad.run("fp", "export", "svg", "-o", drawings, sealed)
     assert (drawings / "Widget.svg").is_file()
+
+
+def test_a_project_can_give_its_own_copies_when_the_libraries_are_gone(kicad, wired):
+    root = wired / "board.kicad_sch"
+    nets, before = kicad.nets(wired), kicad.problems(wired)
+    shutil.rmtree(wired.parent / "parts")
+    assert "lib_footprint_issues" in kicad.problems(wired)
+
+    result = plan_seal(root)
+    assert all(library.recovered for library in result.libraries) and len(result.libraries) == 2
+    result.plan.apply()
+
+    assert verify_project(root).ok
+    assert plan_seal(root).plan.changes == []
+    assert kicad.nets(wired) == nets
+    assert kicad.problems(wired) == before
+
+
+@pytest.mark.parametrize("reference", ["U1", "U2", "U3", "U4"])
+def test_kicad_sees_no_difference_between_a_placement_and_what_kt_makes_of_it(
+    kicad, tmp_path, reference
+):
+    project = tmp_path / "project"
+    shutil.copytree(FIXTURES / "kicad10/project", project)
+    text = (FIXTURES / "kicad10/placed/board.kicad_pcb").read_text()
+    others = [
+        (item.start, item.end, "")
+        for item in board_footprints(read_board(text))
+        if placed_reference(item) != reference
+    ]
+    assert len(others) == 3
+    board = project / "board.kicad_pcb"
+    board.write_text(apply_replacements(text, others))
+    assert "lib_footprint_issues" in kicad.report("pcb", "drc", board)
+    plan_seal(project / "board.kicad_sch").plan.apply()
+    assert not {name for name in kicad.report("pcb", "drc", board) if name.startswith("lib_")}
 
 
 def test_kicads_own_parts_are_still_the_same_after_saving_them(kicad, tmp_path):

@@ -58,6 +58,8 @@ src/kicad_terrarium/
     managed.py             shared Terrarium namespaces and provenance
     sources.py             which libraries seal keeps, copies, rebuilds, or refuses
     physical.py            footprint/model half of the seal plan
+    recover.py             parts that only the project's own sheets and board still have
+    placement.py           turning a footprint on a board back into a library's part
     sizing.py              validated named R/C assignment policy
     config.py              the settings file, with mistakes named by field
     io.py                  atomic plans, backups, locks, rollback
@@ -97,24 +99,27 @@ Rules:
 - unknown and future forms remain byte-for-byte untouched;
 - quoted parentheses and escaped quotes must not affect depth;
 - packed symbol definitions are copied verbatim;
-- assembled wrapper text may be synthesized, but copied blocks may not;
+- assembled wrapper text may be synthesized, but copied blocks may not. A part that is taken from
+  a sheet or the board is the one exception. There kt undoes what KiCad changed when the part was
+  placed, by edits of spans as well;
 - malformed input is a hard, user-facing error — never “best effort” output.
 
 `core.sexpr` never writes a file back from its tree. Keep it small, and never
 search a file's text for something the tree can answer: a quoted-token scan once
-missed every unquoted value.
+missed every unquoted value. `recover.FootprintCopies` does compare the text of placements, but
+only to turn back one of those that look alike. Which one is right is decided on the tree.
 
 Large boards decide how fast kt feels, so three things protect their speed:
 
 - Forms named in `UNREAD` are recognized as a whole and left out of the tree. They make up
   half of a big board. Before you read one of them, take its name off the list; a test
-  fails if you forget. Footprint files are small, so `core.pads` reads them with
-  `everything=True` instead.
+  fails if you forget. A single symbol or footprint is small, so the modules that need all of it
+  read it with `everything=True` instead.
 - The garbage collector is paused while a file is read, and the trees are dropped before
   the program ends. Otherwise Python goes through millions of live objects again and
   again.
-- `core.sexpr` keeps recent trees up to a total size. A big board pushes everything else
-  out, so finish with the schematics before you read the board.
+- `core.sexpr` keeps recent trees up to a total size, and in any case the last and the largest
+  one. The largest is usually the board, which would take seconds to read again.
 
 A file is only as good as KiCad thinks it is. These rules come from KiCad's
 source and were confirmed with `kicad-cli`:
@@ -189,7 +194,8 @@ Sealing uses namespaced project-local dependencies:
 - migrate only old project libraries whose table description identifies them
   as Terrarium-managed;
 - fail on a reserved-nickname collision or unregistered canonical destination;
-- fail the entire plan if any used definition or parent is unresolved;
+- fail the entire plan if any used definition or parent is unresolved, also in the project's own
+  copies;
 - take each used symbol from the library it was asked for, and use the other
   sources of the same output only to fill gaps;
 - fail when two used sources disagree about a name. If every placement moved to
@@ -223,7 +229,7 @@ Footprint sealing mirrors those principles:
   called `Parts` when they were written, so `Parts` means that library, unless the project
   has one of its own with this name. If the board uses the original again beside the copy, no
   name covers both, and the plan fails;
-- fail the complete plan if an assigned footprint or custom model is unavailable.
+- fail the complete plan if an assigned footprint is neither in a library here nor on the board.
 
 The standard KiCad 3D-model catalog is an accepted installation dependency. Do
 not mirror it into projects. This is the physical equivalent of depending on
@@ -275,9 +281,52 @@ copies all used parts of that library. A copy from an earlier seal stays, and kt
 whether it still equals KiCad's part.
 
 The list to use depends on the format of the project's sheets, never on the KiCad that is
-installed here. Where KiCad's footprints are missing, as on most CI runners, `audit` can't
-compare pads. It says so once and still compares the pins with the datasheets. It must never
-call something an error there that passes with KiCad installed.
+installed here. Where KiCad's footprints are missing, as on most CI runners, `audit` can only
+compare the pads of parts that are on the board. It says once how many others there are, and
+still compares the pins with the datasheets. It must never call something an error there that
+passes with KiCad installed.
+
+### Parts that only the project still has
+
+KiCad draws and makes a design from the copies in its sheets and on its board, so a lost library
+is no reason to stop. It used to be the main one: of 73 public projects `seal` refused 53, and
+with `core.recover` it refuses 16. It doesn't ask first, because there is no better source to
+offer. A library that is only switched off is different: its parts are here, and the user can
+decide.
+
+**Symbols.** KiCad reads a copy in a sheet with the same code as a library, but numbers the two
+formats apart. `formats.library_version_for` gives the number that the same release writes into a
+library, and a test makes sure that no rule in `core.formats` starts between two such numbers. If
+copies differ, the version that most parts have wins. Copies that connect in different ways
+(`fingerprints.connections`) are refused: nothing would happen to the wires at first, but the next
+update from the library could move a pin away from its wire.
+
+**Footprints.** `core.placement` undoes a placement as `PCB_IO_KICAD_SEXPR::FootprintSave` does in
+KiCad 10.0.3, and its docstrings say what a placement changes. Two rules are easy to miss. The
+inner copper layers only change places if the board has at least four copper layers. And the
+identifiers stay if a footprint has a group, because that names its members by them. A form that
+`core.placement` doesn't know is an error, since leaving it out in silence would make another part.
+KiCad 11 keeps a footprint on the board as its library has it, with a `(transform ...)` beside it,
+so its boards need code of their own.
+
+If placements differ, the version that most of them have wins: first by the pads, then by the
+drawing, then by the texts. A footprint that was pasted beside the real one has lost its `path`,
+the link to the symbol. It only counts if no copy has a link, here and in `audit`.
+
+Before you change `core.placement`, let KiCad compare its results on real boards. Its Python module
+exports every footprint with `FootprintSave`, and `FootprintNeedsUpdate` is its design check. Then
+let it turn each footprint over and by an odd angle, and compare again. For 0.3.0 that was done
+with 10,099 footprints on 68 boards. One was refused, because it has a dimension. What remains
+doesn't change what gets made:
+
+- KiCad turns texts around to keep them readable. They stay that way.
+- It makes a polygon of a rectangle that is turned by an odd angle.
+- To its check, a pad at 359.99999997 degrees differs from one at 0. So for a part that lies at an
+  angle like -45.00000267 the check fails with KiCad's own export too.
+- In sheets from before KiCad 7 it draws an exact half circle as an arc of 179.5 degrees. In a
+  newer library it doesn't, and then reports that the symbol differs.
+
+`tests/test_kicad_cli.py` lets KiCad compare one footprint with every kind of item, from both sides.
 
 ### Parts changed inside KiCad
 
@@ -386,6 +435,16 @@ supported yet.
 
 `core.audit` finds the parts, and `core.matching` judges each symbol on its footprint once,
 however often a board uses the two together.
+
+**The board's copy counts.** KiCad copies a footprint into the board when a part is placed, and
+that copy is what gets made. The library can change afterwards. KiCad renamed the shield pads of
+its USB-C sockets from `S1` to `SH`, for example. For such reasons 11 of the 13 errors about
+missing pads in 73 public projects were false: the pad was on the board, connected as it should be.
+So kt compares the pins with the board's copy, found by reference and footprint, and with the
+library only as long as the part isn't placed. If just the library's version lacks a pad, that is
+the warning `footprint-changed`, because updating the footprint would disconnect the pin. Checks
+that need the positions of pads read the library's file, because the board's copy is moved, turned
+and sometimes flipped.
 
 **Without a datasheet file** nothing says which package was meant, so a check may only
 report what is wrong for nearly every part:
@@ -563,7 +622,8 @@ The highest-value regression corpus includes:
 - stock, project-contained, embedded, unresolved, and external model paths;
 - files that KiCad itself can't load, each next to a variant that it can;
 - wrong parts, each next to the closest right one that must stay silent;
-- idempotent custom-model copying and board-only mechanical models.
+- idempotent custom-model copying and board-only mechanical models;
+- parts whose library is lost, from every kind of placement, and those that no copy can replace.
 
 `tests/conftest.py` gives every run an empty home folder and KiCad profile, and
 its `workspace` fixture builds a project beside a machine's own libraries.
@@ -578,7 +638,7 @@ kicad-cli sym export svg -o /tmp/terrarium-check library/Foo.kicad_sym
 kicad-cli sch erc board.kicad_sch
 ```
 
-`tests/test_kicad_cli.py` seals two small projects and lets KiCad judge them.
+`tests/test_kicad_cli.py` seals small projects and lets KiCad judge them.
 `kicad-cli` exits with 0 even when a library is missing, so the tests read its JSON
 reports and compare netlists. They are skipped where KiCad isn't installed, like
 `tests/test_kicad_footprints.py`. The `kicad` CI job runs both in KiCad's own container

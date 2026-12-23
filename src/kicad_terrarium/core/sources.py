@@ -7,7 +7,7 @@ plan share this module. It reads library tables and decides; it writes nothing.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from statistics import median_low
@@ -45,6 +45,7 @@ from kicad_terrarium.core.resolve import (
 from kicad_terrarium.core.stock import StockKind, StockLibraries, stock_libraries, stock_name
 from kicad_terrarium.core.tables import (
     KICAD_TYPE,
+    TABLE_TYPE,
     NewRow,
     remove_rows,
     set_rows,
@@ -63,7 +64,7 @@ class LibraryKind:
     """What differs between symbol libraries and footprint libraries.
 
     ``copies`` finds the fingerprints of the project's own copies of a part, which are in
-    its sheets or on its board.
+    its sheets or on its board. ``home`` names that place.
     """
 
     part: str
@@ -76,6 +77,7 @@ class LibraryKind:
     is_folder: bool
     sealed_folder: Path
     sealed_mode: str
+    home: str
     copies: Callable[[str, str], set[str]]
 
 
@@ -90,6 +92,7 @@ SYMBOLS = LibraryKind(
     is_folder=False,
     sealed_folder=TERRARIUM_LIBRARY_DIRECTORY,
     sealed_mode="sealed",
+    home="sheets",
     copies=fingerprints_in_sheet,
 )
 FOOTPRINTS = LibraryKind(
@@ -103,6 +106,7 @@ FOOTPRINTS = LibraryKind(
     is_folder=True,
     sealed_folder=TERRARIUM_LIBRARY_DIRECTORY / "footprints",
     sealed_mode="sealed-footprints",
+    home="board",
     copies=fingerprints_on_board,
 )
 
@@ -123,7 +127,8 @@ class SourceCase(Enum):
 class UsedLibrary:
     """One nickname the project uses. ``path`` is expanded with links not followed.
 
-    ``problem`` says why nothing can be read for a missing library.
+    ``problem`` says why nothing can be read for a missing library. One that is only
+    ``switched_off`` is here, so its parts are too.
     """
 
     nickname: str
@@ -132,6 +137,7 @@ class UsedLibrary:
     entry: LibraryEntry | None = None
     row: TableRow | None = None
     problem: str = ""
+    switched_off: bool = False
 
 
 def refuse_shared_change(path: Path, other_users: Collection[str]) -> None:
@@ -146,7 +152,11 @@ def refuse_shared_change(path: Path, other_users: Collection[str]) -> None:
 
 @dataclass
 class SealGroup:
-    """One managed library to build, and the used libraries it is built from."""
+    """One managed library to build, and the used libraries it is built from.
+
+    ``dropped`` names those that leave the project's table, because their row leads out of
+    the project.
+    """
 
     nickname: str
     destination: Path
@@ -155,6 +165,7 @@ class SealGroup:
     members: list[UsedLibrary] = field(default_factory=list)
     other_users: list[str] = field(default_factory=list)
     edited: list[str] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
     unregistered: str = ""
 
     def refuse_change(self, *, adding: bool = False) -> None:
@@ -178,11 +189,6 @@ class SealGroup:
         return tuple(m.path for m in self.members if m.case in outside and m.path is not None)
 
     @property
-    def dropped(self) -> tuple[str, ...]:
-        """The libraries outside the project that only its own table listed until now."""
-        return tuple(sorted(m.nickname for m in self.members if m.case is SourceCase.PROJECT_ROW))
-
-    @property
     def whereabouts(self) -> str:
         """Where kt looked for this library's parts, for an error message."""
         problems = [member.problem for member in self.members if member.problem]
@@ -197,7 +203,8 @@ class SealedLibrary:
     ``removed`` and ``replaced`` name what the project's current copy loses or gets a
     different version of, so a preview can say so before anything happens. ``dropped``
     names the outside libraries that leave the project's table, with all their other parts.
-    ``edited`` names the parts that keep a library of KiCad's from being left out.
+    ``edited`` names the parts that keep a library of KiCad's from being left out, and
+    ``recovered`` has the IDs of those that only the project's own copies still had.
     """
 
     kind: LibraryKind
@@ -211,6 +218,7 @@ class SealedLibrary:
     origins: tuple[Path, ...] = ()
     dropped: tuple[str, ...] = ()
     edited: tuple[str, ...] = ()
+    recovered: tuple[str, ...] = ()
     registered: Path | None = None
 
 
@@ -243,6 +251,10 @@ class SealSources:
     groups: dict[str, SealGroup] = field(default_factory=dict)
     renamed: dict[str, str] = field(default_factory=dict)
     retired: list[Path] = field(default_factory=list)
+
+    def offer(self, nickname: str) -> None:
+        """Show a library in KiCad's chooser, because it has parts that no other library has."""
+        self.table.rows[nickname] = replace(self.table.rows[nickname], hidden=False)
 
 
 def project_uri(project_dir: Path, path: Path) -> str:
@@ -404,11 +416,13 @@ class SourceTables:
             raise WorkflowError(
                 f"{nickname!r} is registered more than once in {self.kind.table_name}"
             )
-        if rows and rows[0].path is None:
-            raise WorkflowError(
-                f"{nickname}: its path uses a variable that isn't defined: {rows[0].entry.uri}"
-            )
         return rows[0] if rows else None
+
+    def leads_out(self, row: TableRow | None) -> bool:
+        """Whether a row of the project's own table can only work on some computers."""
+        if row is None or row.entry.library_type == TABLE_TYPE:
+            return False
+        return row.path is None or not row.path.resolve().is_relative_to(self.project_dir)
 
     def classify(self, nickname: str) -> UsedLibrary:
         """Work out which case one used library is."""
@@ -420,8 +434,15 @@ class SourceTables:
                 local = self._unregistered(nickname)
                 if local is not None:
                     return UsedLibrary(nickname, SourceCase.UNREGISTERED, local)
-            problem = self._why_missing(nickname)
-            return UsedLibrary(nickname, SourceCase.MISSING, None, entry, row, problem)
+            problem = self.visible.problems.get(nickname)
+            return UsedLibrary(
+                nickname,
+                SourceCase.MISSING,
+                entry=entry,
+                row=row,
+                problem=problem.message if problem is not None else self._not_registered(nickname),
+                switched_off=problem is not None and problem.code == "disabled",
+            )
         if not seen.path.resolve().is_relative_to(self.project_dir):
             direct = row is not None and row.entry.library_type == KICAD_TYPE
             case = SourceCase.PROJECT_ROW if direct else SourceCase.SHARED
@@ -461,10 +482,7 @@ class SourceTables:
             )
         return found[0] if found else None
 
-    def _why_missing(self, nickname: str) -> str:
-        problem = self.visible.problems.get(nickname)
-        if problem is not None:
-            return problem.message
+    def _not_registered(self, nickname: str) -> str:
         table = self.setup.global_table(self.kind.table_name)
         others = f" or in {table}" if table is not None else ""
         reason = (
@@ -505,6 +523,10 @@ class SourceTables:
         name and a place that nothing uses yet.
         """
         row = self.row(nickname)
+        if row is not None and row.path is None:
+            raise WorkflowError(
+                f"{nickname}: its path uses a variable that isn't defined: {row.entry.uri}"
+            )
         if row is not None and row.path is not None:
             if (
                 not is_terrarium_managed(row.entry)
@@ -622,7 +644,11 @@ def _add_to_group(tables: SourceTables, used: UsedLibrary, result: SealSources) 
         raise WorkflowError(f"{nickname}: its sources lead to different project destinations")
     group.members.append(used)
     group.edited += result.edited.get(used.nickname, [])
-    if used.case in {SourceCase.LEGACY, SourceCase.PROJECT_ROW}:
+    if used.case is SourceCase.PROJECT_ROW or (
+        used.case is SourceCase.MISSING and tables.leads_out(used.row)
+    ):
+        group.dropped.append(used.nickname)
+    if used.case is SourceCase.LEGACY or used.nickname in group.dropped:
         result.table.removed.add(used.nickname)
 
 

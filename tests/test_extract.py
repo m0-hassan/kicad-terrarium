@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from kicad_terrarium.core.extract import (
@@ -156,6 +158,13 @@ def test_a_symbol_that_would_change_meaning_is_not_moved_to_a_newer_version(old_
     base, source, name = (old, new, "Plain") if old_is_destination else (new, old, "Blank")
     with pytest.raises(FormatVersionError, match="kicad-cli sym upgrade"):
         merge_symbols(base, _only(source, name))
+
+
+def test_an_older_symbol_from_a_sheet_comes_with_the_command_for_the_sheet():
+    sheet = Path("/project/power.kicad_sch")
+    old = SymbolDefinition(BLANK_PIN, "20241209", sheet)
+    with pytest.raises(FormatVersionError, match=f'kicad-cli sch upgrade "{sheet}"'):
+        merge_symbols(_library("20251024", PLAIN), {"Blank": old})
 
 
 def test_the_same_text_under_two_versions_can_be_two_different_symbols():

@@ -4,6 +4,7 @@ import pytest
 
 from kicad_terrarium.core.fingerprints import (
     FINGERPRINT_LENGTH,
+    connections,
     fingerprints_in_sheet,
     fingerprints_on_board,
     footprint_fingerprint,
@@ -126,6 +127,37 @@ def test_hiding_a_supply_pin_connects_it_so_it_matters(hide):
     assert hidden != symbol_fingerprint([supply])
     shown = _changed(supply, "(length 1.27)", "(length 1.27) (hide no)")
     assert symbol_fingerprint([shown]) == symbol_fingerprint([supply])
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "same"),
+    [
+        ("(pin passive", "(pin input", True),
+        ("(length 1.27)", "(length 2.54) (hide yes)", True),
+        ('"Value" "R"', '"Value" "Resistor"', True),
+        ('"Value" "R")', '"Value" "R") (duplicate_pin_numbers_are_jumpers no)', True),
+        ('"Value" "R")', '"Value" "R") (duplicate_pin_numbers_are_jumpers yes)', False),
+        ('"Value" "R")', '"Value" "R") (jumper_pin_groups ("1" "2"))', False),
+        ('"Value" "R")', '"Value" "R") (power)', False),
+        ('(number "1")', '(number "3")', False),
+        ('(name "")', '(name "A")', False),
+        ("(at 0 3.81", "(at 0 5.08", False),
+    ],
+)
+def test_what_changes_how_a_symbol_connects(old, new, same):
+    assert (connections(_changed(RESISTOR, old, new)) == connections(RESISTOR)) is same
+
+
+def test_a_hidden_supply_pin_connects_by_its_name_only_in_a_part():
+    supply = RESISTOR.replace("passive", "power_in")
+    hidden = _changed(supply, "(length 1.27)", "(length 1.27) (hide yes)")
+    assert connections(hidden) != connections(supply)
+    power = [
+        connections(_changed(text, '(symbol "R" ', f'(symbol "R" {scope} '))
+        for text in (supply, hidden)
+        for scope in ("(power)", "(power global)", "(power local)")
+    ]
+    assert power[:3] == power[3:] and power[0] == power[1] != power[2]
 
 
 def test_a_derived_symbol_has_the_pins_of_its_parent():

@@ -38,6 +38,11 @@ can use it.
 - Without a datasheet, `audit` finds pads that no pin uses, diodes that would be fitted
   backwards, and chips whose pads are numbered the wrong way round. A pin that KiCad marks as
   unconnected may have no pad.
+- `audit` compares the pins of a placed part with the board's own copy of its footprint. It warns
+  if the library's version has lost a pad since then, as KiCad's USB-C sockets did.
+- `seal` no longer stops at a part that KiCad has renamed or removed, or whose library is lost. It
+  takes the part from the project's own sheets and board and names it. If you keep the library in
+  the project, it gets what it lacks. `docs/seal.md` says when this isn't possible.
 - `kt mcp` lets AI assistants use the checks and previews over the Model Context Protocol.
   None of its tools writes a file. It needs Python 3.11 and `kicad-terrarium[mcp]`.
 - `--json` works on every command except `init`, `browse` and `mcp`. `docs/json.md` describes
@@ -94,8 +99,8 @@ can use it.
   saved the project. `KICAD_TERRARIUM_KICAD=10.0` overrides that.
 - Variables are looked up in KiCad's order, `KICAD_CONFIG_HOME` works, and libraries from
   KiCad's Plugin and Content Manager are found.
-- `seal` shows where each part is copied from. If one is missing, it says whether its library
-  isn't registered, can't be found, or doesn't contain it.
+- `seal` shows where each part is copied from. If one is missing and the project has no copy that
+  would do, it says whether its library isn't registered, can't be found, or doesn't contain it.
 - A library file in the project that no table lists is registered by `seal`.
 - `browse`, `list` and `sprout` also offer a project's libraries outside its `library/` folder.
 
@@ -116,6 +121,8 @@ can use it.
 - If a project has a folder called `Library`, `seal` on a Mac writes paths that work on Linux too.
 - A note such as "N/A" in the footprint field of a part that isn't on the board no longer
   stops `seal`.
+- `audit` says once what several parts or sheets have in common, and doesn't look for lost sheets
+  in the folders that KiCad 10 makes when it restores an older version.
 - An error about a damaged file names the file.
 - Boards saved by KiCad 9 with teardrop settings, and symbols in libraries rescued by KiCad 5,
   can be read.

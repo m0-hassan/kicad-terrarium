@@ -19,9 +19,35 @@ If the project already has a folder `Library`, kt uses that one.
 
 The preview names the KiCad version and the file each part comes from. A library that lies in the
 project but isn't in a library table is registered where it is. A 3D model that can't be found is
-listed and left alone. If the source of a symbol or a footprint is gone, `seal` stops before it
-writes. It doesn't use the copy that KiCad keeps in the schematic or the board, because that isn't
-the library you worked with.
+listed and left alone.
+
+## Parts that no library here has
+
+KiCad renames and removes parts in its own libraries, and a library can lie on a computer that you
+don't have any more. KiCad still opens the project, because every sheet has a complete copy of the
+symbols on it, and the board one of every footprint. It draws and makes the design from these
+copies. So if no library here has a part, `seal` takes it from there:
+
+- A symbol gets the name back that it had in the library. If somebody edited it on some parts, the
+  version that most parts have is taken. Versions with different pins are refused, because the next
+  update from the library could leave a wire without its pin.
+- A footprint becomes what a library would have: on the front, not turned, without nets, with
+  `REF**` as its reference, and without the fields that came from the schematic. If placements
+  differ, the version that most of them have is taken. The pads decide first.
+- If you keep the library in the project yourself, it gets the parts that it lacks. The rest of it
+  stays as it is.
+
+The sheets and the board only get the new library names, as always. The preview and the real run
+name the parts that came from there. If KiCad then says that one of them doesn't match the copy in
+the library, that placement was different from the others before, too.
+
+`seal` still stops, and says what you can do, when
+
+- a footprint is assigned in the schematic, but isn't on the board. The schematic only has its name;
+- the library is switched off in KiCad. Then it is here, and one click brings it back;
+- the board was last saved before KiCad 6, or by KiCad 11, whose footprints kt can't take from a
+  board yet;
+- a footprint has something in it that kt can't turn back, such as a dimension.
 
 ## New names for the copies
 
@@ -39,8 +65,9 @@ and one of footprints for each of yours.
 
 Everybody who opens the project finds `Terrarium__Sensors` in KiCad's chooser and can place more of
 its parts. Your complete `Sensors` library stays in your own list. If only the project's table
-listed it, that row goes, because its path works on your computer alone. The preview says so. To
-keep using the rest of it, add it in KiCad to your global libraries.
+listed it, that row goes, because its path works on your computer alone. So does a row that leads
+nowhere any more. The preview says so. To keep using the rest of a library, add it in KiCad to your
+global libraries.
 
 A library that is already inside the project keeps its name and its place.
 
@@ -89,11 +116,13 @@ A refusal changes nothing, exits with code 2, and says what to do next. `seal` s
 - two libraries define a used part differently and the project uses both;
 - two libraries have names that differ only in upper and lower case, which most disks can't store
   side by side;
+- a library's name has a character like `/` in it, which the name of a file can't have;
 - symbols in different file formats would change meaning in one library;
 - a symbol uses a KiCad 11 pin map, which kt doesn't support yet;
 - a file it would change is a link, wasn't created by kt, or is registered under a second name;
-- a definition or footprint is missing. The message says whether its library isn't registered,
-  can't be found, or doesn't contain it.
+- a definition or footprint is missing, and the project
+  [has no copy that would do](#parts-that-no-library-here-has). The message says whether its library
+  isn't registered, can't be found, or doesn't contain it.
 
 The preview and the real run both list every part that is removed from, or replaced in, the
 project's own copies. After a real run `seal` verifies the project. If something is left that it

@@ -491,8 +491,25 @@ def test_a_missing_part_comes_with_the_reason(workspace, row, reason):
     if row == "empty":
         row = workspace.library(workspace.machine / "Mine.kicad_sym", "Other")
     workspace.table(*([("Mine", row, "")] if row else []), where="global")
-    workspace.sheet("Mine:A")
+    without_its_copy = workspace.sheet("Mine:A").read_text().replace('(symbol "Mine:A")', "")
+    workspace.root.write_text(without_its_copy)
     _refused(workspace, f"missing definition.*: A; .*{reason}")
+
+
+@pytest.mark.parametrize(
+    ("footprint", "reason"),
+    [
+        ("Parts:", "invalid footprint ID: 'Parts:'. In KiCad, choose another footprint or none"),
+        ("me/Parts:Pad", "unsafe library nickname: 'me/Parts'. In KiCad, take that footprint from"),
+    ],
+)
+def test_a_footprint_that_no_file_can_be_named_after_is_refused(workspace, footprint, reason):
+    symbols = [f"Foo:{name}" for name in "ABCD"]
+    _sealed_project(workspace, *"ABCD")
+    workspace.sheet(symbols[0], footprint=footprint)
+    _refused(workspace, f"^U1 has an {reason}")
+    workspace.sheet(*symbols, footprint=footprint)
+    _refused(workspace, f"^U1, U2, U3 and 1 more have an {reason}")
 
 
 def test_the_place_a_part_is_copied_from_is_part_of_the_result(workspace):

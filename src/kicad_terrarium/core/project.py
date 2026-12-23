@@ -203,8 +203,8 @@ def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:
 
 
 def is_side_copy(name: str) -> bool:
-    """Whether a folder or file name marks a backup, an autosave or something hidden."""
-    return name.endswith("-backups") or name.startswith((".", "_autosave"))
+    """Whether a folder or file name marks something hidden or one of KiCad's own copies."""
+    return name.endswith("-backups") or name.startswith((".", "_autosave", "_restore_"))
 
 
 def own_entries(folder: Path) -> Iterator[Path]:

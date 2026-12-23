@@ -84,6 +84,29 @@ def symbol_fingerprint(blocks: Iterable[str]) -> str:
     )
 
 
+def connections(block: str) -> str:
+    """How a symbol connects, as text that is equal for two that do it in the same way.
+
+    What type a pin has only matters to KiCad's rule check. That it is hidden matters for the
+    supply pin of a part, which then connects by its name, but not in a power symbol. Those
+    reach all sheets or only their own, and jumpers connect some pins with each other.
+    """
+    symbol = parse(block, "symbol", everything=True)
+    power = symbol.first("power")
+    pins = ([*pin[:4], bool(pin[5]) and power is None, *pin[6:]] for pin in _pins(symbol))
+    jumpers = (
+        sorted(word.text for word in group.words)
+        for groups in symbol.all("jumper_pin_groups")
+        for group in groups.children
+    )
+    others = [
+        power is not None and (power.text() or "global"),
+        symbol.value_of("duplicate_pin_numbers_are_jumpers") == "yes",
+        sorted(jumpers),
+    ]
+    return "\n".join([json.dumps(others), *sorted(map(json.dumps, pins))])
+
+
 def _layers(pad: Node, side: int) -> list[str]:
     """The layers of a pad, with front and back exchanged for one from the other side."""
     names = {word.text for node in pad.all("layers") for word in node.words}

@@ -40,6 +40,42 @@ def board_footprints(board: Node) -> list[Node]:
     return board.all(*_FOOTPRINT_HEADS)
 
 
+def pad_names(footprint: Node) -> list[str]:
+    """Pad numbers or names in a footprint, each once; unnamed pads are left out."""
+    return list(dict.fromkeys(name for pad in footprint.all("pad") if (name := pad.text())))
+
+
+def placed_reference(footprint: Node) -> str:
+    """The reference of a part on the board, which KiCad 7 and older kept in a text."""
+    for field in footprint.all("property", "fp_text"):
+        if (field.text() or "").casefold() == "reference":
+            return field.text(1) or ""
+    return ""
+
+
+def linked_copies(copies: list[Node]) -> list[Node]:
+    """The copies of a footprint that belong to a symbol, or all of them if none does.
+
+    KiCad takes the link away from a footprint that was pasted beside the real one.
+    """
+    return [footprint for footprint in copies if footprint.value_of("path")] or copies
+
+
+def placed_pads(board: Node) -> dict[tuple[str, str], frozenset[str]]:
+    """The pads of each part on a board, by its reference and footprint.
+
+    A part can be there several times, as on a panel. Then a pad has to be on every copy.
+    """
+    placed: dict[tuple[str, str], list[Node]] = {}
+    for footprint in board_footprints(board):
+        part = placed_reference(footprint), footprint.text() or ""
+        placed.setdefault(part, []).append(footprint)
+    return {
+        part: frozenset.intersection(*map(frozenset, map(pad_names, linked_copies(copies))))
+        for part, copies in placed.items()
+    }
+
+
 def linked_library(footprint: Node) -> str:
     """The library a board footprint came from, or nothing for a one-off footprint."""
     library, separator, _name = (footprint.text() or "").partition(":")

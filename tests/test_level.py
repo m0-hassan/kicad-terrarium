@@ -150,8 +150,11 @@ def test_a_row_of_the_project_that_leads_to_kicad_stays(kicad, monkeypatch, inst
     assert verify_project(kicad.root, Level.PORTABLE).ok
 
 
-@pytest.mark.parametrize("here", ["no table", "switched off", "not installed"])
-def test_a_library_that_only_this_computer_lacks_is_left_out(kicad, monkeypatch, here):
+@pytest.mark.parametrize(
+    ("here", "missing"),
+    [("no table", None), ("switched off", "definition"), ("not installed", "footprint")],
+)
+def test_a_library_that_only_this_computer_lacks_is_left_out(kicad, monkeypatch, here, missing):
     if here == "no table":
         (kicad.settings / "sym-lib-table").unlink()
     elif here == "switched off":
@@ -159,8 +162,11 @@ def test_a_library_that_only_this_computer_lacks_is_left_out(kicad, monkeypatch,
         kicad.table(row, where="machine")
     else:
         monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
-    with pytest.raises(WorkflowError, match="cannot seal missing definition"):
-        plan_seal(kicad.root, Level.SEALED)
+    if missing is None:
+        assert plan_seal(kicad.root, Level.SEALED).libraries[0].recovered == ("Device:R",)
+    else:
+        with pytest.raises(WorkflowError, match=f"cannot seal missing {missing}"):
+            plan_seal(kicad.root, Level.SEALED)
     kicad.library(kicad.project / "old/Device.kicad_sym", "R")
     before = kicad.snapshot()
     assert _seal(kicad).left_out == {"symbols": ["Device"], "footprints": ["Resistor_SMD"]}
@@ -176,8 +182,10 @@ def test_a_row_that_is_switched_off_in_the_project_is_refused(kicad):
 
 def test_a_missing_library_of_that_name_is_not_taken_for_kicads(kicad):
     kicad.table(("Device", kicad.machine / "unplugged/Device.kicad_sym", ""), where="machine")
-    with pytest.raises(WorkflowError, match="unplugged"):
-        plan_seal(kicad.root, Level.PORTABLE)
+    result = _seal(kicad)
+    assert result.left_out == {"symbols": [], "footprints": ["Resistor_SMD"]}
+    assert result.libraries[0].recovered == ("Device:R",)
+    assert verify_project(kicad.root, Level.PORTABLE).ok
 
 
 def test_a_copy_from_an_earlier_seal_stays_in_the_project(kicad):
@@ -290,6 +298,20 @@ def test_audit_goes_on_without_kicads_footprints_and_says_so(kicad, monkeypatch,
     assert _found(audit_project(kicad.root, Level.SEALED)) == [
         ("error", "unknown-footprint-library")
     ]
+
+
+@pytest.mark.parametrize(("pads", "code"), [("12", None), ("1", "pin-pad-mismatch")])
+def test_audit_without_kicad_compares_the_parts_that_are_on_the_board(
+    kicad, monkeypatch, pads, code
+):
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
+    _resistor(kicad)
+    drawn = "".join(f'(pad "{name}" smd)' for name in pads)
+    kicad.board.write_text(
+        f'(kicad_pcb (footprint "Resistor_SMD:{RESISTOR}" (property "Reference" "R1") {drawn}))'
+    )
+    expected = [] if code is None else [("error", code)]
+    assert _found(audit_project(kicad.root, Level.PORTABLE)) == expected
 
 
 @pytest.mark.parametrize("name", ["Resistor_SMD:Homemade", "Unknown:Part"])

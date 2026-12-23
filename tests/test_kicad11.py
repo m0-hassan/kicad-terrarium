@@ -58,3 +58,20 @@ def test_a_pin_map_saved_by_kicad_11_is_refused_and_named(saved):
     assert _files(root.parents[1]) == before
     found = [item for item in audit_project(root).findings if item.code == "pin-map-not-checked"]
     assert len(found) == 2
+
+
+def test_a_lost_symbol_can_be_taken_from_the_sheet_but_a_footprint_not_from_the_board(saved):
+    root = saved("plain")
+    parts = root.parents[1] / "parts"
+    (parts / "Parts.kicad_sym").unlink()
+    footprints = shutil.move(parts / "Parts.pretty", parts / "moved")
+    before = _files(root.parents[1])
+    with pytest.raises(WorkflowError, match=r"a board of KiCad 11 yet\. In KiCad, save the foot"):
+        plan_seal(root)
+    assert _files(root.parents[1]) == before
+    shutil.move(footprints, parts / "Parts.pretty")
+    symbols, footprints = plan_seal(root).libraries
+    assert (symbols.recovered, footprints.recovered) == (("Parts:R",), ())
+    plan_seal(root).plan.apply()
+    assert verify_project(root).diagnostics == []
+    assert plan_seal(root).plan.changes == []

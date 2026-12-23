@@ -131,13 +131,23 @@ def test_a_footprint_library_that_is_not_here_is_one_finding(workspace):
 
 
 def test_nested_projects_and_backups_are_not_orphaned_sheets(workspace):
-    for name in ("board-backups/old", "_autosave-x", "panel/panel", "stray"):
+    kicads_own = ("board-backups/old", "_autosave-x", "_restore_backup_2026-10-09T10-21-07/board")
+    for name in (*kicads_own, "panel/panel", "stray"):
         sheet = workspace.project / f"{name}.kicad_sch"
         sheet.parent.mkdir(exist_ok=True)
         sheet.write_text("(kicad_sch)")
     (workspace.project / "panel/panel.kicad_pro").write_text("{}")
     [finding] = audit_project(workspace.root).findings
     assert finding.code == "orphaned-sheet" and finding.path.name == "stray.kicad_sch"
+    assert finding.message == "sheet is not reachable from board.kicad_sch: stray.kicad_sch"
+
+    (workspace.project / "old").mkdir()
+    (workspace.project / "old/power.kicad_sch").write_text("(kicad_sch)")
+    [finding] = audit_project(workspace.root).findings
+    assert finding.path == workspace.root
+    assert finding.message == (
+        "2 sheets are not reachable from board.kicad_sch: stray.kicad_sch and old/power.kicad_sch"
+    )
 
 
 def test_an_unreadable_board_is_a_finding_rather_than_a_crash(workspace):
@@ -196,11 +206,13 @@ def test_a_part_whose_default_footprint_stays_behind_is_pointed_out(workspace):
         kind="fp",
     )
     [finding] = with_default("Mine:Pad")
-    assert "choose Terrarium__Mine:Pad" in finding.message
+    assert finding.message.endswith("; choose Terrarium__Mine:Pad instead")
 
 
-@pytest.mark.parametrize(("second", "count"), [("Mine:Pad", 1), ("Mine:Other", 2)])
-def test_a_part_with_two_stored_copies_is_listed_once_for_each_footprint(workspace, second, count):
+@pytest.mark.parametrize(
+    ("second", "asks_for"), [("Mine:Pad", "Mine:Pad"), ("Mine:Other", "2 footprints from Mine")]
+)
+def test_a_part_with_two_stored_copies_is_one_finding(workspace, second, asks_for):
     _part(workspace, cache={"Parts:R": "12", "R_1": "12"})
     text = workspace.root.read_text()
     for name, value in (("Parts:R", "Mine:Pad"), ("R_1", second)):
@@ -210,6 +222,63 @@ def test_a_part_with_two_stored_copies_is_listed_once_for_each_footprint(workspa
     placed = text[text.index('(symbol (lib_id "Parts:R")') : -1]
     edited = placed.replace("(symbol ", '(symbol (lib_name "R_1") ', 1).replace('"R1"', '"R2"')
     workspace.root.write_text(f"{text[:-1]} {edited})")
-    findings = audit_project(workspace.root).findings
-    assert [item.code for item in findings] == ["lost-default-footprint"] * count
-    assert all(item.message.startswith("Parts:R: ") for item in findings)
+    [finding] = audit_project(workspace.root).findings
+    assert finding.code == "lost-default-footprint"
+    assert finding.message == (
+        f"Parts:R: placed again, it asks for {asks_for}, which others don't have"
+    )
+
+
+def _parts_that_ask(workspace, *wanted):
+    """One part for each default footprint, all of them placed on the same good footprint."""
+    workspace.footprint(workspace.project / "library/Parts.pretty", "Pad")
+    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
+    names = [f"Parts:X{number}" for number in range(1, len(wanted) + 1)]
+    stored = "".join(
+        f'(symbol "{name}" (property "Footprint" "{value}"))'
+        for name, value in zip(names, wanted, strict=True)
+    )
+    placed = "".join(
+        f'(symbol (lib_id "{name}") (property "Reference" "R{number}")'
+        ' (property "Footprint" "Parts:Pad"))'
+        for number, name in enumerate(names, 1)
+    )
+    workspace.root.write_text(f"(kicad_sch (lib_symbols {stored}) {placed})")
+
+
+def test_default_footprints_that_stay_behind_are_one_finding_for_each_library(workspace):
+    _parts_that_ask(workspace, "Mine:A", "Mine:B", "Mine:A", "Mine:A", "Mine:A", "Yours:A")
+    mine, yours = audit_project(workspace.root).findings
+    assert mine.message == (
+        "Parts:X1, Parts:X2, Parts:X3 and 2 more: placed again, they ask for 2 footprints from "
+        "Mine, which others don't have"
+    )
+    assert yours.message == "Parts:X6: placed again, it asks for Yours:A, which others don't have"
+
+    folder = workspace.project / "library/Mine.pretty"
+    workspace.footprint(folder, "A")
+    workspace.footprint(folder, "B")
+    workspace.table(
+        ("Parts", "${KIPRJMOD}/library/Parts.pretty", ""),
+        ("Terrarium__Mine", "${KIPRJMOD}/library/Mine.pretty", ""),
+        kind="fp",
+    )
+    mine, _yours = audit_project(workspace.root).findings
+    assert mine.message.endswith("; choose them from Terrarium__Mine instead")
+    (folder / "B.kicad_mod").unlink()
+    with_copy, without, _yours = audit_project(workspace.root).findings
+    assert "Parts:X1, Parts:X3, Parts:X4 and 1 more: " in with_copy.message
+    assert with_copy.message.endswith("; choose Terrarium__Mine:A instead")
+    assert without.message == "Parts:X2: placed again, it asks for Mine:B, which others don't have"
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_a_library_that_is_reported_already_is_no_second_finding(workspace, registered):
+    _parts_that_ask(workspace, "Mine:A", "Mine:B")
+    text = workspace.root.read_text()
+    workspace.root.write_text(text.replace('"Parts:Pad"', '"Mine:A"', 1))
+    workspace.footprint(workspace.machine / "Mine.pretty", "A")
+    if registered:
+        workspace.table(("Mine", workspace.machine / "Mine.pretty", ""), kind="fp", where="machine")
+    code = "external-footprint-library" if registered else "unknown-footprint-library"
+    assert _codes(workspace) == [code]

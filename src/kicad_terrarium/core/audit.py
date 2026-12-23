@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from kicad_terrarium.core.footprints import (
     board_models,
     embedded_files,
     model_words,
+    placed_pads,
     read_board,
     read_footprint,
 )
@@ -54,6 +56,7 @@ from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 _STACKED = re.compile(r"\[(.+)\]")
 _RANGE = re.compile(r"(\D*)(\d+)-(\D*)(\d+)")
 _LONGEST_RANGE = 1000
+_ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
 
 
 def pin_numbers(written: str) -> set[str]:
@@ -126,6 +129,11 @@ def default_footprints(sheet_text: str) -> dict[str, str]:
     }
 
 
+def _sealed(footprint: FootprintId) -> FootprintId:
+    """What the footprint is called after ``seal`` has copied it into the project."""
+    return replace(footprint, library=TERRARIUM_LIBRARY_PREFIX + footprint.library)
+
+
 @dataclass
 class AuditReport:
     findings: list[Diagnostic] = field(default_factory=list)
@@ -166,6 +174,9 @@ class _Auditor:
         self.stock: StockLibraries | None = None
         self.not_here: Counter[str] = Counter()
         self.unavailable: dict[str, list[_Placement]] = {}
+        self.outside: set[str] = set()
+        self.board = root.with_suffix(".kicad_pcb")
+        self.placed: dict[tuple[str, str], frozenset[str]] = {}
 
     def note(self, code: str, message: str, path: Path, level: DiagnosticLevel = "error") -> None:
         self.report.findings.append(Diagnostic(level, message, path, code))
@@ -185,6 +196,7 @@ class _Auditor:
         )
         libraries = resolve_library_details(self.setup, table_name="fp-lib-table")
         self._check_containment(placements, libraries)
+        self._read_placed_pads()
         for placement in placements:
             self._check_placement(placement, libraries)
         self._check_matches()
@@ -224,6 +236,12 @@ class _Auditor:
                     f"{datasheet.shown}: KiCad has no footprint {package}",
                     datasheet.path,
                 )
+
+    def _read_placed_pads(self) -> None:
+        """What is on the board already. ``_check_board`` reports one that can't be read."""
+        with suppress(ValueError):
+            if self.board.is_file():
+                self.placed = placed_pads(read_board(read_utf8(self.board)))
 
     def _datasheet(self, item: PlacedSymbol) -> Datasheet | None:
         """The file for this part, named after its value or its symbol.
@@ -266,6 +284,7 @@ class _Auditor:
             except PathError:
                 contained = False
             if not contained:
+                self.outside.add(name)
                 self.note(
                     "external-footprint-library",
                     f"footprint library {name!r} is not contained in the project"
@@ -289,10 +308,9 @@ class _Auditor:
         used = [value for text in drawn for value in find_lib_ids(text)]
         symbols = resolve_library_details(self.setup)
         self._report_edited(SYMBOLS, symbols, used, drawn, self.stock)
-        board = self.root.with_suffix(".kicad_pcb")
         used = [word.text for text in drawn for word in footprint_words(text)]
         try:
-            placed = [read_utf8(board)] if board.is_file() else []
+            placed = [read_utf8(self.board)] if self.board.is_file() else []
             used += [value for text in placed for value in board_footprint_ids(text)]
         except ValueError:
             placed = []
@@ -325,8 +343,44 @@ class _Auditor:
         return self._kicad_has(footprint.library, footprint.name)
 
     def _check_defaults(self, placements: list[_Placement], libraries: ResolutionResult) -> None:
-        """Parts that would come without their footprint when somebody places them again."""
-        defaults: dict[tuple[str, str], Path] = {}
+        """Parts that would come without their footprint when somebody places them again.
+
+        A library that is reported already is left out, because its footprints come back with it.
+        """
+        reported = self.outside | self.unavailable.keys()
+        lost: dict[tuple[str, bool], list[tuple[str, FootprintId, Path]]] = {}
+        for (name, value), sheet in sorted(self._defaults(placements).items()):
+            try:
+                footprint = FootprintId.parse(value)
+            except ValueError:
+                continue
+            if footprint.library in reported or self._has_footprint(footprint, libraries):
+                continue
+            sealed = _sealed(footprint)
+            has_copy = sealed.library in libraries.libraries and self._has_footprint(
+                sealed, libraries
+            )
+            lost.setdefault((footprint.library, has_copy), []).append((name, footprint, sheet))
+        for (library, has_copy), parts in lost.items():
+            names = list(dict.fromkeys(name for name, _footprint, _sheet in parts))
+            asked = list(dict.fromkeys(footprint for _name, footprint, _sheet in parts))
+            if len(asked) == 1:
+                what, hint = str(asked[0]), f"choose {_sealed(asked[0])} instead"
+            else:
+                what = f"{len(asked)} footprints from {library}"
+                hint = f"choose them from {_sealed(asked[0]).library} instead"
+            self.note(
+                "lost-default-footprint",
+                f"{shortened(names)}: placed again, {'it asks' if len(names) == 1 else 'they ask'} "
+                f"for {what}, which others don't have{f'; {hint}' if has_copy else ''}",
+                parts[0][2],
+                "warning",
+            )
+
+    @staticmethod
+    def _defaults(placements: list[_Placement]) -> dict[tuple[str, str], Path]:
+        """Each used symbol with the footprint it asks for, and the first sheet that has it."""
+        found: dict[tuple[str, str], Path] = {}
         for sheet in dict.fromkeys(item.sheet for item in placements):
             parts = {
                 item.item.definition: str(item.item.symbol_id)
@@ -335,26 +389,8 @@ class _Auditor:
             }
             for definition, value in default_footprints(read_utf8(sheet)).items():
                 if definition in parts:
-                    defaults.setdefault((parts[definition], value), sheet)
-        for (name, value), sheet in sorted(defaults.items()):
-            try:
-                footprint = FootprintId.parse(value)
-            except ValueError:
-                continue
-            if self._has_footprint(footprint, libraries):
-                continue
-            sealed = replace(footprint, library=TERRARIUM_LIBRARY_PREFIX + footprint.library)
-            hint = (
-                f"; choose {sealed} for it"
-                if sealed.library in libraries.libraries and self._has_footprint(sealed, libraries)
-                else ""
-            )
-            self.note(
-                "lost-default-footprint",
-                f"{name}: placed again, it asks for {value}, which others don't have{hint}",
-                sheet,
-                "warning",
-            )
+                    found.setdefault((parts[definition], value), sheet)
+        return found
 
     def _kicad_has(self, library: str, name: str) -> bool:
         """Whether some release of KiCad ships this footprint, or kt has no list to tell."""
@@ -423,13 +459,18 @@ class _Auditor:
         return None
 
     def _check_placement(self, placement: _Placement, libraries: ResolutionResult) -> None:
-        module = self._module(placement, libraries)
-        if module is None:
-            return
+        """Get a part ready for its comparison, unless there is nothing to compare it with."""
         item, text = placement.item, None
-        if not module.is_file():
+        module = self._module(placement, libraries)
+        placed = (
+            self.placed.get((item.reference, item.footprint)) if ":" in item.footprint else None
+        )
+        if module is not None and module.is_file():
+            text = self._read_module(item.reference, module)
+            module = module if text is not None else None
+        elif module is not None and placed is None:
             self.not_here[item.footprint] += 1
-        elif (text := self._read_module(item.reference, module)) is None:
+        if module is None and placed is None:
             return
         if placement.pins is None:
             self.note(
@@ -450,10 +491,10 @@ class _Auditor:
             return
         datasheet = self._datasheet(item)
         footprint, name = FootprintId.parse(item.footprint), item.symbol_id.name
-        pair = Pair(name, placement.pins, footprint, text, datasheet, placement.unconnected)
+        pair = Pair(name, placement.pins, footprint, text, datasheet, placement.unconnected, placed)
         pins = frozenset(placement.pins.items())
-        same = (name, pins, placement.unconnected, footprint, datasheet and datasheet.path)
-        file = module if text is not None else placement.sheet
+        same = (name, pins, placement.unconnected, footprint, datasheet and datasheet.path, placed)
+        file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
 
     def _check_matches(self) -> None:
@@ -466,13 +507,12 @@ class _Auditor:
                 self.note("invalid-footprint", f"{parts}: {match.file.name}: {error}", match.file)
                 continue
             for level, code, message in problems:
-                about_file = datasheet is not None and datasheet.shown in message
-                self.note(
-                    code,
-                    f"{parts}: {message}",
-                    datasheet.path if datasheet is not None and about_file else match.file,
-                    level,
-                )
+                path = match.file
+                if datasheet is not None and datasheet.shown in message:
+                    path = datasheet.path
+                elif match.pair.placed is not None and code in _ABOUT_PLACED_PADS:
+                    path = self.board
+                self.note(code, f"{parts}: {message}", path, level)
         for part, datasheet in self.datasheets.items():
             if datasheet is not None and part not in self.named:
                 self.note(
@@ -513,29 +553,34 @@ class _Auditor:
                 self.report.findings.append(problem)
 
     def _check_board(self) -> None:
-        path = self.root.with_suffix(".kicad_pcb")
-        if not path.is_file():
+        if not self.board.is_file():
             return
         try:
-            board = read_board(read_utf8(path))
+            board = read_board(read_utf8(self.board))
         except ValueError as error:
-            self.note("invalid-board", f"cannot read {path.name}: {error}", path)
+            self.note("invalid-board", f"cannot read {self.board.name}: {error}", self.board)
             return
         for footprint, embedded in board_models(board):
-            self._check_models(footprint, path, embedded)
+            self._check_models(footprint, self.board, embedded)
 
     def _check_orphans(self, reached: set[Path]) -> None:
         """Sheets nobody opens, leaving out backups and projects of their own."""
-        folder = self.root.parent
-        for candidate in own_entries(folder):
-            if candidate.suffix == ".kicad_sch" and candidate.resolve() not in reached:
-                self.note(
-                    "orphaned-sheet",
-                    f"sheet is not reachable from {self.root.name}: "
-                    f"{candidate.relative_to(folder)}",
-                    candidate,
-                    "warning",
-                )
+        orphans = [
+            entry
+            for entry in own_entries(self.root.parent)
+            if entry.suffix == ".kicad_sch" and entry.resolve() not in reached
+        ]
+        if not orphans:
+            return
+        several = len(orphans) > 1
+        names = listed([entry.relative_to(self.root.parent).as_posix() for entry in orphans])
+        self.note(
+            "orphaned-sheet",
+            f"{f'{len(orphans)} sheets are' if several else 'sheet is'} not reachable from "
+            f"{self.root.name}: {names}",
+            self.root if several else orphans[0],
+            "warning",
+        )
 
 
 def audit_project(root: Path, level: Level = DEFAULT_LEVEL) -> AuditReport:
