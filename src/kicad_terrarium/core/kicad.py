@@ -13,12 +13,14 @@ import plistlib
 import re
 import sys
 from collections.abc import Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
 from kicad_terrarium.core.discover import read_schematic
 from kicad_terrarium.core.io import content_digest, home_path, read_utf8
+from kicad_terrarium.core.project import project_settings
 
 VERSION_VARIABLE = "KICAD_TERRARIUM_KICAD"
 SHARE_VARIABLE = "KICAD_TERRARIUM_SHARE"
@@ -332,10 +334,8 @@ def _text_variables(root: Path | None) -> dict[str, str]:
     if not project_file.is_file():
         return {}
     values: object = None
-    try:
-        values = json.loads(read_utf8(project_file)).get("text_variables")
-    except (OSError, ValueError, AttributeError):
-        pass
+    with suppress(OSError, ValueError):
+        values = project_settings(project_file).get("text_variables")
     found = {"PROJECTNAME": root.stem}
     if isinstance(values, dict):
         found.update({key: value for key, value in values.items() if isinstance(value, str)})

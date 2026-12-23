@@ -152,6 +152,22 @@ def test_paths_are_expanded_like_in_kicad(workspace, monkeypatch):
     assert unresolved_variables(setup.expand("${LOOP}")) == ["LOOP"]
 
 
+@pytest.mark.parametrize(
+    ("content", "family"),
+    [
+        ('\ufeff{"text_variables": {"FAMILY": "rf"}}', "rf"),
+        ("[]", None),
+        ("{", None),
+        ('{"text_variables": ["FAMILY"]}', None),
+    ],
+)
+def test_text_variables_are_read_from_any_project_file(workspace, content, family):
+    (workspace.project / "board.kicad_pro").write_text(content, encoding="utf-8")
+    setup = find_setup(workspace.root)
+    assert setup.lookup("FAMILY") == family
+    assert setup.lookup("PROJECTNAME") == "board"
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="app bundles only exist on a Mac")
 def test_a_mac_app_is_matched_to_the_settings_by_its_version(workspace, monkeypatch, tmp_path):
     monkeypatch.delenv("KICAD_TERRARIUM_SHARE")
