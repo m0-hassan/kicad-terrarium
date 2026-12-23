@@ -1,7 +1,7 @@
 """The pad comparison, on the footprints that KiCad ships.
 
-These pairs hold the limits in ``core.pads`` in place. Without KiCad they are skipped,
-unless ``KT_TEST_KICAD`` says that it has to be there.
+These pairs hold the limits in ``core.pads`` and ``core.overlay`` in place. Without KiCad
+they are skipped, unless ``KT_TEST_KICAD`` says that it has to be there.
 """
 
 import os
@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from kicad_terrarium.core.pads import compare_pads, read_pads
+from kicad_terrarium.core.overlay import compare_pads
+from kicad_terrarium.core.pads import read_pads
 
 FOLDERS = (
     Path("/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints"),
