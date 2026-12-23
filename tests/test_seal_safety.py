@@ -431,7 +431,7 @@ def test_sprout_refuses_vaults_it_would_break(workspace):
     vault = workspace.machine / "vault"
     workspace.library(vault / "Unpacked.kicad_symdir/X.kicad_sym", "X")
     workspace.library(vault / "Passives.kicad_sym", "R")
-    with pytest.raises(WorkflowError, match="unpacked library"):
+    with pytest.raises(ValueError, match="unpacked library"):
         plan_sprout(chosen, vault / "Unpacked.kicad_symdir")
     with pytest.raises(WorkflowError, match="unpacked library"):
         plan_sprout(chosen, vault, library="Unpacked")

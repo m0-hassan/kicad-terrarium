@@ -15,6 +15,7 @@ from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.library import (
     LibrarySource,
     SymbolSource,
+    check_vault,
     discover_libraries,
     source_definitions,
 )
@@ -164,31 +165,15 @@ def _library_in_vault(source: LibrarySource, vault: Path) -> str:
     return namesakes[0].selector if namesakes else source.nickname
 
 
-def _safe_vault_destination(vault: Path, library: str | None, fallback: str) -> tuple[Path, str]:
-    """The one packed file a sprouted symbol goes into, and its library name."""
-    if vault.suffix == ".kicad_symdir":
-        raise WorkflowError(
-            f"{vault.name} is an unpacked library, which kt can read but not add to; "
-            "use a .kicad_sym file or an ordinary folder as the vault"
-        )
-    if vault.is_file() and vault.suffix != ".kicad_sym":
-        raise WorkflowError(f"file vault must end in .kicad_sym: {vault}")
-    if vault.is_file() or (not vault.exists() and vault.suffix == ".kicad_sym"):
-        nickname = validate_library_nickname(vault.stem)
-        if library is not None and library != nickname:
-            raise WorkflowError(
-                f"file vault has one library named {nickname!r}; --library cannot change it"
-            )
-        return vault.resolve(), nickname
-    parts = Path(library or fallback).parts
+def _file_in_vault(vault: Path, library: str) -> Path:
+    """The file of a library in a vault folder, which may be new. ``library`` is its path there."""
+    parts = Path(library).parts
     if not parts or any(part in {"", ".", ".."} for part in parts):
         raise WorkflowError("vault sub-library path is invalid")
     for part in parts:
         validate_library_nickname(part)
         if part.casefold().endswith(".kicad_symdir"):
             raise WorkflowError(f"{part} is an unpacked library, which kt can't add to")
-    nickname = parts[-1]
-    destination = vault.joinpath(*parts[:-1], f"{nickname}.kicad_sym")
     selector = "/".join(parts)
     for existing in discover_libraries(vault, problems=[]):
         if existing.selector.casefold() != selector.casefold():
@@ -203,7 +188,7 @@ def _safe_vault_destination(vault: Path, library: str | None, fallback: str) -> 
                 f"the vault already has a library called {existing.selector}; add "
                 f"--library {existing.selector} to use it, or choose another name"
             )
-    return destination, nickname
+    return vault.joinpath(*parts[:-1], f"{parts[-1]}.kicad_sym")
 
 
 def plan_sprout(
@@ -212,10 +197,20 @@ def plan_sprout(
     *,
     library: str | None = None,
 ) -> TransferResult:
-    """Plan a symbol transfer into a file vault or nested library folder."""
-    home = source.library.nickname if library else _library_in_vault(source.library, vault)
-    destination, nickname = _safe_vault_destination(vault, library, home)
-    folder = destination.parent if vault.suffix == ".kicad_sym" else vault
+    """Plan a symbol transfer into a vault, which is one library or a folder of them."""
+    check_vault(vault)
+    if vault.suffix == ".kicad_sym":
+        nickname = vault.stem
+        if library not in {None, nickname}:
+            raise WorkflowError(
+                f"file vault has one library named {nickname!r}; --library cannot change it"
+            )
+        destination = vault.resolve()
+        folder = destination.parent
+    else:
+        destination = _file_in_vault(vault, library or _library_in_vault(source.library, vault))
+        nickname = destination.stem
+        folder = vault
     plan = OperationPlan(folder)
     for file in source.library.files:
         plan.guard(file)
