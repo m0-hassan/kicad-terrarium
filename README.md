@@ -73,7 +73,7 @@ The project now carries its own copies in `library/terrarium/`. Delete the
 
 Partly, and by hand. A schematic keeps a copy of every symbol in it, and a board keeps its
 footprints, so both open on any computer. The libraries behind them stay on yours. Nobody else
-can place your part a second time, update it, or see where it came from, and your own 3D models
+can pick your part from its library, update it, or see where it came from, and your own 3D models
 are missing. KiCad can export the used parts to a new library and embed the models, one editor
 at a time.
 
