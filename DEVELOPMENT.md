@@ -74,7 +74,11 @@ src/kicad_terrarium/
     browse.py              pure navigation/search state
     page.py                a page of styled characters as plain data
     strokes.py             thin lines drawn with ordinary characters
-    sketch.py              a symbol as such a drawing, for the preview
+    sketch.py              a symbol as such a drawing, for the preview, and its rules
+    sketch_symbol.py       what a drawing has to know about a symbol
+    sketch_chip.py         a box with pins around it, laid out anew
+    sketch_shape.py        every other symbol, in the shape that it has in KiCad
+    sketch_pieces.py       what all these drawings share: grid, tones, outlines, pins
     fern.py                the fern around a part or the name, and its wind
     repoint.py             targeted library-reference edits
 ```

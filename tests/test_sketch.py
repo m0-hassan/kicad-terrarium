@@ -1,7 +1,8 @@
 import pytest
 
 from kicad_terrarium.core.extract import symbol_definitions
-from kicad_terrarium.core.sketch import NAME, NUMBER, PIN, draw_sketch, read_sketch
+from kicad_terrarium.core.sketch import draw_sketch, read_sketch
+from kicad_terrarium.core.sketch_pieces import NAME, NUMBER, PIN
 
 
 def pin(x, y, angle, name, number, shape="line", extra=""):
