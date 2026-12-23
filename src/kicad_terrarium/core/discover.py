@@ -1,162 +1,199 @@
-"""Discover project references without depending on KiCad's indentation.
+"""Read what a schematic places, and edit those exact spans.
 
-KiCad files are S-expressions, but Terrarium deliberately does not round-trip
-them through an object model. This module reads only the forms it needs and
-edits exact source spans, preserving every unknown field around them.
+KiCad matches its own field names in any letter case, and lets a placement take
+its footprint from several places: the ``Footprint`` field, an instance on one
+sheet path, or a design variant. Everything here follows the order and rules of
+KiCad's reader, ``sch_io_kicad_sexpr_parser.cpp``.
 """
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from kicad_terrarium.core.models import PlacedSymbol, SymbolId
 from kicad_terrarium.core.sexpr import (
-    Form,
+    Node,
+    Replacement,
     SExprError,
+    Word,
     apply_replacements,
-    atoms,
-    child_forms,
-    forms,
-    quote,
-    quoted_tokens,
+    parse,
 )
 
+FIRST_LITERAL_TILDE = 20250318
+_SHEET_FILE_FIELDS = {"sheetfile", "sheet file"}
 
-def _first_string(text: str, form: Form) -> str | None:
-    tokens = quoted_tokens(text, form)
-    return tokens[0].value if tokens else None
+
+def file_version(root: Node) -> int:
+    """The ``(version N)`` of a KiCad document, or 0 when it has none."""
+    value = root.value_of("version")
+    if value is None:
+        return 0
+    if not value.isdigit():
+        raise SExprError(f"invalid format version: {value!r}")
+    return int(value)
+
+
+def read_schematic(text: str) -> Node:
+    return parse(text, "kicad_sch")
+
+
+def symbol_name(written: str) -> str:
+    """A symbol name or ID as KiCad compares it; older files escape the slash."""
+    return written.replace("{slash}", "/")
+
+
+def _field(node: Node) -> tuple[str, Word]:
+    """A ``(property ...)`` form's name in lower case, and its value."""
+    words = node.words
+    if words and words[0].text == "private" and not words[0].quoted:
+        words = words[1:]
+    if len(words) < 2:
+        raise SExprError("a field has no name or no value")
+    return words[0].text.casefold(), words[1]
+
+
+def lib_id_word(placement: Node) -> Word:
+    """The library link of a placed symbol, which every placement has to have."""
+    link = placement.first("lib_id")
+    word = link.word() if link is not None else None
+    if word is None:
+        raise SExprError("a placed symbol has no library link")
+    return word
 
 
 def find_lib_ids(text: str) -> list[str]:
-    """Return every structurally valid ``lib_id`` in source order."""
-    result: list[str] = []
-    all_forms = forms(text)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == "kicad_sch"]
-    if len(roots) != 1:
-        raise SExprError(f"expected one kicad_sch root, found {len(roots)}")
-    for form in all_forms:
-        if form.head == "lib_id" and (value := _first_string(text, form)) is not None:
-            result.append(value)
-    return result
+    """Return every placed symbol's ``lib_id`` in source order.
+
+    Groups made from a design block have a ``lib_id`` too, but it names the block
+    rather than a symbol.
+    """
+    placements = read_schematic(text).all("symbol")
+    return [symbol_name(lib_id_word(placement).text) for placement in placements]
 
 
 def sheet_files(text: str) -> list[str]:
-    """Return filenames from KiCad ``Sheetfile`` properties."""
-    all_forms = forms(text)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == "kicad_sch"]
-    if len(roots) != 1:
-        raise SExprError(f"expected one kicad_sch root, found {len(roots)}")
-    candidates = [
-        property_form
-        for sheet in child_forms(all_forms, roots[0], "sheet")
-        for property_form in child_forms(all_forms, sheet, "property")
+    """The file name written in every child sheet. KiCad 6 called it "Sheet file"."""
+    names: list[str] = []
+    for sheet in read_schematic(text).all("sheet"):
+        fields = map(_field, sheet.all("property"))
+        written = [word.text for name, word in fields if name in _SHEET_FILE_FIELDS]
+        if not written or not written[-1]:
+            raise SExprError("a child sheet has no file name")
+        names.append(written[-1])
+    return names
+
+
+def cached_symbols(text: str) -> list[tuple[str, Node]]:
+    """The copies of library symbols that a schematic keeps, with the name of each."""
+    return [
+        (symbol_name(symbol.text() or ""), symbol)
+        for cache in read_schematic(text).all("lib_symbols")
+        for symbol in cache.all("symbol")
     ]
-    result: list[str] = []
-    for form in candidates:
-        if form.head != "property":
-            continue
-        values = quoted_tokens(text, form)
-        if len(values) >= 2 and values[0].value == "Sheetfile":
-            result.append(values[1].value)
-    return result
 
 
-def library_counts(lib_ids: list[str]) -> Counter[str]:
-    """Count placed-symbol references by library nickname."""
-    return Counter(lib_id.split(":", 1)[0] for lib_id in lib_ids if ":" in lib_id)
+def _instance_paths(placement: Node) -> Iterator[Node]:
+    for instances in placement.all("instances"):
+        for project in instances.all("project"):
+            yield from project.all("path")
 
 
-def _bool_field(text: str, children: list[Form], head: str, default: bool) -> bool:
-    field = next((child for child in children if child.head == head), None)
+def _own_footprints(placement: Node) -> Iterator[Word]:
+    """Every footprint a placement is given outside its variants, in source order."""
+    for child in placement.children:
+        if child.head == "property":
+            name, value = _field(child)
+            if name == "footprint":
+                yield value
+        elif child.head in {"default_instance", "instances"}:
+            for node in child.walk():
+                if node.head == "footprint" and node.words:
+                    yield node.words[0]
+
+
+def variant_footprints(owner: Node) -> Iterator[Word]:
+    """Footprints that design variants give to a placement or a board footprint."""
+    for variant in owner.all("variant"):
+        for field in variant.all("field"):
+            value = field.first("value")
+            if (field.value_of("name") or "").casefold() == "footprint" and value is not None:
+                yield from value.words[:1]
+
+
+def _means_blank(root: Node) -> set[str]:
+    """Values that leave a field empty; "~" stopped being one in KiCad 10's format."""
+    return {"", "~"} if file_version(root) < FIRST_LITERAL_TILDE else {""}
+
+
+def footprint_words(text: str) -> list[Word]:
+    """Every place in a schematic that names a footprint."""
+    root = read_schematic(text)
+    words: list[Word] = []
+    for placement in root.all("symbol"):
+        words += _own_footprints(placement)
+        for path in _instance_paths(placement):
+            words += variant_footprints(path)
+    for instances in root.all("symbol_instances"):
+        for path in instances.all("path"):
+            words += (node.words[0] for node in path.all("footprint") if node.words)
+    blank = _means_blank(root)
+    return [word for word in words if word.text not in blank]
+
+
+def _switched_on(placement: Node, head: str, default: bool) -> bool:
+    field = placement.first(head)
     if field is None:
         return default
-    values = atoms(text, field)
-    return not values or values[0].lower() not in {"no", "false", "0"}
+    return field.text() in {None, "yes", "true"}
+
+
+def _placed_symbol(placement: Node, blank: set[str]) -> PlacedSymbol:
+    try:
+        symbol_id = SymbolId.parse(symbol_name(lib_id_word(placement).text))
+    except SExprError:
+        raise
+    except ValueError as error:
+        raise ValueError(f"placed symbol has {error}") from error
+    fields = {name: word.text for name, word in map(_field, placement.all("property"))}
+    footprints = [word.text for word in _own_footprints(placement)]
+    footprint = footprints[-1] if footprints else ""
+    return PlacedSymbol(
+        reference=fields.get("reference", "?"),
+        symbol_id=symbol_id,
+        value=fields.get("value", ""),
+        footprint="" if footprint in blank else footprint,
+        on_board=_switched_on(placement, "on_board", True),
+        dnp=_switched_on(placement, "dnp", False),
+        definition=symbol_name(placement.value_of("lib_name") or str(symbol_id)),
+        remapped=any(node.head == "pin_map_override" for node in placement.walk()),
+    )
 
 
 def placed_symbols(text: str) -> list[PlacedSymbol]:
     """Read placed symbols, excluding definitions in ``lib_symbols``."""
-    all_forms = forms(text)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == "kicad_sch"]
-    if len(roots) != 1:
-        return []
-
-    result: list[PlacedSymbol] = []
-    for symbol in child_forms(all_forms, roots[0], "symbol"):
-        children = child_forms(all_forms, symbol)
-        lib_form = next((child for child in children if child.head == "lib_id"), None)
-        lib_id = _first_string(text, lib_form) if lib_form else None
-        if lib_id is None:
-            continue
-        try:
-            symbol_id = SymbolId.parse(lib_id)
-        except ValueError as error:
-            raise ValueError(f"placed symbol has {error}") from error
-        properties: dict[str, str] = {}
-        for prop in children:
-            if prop.head != "property":
-                continue
-            values = quoted_tokens(text, prop)
-            if len(values) >= 2:
-                properties[values[0].value] = values[1].value
-        result.append(
-            PlacedSymbol(
-                reference=properties.get("Reference", "?"),
-                symbol_id=symbol_id,
-                value=properties.get("Value", ""),
-                footprint=properties.get("Footprint", ""),
-                on_board=_bool_field(text, children, "on_board", True),
-                dnp=_bool_field(text, children, "dnp", False),
-            )
-        )
-    return result
+    root = read_schematic(text)
+    blank = _means_blank(root)
+    return [_placed_symbol(placement, blank) for placement in root.all("symbol")]
 
 
-Decider = Callable[[str, str, str, str], str | None]
+Decider = Callable[[PlacedSymbol], str | None]
 
 
 def reassign_footprints(text: str, decide: Decider) -> tuple[str, list[tuple[str, str]]]:
-    """Rewrite only placed-symbol Footprint value spans selected by ``decide``."""
-    all_forms = forms(text)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == "kicad_sch"]
-    if len(roots) != 1:
-        return text, []
-
-    replacements: list[tuple[int, int, str]] = []
+    """Rewrite the Footprint field of each placement that ``decide`` picks one for."""
+    root = read_schematic(text)
+    blank = _means_blank(root)
+    replacements: list[Replacement] = []
     applied: list[tuple[str, str]] = []
-    for symbol in child_forms(all_forms, roots[0], "symbol"):
-        children = child_forms(all_forms, symbol)
-        lib_form = next((child for child in children if child.head == "lib_id"), None)
-        lib_id = _first_string(text, lib_form) if lib_form else None
-        if lib_id is None:
+    for placement in root.all("symbol"):
+        fields = dict(map(_field, placement.all("property")))
+        if "footprint" not in fields:
             continue
-        properties: dict[str, tuple[str, Form]] = {}
-        for prop in children:
-            if prop.head != "property":
-                continue
-            values = quoted_tokens(text, prop)
-            if len(values) >= 2:
-                properties[values[0].value] = (values[1].value, prop)
-        footprint = properties.get("Footprint")
-        if footprint is None:
+        item = _placed_symbol(placement, blank)
+        chosen = decide(item)
+        if chosen is None or chosen == item.footprint:
             continue
-        reference = properties.get("Reference", ("?", footprint[1]))[0]
-        value = properties.get("Value", ("", footprint[1]))[0]
-        new = decide(reference, lib_id, value, footprint[0])
-        if new is None or new == footprint[0]:
-            continue
-        token = quoted_tokens(text, footprint[1])[1]
-        replacements.append((token.start, token.end, quote(new)))
-        applied.append((reference, new))
+        replacements.append(fields["footprint"].replaced_by(chosen))
+        applied.append((item.reference, chosen))
     return apply_replacements(text, replacements), applied
-
-
-def used_symbols(lib_ids: list[str], library: str) -> set[str]:
-    """Symbol names referenced from one exact library nickname."""
-    names: set[str] = set()
-    for lib_id in lib_ids:
-        lib, separator, symbol = lib_id.partition(":")
-        if separator and lib == library:
-            names.add(symbol)
-    return names

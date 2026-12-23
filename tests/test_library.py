@@ -1,3 +1,5 @@
+import pytest
+
 from kicad_terrarium.core.library import discover_libraries, find_symbol_sources
 
 LIB = '(kicad_symbol_lib (version 20251024) (symbol "{name}"))'
@@ -47,3 +49,55 @@ def test_nested_selector_disambiguates_repeated_library_nicknames(tmp_path):
     selected = find_symbol_sources(vault, "Shared", library="b/parts")
     assert len(selected) == 1
     assert selected[0].library.selector == "b/parts"
+
+
+def test_a_project_offers_registered_libraries_outside_its_library_folder(workspace):
+    workspace.library(workspace.project / "library/Main.kicad_sym", "A")
+    workspace.library(workspace.project / "symbols/Custom.kicad_sym", "B")
+    workspace.library(workspace.project / "vendor/Raw.kicad_sym", "C")
+    outside = workspace.library(workspace.machine / "Outside.kicad_sym", "D")
+    workspace.table(
+        ("Main", "${KIPRJMOD}/library/Main.kicad_sym", ""),
+        ("Renamed", "${KIPRJMOD}/symbols/Custom.kicad_sym", ""),
+        ("Outside", outside, ""),
+    )
+    for source in (workspace.project, workspace.root, workspace.root.with_suffix(".kicad_pro")):
+        found = [library.selector for library in discover_libraries(source)]
+        assert found == ["Main", "symbols/Custom"]
+
+
+def test_a_project_without_a_library_folder_is_searched_but_not_its_backups(workspace):
+    (workspace.project / "library").rmdir()
+    for name in ("parts/P", "board-backups/old/P", ".history/P", "panel/P"):
+        workspace.library(workspace.project / f"{name}.kicad_sym", "A")
+    (workspace.project / "panel/panel.kicad_pro").write_text("{}")
+    assert [library.selector for library in discover_libraries(workspace.root)] == ["parts/P"]
+
+
+def test_a_broken_project_table_is_reported(workspace):
+    workspace.library(workspace.project / "library/Main.kicad_sym", "A")
+    (workspace.project / "sym-lib-table").write_text("(oops)")
+    with pytest.raises(ValueError, match="KiCad ignores this table"):
+        discover_libraries(workspace.root)
+    problems = []
+    assert [library.nickname for library in discover_libraries(workspace.root, problems)] == [
+        "Main"
+    ]
+    assert len(problems) == 1
+
+
+def test_an_exact_library_path_beats_the_same_name_in_a_subfolder(tmp_path, workspace):
+    vault = tmp_path / "vault"
+    workspace.library(vault / "Parts.kicad_sym", "A")
+    workspace.library(vault / "nested/Parts.kicad_sym", "A")
+    assert len(find_symbol_sources(vault, "A")) == 2
+    [found] = find_symbol_sources(vault, "A", library="Parts")
+    assert found.library.group == ()
+    [found] = find_symbol_sources(vault, "A", library="nested/Parts")
+    assert found.library.group == ("nested",)
+
+
+def test_a_rescued_symbol_is_known_by_the_name_after_the_colon(workspace):
+    path = workspace.library(workspace.machine / "Old.kicad_sym", '(symbol "old-rescue:IAM-Sim")')
+    [found] = find_symbol_sources(path, "IAM-Sim")
+    assert found.symbol == "IAM-Sim"

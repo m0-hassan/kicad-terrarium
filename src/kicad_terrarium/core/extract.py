@@ -1,12 +1,20 @@
 """Byte-exact symbol extraction from .kicad_sym files.
 
-kiutils must never WRITE a symbol library: round-tripping a KiCad 10 file
-silently drops every `(hide yes)` property flag and mangles `(show_name no)`,
-making all symbol properties visible in the editor. Vendoring therefore
-copies symbol blocks verbatim and only synthesizes the surrounding header.
+Symbol blocks are copied verbatim and only the surrounding header is written, so
+no field is lost that this code doesn't know about.
 """
 
-from kicad_terrarium.core.sexpr import atoms, child_forms, forms, quoted_tokens
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from kicad_terrarium.core.discover import file_version, symbol_name
+from kicad_terrarium.core.formats import changed_reading, read_symbol_library
+from kicad_terrarium.core.sexpr import parse
+
+DEFAULT_VERSION = "20251024"
 
 
 class SymbolConflictError(ValueError):
@@ -17,25 +25,35 @@ class InheritanceError(ValueError):
     """A symbol inheritance graph contains a cycle."""
 
 
+class FormatVersionError(ValueError):
+    """Symbols from different file formats can't share one library safely."""
+
+
+@dataclass(frozen=True)
+class SymbolDefinition:
+    """One symbol block, exactly as written, and the file format it was written for."""
+
+    block: str
+    version: str
+    origin: Path | None = None
+
+    def same_as(self, other: SymbolDefinition) -> bool:
+        """Whether both define the same symbol, whatever their line endings."""
+        if self.block.replace("\r\n", "\n") != other.block.replace("\r\n", "\n"):
+            return False
+        older, newer = sorted((self, other), key=lambda item: int(item.version))
+        return changed_reading(older.block, int(older.version), int(newer.version)) is None
+
+
 def symbol_blocks(lib_text: str) -> dict[str, str]:
     """Top-level (symbol "NAME" ...) blocks, byte-for-byte, keyed by name.
 
-    Found by structural depth, never by indentation: hand-edited libraries
-    legally put `)` and the next `(symbol` on one line, so layout means
-    nothing. A block is any `(symbol` whose paren sits at depth 1, i.e.
-    directly inside `(kicad_symbol_lib`.
+    Libraries rescued by KiCad 5 write ``library:NAME``, and KiCad drops that prefix.
     """
-    all_forms = forms(lib_text)
-    roots = [form for form in all_forms if form.depth == 0]
-    if len(roots) != 1 or roots[0].head != "kicad_symbol_lib":
-        found = roots[0].head if len(roots) == 1 else f"{len(roots)} root forms"
-        raise ValueError(f"expected one kicad_symbol_lib root, found {found}")
     blocks: dict[str, str] = {}
-    for symbol in child_forms(all_forms, roots[0], "symbol"):
-        names = quoted_tokens(lib_text, symbol)
-        if not names:
-            raise ValueError("top-level symbol has no quoted name")
-        name = names[0].value
+    for symbol in read_symbol_library(lib_text).all("symbol"):
+        written = symbol_name(symbol.words[0].text)
+        name = written.partition(":")[2] or written
         block = lib_text[symbol.start : symbol.end]
         if name in blocks and blocks[name] != block:
             raise SymbolConflictError(f"conflicting definitions for symbol {name!r}")
@@ -44,19 +62,13 @@ def symbol_blocks(lib_text: str) -> dict[str, str]:
 
 
 def _parent_name(block: str) -> str | None:
-    all_forms = forms(block)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == "symbol"]
-    if len(roots) != 1:
-        raise ValueError("invalid symbol block")
-    parents = child_forms(all_forms, roots[0], "extends")
-    if len(parents) > 1:
-        raise ValueError("symbol has more than one extends form")
+    parents = parse(block, "symbol").all("extends")
     if not parents:
         return None
-    names = quoted_tokens(block, parents[0])
-    if len(names) != 1:
-        raise ValueError("symbol extends form needs one quoted parent")
-    return names[0].value
+    name = parents[-1].text()
+    if len(parents) > 1 or name is None:
+        raise ValueError("a symbol can only extend one named parent")
+    return symbol_name(name)
 
 
 def extends_closure(wanted: set[str], blocks: dict[str, str]) -> tuple[list[str], set[str]]:
@@ -85,7 +97,7 @@ def extends_closure(wanted: set[str], blocks: dict[str, str]) -> tuple[list[str]
                 break
             chain.append(parent)
             current = parent
-        for n in reversed(chain):  # root ancestor first
+        for n in reversed(chain):
             if n not in seen:
                 seen.add(n)
                 ordered.append(n)
@@ -93,76 +105,97 @@ def extends_closure(wanted: set[str], blocks: dict[str, str]) -> tuple[list[str]
 
 
 def library_version(lib_text: str) -> str:
-    """The `(version N)` of a .kicad_sym, or the current default if absent."""
-    all_forms = forms(lib_text)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == "kicad_symbol_lib"]
-    if len(roots) != 1:
-        raise ValueError("invalid kicad symbol library")
-    versions = child_forms(all_forms, roots[0], "version")
-    values = atoms(lib_text, versions[0]) if len(versions) == 1 else []
-    if not values:
-        return "20251024"
-    if len(values) != 1 or not values[0].isdigit():
-        raise ValueError("invalid symbol-library version")
-    return values[0]
+    """The `(version N)` of a .kicad_sym file."""
+    return str(file_version(read_symbol_library(lib_text)))
 
 
-def _wrap_library(body: str, version: str, newline: str = "\n") -> str:
-    return (
-        f"(kicad_symbol_lib{newline}"
-        f"\t(version {version}){newline}"
-        f'\t(generator "kicad-terrarium"){newline}'
-        f"{body}{newline}){newline}"
+def symbol_definitions(lib_text: str, origin: Path | None = None) -> dict[str, SymbolDefinition]:
+    """Every top-level symbol with the format version that gives it meaning."""
+    version = library_version(lib_text)
+    return {
+        name: SymbolDefinition(block, version, origin)
+        for name, block in symbol_blocks(lib_text).items()
+    }
+
+
+def shared_version(definitions: Mapping[str, SymbolDefinition]) -> str:
+    """The newest format among the definitions, if every one keeps its meaning there.
+
+    A library has a single format version. KiCad reads some content differently
+    from one version to the next, so an older symbol can't always move up.
+    """
+    versions = {definition.version for definition in definitions.values()}
+    if len(versions) < 2:
+        return next(iter(versions), DEFAULT_VERSION)
+    newest = max(versions, key=int)
+    for name, definition in definitions.items():
+        reason = changed_reading(definition.block, int(definition.version), int(newest))
+        if reason is not None:
+            older = str(definition.origin) if definition.origin else "the older library"
+            raise FormatVersionError(
+                f"{name} is in the older {definition.version} format and can't share a library "
+                f"with {newest} symbols: {reason}. Update the older file with "
+                f'kicad-cli sym upgrade "{older}", then try again'
+            )
+    return newest
+
+
+def assemble_library(definitions: Mapping[str, SymbolDefinition]) -> str:
+    """A .kicad_sym file holding the definitions in order, each block unchanged."""
+    blocks = [definition.block for definition in definitions.values()]
+    newline = "\r\n" if any("\r\n" in block for block in blocks) else "\n"
+    version = f"\t(version {shared_version(definitions)})"
+    generator = '\t(generator "kicad-terrarium")'
+    return newline.join(["(kicad_symbol_lib", version, generator, *blocks, ")", ""])
+
+
+def pluck_symbols(
+    source: Mapping[str, SymbolDefinition], wanted: set[str]
+) -> tuple[dict[str, SymbolDefinition], set[str]]:
+    """Definitions to copy for `wanted`, parents first: ({name: definition}, missing)."""
+    ordered, missing = extends_closure(
+        wanted, {name: definition.block for name, definition in source.items()}
     )
+    return {name: source[name] for name in ordered}, missing
 
 
-def assemble_library(names: list[str], blocks: dict[str, str], source_text: str) -> str:
-    """A .kicad_sym file holding `names`, format version copied from source."""
-    newline = "\r\n" if "\r\n" in source_text else "\n"
-    return _wrap_library(
-        newline.join(blocks[name] for name in names),
-        library_version(source_text),
-        newline,
-    )
-
-
-def pluck_symbols(source_text: str, wanted: set[str]) -> tuple[dict[str, str], set[str]]:
-    """Symbol blocks to copy for `wanted`, parents included: ({name: block}, missing)."""
-    blocks = symbol_blocks(source_text)
-    ordered, missing = extends_closure(wanted, blocks)
-    return {n: blocks[n] for n in ordered}, missing
+def _with_version(lib_text: str, version: str) -> str:
+    """The library with only the number in its header changed."""
+    header = read_symbol_library(lib_text).children[0].words[0]
+    return lib_text[: header.start] + version + lib_text[header.end :]
 
 
 def merge_symbols(
-    dest_text: str | None, additions: dict[str, str], version: str = "20251024"
-) -> tuple[str, list[str]]:
-    """Add symbol blocks to a library, skipping names already present.
+    dest_text: str | None,
+    additions: Mapping[str, SymbolDefinition],
+    origin: Path | None = None,
+) -> str:
+    """Add definitions to a library, skipping names already present.
 
-    `dest_text` None creates a new library at `version`; otherwise existing
-    symbols are left byte-for-byte untouched. Returns (library text, names
-    actually added).
+    `dest_text` None creates a new library; otherwise existing symbols are left
+    byte-for-byte untouched. The header moves up to the newest format involved,
+    or the merge is refused when that would change what a symbol means. `origin`
+    names the destination in messages.
     """
     if dest_text is None:
-        newline = "\r\n" if any("\r\n" in block for block in additions.values()) else "\n"
-        return _wrap_library(newline.join(additions.values()), version, newline), list(additions)
-    existing = symbol_blocks(dest_text)
+        return assemble_library(additions)
+    existing = symbol_definitions(dest_text, origin)
     conflicts = [
-        name for name, block in additions.items() if name in existing and existing[name] != block
+        name
+        for name, definition in additions.items()
+        if name in existing and not existing[name].same_as(definition)
     ]
     if conflicts:
         raise SymbolConflictError(
-            "destination already has different definitions for: " + ", ".join(sorted(conflicts))
+            f"{origin or 'destination'} already has different definitions for: "
+            + ", ".join(sorted(conflicts))
         )
-    added = [name for name in additions if name not in existing]
+    added = {name: item for name, item in additions.items() if name not in existing}
     if not added:
-        return dest_text, []
-    all_forms = forms(dest_text)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == "kicad_symbol_lib"]
-    if len(roots) != 1:
-        raise ValueError("destination is not a valid symbol library")
-    close = roots[0].end - 1
-    newline = "\r\n" if "\r\n" in dest_text else "\n"
-    body = newline.join(additions[name] for name in added)
-    prefix = dest_text[:close]
-    separator = "" if prefix.endswith(("\n", "\r")) else newline
-    return prefix + separator + body + newline + dest_text[close:], added
+        return dest_text
+    text = _with_version(dest_text, shared_version({**existing, **added}))
+    close = parse(text).end - 1
+    newline = "\r\n" if "\r\n" in text else "\n"
+    body = newline.join(definition.block for definition in added.values())
+    separator = "" if text[:close].endswith(("\n", "\r")) else newline
+    return text[:close] + separator + body + newline + text[close:]

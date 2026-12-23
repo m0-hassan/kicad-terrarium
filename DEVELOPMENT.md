@@ -22,27 +22,42 @@ size proves electrical suitability is not.
 src/kicad_terrarium/
   cli.py                  Typer assembly and global terminal options only
   presentation.py         botanical palette, NO_COLOR, restrained statuses
+  server.py               MCP tools: the same checks and previews, never a write
   commands/
     common.py              output/config/project/error boundaries
     inspect.py             scan, audit, verify
     transfer.py            list, pluck, sprout, seal
     setup.py               init and fit
     browser.py             curses view/search; no transfer logic
+    serve.py               starts the optional MCP server
   core/
     models.py              precise shared domain records
-    sexpr.py               string-aware source-span scanner
+    sexpr.py               read-only tree that knows every value's source span
     discover.py            placed symbols, sheets, exact footprint edits
     footprints.py          board links and exact model/footprint URI edits
-    project.py             bounded sub-sheet graph traversal
+    project.py             a project's root sheet and its sub-sheets
+    portable.py            path lookups that behave the same on every computer
+    model_files.py         whether a 3D model will be there for others
+    formats.py             format versions, accepted forms, refused features
     extract.py             verbatim definition copy/inheritance/merge
     library.py             packed, unpacked, and nested-vault discovery
     tables.py              structural table parsing and span edits
-    resolve.py             cross-platform KiCad table/path resolution
+    kicad.py               the KiCad version in use: settings, libraries, variables
+    resolve.py             library tables and what each nickname leads to
     verify.py              deep source-completeness proof
-    audit.py               footprint/pad/model primitives
+    audit.py               parts, sheets and models before a handoff
+    matching.py            whether a symbol, footprint and datasheet are one part
+    pads.py                where pads are, and laying one footprint on another
+    datasheets.py          the datasheet files, and comparing pin names
+    scan.py                which libraries and symbols a project uses
+    stock.py               the parts in KiCad's own libraries, for the portable level
+    fingerprints.py        whether a part still has the pins or pads that KiCad released
+    report.py              every result as plain data, for --json and MCP
     managed.py             shared Terrarium namespaces and provenance
+    sources.py             which libraries seal keeps, copies, rebuilds, or refuses
     physical.py            footprint/model half of the seal plan
     sizing.py              validated named R/C assignment policy
+    config.py              the settings file, with mistakes named by field
     io.py                  atomic plans, backups, locks, rollback
     workflows.py           complete preflighted mutation plans
     browse.py              pure navigation/search state
@@ -53,6 +68,11 @@ Dependency direction is one-way: `cli` → `commands` → `core`. Core modules d
 not print, prompt, or depend on Typer/Rich/curses. Commands translate exceptions
 and domain results into concise human output.
 
+`server.py` is a second front end beside `commands`. Both turn results into plain data with
+`core.report`, so `--json` and the MCP tools give the same answers. Its tools stay read-only
+until an approval can name the exact project and every input is checked again before the
+write: a plan that was approved for one project must never run on another.
+
 The command split is by workflow, not one tiny file per verb. Avoid rebuilding a
 single CLI wall, but also avoid fragmenting one operation across arbitrary
 wrappers.
@@ -61,8 +81,8 @@ wrappers.
 
 Do not round-trip project files or symbol libraries through a general object
 serializer. An earlier kiutils path dropped KiCad 10 `(hide yes)` and
-`(show_name no)` details. Terrarium instead uses a small string-aware
-S-expression scanner that records exact spans.
+`(show_name no)` details. Terrarium reads a file into a small tree in which
+every node and value knows its exact place in the text, and edits those spans.
 
 Rules:
 
@@ -74,7 +94,43 @@ Rules:
 - assembled wrapper text may be synthesized, but copied blocks may not;
 - malformed input is a hard, user-facing error — never “best effort” output.
 
-`core.sexpr` is intentionally not a full AST or serializer. Keep it small.
+`core.sexpr` never writes a file back from its tree. Keep it small, and never
+search a file's text for something the tree can answer: a quoted-token scan once
+missed every unquoted value.
+
+Large boards decide how fast kt feels, so three things protect their speed:
+
+- Forms named in `UNREAD` are recognized as a whole and left out of the tree. They make up
+  half of a big board. Before you read one of them, take its name off the list; a test
+  fails if you forget. Footprint files are small, so `core.pads` reads them with
+  `everything=True` instead.
+- The garbage collector is paused while a file is read, and the trees are dropped before
+  the program ends. Otherwise Python goes through millions of live objects again and
+  again.
+- `core.sexpr` keeps recent trees up to a total size. A big board pushes everything else
+  out, so finish with the schematics before you read the board.
+
+A file is only as good as KiCad thinks it is. These rules come from KiCad's
+source and were confirmed with `kicad-cli`:
+
+- One unreadable file in a `.pretty` or unpacked symbol folder makes KiCad drop
+  the whole library, so `verify` reads all of them, not just the used ones.
+- KiCad doesn't look below the top level of either kind of folder. It does read
+  hidden files there, including the `._` files that macOS leaves on some disks.
+- A symbol library must start with its version. Files newer than the installed
+  KiCad don't load.
+- Library tables have their own, much stricter syntax than every other file. No
+  comments, no text before the first bracket, and no space before a value's
+  closing bracket. `core.tables` follows KiCad's grammar to the letter.
+- The last row with a nickname wins, even when it is switched off, and a project
+  row hides the global one in either case.
+- A value means the same with or without quotes.
+- KiCad 9 writes `filter_ratio` in teardrop settings without its opening bracket.
+  Generic parsers fail on such boards; `core.sexpr` allows that one word.
+
+`core.formats` keeps the forms each kind of library file may contain. When a new
+KiCad adds one, add it there, and run the lists against KiCad's own libraries,
+because a missing entry turns a good library into a false error.
 
 ## Symbol-library invariants
 
@@ -83,6 +139,16 @@ Rules:
 - Every selected symbol includes the transitive closure of `(extends ...)`
   parents, parents first.
 - A same-name, byte-different definition is a conflict, not a duplicate to skip.
+  Line endings don't count as a difference; the file's format version does when
+  it changes what the block means.
+- A library file has one format version, and KiCad reads some content differently
+  from one version to the next. `core.formats` lists those boundaries. Never file
+  a block under another version without asking it. A version newer than
+  `NEWEST_KNOWN_VERSION` is never assumed to be harmless; read KiCad's parser and
+  add its rules before raising that number.
+- Before 20230122, KiCad swapped the ends of arcs over 180 degrees. `core.formats`
+  finds them by the angle at the arc's middle point, which is half the arc on the
+  far side and so drops below 90 degrees exactly when the arc exceeds 180.
 - Ordinary vault directories contain sub-libraries. A `.kicad_symdir` denotes
   one unpacked logical library. KiCad itself permits any folder as an unpacked
   source; table-resolved folders are therefore treated as one library.
@@ -96,11 +162,11 @@ Rules:
 `seal` is in-place project finalization, not a substitute for ERC/DRC and not a
 mandatory pre-commit ritual.
 
-Default sealing uses namespaced project-local dependencies:
+Sealing uses namespaced project-local dependencies:
 
-- map an external `Connector` source to `Terrarium__Connector`;
+- map an external `Sensors` source to `Terrarium__Sensors`;
 - write its used definition closure under
-  `library/terrarium/Connector.kicad_sym`;
+  `library/terrarium/Sensors.kicad_sym`;
 - rewrite only matching `lib_id` and cached-symbol identifiers;
 - register the namespaced source with a portable `${KIPRJMOD}` URI;
 - keep the original global nickname unshadowed and searchable;
@@ -110,7 +176,18 @@ Default sealing uses namespaced project-local dependencies:
 - migrate only old project libraries whose table description identifies them
   as Terrarium-managed;
 - fail on a reserved-nickname collision or unregistered canonical destination;
-- fail the entire plan if any used definition or parent is unresolved.
+- fail the entire plan if any used definition or parent is unresolved;
+- take each used symbol from the library it was asked for, and use the other
+  sources of the same output only to fill gaps;
+- fail when two used sources disagree about a name. If every placement moved to
+  one of them, the managed copy is replaced and reported;
+- report every definition the managed copy loses or gets a new version of;
+- leave a managed file alone when it already holds the right definitions, and
+  refuse to change one that another table row also uses.
+
+`core.sources` makes these decisions for symbols and footprints alike.
+`SourceCase` names every situation a used library can be in. Add a new situation
+there, not as a branch in `workflows.py` or `physical.py`.
 
 There is at most one managed output library per logical source. Never create
 one file per symbol. Multiple per-source files preserve collision domains and
@@ -118,7 +195,7 @@ provenance without copying complete upstream catalogs.
 
 Footprint sealing mirrors those principles:
 
-- map external `Resistor_SMD` to `Terrarium__Resistor_SMD`;
+- map an external `Sensors` to `Terrarium__Sensors`;
 - copy only referenced `.kicad_mod` files into one managed `.pretty` directory;
 - rewrite exact schematic Footprint properties and matching board links;
 - preserve valid user-owned project-local footprint libraries;
@@ -141,6 +218,57 @@ KiCad 6+ embeds symbol copies in schematics and footprint geometry in boards.
 footprint sources plus non-stock model files also travel. `audit` separately
 checks physical coherence such as assignments and pin/pad agreement.
 
+### KiCad's own libraries
+
+`models.DEFAULT_LEVEL` is `portable`: KiCad's own parts stay outside. The commands and the
+functions in core take their default from there, and a test keeps the MCP server the same.
+
+Everybody who has KiCad has these parts, so by default people see what is wrong with their
+project, not a list of parts that nobody lacks. What the full copy protects against is KiCad's
+next major version, which removes some parts and gives others new pins or pads.
+
+Other computers don't share this one's settings. `stock.stock_name` says which library a
+nickname means there, and `sources.kicads_own` whether it means the same one here:
+
+- Without a row here, or with a global row into KiCad's own folder, it means KiCad's library.
+  That the user switched the row off or didn't install KiCad makes no difference.
+- A project row travels with the project, so its path decides, not its nickname.
+- A global row to anywhere else is a library that others don't have, whatever it is called.
+
+`verify` only looks at the project, so it gives the same answer everywhere and can't see the
+last case. `seal` copies that library and `audit` reports it.
+
+`seal` leaves a library out if every release in the list ships every used part. Otherwise it
+copies all used parts of that library. A copy from an earlier seal stays, and kt doesn't say
+whether it still equals KiCad's part.
+
+The list to use depends on the format of the project's sheets, never on the KiCad that is
+installed here. Where KiCad's footprints are missing, as on most CI runners, `audit` can't
+compare pads. It says so once and still compares the pins with the datasheets. It must never
+call something an error there that passes with KiCad installed.
+
+### Parts changed inside KiCad
+
+Where a user may write to KiCad's folder, as on a Mac, KiCad saves edited parts into its own
+libraries. Nobody else has them, although the names are on the list. `sources.edited_parts`
+finds such parts, by the same rule for `seal` and `audit`:
+
+- The list has an 18-bit fingerprint for each version of each part. It covers the pins, or
+  the pads and holes, but not texts, drawings, 3D models or how a file is written. Saving a
+  library again in KiCad doesn't change it.
+- Only files saved more than an hour later than most libraries are compared, so an untouched
+  KiCad costs nothing. An edit within that hour isn't found.
+- As long as the copies in the sheets, or on the board, are still KiCad's, there is nothing
+  to report, because everybody has what the project uses. KiCad's rounding can change the
+  fingerprint of a footprint that was turned on the board, but that is rare.
+- A version counts as KiCad's if it is on the list for the project's KiCad or on the one for
+  the KiCad that is installed here.
+
+One false alarm remains, for a KiCad that is newer than the list: its developers changed a used
+part, and the file is newer than the rest, because somebody saved into that library or because
+the update only replaced some files. The message therefore names the last release that kt knows.
+`verify` only reads the project, so it can't see any of this.
+
 ## Mutation protocol
 
 Every write command must build one `OperationPlan` before applying it.
@@ -148,39 +276,148 @@ Every write command must build one `OperationPlan` before applying it.
 The plan owns:
 
 1. explicit filesystem boundaries;
-2. expected SHA-256 state for every destination;
-3. known KiCad project and changed-asset lock-file checks;
+2. expected SHA-256 state for every destination and every input;
+3. an exclusive lock on each boundary folder while it is applied, and known KiCad
+   project and changed-asset lock-file checks;
 4. same-directory temporary staging and `fsync`;
-5. unique adjacent recovery backups;
+5. unique recovery backups beside each file, all ending in `.bak` so that one
+   ignore pattern covers them;
 6. atomic `os.replace` commits;
-7. reverse-order rollback after a partial failure.
+7. reverse-order rollback after a partial failure or Ctrl-C.
+
+Read inputs through the plan (`read_text`, `read_bytes`, `list_folder`), or give
+it the digests of files that were read elsewhere (`guard`, `expect`). `apply`
+checks all of them again and stops if one has changed. Links are never followed
+below a boundary.
+
+The lock is `flock` on the folder itself, so it leaves no file behind and can't outlive
+its process. Windows and some network drives don't have it. There, a backup is still
+never written over, and a step that another kt has already done counts as done, so
+two identical runs end in the same whole project.
+
+Rollback restores a file only if it still holds what kt wrote. Anything newer is
+left alone, and the message names the backup to compare with.
+
+Several files can't be replaced in a single step, so a power cut or `kill -9` can leave
+some files new and some old. `PlannedChange.turn` puts the changes in an order in which
+the next `kt seal` can finish the work: libraries and models, tables, sheets and board,
+removals. A library that is there but in no table is accepted if nothing in it has to
+change. The next run also deletes the temporary files if it could lock the folder. The
+`.bak` files made just before are the way back.
 
 Dry-run output is rendered from the same plan that real execution applies. Do
 not add direct `Path.write_text`, `unlink`, or one-off `.bak` logic to commands.
 
-Mutating operations traverse sheets with `allow_external=False`. A project may
-legally reference an external sheet, but Terrarium must surface that boundary
+Commands that write start from `require_own_root`: the project's only root sheet,
+next to its `.kicad_pro`. Anything less would treat the rest of the project's
+parts as unused.
+
+A project may legally reference a sheet outside its folder. `project_schematics` refuses it
 instead of silently changing another project.
 
 ## Resolution behavior
 
-`core.resolve` handles:
+`core.kicad` picks one KiCad version per command and takes its settings, stock
+libraries, and path variables together. `core.resolve` then reads the library
+tables. Both follow KiCad's source, not its documentation:
 
-- project tables shadowing global tables, including broken project entries;
-- an explicit global-only view used to migrate a known shadow without
-  pretending normal KiCad resolution falls through it;
-- nested `(type "Table")` indirection with cycle detection;
-- macOS and Linux/XDG configuration roots (Windows is not currently supported);
-- `${KIPRJMOD}` and versioned KiCad symbol/footprint/model/template variables;
-- user variables from the newest `kicad_common.json`;
-- environment variables and table-relative paths;
-- packed files and unpacked folders;
-- explicit diagnostics for unresolved variables, missing paths, bad tables, and
-  unsupported DB/HTTP/foreign sources.
+- The version is the one that last saved the root sheet (`generator_version`), if
+  it has settings here. Otherwise it is the newest release that has library
+  tables; nightly builds come last.
+- A variable of the process environment beats the one saved in
+  `kicad_common.json`, which beats the default. The project's text variables beat
+  all three.
+- `KICADn_SYMBOL_DIR`, `_FOOTPRINT_DIR`, `_3DMODEL_DIR`, and `_3RD_PARTY` of any
+  older version, and `KISYS3DMOD`, mean the current version's folder.
+- Plugin and Content Manager libraries are ordinary table rows below
+  `KICADn_3RD_PARTY`, whose default is in the user's documents folder and isn't
+  written to any settings file.
+- On a Mac, stock libraries are matched to the settings by the version in the app
+  bundle. Linux packages only reveal the major version, in their stock table.
+- Nested `(type "Table")` rows are followed in order, with cycle detection. A row
+  in a nested project table is a project row.
 
-Do not silently fall back to a global library when a project entry with the same
-nickname is dangling. KiCad shadowing makes the dangling entry authoritative;
-concealing it gives `seal` and `audit` a false view of the project.
+Never fall back to a global library when a project row with the same nickname is
+broken or switched off. KiCad doesn't, and `seal` once copied the wrong symbol
+that way. `ResolutionResult.problems` holds the reason for each such nickname, and
+error messages must include it.
+
+A library file inside the project that no table mentions is registered by `seal`
+when exactly one file has the right name. Several are refused; kt doesn't guess.
+
+Flatpak and Snap settings folders are searched, but neither package has been
+tested, and their stock libraries can't be found from outside. Windows isn't
+supported yet.
+
+## Matching symbols, footprints and datasheets
+
+`core.audit` finds the parts, and `core.matching` judges each symbol on its footprint once,
+however often a board uses the two together.
+
+**Without a datasheet file** nothing says which package was meant, so a check may only
+report what is wrong for nearly every part:
+
+- `pad-without-pin` is a warning because many symbols leave out pins that the maker doesn't
+  connect. A datasheet file that calls such a pin `NC` silences it. Pads
+  called `MP…`, KiCad's name for pads that only hold a part, don't count.
+- `reversed-diode` looks at KiCad's own diode and LED footprints only, because their pad 1 is
+  always the cathode. Other people's footprints may number them the other way.
+- `mirrored-footprint` is a warning, because a few real packages do count clockwise. Some of
+  KiCad's own footprints do so without saying it, and people copy them into their own
+  libraries. So kt first looks at KiCad's footprint of the same name, in whatever library.
+
+**The datasheet file is the second opinion.** kt must never write it, not even as a draft:
+a file made from the symbol always agrees with the symbol. The MCP instructions tell
+assistants the same. For the same reason no message may call a part correct. It was only
+compared "against a datasheet".
+
+**Pin names.** A name that belongs to another pin is an error. A name that isn't in the
+datasheet at all may be a synonym, so it is a warning and a person decides. Two grounds or
+two supplies that a symbol doesn't tell apart are a warning too, unless they really are
+exchanged. KiCad's op-amps have no name on their outputs. Such pins are right when all others
+are, so they are only reported when several kinds of pin have no name. New spellings belong
+into `core.datasheets`, with a test for a pair that must stay different.
+
+A thermal pad has many names, and all of them count as one. Most of KiCad's symbols call it
+after the ground that it is soldered to, so that is fine as well. Any other name there gets
+the same treatment as on a signal pin. If kt skipped thermal pads altogether, a symbol with
+`VIN` on the pad and the pad's name on the input would pass.
+
+If the file gives the pad a second name, as in `VOUT/EP`, that name counts, and a ground is
+wrong there. On some regulators the pad is the negative input, so a symbol that calls it `GND`
+shorts the supply. That is an error if the file has a ground on another pin, whether `GND`,
+`AGND` or `AVSS`, and a warning if not. A symbol that only says `EP` claims nothing and stays
+fine.
+
+**Packages.** Every source draws a package's pads a little differently, so two pads are only
+asked how much of the smaller one's area they share. Each counts as an upright rectangle, as
+wide and as high as the pad is through its middle:
+
+| Shared part of the smaller pad | Verdict |
+|---|---|
+| 75 % or more, and the middle of the package's pad is covered | same place |
+| 60 to 75 % | warning |
+| less | error |
+
+- Different drawings of one package nearly always share 75 %: KiCad's variants for hand
+  soldering, long pads and thermal vias, the same footprint in other libraries, and the parts
+  of converters.
+- Packages that people confuse share less, unless one part also fits on the pads of the
+  other, as an 0805 does on those of an 0603.
+- Sizes matter much less than places. A pad gets a warning below half the length or width,
+  and a hole may be 0.2 mm narrower than KiCad's.
+- A footprint may be turned in quarter steps and moved. It is laid where most pads fit.
+- Thermal and mounting pads have many names. A pad whose name the package doesn't have may
+  stand in for one that is missing, but never for one that is in the wrong place. Otherwise
+  a footprint with six pads passes as the one with five. A thermal pad may also carry the
+  number of a pin that is in place, such as the ground pin. Whatever its name, a pad needs
+  the size and the hole.
+- Some makers cut off the middle lead of a power part and only solder its tab. So a second,
+  much smaller lead without copper is a warning. More pads with a name that the package has
+  are fine, because they are the same connection.
+
+`tests/test_kicad_footprints.py` holds these limits in place with KiCad's own footprints. Run
+it before and after you change one.
 
 ## Fit policy
 
@@ -218,8 +455,8 @@ python -m venv .venv
 Before merging:
 
 ```bash
-.venv/bin/ruff check src tests
-.venv/bin/ruff format --check src tests
+.venv/bin/ruff check src tests tools
+.venv/bin/ruff format --check src tests tools
 .venv/bin/mypy src
 .venv/bin/pytest --cov --cov-report=term-missing --cov-fail-under=75
 .venv/bin/python -m build
@@ -241,32 +478,67 @@ The highest-value regression corpus includes:
 - project aliases whose nickname differs from filename;
 - custom KiCad variables and broken shadow entries;
 - directory/unpacked vaults and duplicate symbol ambiguity;
-- conflicting same-name definitions;
-- stale writes, lock files, path escapes, rollback, and unique backups;
+- conflicting same-name definitions and mixed file-format versions;
+- stale writes, lock files, path escapes, links, rollback, and unique backups;
+- refusals that leave the project byte-for-byte unchanged;
 - end-to-end command flows;
-- browser transfers preserving nested source identity.
+- browser transfers preserving nested source identity;
 - footprint source namespacing across schematic and board references;
 - project/global footprint provenance and missing definitions;
 - stock, project-contained, embedded, unresolved, and external model paths;
+- files that KiCad itself can't load, each next to a variant that it can;
+- wrong parts, each next to the closest right one that must stay silent;
 - idempotent custom-model copying and board-only mechanical models.
 
+`tests/conftest.py` gives every run an empty home folder and KiCad profile, and
+its `workspace` fixture builds a project beside a machine's own libraries.
+
 When available, validate generated libraries with the installed KiCad CLI as an
-additional integration authority:
+additional integration authority. It saves its settings again on every start,
+even for `version` or `--help`, so point it at a scratch profile:
 
 ```bash
+export KICAD_CONFIG_HOME=/tmp/kicad-profile
 kicad-cli sym export svg -o /tmp/terrarium-check library/Foo.kicad_sym
 kicad-cli sch erc board.kicad_sch
 ```
 
-Those checks are optional because KiCad is not available on all CI runners; they
-do not replace the source-preservation tests.
+`tests/test_kicad_cli.py` seals two small projects and lets KiCad judge them.
+`kicad-cli` exits with 0 even when a library is missing, so the tests read its JSON
+reports and compare netlists. They are skipped where KiCad isn't installed, like
+`tests/test_kicad_footprints.py`. The `kicad` CI job runs both in KiCad's own container
+image; its `KT_TEST_KICAD` variable names the version that has to be there, so the job
+can't pass by skipping.
+
+To run them with a KiCad that isn't installed, such as a release candidate on a mounted
+disk image, put its `kicad-cli` first in `PATH` and set `KT_TEST_KICAD` to what
+`kicad-cli version` prints. For 11.0.0-rc1 that is `11.0.0`. `tests/fixtures/kicad11` holds
+projects saved by that release candidate, so the new formats are also tested without KiCad.
+Save them again with the final release, and build `data/kicad-11.json.gz` again from its tags.
+
+Two differences from KiCad 10 matter here. KiCad 11 wraps each footprint file in
+`kicad_footprint_lib`, which holds the version. Its DRC also reports `lib_footprint_mismatch`
+for some footprints that KiCad 10 accepts, in projects that kt never touched as well.
+
+`seal` refuses KiCad 11 pin maps because KiCad looks a map up by the footprint's
+`Library:Name`, which sealing changes. Without the match, pins connect to pads of the
+same number, and neither ERC nor `verify` would notice. `audit` can't tell either which
+pad a mapped pin belongs to, so it says that it didn't compare them.
 
 ## Release discipline
 
 - Keep `pyproject.toml` and `kicad_terrarium.__version__` synchronized.
 - Update `CHANGELOG.md` for user-visible behavior.
 - Build both wheel and sdist and run `twine check`.
-- Do not describe a version as released until an artifact or tag actually
-  exists.
+- When KiCad releases new libraries, rebuild the lists of its own parts with
+  `tools/list_stock_libraries.py`. It reads the official repositories. An installed KiCad
+  isn't a safe source, because people edit its libraries. Without a list for a KiCad version
+  `seal` refuses its projects, so a new major version needs one before kt supports it. After
+  a change in `core/fingerprints.py` write all lists again; a test fails until you do.
+- `docs/ci.md` is run by `tests/test_docs.py`, except for the download in its second script.
+  Follow `docs/jlc2kicad.md` by hand with real converter output before a release, because the
+  converter's format can change.
+- The README's pictures show real output. Record them again when that output changes.
+- PyPI shows the README without its folder, so its links and pictures need full addresses.
 - Do not commit `build/`, `dist/`, egg-info, caches, demo projects, lock files,
   or user configuration.

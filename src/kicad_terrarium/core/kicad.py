@@ -1,0 +1,380 @@
+"""Which KiCad a project is used with: its settings, libraries and path variables.
+
+Several KiCad versions can be installed side by side, each with its own settings
+folder. Mixing them would seal a part from one version into a project of another,
+so everything here comes from a single version, chosen once for each command.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import plistlib
+import re
+import sys
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import NamedTuple
+
+from kicad_terrarium.core.discover import read_schematic
+from kicad_terrarium.core.io import content_digest, home_path, read_utf8
+
+VERSION_VARIABLE = "KICAD_TERRARIUM_KICAD"
+SHARE_VARIABLE = "KICAD_TERRARIUM_SHARE"
+OLDEST_SUPPORTED = 10
+_DEEPEST_NESTING = 10
+
+_VARIABLE = re.compile(r"\$(?:\{([\w:]*)\}|\(([\w:]*)\)|([\w:]+))", re.ASCII)
+_UNRESOLVED = re.compile(r"\$[{(]([^})]*)[})]")
+_LEGACY = re.compile(r"KICAD.*_(SYMBOL_DIR|FOOTPRINT_DIR|3DMODEL_DIR|3RD_PARTY)")
+_STOCK_VARIABLE = re.compile(r"\$\{KICAD(\d+)_SYMBOL_DIR\}")
+_TABLES = ("sym-lib-table", "fp-lib-table")
+_FOLDERS = {
+    "SYMBOL_DIR": "symbols",
+    "FOOTPRINT_DIR": "footprints",
+    "3DMODEL_DIR": "3dmodels",
+    "TEMPLATE_DIR": "template",
+    "DESIGN_BLOCK_DIR": "blocks",
+}
+
+
+class SetupError(ValueError):
+    """The requested KiCad version isn't on this computer."""
+
+
+class KicadVersion(NamedTuple):
+    """A KiCad release as its settings folder is named, such as 10.0."""
+
+    major: int
+    minor: int = 0
+
+    @classmethod
+    def parse(cls, written: str) -> KicadVersion | None:
+        match = re.fullmatch(r"(\d+)(?:\.(\d+))?(?:[.\-~+].*)?", written.strip())
+        return cls(int(match[1]), int(match[2] or 0)) if match is not None else None
+
+    @property
+    def is_nightly(self) -> bool:
+        return self.minor == 99
+
+    def __str__(self) -> str:
+        return f"{self.major}.{self.minor}"
+
+
+@dataclass(frozen=True)
+class _Home:
+    """Where one way of installing KiCad keeps a user's settings and own libraries."""
+
+    settings: Path
+    data: Path
+
+
+@dataclass(frozen=True)
+class _Saved:
+    """The settings of one KiCad version."""
+
+    version: KicadVersion
+    home: _Home
+    has_tables: bool
+
+
+@dataclass(frozen=True)
+class _Installation:
+    """KiCad's own libraries. The version is unknown on some Linux systems."""
+
+    share: Path
+    version: KicadVersion | None
+
+
+@dataclass(frozen=True)
+class KicadSetup:
+    """One KiCad version on this computer, as one project sees it.
+
+    ``settings`` is None when no KiCad settings were found. ``notes`` are things
+    the user should know before libraries are copied from this setup.
+    """
+
+    project_dir: Path
+    version: KicadVersion
+    settings: Path | None
+    share: Path
+    variables: Mapping[str, str] = field(default_factory=dict)
+    text_variables: Mapping[str, str] = field(default_factory=dict)
+    notes: tuple[str, ...] = ()
+    inputs: Mapping[Path, str | None] = field(default_factory=dict)
+
+    def global_table(self, table_name: str) -> Path | None:
+        """The user's own library table, if KiCad has made one."""
+        table = self.settings / table_name if self.settings is not None else None
+        return table if table is not None and table.is_file() else None
+
+    def lookup(self, name: str) -> str | None:
+        """A path variable's value, or None. The order is KiCad's own.
+
+        A variable of the environment beats the one saved in KiCad's settings.
+        The library folders of older versions stand for the current ones.
+        """
+        if name == "KIPRJMOD":
+            return str(self.project_dir)
+        for values in (self.text_variables, os.environ, self.variables):
+            if name in values:
+                return values[name]
+        legacy = _LEGACY.fullmatch(name)
+        base = legacy[1] if legacy is not None else "3DMODEL_DIR" if "KISYS3DMOD" in name else None
+        current = f"KICAD{self.version.major}_{base}"
+        return self.lookup(current) if base is not None and current != name else None
+
+    def expand(self, written: str, base_dir: Path | None = None) -> Path:
+        """A path from a table or footprint with its variables filled in.
+
+        A relative path starts at ``base_dir``, by default the project folder. An
+        unknown variable stays as it is written; ``unresolved_variables`` finds it.
+        """
+        text = written
+        for _depth in range(_DEEPEST_NESTING):
+            text = _VARIABLE.sub(self._replacement, text)
+        try:
+            path = home_path(text)
+        except ValueError:
+            path = Path(text)
+        if path.is_absolute() or unresolved_variables(path):
+            return path
+        return (base_dir or self.project_dir) / path
+
+    def _replacement(self, match: re.Match[str]) -> str:
+        value = self.lookup(match[1] or match[2] or match[3] or "")
+        return match[0] if value is None else value
+
+
+def unresolved_variables(path: Path) -> list[str]:
+    """Names of the variables that an expanded path still contains."""
+    return _UNRESOLVED.findall(str(path))
+
+
+def _homes() -> list[_Home]:
+    """Settings and data folders of every kind of installation, most usual first."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        found = [_Home(home / "Library/Preferences/kicad", home / "Documents/KiCad")]
+    elif sys.platform == "win32":
+        roaming = Path(os.environ.get("APPDATA") or home / "AppData/Roaming")
+        found = [_Home(roaming / "kicad", home / "Documents/KiCad")]
+    else:
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+        data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
+        flatpak = home / ".var/app/org.kicad.KiCad"
+        snap = home / "snap/kicad/current"
+        found = [
+            _Home(config / "kicad", data / "kicad"),
+            _Home(flatpak / "config/kicad", flatpak / "data/kicad"),
+            _Home(snap / ".config/kicad", snap / ".local/share/kicad"),
+        ]
+    chosen = os.environ.get("KICAD_CONFIG_HOME")
+    if chosen:
+        found = [_Home(home_path(chosen), found[0].data)]
+    documents = os.environ.get("KICAD_DOCUMENTS_HOME")
+    if documents:
+        folder = home_path(documents) / found[0].data.name
+        found = [_Home(item.settings, folder) for item in found]
+    return found
+
+
+def _saved_settings(homes: list[_Home]) -> list[_Saved]:
+    """Every version with settings here, the best choice first.
+
+    A folder without library tables comes last, because KiCad makes one as soon
+    as it starts. Releases come before nightly builds.
+    """
+    found: list[_Saved] = []
+    for home in homes:
+        for folder in sorted(home.settings.iterdir()) if home.settings.is_dir() else []:
+            version = KicadVersion.parse(folder.name)
+            if version is None or str(version) != folder.name:
+                continue
+            has_tables = any((folder / name).is_file() for name in _TABLES)
+            if has_tables or (folder / "kicad_common.json").is_file():
+                found.append(_Saved(version, home, has_tables))
+    return sorted(
+        found,
+        key=lambda item: (
+            not item.has_tables,
+            item.version.is_nightly,
+            -item.version.major,
+            -item.version.minor,
+        ),
+    )
+
+
+def _saved_by(root: Path | None) -> KicadVersion | None:
+    """The KiCad version that last saved a schematic."""
+    if root is None or not root.is_file():
+        return None
+    try:
+        written = read_schematic(read_utf8(root)).value_of("generator_version")
+    except (OSError, ValueError):
+        return None
+    return KicadVersion.parse(written) if written else None
+
+
+def _choose_settings(root: Path | None, homes: list[_Home]) -> _Saved | None:
+    """The version that was asked for, the project's own, or the newest release."""
+    saved = _saved_settings(homes)
+    asked = os.environ.get(VERSION_VARIABLE)
+    if asked:
+        wanted = KicadVersion.parse(asked)
+        if wanted is None:
+            raise SetupError(f"{VERSION_VARIABLE} should be a version such as 10.0, not {asked!r}")
+        for item in saved:
+            if item.version == wanted:
+                return item
+        names = ", ".join(str(item.version) for item in saved) or "none"
+        raise SetupError(
+            f"{VERSION_VARIABLE} asks for KiCad {wanted}, but this computer has no settings for "
+            f"it (found: {names})"
+        )
+    supported = [item for item in saved if item.version.major >= OLDEST_SUPPORTED]
+    project = _saved_by(root)
+    for item in supported:
+        if item.version == project and item.has_tables:
+            return item
+    return next(iter(supported or saved), None)
+
+
+def _mac_installations() -> Iterator[_Installation]:
+    for folder in (Path("/Applications"), Path.home() / "Applications"):
+        bundles = [*folder.glob("KiCad*/KiCad.app"), *folder.glob("KiCad*.app")]
+        for bundle in sorted(bundles):
+            share = bundle / "Contents/SharedSupport"
+            if not share.is_dir():
+                continue
+            try:
+                with (bundle / "Contents/Info.plist").open("rb") as handle:
+                    written = str(plistlib.load(handle).get("CFBundleShortVersionString", ""))
+            except (OSError, ValueError):
+                written = ""
+            yield _Installation(share, KicadVersion.parse(written))
+
+
+def _folder_installations(folders: list[Path]) -> Iterator[_Installation]:
+    """Plain library folders, whose own table says which major version they are for."""
+    for share in folders:
+        if not share.is_dir():
+            continue
+        try:
+            named = _STOCK_VARIABLE.search(read_utf8(share / "template/sym-lib-table"))
+        except (OSError, ValueError):
+            named = None
+        yield _Installation(share, KicadVersion(int(named[1])) if named is not None else None)
+
+
+def _installations() -> list[_Installation]:
+    if sys.platform == "darwin":
+        return list(_mac_installations())
+    if sys.platform == "win32":
+        programs = Path(os.environ.get("ProgramFiles") or "C:/Program Files") / "KiCad"
+        return list(_folder_installations(sorted(programs.glob("*/share/kicad"))))
+    return list(_folder_installations([Path("/usr/share/kicad"), Path("/usr/local/share/kicad")]))
+
+
+def _choose_share(version: KicadVersion) -> tuple[Path, tuple[str, ...]]:
+    """KiCad's own libraries for one version, with a note when they don't match it."""
+    asked = os.environ.get(SHARE_VARIABLE)
+    if asked:
+        return home_path(asked), ()
+    installed = _installations()
+    for matches in (
+        [item for item in installed if item.version == version],
+        [item for item in installed if item.version and item.version.major == version.major],
+        [item for item in installed if item.version is None],
+    ):
+        if matches:
+            return matches[0].share, ()
+    if not installed:
+        usual = Path(
+            "/Applications/KiCad/KiCad.app/Contents/SharedSupport"
+            if sys.platform == "darwin"
+            else "/usr/share/kicad"
+        )
+        return usual, (
+            f"KiCad's own libraries weren't found; set {SHARE_VARIABLE} to the folder that holds "
+            "KiCad's symbols and footprints folders",
+        )
+    other = max(installed, key=lambda item: item.version or KicadVersion(0))
+    return other.share, (
+        f"the settings are for KiCad {version}, but the installed libraries are from KiCad "
+        f"{other.version}, so sealed parts can differ from the ones the project was made with",
+    )
+
+
+def _saved_variables(settings: Path, inputs: dict[Path, str | None]) -> dict[str, str]:
+    """Path variables from KiCad's Configure Paths dialog."""
+    common = settings / "kicad_common.json"
+    if not common.is_file():
+        inputs[common.absolute()] = None
+        return {}
+    try:
+        data = common.read_bytes()
+        inputs[common.absolute()] = content_digest(data)
+        values = json.loads(data.decode("utf-8"))["environment"]["vars"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    if not isinstance(values, dict):
+        return {}
+    return {key.strip(): value.strip() for key, value in values.items() if isinstance(value, str)}
+
+
+def _text_variables(root: Path | None) -> dict[str, str]:
+    """The project's own text variables, which KiCad also accepts in paths."""
+    if root is None:
+        return {}
+    project_file = root.with_suffix(".kicad_pro")
+    if not project_file.is_file():
+        return {}
+    values: object = None
+    try:
+        values = json.loads(read_utf8(project_file)).get("text_variables")
+    except (OSError, ValueError, AttributeError):
+        pass
+    found = {"PROJECTNAME": root.stem}
+    if isinstance(values, dict):
+        found.update({key: value for key, value in values.items() if isinstance(value, str)})
+    return found
+
+
+def find_setup(root: Path | None, project_dir: Path | None = None) -> KicadSetup:
+    """The KiCad setup for a project's root sheet.
+
+    By default this is the version that last saved the project. The variables
+    ``KICAD_TERRARIUM_KICAD`` and ``KICAD_TERRARIUM_SHARE`` override the version
+    and the folder with KiCad's own libraries; ``KICAD_CONFIG_HOME`` moves the
+    settings, as it does for KiCad itself.
+    """
+    homes = _homes()
+    saved = _choose_settings(root, homes)
+    home = saved.home if saved is not None else homes[0]
+    version = (
+        saved.version if saved is not None else _saved_by(root) or KicadVersion(OLDEST_SUPPORTED)
+    )
+    settings = home.settings / str(version) if saved is not None else None
+    share, notes = _choose_share(version)
+    if settings is None:
+        places = " or ".join(str(item.settings) for item in homes)
+        notes = (f"no KiCad settings in {places}; start KiCad once to create them", *notes)
+    elif version.major < OLDEST_SUPPORTED:
+        notes = (
+            f"the newest KiCad settings here are for KiCad {version}; kt supports KiCad 10 and 11",
+            *notes,
+        )
+    data = home.data / str(version)
+    prefix = f"KICAD{version.major}_"
+    variables = {f"{prefix}{name}": str(share / folder) for name, folder in _FOLDERS.items()}
+    variables[f"{prefix}3RD_PARTY"] = str(data / "3rdparty")
+    variables["KICAD_USER_TEMPLATE_DIR"] = str(data / "template")
+    inputs: dict[Path, str | None] = {}
+    if settings is not None:
+        variables.update(_saved_variables(settings, inputs))
+    folder = project_dir or (root.parent if root is not None else Path.cwd())
+    return KicadSetup(
+        folder, version, settings, share, variables, _text_variables(root), notes, inputs
+    )

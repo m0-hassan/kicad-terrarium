@@ -1,31 +1,54 @@
-from kicad_terrarium.core.repoint import repoint_libraries
+import pytest
+
+from kicad_terrarium.core.repoint import CacheConflictError, repoint_libraries
 
 
-def test_repoint_rewrites_instance_and_cache_together():
-    text = '(kicad_sch (lib_id "old:C") (symbol "old: C"))'
-    result, counts = repoint_libraries(text, {"old": "new"})
-
-    assert result == '(kicad_sch (lib_id "new:C") (symbol "new: C"))'
-    assert counts == {"old": 2}
+def _sheet(cached: str, placed: str, extra: str = "") -> str:
+    return f"(kicad_sch\n\t(lib_symbols\n{cached}\t)\n{placed}{extra})\n"
 
 
-def test_repoint_leaves_other_libraries_untouched():
-    text = '(kicad_sch (lib_id "old:C") (lib_id "keep: C"))'
-    result, counts = repoint_libraries(text, {"old": "new"})
-
-    assert "keep" in result and "old" not in result
-    assert counts == {"old": 1}
+def _cached(name: str, value: str = "x") -> str:
+    return f'\t\t(symbol "{name}"\n\t\t\t(property "Value" "{value}")\n\t\t)\n'
 
 
-def test_repoint_libraries_rewrites_multiple_sources_in_one_parse():
-    text = '(kicad_sch (lib_id "Device:R") (lib_id "Connector:Conn_01x02"))'
-    output, counts = repoint_libraries(
-        text,
-        {
-            "Device": "Terrarium__Device",
-            "Connector": "Terrarium__Connector",
-        },
+def _placed(name: str) -> str:
+    return f'\t(symbol (lib_id "{name}"))\n'
+
+
+def test_repoint_moves_placements_and_cached_copies_together():
+    text = _sheet(_cached("old:C") + _cached("keep:C"), _placed("old:C") + _placed("keep:C"))
+    output = repoint_libraries(text, {"old": "new"})
+    assert output == text.replace("old:C", "new:C")
+
+
+def test_repoint_handles_several_libraries_in_one_pass():
+    text = _sheet(
+        _cached("Device:R") + _cached("Connector:J"), _placed("Device:R") + _placed("Connector:J")
     )
-    assert 'lib_id "Terrarium__Device:R"' in output
-    assert 'lib_id "Terrarium__Connector:Conn_01x02"' in output
-    assert counts == {"Device": 1, "Connector": 1}
+    output = repoint_libraries(text, {"Device": "T__Device", "Connector": "T__Connector"})
+    assert output == text.replace("Device:R", "T__Device:R").replace(
+        "Connector:J", "T__Connector:J"
+    )
+
+
+def test_repoint_leaves_design_block_groups_and_text_alone():
+    extra = """\t(group "Filter" (lib_id "old:Filter"))\n\t(text "old:C is a capacitor")\n"""
+    text = _sheet(_cached("old:C", value="old:C"), _placed("old:C"), extra)
+    output = repoint_libraries(text, {"old": "new"})
+    assert extra in output
+    assert '(property "Value" "old:C")' in output
+    assert '(lib_id "new:C")' in output
+
+
+def test_repoint_keeps_one_copy_when_two_cached_symbols_become_the_same():
+    text = _sheet(_cached("old:C") + _cached("new:C"), _placed("old:C") + _placed("new:C"))
+    output = repoint_libraries(text, {"old": "new"})
+    assert output == _sheet(_cached("new:C"), _placed("new:C") * 2)
+
+
+def test_repoint_refuses_to_merge_two_different_cached_symbols():
+    text = _sheet(
+        _cached("old:C", "one") + _cached("new:C", "two"), _placed("old:C") + _placed("new:C")
+    )
+    with pytest.raises(CacheConflictError, match="old:C and new:C"):
+        repoint_libraries(text, {"old": "new"})

@@ -1,38 +1,64 @@
-"""Parse and minimally edit KiCad library tables."""
+"""Read KiCad library tables exactly as strictly as KiCad does, and edit single rows.
+
+KiCad 10 has a separate, stricter reader for tables (``library_table_grammar.h``)
+and ignores the whole table when any part of it doesn't fit: an unknown field, a
+``#`` comment, even a space before a closing parenthesis. A table that looks fine
+to a forgiving reader can therefore leave a project without libraries.
+"""
 
 from __future__ import annotations
 
 import re
-from pathlib import Path, PureWindowsPath
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
 
 from kicad_terrarium.core.models import LibraryEntry, TableScope
-from kicad_terrarium.core.sexpr import (
-    Form,
-    apply_replacements,
-    child_forms,
-    forms,
-    quote,
-    quoted_tokens,
-)
+from kicad_terrarium.core.sexpr import Replacement, apply_replacements
 
-EMPTY_TABLE = "(sym_lib_table\n\t(version 7)\n)\n"
-EMPTY_FP_TABLE = "(fp_lib_table\n\t(version 7)\n)\n"
 MANAGED_DESCRIPTION = "Managed by kicad-terrarium"
+KICAD_TYPE = "KiCad"
+TABLE_TYPE = "Table"
+_PROJECT_PREFIX = "${KIPRJMOD}/"
 _SAFE_NICKNAME = re.compile(r'^[^<>:"/\\|?*\x00-\x1f]+$')
-_VARIABLE = re.compile(r"\$\{([^}]+)\}")
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(1, 10)
 }
 
 
+@dataclass(frozen=True)
+class _Grammar:
+    """KiCad's table syntax. Only quoted values differ between KiCad 10 and 11."""
+
+    version: re.Pattern[str]
+    member: re.Pattern[str]
+
+
+def _grammar(quoted: str) -> _Grammar:
+    value = rf'{quoted}|[^\s()"][^\s()]*'
+    return _Grammar(
+        re.compile(rf"\s*\(version\s+(?:{value})\)\s*", re.ASCII),
+        re.compile(rf"\s*\((name|type|uri|options|descr)\s+({value})\)\s*", re.ASCII),
+    )
+
+
+_GRAMMARS = {10: _grammar(r'"[^"]*"'), 11: _grammar(r'"(?:\\.|[^"\\])*"')}
+_ROOT = re.compile(r"\((?:sym|fp|design_block)_lib_table")
+_ROW_START = re.compile(r"\s*\(\s*lib\s+", re.ASCII)
+_FLAG = re.compile(r"\s*(\((hidden|disabled)\))\s*", re.ASCII)
+_CLOSE = re.compile(r"\s*\)\s*", re.ASCII)
+
+
+class TableError(ValueError):
+    """KiCad would ignore this library table."""
+
+
 def portable_project_uri(uri: str) -> bool:
-    """Whether a table URI can survive moving the complete project folder."""
-    variables = set(_VARIABLE.findall(uri))
-    if variables - {"KIPRJMOD"} or uri.startswith("~"):
-        return False
-    if variables:
-        return uri == "${KIPRJMOD}" or uri.startswith("${KIPRJMOD}/")
-    return not Path(uri).is_absolute() and not PureWindowsPath(uri).is_absolute()
+    """Whether a table URI can survive moving the complete project folder.
+
+    KiCad looks up a path without a variable in whichever folder it was started
+    from, so only a path that starts at the project folder is safe.
+    """
+    return uri.startswith(_PROJECT_PREFIX) and "$" not in uri[1:] and "\\" not in uri
 
 
 def validate_library_nickname(name: str) -> str:
@@ -53,188 +79,200 @@ def validate_library_nickname(name: str) -> str:
     return name
 
 
-def _field_value(text: str, all_forms: list[Form], entry: Form, head: str) -> str | None:
-    field = next((form for form in child_forms(all_forms, entry, head)), None)
-    if field is None:
-        return None
-    values = quoted_tokens(text, field)
-    return values[0].value if values else None
+@dataclass
+class TableRowSource:
+    """One row and where it is written, so an edit can touch only what changes."""
+
+    start: int
+    end: int = 0
+    values: dict[str, str] = field(default_factory=dict)
+    spans: dict[str, tuple[int, int]] = field(default_factory=dict)
+
+    def add(self, name: str, written: str, span: tuple[int, int]) -> None:
+        self.values[name] = written[1:-1] if written.startswith('"') else written
+        self.spans[name] = span
 
 
-def _optional_field_value(
-    text: str,
-    all_forms: list[Form],
-    entry: Form,
-    head: str,
-) -> str:
-    matches = child_forms(all_forms, entry, head)
-    if not matches:
-        return ""
-    values = quoted_tokens(text, matches[0]) if len(matches) == 1 else []
-    if len(values) != 1:
-        raise ValueError(f"library entry has an invalid optional {head} field")
-    return values[0].value
+def _syntax_error(text: str, position: int) -> TableError:
+    while position < len(text) and text[position].isspace():
+        position += 1
+    line = text.count("\n", 0, position) + 1
+    found = text[position:].split("\n", 1)[0].strip()[:40]
+    detail = f"at {found!r}" if found else "at the end of the file"
+    return TableError(f"KiCad ignores this table because of line {line}, {detail}")
+
+
+def _read_row(text: str, start: int, position: int, grammar: _Grammar) -> TableRowSource:
+    row = TableRowSource(start)
+    while True:
+        if (match := grammar.member.match(text, position)) is not None:
+            row.add(match[1], match[2], match.span(2))
+        elif (match := _FLAG.match(text, position)) is not None:
+            row.add(match[2], match[2], match.span(1))
+        else:
+            break
+        position = match.end()
+    if not row.values or _CLOSE.match(text, position) is None:
+        raise _syntax_error(text, position)
+    row.end = text.index(")", position) + 1
+    return row
+
+
+def _read_rows(text: str, grammar: _Grammar) -> list[TableRowSource]:
+    root = _ROOT.match(text)
+    if root is None:
+        raise _syntax_error(text, 0)
+    position = root.end()
+    if (version := grammar.version.match(text, position)) is not None:
+        position = version.end()
+    rows: list[TableRowSource] = []
+    while (opened := _ROW_START.match(text, position)) is not None:
+        rows.append(_read_row(text, text.index("(", position), opened.end(), grammar))
+        position = rows[-1].end
+    closed = _CLOSE.match(text, position)
+    if closed is None or closed.end() != len(text):
+        raise _syntax_error(text, position if closed is None else closed.end())
+    return rows
+
+
+def _form(table_name: str) -> str:
+    """The form that a table file consists of: ``sym_lib_table`` in ``sym-lib-table``."""
+    return table_name.replace("-", "_")
+
+
+def read_table_rows(text: str, table_name: str, *, kicad: int = 10) -> list[TableRowSource]:
+    """Every row of a table, or a ``TableError`` when KiCad wouldn't use the table.
+
+    KiCad 11 lets a backslash escape a quote inside a value; KiCad 10 doesn't.
+    ``kicad`` is the oldest version that has to be able to read the table. A file
+    with at most one character counts as an empty table.
+    """
+    if len(text) <= 1:
+        return []
+    form, found = _form(table_name), _ROOT.match(text)
+    if found is not None and found[0] != f"({form}":
+        raise TableError(f"KiCad ignores this table: it is a {found[0][1:]}, not a {form}")
+    if kicad > 10 or "\\" not in text:
+        return _read_rows(text, _GRAMMARS[min(kicad, 11)])
+    newer = _read_rows(text, _GRAMMARS[11])
+    try:
+        _read_rows(text, _GRAMMARS[10])
+    except TableError as error:
+        raise TableError(
+            "KiCad 10 ignores this table: it can't read quotes inside a value"
+        ) from error
+    return newer
 
 
 def parse_library_entries(
-    table_text: str,
-    *,
-    scope: TableScope = "project",
+    text: str, table_name: str, *, scope: TableScope = "project", kicad: int = 10
 ) -> list[LibraryEntry]:
-    """Parse immediate ``lib`` entries, preserving their table order."""
-    all_forms = forms(table_text)
-    roots = [
-        form
-        for form in all_forms
-        if form.depth == 0 and form.head in {"sym_lib_table", "fp_lib_table"}
-    ]
-    if len(roots) != 1:
-        raise ValueError(f"expected one KiCad library table, found {len(roots)}")
-    result: list[LibraryEntry] = []
-    for entry in child_forms(all_forms, roots[0], "lib"):
-        fields: dict[str, str] = {}
-        for head in ("name", "type", "uri"):
-            matches = child_forms(all_forms, entry, head)
-            values = quoted_tokens(table_text, matches[0]) if len(matches) == 1 else []
-            if len(values) != 1:
-                raise ValueError(f"library entry needs exactly one quoted {head} field")
-            fields[head] = values[0].value
-        children = child_forms(all_forms, entry)
-        disabled = any(form.head == "disabled" for form in children)
-        hidden = any(form.head == "hidden" for form in children)
-        _optional_field_value(table_text, all_forms, entry, "options")
-        result.append(
-            LibraryEntry(
-                nickname=fields["name"],
-                library_type=fields["type"],
-                uri=fields["uri"],
-                scope=scope,
-                enabled=not disabled,
-                hidden=hidden,
-                description=_optional_field_value(table_text, all_forms, entry, "descr"),
-            )
+    """Every row in table order. A later row replaces an earlier one of the same name."""
+    return [
+        LibraryEntry(
+            nickname=row.values.get("name", ""),
+            library_type=row.values.get("type", ""),
+            uri=row.values.get("uri", ""),
+            scope=scope,
+            enabled="disabled" not in row.values,
+            hidden="hidden" in row.values,
+            description=row.values.get("descr", ""),
         )
-    return result
+        for row in read_table_rows(text, table_name, kicad=kicad)
+    ]
 
 
-def table_entry_uri(
-    name: str,
-    uri: str,
-    *,
-    hidden: bool = False,
-    description: str = MANAGED_DESCRIPTION,
-) -> str:
-    """One explicitly located project symbol-library registration line."""
-    validate_library_nickname(name)
-    hidden_field = "(hidden)" if hidden else ""
-    return (
-        f'\t(lib (name {quote(name)})(type "KiCad")'
-        f'(uri {quote(uri)})(options "")'
-        f"(descr {quote(description)}){hidden_field})\n"
+def _table_value(value: str) -> str:
+    """A quoted value. KiCad 10 can't read a quote or a backslash inside one."""
+    if '"' in value or "\\" in value or "\n" in value:
+        raise ValueError(f"KiCad can't store this in a library table: {value!r}")
+    return f'"{value}"'
+
+
+@dataclass(frozen=True)
+class NewRow:
+    """What a project's own row for a library should say."""
+
+    uri: str
+    description: str = MANAGED_DESCRIPTION
+    hidden: bool = False
+
+    def written(self, name: str) -> str:
+        validate_library_nickname(name)
+        return (
+            f'\t(lib (name {_table_value(name)})(type "{KICAD_TYPE}")'
+            f'(uri {_table_value(self.uri)})(options "")'
+            f"(descr {_table_value(self.description)}){'(hidden)' if self.hidden else ''})\n"
+        )
+
+
+def _removal(text: str, row: TableRowSource) -> Replacement:
+    """Cut a row together with its indentation and line break."""
+    start, end = row.start, row.end
+    while text[start - 1] in " \t":
+        start -= 1
+    if text.startswith("\r\n", end):
+        end += 2
+    elif text.startswith("\n", end):
+        end += 1
+    return start, end, ""
+
+
+def remove_rows(text: str, table_name: str, names: Collection[str]) -> str:
+    """The table without the rows of these libraries. A row can go over several lines."""
+    rows = read_table_rows(text, table_name)
+    return apply_replacements(
+        text, [_removal(text, row) for row in rows if row.values.get("name") in names]
     )
 
 
-def _remove_from_library_table(text: str, names: list[str], root_head: str) -> str:
-    drop = set(names)
-    all_forms = forms(text)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == root_head]
-    if len(roots) != 1:
-        raise ValueError(f"invalid {root_head.replace('_', '-')}")
-    replacements: list[tuple[int, int, str]] = []
-    for entry in child_forms(all_forms, roots[0], "lib"):
-        nickname = _field_value(text, all_forms, entry, "name")
-        if nickname in drop:
-            start = entry.start
-            while start > roots[0].start and text[start - 1] in " \t":
-                start -= 1
-            if entry.end < len(text) and text[entry.end : entry.end + 2] == "\r\n":
-                end = entry.end + 2
-            elif entry.end < len(text) and text[entry.end] == "\n":
-                end = entry.end + 1
-            else:
-                end = entry.end
-            replacements.append((start, end, ""))
-    return apply_replacements(text, replacements)
+def _row_edits(row: TableRowSource, wanted: NewRow) -> list[Replacement]:
+    """Changes that make a row say exactly this, leaving its other fields alone."""
+    edits: list[Replacement] = []
+    added = ""
+    for name, value in (
+        ("type", KICAD_TYPE),
+        ("uri", wanted.uri),
+        ("descr", wanted.description),
+    ):
+        if row.values.get(name) == value:
+            continue
+        if name in row.spans:
+            edits.append((*row.spans[name], _table_value(value)))
+        else:
+            added += f"({name} {_table_value(value)})"
+    if wanted.hidden and "hidden" not in row.spans:
+        added += "(hidden)"
+    for name, unwanted in (("hidden", not wanted.hidden), ("disabled", True)):
+        if unwanted and name in row.spans:
+            edits.append((*row.spans[name], ""))
+    if added:
+        edits.append((row.end - 1, row.end - 1, added))
+    return edits
 
 
-def remove_from_sym_lib_table(text: str, names: list[str]) -> str:
-    """Remove named symbol entries by source span, including multiline entries."""
-    return _remove_from_library_table(text, names, "sym_lib_table")
-
-
-def remove_from_fp_lib_table(text: str, names: list[str]) -> str:
-    """Remove named footprint entries by source span, including multiline entries."""
-    return _remove_from_library_table(text, names, "fp_lib_table")
-
-
-def _upsert_library_uris(
-    existing: str | None,
-    entries: dict[str, str],
-    *,
-    root_head: str,
-    empty_table: str,
-    hidden_names: set[str] | frozenset[str],
-    descriptions: dict[str, str] | None,
-) -> str:
-    nonportable = [name for name, uri in entries.items() if not portable_project_uri(uri)]
+def set_rows(text: str | None, table_name: str, wanted: Mapping[str, NewRow]) -> str:
+    """The table with these libraries registered as wanted, or a new one with only them."""
+    nonportable = [name for name, row in wanted.items() if not portable_project_uri(row.uri)]
     if nonportable:
         raise ValueError(
             "project library URI is not portable for: " + ", ".join(sorted(nonportable))
         )
-    text = existing if existing is not None else empty_table
-    without_old = _remove_from_library_table(text, list(entries), root_head)
-    all_forms = forms(without_old)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == root_head]
-    if len(roots) != 1:
-        raise ValueError(f"invalid {root_head.replace('_', '-')}")
-    root = roots[0]
-    newline = "\r\n" if "\r\n" in without_old else "\n"
-    descriptions = descriptions or {}
-    insertion = "".join(
-        table_entry_uri(
-            name,
-            uri,
-            hidden=name in hidden_names,
-            description=descriptions.get(name, MANAGED_DESCRIPTION),
-        )
-        for name, uri in entries.items()
-    ).replace("\n", newline)
-    if root.start + 1 < root.end and not without_old[: root.end - 1].endswith(("\n", "\r")):
-        insertion = newline + insertion
-    return without_old[: root.end - 1] + insertion + without_old[root.end - 1 :]
-
-
-def upsert_sym_lib_uris(
-    existing: str | None,
-    entries: dict[str, str],
-    *,
-    hidden_names: set[str] | frozenset[str] = frozenset(),
-    descriptions: dict[str, str] | None = None,
-) -> str:
-    """Replace named direct registrations with explicit project-portable URIs."""
-    return _upsert_library_uris(
-        existing,
-        entries,
-        root_head="sym_lib_table",
-        empty_table=EMPTY_TABLE,
-        hidden_names=hidden_names,
-        descriptions=descriptions,
-    )
-
-
-def upsert_fp_lib_uris(
-    existing: str | None,
-    entries: dict[str, str],
-    *,
-    hidden_names: set[str] | frozenset[str] = frozenset(),
-    descriptions: dict[str, str] | None = None,
-) -> str:
-    """Replace named footprint registrations with portable project URIs."""
-    return _upsert_library_uris(
-        existing,
-        entries,
-        root_head="fp_lib_table",
-        empty_table=EMPTY_FP_TABLE,
-        hidden_names=hidden_names,
-        descriptions=descriptions,
-    )
+    if text is None or len(text) <= 1:
+        text = f"({_form(table_name)}\n\t(version 7)\n)\n"
+    rows = read_table_rows(text, table_name)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    edits: list[Replacement] = []
+    added = ""
+    for name, new in wanted.items():
+        current = [row for row in rows if row.values.get("name") == name]
+        if current:
+            edits += (_removal(text, row) for row in current[:-1])
+            edits += _row_edits(current[-1], new)
+        else:
+            added += new.written(name)
+    if added:
+        close = text.rindex(")")
+        separator = "" if text[:close].endswith(("\n", "\r")) else newline
+        edits.append((close, close, separator + added.replace("\n", newline)))
+    return apply_replacements(text, edits)

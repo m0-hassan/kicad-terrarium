@@ -1,101 +1,219 @@
+from decimal import Decimal
+
 import pytest
 
 from kicad_terrarium.core.discover import reassign_footprints
+from kicad_terrarium.core.models import SymbolId
 from kicad_terrarium.core.sizing import (
     SizingConfigError,
+    choose_footprint,
     default_rules,
-    footprint_for,
     parse_capacitance,
     parse_resistance,
     rules_from_config,
 )
+from kicad_terrarium.core.workflows import plan_fit
+
+SMALL = "Capacitor_SMD:C_0603_1608Metric"
+LARGE = "Capacitor_SMD:C_0805_2012Metric"
+
+
+def _fit(symbol, value, rules=None):
+    return choose_footprint(SymbolId.parse(symbol), value, rules or default_rules()).footprint
+
+
+def _reason(symbol, value, rules=None):
+    return choose_footprint(SymbolId.parse(symbol), value, rules or default_rules()).reason
 
 
 @pytest.mark.parametrize(
-    "value, farads",
+    ("value", "farads"),
     [
-        ("100nF", 100e-9),
-        ("4.7nF", 4.7e-9),
-        ("10uF", 10e-6),
-        ("470pF", 470e-12),
-        ("1uF", 1e-6),
-        ("4n7", 4.7e-9),  # RKM embedded-decimal notation
-        ("1µF", 1e-6),
+        ("100nF", "1e-7"),
+        ("4.7nF", "4.7e-9"),
+        ("10uF", "1e-5"),
+        ("470pF", "4.7e-10"),
+        ("1000nF", "1e-6"),
+        ("1000000pF", "1e-6"),
+        ("4n7", "4.7e-9"),
+        ("n47", "4.7e-10"),
+        ("100n", "1e-7"),
+        ("1\u00b5F", "1e-6"),
+        ("1\u03bcF", "1e-6"),
+        ("1UF", "1e-6"),
+        (" 10 uF ", "1e-5"),
+        ("4,7uF", "4.7e-6"),
+        ("1e-7F", "1e-7"),
+        ("1F", "1"),
     ],
 )
-def test_parse_capacitance(value, farads):
-    assert parse_capacitance(value) == pytest.approx(farads)
+def test_capacitances_are_read_exactly(value, farads):
+    assert parse_capacitance(value) == Decimal(farads)
 
 
 @pytest.mark.parametrize(
-    "value, ohms",
-    [("10k", 10e3), ("33R", 33), ("4R7", 4.7), ("3.32k", 3320), ("100", 100), ("1M", 1e6)],
+    ("value", "ohms"),
+    [
+        ("10k", "10000"),
+        ("33R", "33"),
+        ("4R7", "4.7"),
+        ("49R9", "49.9"),
+        ("3.32k", "3320"),
+        ("3,3K", "3300"),
+        ("100", "100"),
+        ("0", "0"),
+        ("1M", "1e6"),
+        ("10Meg", "1e7"),
+        ("100kR", "1e5"),
+        ("10k\u03a9", "10000"),
+        ("4.7 k\u2126", "4700"),
+        ("22 ohm", "22"),
+        ("10mR", "0.01"),
+    ],
 )
-def test_parse_resistance(value, ohms):
-    assert parse_resistance(value) == pytest.approx(ohms)
+def test_resistances_are_read_exactly(value, ohms):
+    assert parse_resistance(value) == Decimal(ohms)
 
 
-def test_parse_rejects_garbage():
-    assert parse_capacitance("DNP") is None
-    assert parse_resistance("") is None
-    assert parse_capacitance("nan") is None
-    assert parse_capacitance("inf") is None
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "~",
+        "C",
+        "DNP",
+        "nan",
+        "inf",
+        "1fF",
+        "1uFF",
+        "100nF 50V",
+        "1,000pF",
+        "0.1",
+        "100",
+        "1u5u",
+    ],
+)
+def test_anything_but_a_plain_capacitance_with_a_unit_is_refused(value):
+    assert parse_capacitance(value) is None
 
 
-def test_footprint_for_dispatches_by_symbol_and_value():
-    rules = default_rules()
-    assert footprint_for("Device:R_US", "100k", rules) == "Resistor_SMD:R_0603_1608Metric"
-    assert footprint_for("Device:C_Small", "100nF", rules) == "Capacitor_SMD:C_0603_1608Metric"
-    assert footprint_for("Device:C_Small", "10uF", rules) == "Capacitor_SMD:C_0805_2012Metric"
-    # exactly 1uF is inclusive on the 0603 threshold
-    assert footprint_for("Device:C", "1uF", rules) == "Capacitor_SMD:C_0603_1608Metric"
+@pytest.mark.parametrize("value", ["", "~", "R", "NC", "10;2W", "10k 1%", "1u", "1,000", "10kk"])
+def test_anything_but_a_plain_resistance_is_refused(value):
+    assert parse_resistance(value) is None
 
 
-def test_footprint_for_refuses_inductors_and_unknowns():
-    rules = default_rules()
-    assert footprint_for("Device:L", "15uH", rules) is None
-    assert footprint_for("MCU_ST:STM32", "", rules) is None
-    assert footprint_for("Device:C", "DNP", rules) is None  # unparseable value
-    assert footprint_for("Device:C", "-1uF", rules) is None
-    assert footprint_for("Device:C_Polarized", "100uF", rules) is None
+@pytest.mark.parametrize(
+    ("value", "footprint"),
+    [
+        ("999nF", SMALL),
+        ("1uF", SMALL),
+        ("1000nF", SMALL),
+        ("1000000pF", SMALL),
+        ("1.001uF", LARGE),
+        ("10uF", LARGE),
+    ],
+)
+def test_equal_capacitances_get_the_same_footprint_at_the_boundary(value, footprint):
+    assert _fit("Device:C", value) == footprint
 
 
-def test_rules_from_config_overrides_and_parses_thresholds():
+def test_parts_are_chosen_by_symbol_library_and_value():
+    assert _fit("Device:R_US", "100k") == "Resistor_SMD:R_0603_1608Metric"
+    assert _fit("Terrarium__Device:R", "100k") == "Resistor_SMD:R_0603_1608Metric"
+    assert _fit("Device:C_Small", "100nF") == SMALL
+
+
+@pytest.mark.parametrize(
+    ("symbol", "value", "reason"),
+    [
+        ("Device:L", "15uH", "current data"),
+        ("Device:C_Polarized", "100uF", "polarized"),
+        ("Device:C", "-1uF", "plain capacitance"),
+        ("Device:C", "0.1", "plain capacitance"),
+        ("Device:R", "10;2W", "plain resistance"),
+        ("Supplier:R", "10k", "doesn't cover symbols from Supplier"),
+    ],
+)
+def test_a_part_left_alone_comes_with_the_reason(symbol, value, reason):
+    assert _fit(symbol, value) is None
+    assert reason in _reason(symbol, value)
+
+
+def test_other_parts_are_not_the_business_of_fit():
+    assert _fit("MCU_ST:STM32", "") is None
+    assert _reason("MCU_ST:STM32", "") is None
+
+
+def test_custom_rules_override_footprints_thresholds_and_libraries():
     rules = rules_from_config(
         {
             "resistor": "Resistor_SMD:R_0402_1005Metric",
-            "capacitor": [
-                {"max": "100nF", "footprint": "small"},
-                {"footprint": "big"},
-            ],
+            "capacitor": [{"max": "100nF", "footprint": "small"}, {"footprint": "big"}],
+            "libraries": ["Device", "MyParts"],
         }
     )
     assert rules.resistor == "Resistor_SMD:R_0402_1005Metric"
-    assert footprint_for("Device:C", "10nF", rules) == "small"
-    assert footprint_for("Device:C", "1uF", rules) == "big"
+    assert _fit("Device:C", "10nF", rules) == "small"
+    assert _fit("MyParts:C", "1uF", rules) == "big"
 
 
 def test_rules_from_config_empty_falls_back_to_defaults():
     assert rules_from_config({}) == default_rules()
 
 
-def test_invalid_threshold_cannot_silently_become_a_catch_all():
-    with pytest.raises(SizingConfigError, match="not a valid capacitance"):
-        rules_from_config(
+@pytest.mark.parametrize(
+    ("sizing", "message"),
+    [
+        ({"resitor": "Special:Part"}, "unknown field.*resitor"),
+        ({"capacitor": [{"mx": "1uF", "footprint": "A:B"}, {"footprint": "A:C"}]}, "unknown.*mx"),
+        ({"capacitor": [{"max": "bad", "footprint": "A:B"}, {"footprint": "A:C"}]}, "not a valid"),
+        ({"capacitor": [{"max": "1uF", "footprint": "A:B"}]}, "catch-all"),
+        (
             {
                 "capacitor": [
-                    {"max": "definitely-not-a-value", "footprint": "small"},
-                    {"footprint": "large"},
+                    {"max": "1uF", "footprint": "A:B"},
+                    {"max": "1000nF", "footprint": "A:C"},
+                    {"footprint": "A:D"},
                 ]
-            }
-        )
+            },
+            "unique",
+        ),
+        ({"libraries": []}, "non-empty list"),
+        ({"libraries": ["a:b"]}, "unsafe library nickname"),
+        ({"resistor": ":"}, "Library:Footprint"),
+        ({"resistor": "Parts:../../escape"}, "Library:Footprint"),
+    ],
+)
+def test_mistakes_in_custom_rules_are_errors(sizing, message):
+    with pytest.raises(SizingConfigError, match=message):
+        rules_from_config(sizing, strict_footprints=True)
 
 
-def test_cli_strict_rules_require_both_footprint_id_parts():
-    with pytest.raises(SizingConfigError, match="Library:Footprint"):
-        rules_from_config({"resistor": ":"}, strict_footprints=True)
-    with pytest.raises(SizingConfigError, match="Library:Footprint"):
-        rules_from_config({"resistor": "Parts:../../escape"}, strict_footprints=True)
+def _part(reference, value, *, footprint="", symbol="Device:R", extra=""):
+    return (
+        f'(symbol (lib_id "{symbol}") {extra} (property "Reference" "{reference}")'
+        f' (property "Value" "{value}") (property "Footprint" "{footprint}"))'
+    )
+
+
+def test_every_placement_counts_even_before_annotation(workspace):
+    workspace.root.write_text(
+        "(kicad_sch (lib_symbols) "
+        + _part("R?", "1k")
+        + _part("R?", "2k")
+        + _part("R?", "3k", footprint="Mine:R")
+        + _part("R?", "4k", extra="(dnp yes)")
+        + _part("R?", "5k", extra="(on_board no)")
+        + _part("R7", "10;2W")
+        + ")"
+    )
+    result = plan_fit(workspace.root, default_rules())
+    assert result.applied == [("R?", "Resistor_SMD:R_0603_1608Metric")] * 2
+    [parts] = result.skipped.values()
+    assert [(part.reference, part.value) for part in parts] == [("R7", "10;2W")]
+    result.plan.apply()
+    text = workspace.root.read_text()
+    assert text.count("R_0603") == 2 and text.count('"Mine:R"') == 1
 
 
 SHEET = (
@@ -112,20 +230,20 @@ SHEET = (
 def test_reassign_footprints_fills_only_matched_and_reports():
     rules = default_rules()
 
-    def decide(ref, lib_id, value, current):
-        return None if current else footprint_for(lib_id, value, rules)
+    def decide(item):
+        return None if item.footprint else _fit(str(item.symbol_id), item.value, rules)
 
     new_text, applied = reassign_footprints(SHEET, decide)
-    assert applied == [("C1", "Capacitor_SMD:C_0603_1608Metric")]  # L1 untouched
+    assert applied == [("C1", "Capacitor_SMD:C_0603_1608Metric")]
     assert '(property "Footprint" "Capacitor_SMD:C_0603_1608Metric")' in new_text
-    assert '(lib_id "Device:L")' in new_text  # inductor block preserved
+    assert '(lib_id "Device:L")' in new_text
 
 
 def test_reassign_footprints_leaves_assigned_alone():
     filled = SHEET.replace('(property "Footprint" "")', '(property "Footprint" "keep")', 1)
 
-    def decide(ref, lib_id, value, current):
-        return "SHOULD_NOT_APPLY" if not current else None
+    def decide(item):
+        return None if item.footprint else "SHOULD_NOT_APPLY"
 
     _, applied = reassign_footprints(filled, decide)
     assert ("C1", "SHOULD_NOT_APPLY") not in applied

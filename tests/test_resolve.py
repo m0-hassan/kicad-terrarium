@@ -1,152 +1,115 @@
-from pathlib import Path
-
+from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.resolve import (
-    configured_path_variables,
-    direct_library_registration,
-    expand_uri,
+    project_rows,
     resolve_global_library_details,
     resolve_library_details,
 )
 
 
-def test_expand_uri_substitutes_kiprjmod_and_versioned_symbol_dir():
-    assert expand_uri("${KIPRJMOD}/library/x.kicad_sym", Path("/proj")) == Path(
-        "/proj/library/x.kicad_sym"
-    )
-    assert expand_uri(
-        "${KICAD10_SYMBOL_DIR}/Device.kicad_sym", Path("/proj"), share_dir=Path("/share")
-    ) == Path("/share/symbols/Device.kicad_sym")
+def _row(name, uri, *extra, kind="KiCad"):
+    return f'(lib (name "{name}")(type "{kind}")(uri "{uri}"){"".join(extra)})'
 
 
-def test_expand_uri_resolves_nested_user_variables():
-    assert expand_uri(
-        "${LIB_ROOT}/${FAMILY}/Part.kicad_sym",
-        Path("/proj"),
-        variables={
-            "LIB_ROOT": "${HOME}/libs",
-            "FAMILY": "sensors",
-            "HOME": "/users/me",
-        },
-    ) == Path("/users/me/libs/sensors/Part.kicad_sym")
+def _write(folder, *rows, kind="sym"):
+    (folder / f"{kind}-lib-table").write_text(f"({kind}_lib_table {' '.join(rows)})")
 
 
-def test_resolve_project_shadows_global_and_drops_missing(tmp_path):
-    # fake global config: kicad/9.0 registers "dev" and a dangling "ghost"
-    share = tmp_path / "share"
-    (share / "symbols").mkdir(parents=True)
-    (share / "symbols/dev.kicad_sym").write_text("x")
-    config = tmp_path / "config"
-    (config / "9.0").mkdir(parents=True)
-    (config / "9.0/sym-lib-table").write_text(
-        "(sym_lib_table"
-        ' (lib (name "dev")(type "KiCad")(uri "${KICAD9_SYMBOL_DIR}/dev.kicad_sym"))'
-        ' (lib (name "ghost")(type "KiCad")(uri "/nope/ghost.kicad_sym")))'
-    )
-    # project registers its own "dev", which must win
-    proj = tmp_path / "proj"
-    (proj / "library").mkdir(parents=True)
-    (proj / "library/dev.kicad_sym").write_text("x")
-    (proj / "sym-lib-table").write_text(
-        '(sym_lib_table (lib (name "dev")(type "KiCad")(uri "${KIPRJMOD}/library/dev.kicad_sym")))'
-    )
-    details = resolve_library_details(proj, share_dir=share, config_dir=config)
-    assert {name: item.path for name, item in details.libraries.items()} == {
-        "dev": proj / "library/dev.kicad_sym"
-    }
+def _resolve(workspace):
+    return resolve_library_details(find_setup(workspace.root))
 
 
-def test_resolve_follows_nested_table_indirection(tmp_path):
-    # KiCad 10 global table points at the stock table via (type "Table")
-    share = tmp_path / "share"
-    (share / "symbols").mkdir(parents=True)
-    (share / "symbols/Device.kicad_sym").write_text("x")
-    stock = share / "template-sym-lib-table"
-    stock.write_text(
-        '(sym_lib_table (lib (name "Device") (type "KiCad")'
-        ' (uri "${KICAD10_SYMBOL_DIR}/Device.kicad_sym")))'
-    )
-    config = tmp_path / "config"
-    (config / "10.0").mkdir(parents=True)
-    (config / "10.0/sym-lib-table").write_text(
-        f'(sym_lib_table (lib (name "KiCad") (type "Table") (uri "{stock}")))'
-    )
-    details = resolve_library_details(tmp_path / "proj", share_dir=share, config_dir=config)
-    assert {name: item.path for name, item in details.libraries.items()} == {
-        "Device": share / "symbols/Device.kicad_sym"
-    }
+def _paths(result):
+    return {name: item.path for name, item in result.libraries.items()}
 
 
-def test_resolve_reads_custom_kicad_path_variables(tmp_path):
-    custom = tmp_path / "custom"
-    custom.mkdir()
-    source = custom / "Mine.kicad_sym"
-    source.write_text("x")
-    config = tmp_path / "config"
-    version = config / "10.0"
-    version.mkdir(parents=True)
-    (version / "kicad_common.json").write_text(
-        '{"environment":{"vars":{"MY_LIBS":"' + str(custom) + '"}}}'
-    )
-    (version / "sym-lib-table").write_text(
-        '(sym_lib_table (lib (name "Mine")(type "KiCad")(uri "${MY_LIBS}/Mine.kicad_sym")))'
-    )
-    details = resolve_library_details(tmp_path / "project", config_dir=config)
-    assert {name: item.path for name, item in details.libraries.items()} == {"Mine": source}
-    assert configured_path_variables(config, table_name="sym-lib-table") == {"MY_LIBS": str(custom)}
+def test_a_project_library_hides_the_global_one(workspace):
+    ours = workspace.library(workspace.project / "library/Dev.kicad_sym", "A")
+    theirs = workspace.library(workspace.machine / "Dev.kicad_sym", "A")
+    _write(workspace.settings, _row("Dev", theirs), _row("Ghost", "/nope/Ghost.kicad_sym"))
+    _write(workspace.project, _row("Dev", "${KIPRJMOD}/library/Dev.kicad_sym"))
+    found = _resolve(workspace)
+    assert _paths(found) == {"Dev": ours}
+    assert "/nope/Ghost.kicad_sym, which doesn't exist" in found.problems["Ghost"].message
+    shared = resolve_global_library_details(find_setup(workspace.root))
+    assert _paths(shared) == {"Dev": theirs}
 
 
-def test_direct_registration_uses_custom_kicad_path_variables(tmp_path):
-    custom = tmp_path / "custom"
-    custom.mkdir()
-    source = custom / "Mine.pretty"
+def test_nested_tables_are_followed_and_cycles_stop(workspace):
+    device = workspace.library(workspace.machine / "Device.kicad_sym", "A")
+    stock = workspace.machine / "stock-table"
+    me = workspace.settings / "sym-lib-table"
+    stock.write_text(f"(sym_lib_table {_row('Device', device)}{_row('Me', me, kind='Table')})")
+    _write(workspace.settings, _row("KiCad", stock, kind="Table"))
+    found = _resolve(workspace)
+    assert _paths(found) == {"Device": device}
+    assert [item.code for item in found.diagnostics] == ["table-cycle"]
+
+
+def test_the_last_row_of_a_nickname_wins_even_when_it_is_switched_off(workspace):
+    first = workspace.library(workspace.machine / "First.kicad_sym", "A")
+    second = workspace.library(workspace.machine / "Second.kicad_sym", "A")
+    _write(workspace.settings, _row("Dev", first), _row("Dev", second))
+    assert _paths(_resolve(workspace)) == {"Dev": second}
+    _write(workspace.settings, _row("Dev", first), _row("Dev", second, "(disabled)"))
+    found = _resolve(workspace)
+    assert not found.libraries and found.problems["Dev"].code == "disabled"
+
+
+def test_a_broken_project_row_never_falls_back_to_the_global_library(workspace):
+    _write(workspace.settings, _row("Dev", workspace.library(workspace.machine / "D.kicad_sym")))
+    nested = workspace.project / "team-table"
+    for row, code in (
+        (_row("Dev", "${KIPRJMOD}/gone.kicad_sym"), "missing-library"),
+        (_row("Dev", "${UNSET_BY_ANYONE}/D.kicad_sym"), "unresolved-variable"),
+        (_row("Dev", "http://example.org", kind="HTTP"), "unsupported-library-type"),
+        (_row("Dev", "${KIPRJMOD}/gone.kicad_sym", "(disabled)"), "disabled"),
+    ):
+        _write(workspace.project, row)
+        assert _resolve(workspace).problems["Dev"].code == code
+        assert "Dev" not in _resolve(workspace).libraries
+        nested.write_text(f"(sym_lib_table {row})")
+        _write(workspace.project, _row("team", "${KIPRJMOD}/team-table", kind="Table"))
+        assert _resolve(workspace).problems["Dev"].code == code
+        assert "Dev" not in _resolve(workspace).libraries
+
+
+def test_unreadable_tables_are_reported(workspace):
+    _write(workspace.settings, _row("a", "${UNSET_BY_ANYONE}/t", kind="Table"))
+    _write(workspace.project, _row("b", "${KIPRJMOD}/gone", kind="Table"))
+    codes = [item.code for item in _resolve(workspace).diagnostics]
+    assert codes == ["unresolved-variable", "missing-table"]
+    _write(workspace.project, "(oops)")
+    assert "invalid-table" in [item.code for item in _resolve(workspace).diagnostics]
+
+
+def test_project_rows_use_path_variables_and_keep_disabled_rows(workspace, monkeypatch):
+    monkeypatch.setenv("MY_LIBS", str(workspace.machine))
+    source = workspace.machine / "Mine.pretty"
     source.mkdir()
-    config = tmp_path / "config"
-    version = config / "10.0"
-    version.mkdir(parents=True)
-    (version / "kicad_common.json").write_text(
-        '{"environment":{"vars":{"MY_LIBS":"' + str(custom) + '"}}}'
+    _write(
+        workspace.project,
+        _row("Mine", "${MY_LIBS}/Mine.pretty"),
+        _row("Old", "${UNSET_BY_ANYONE}/Old.pretty", "(disabled)"),
+        kind="fp",
     )
-    (version / "fp-lib-table").write_text("(fp_lib_table)")
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "fp-lib-table").write_text(
-        '(fp_lib_table (lib (name "Mine")(type "KiCad")(uri "${MY_LIBS}/Mine.pretty")))'
-    )
-
-    registration = direct_library_registration(
-        project,
-        "Mine",
-        table_name="fp-lib-table",
-        config_dir=config,
-    )
-
-    assert registration is not None
-    assert registration[1] == source
+    mine, old = project_rows(find_setup(workspace.root), table_name="fp-lib-table")
+    assert (mine.entry.nickname, mine.entry.enabled, mine.path) == ("Mine", True, source)
+    assert (old.entry.nickname, old.entry.enabled, old.path) == ("Old", False, None)
 
 
-def test_dangling_project_registration_does_not_fall_back_to_global(tmp_path):
-    share = tmp_path / "share"
-    (share / "symbols").mkdir(parents=True)
-    global_source = share / "symbols" / "Foo.kicad_sym"
-    global_source.write_text("global")
-    config = tmp_path / "config"
-    (config / "10.0").mkdir(parents=True)
-    (config / "10.0/sym-lib-table").write_text(
-        '(sym_lib_table (lib (name "Foo")(type "KiCad")'
-        '(uri "${KICAD10_SYMBOL_DIR}/Foo.kicad_sym")))'
-    )
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "sym-lib-table").write_text(
-        '(sym_lib_table (lib (name "Foo")(type "KiCad")(uri "/missing/Foo.kicad_sym")))'
-    )
-    details = resolve_library_details(project, share_dir=share, config_dir=config)
-    assert "Foo" not in details.libraries
-    assert any(item.code == "missing-library" for item in details.diagnostics)
-
-    global_details = resolve_global_library_details(
-        project,
-        share_dir=share,
-        config_dir=config,
-    )
-    assert global_details.libraries["Foo"].path == global_source
+def test_resolution_names_every_file_it_read(workspace):
+    nested = workspace.machine / "nested-table"
+    nested.write_text("(sym_lib_table)")
+    (workspace.settings / "kicad_common.json").write_text("{}")
+    _write(workspace.settings, _row("More", nested, kind="Table"))
+    before = _resolve(workspace).inputs
+    _write(workspace.project)
+    after = _resolve(workspace).inputs
+    table = workspace.project / "sym-lib-table"
+    assert set(before) == {
+        workspace.settings / "kicad_common.json",
+        workspace.settings / "sym-lib-table",
+        nested,
+        table,
+    }
+    assert before[table] is None and after[table] is not None

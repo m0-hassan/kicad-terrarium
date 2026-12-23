@@ -55,7 +55,7 @@ kt = "kicad_terrarium.cli:app"
 where = ["src"]
 
 [tool.setuptools.package-data]
-kicad_terrarium = ["py.typed"]
+kicad_terrarium = ["py.typed", "data/*.json.gz"]
 
 [tool.ruff]
 line-length = 100

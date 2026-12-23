@@ -1,0 +1,124 @@
+<svg class="rich-terminal" viewBox="0 0 1263 440.4" xmlns="http://www.w3.org/2000/svg">
+    <!-- Generated with Rich https://www.textualize.io -->
+    <style>
+
+        
+    .kt-matrix {
+        font-family: Fira Code, Menlo, Consolas, monospace;
+        font-size: 20px;
+        line-height: 24.4px;
+        font-variant-east-asian: full-width;
+    }
+
+    .kt-title {
+        font-size: 18px;
+        font-weight: bold;
+        font-family: arial;
+    }
+
+    .kt-r1 { fill: #8abe78 }
+.kt-r2 { fill: #d6e0d0;font-weight: bold }
+.kt-r3 { fill: #d6e0d0 }
+.kt-r4 { fill: #e07a5f }
+.kt-r5 { fill: #899387 }
+    @media (prefers-reduced-motion: no-preference) {
+@keyframes show0 {0%,2.78% {opacity:0} 3.38%,100% {opacity:1}} .at0 {animation: show0 14.4s infinite}
+@keyframes show1 {0%,9.03% {opacity:0} 9.63%,100% {opacity:1}} .at1 {animation: show1 14.4s infinite}
+@keyframes show2 {0%,10.76% {opacity:0} 11.36%,100% {opacity:1}} .at2 {animation: show2 14.4s infinite}
+@keyframes show3 {0%,12.50% {opacity:0} 13.10%,100% {opacity:1}} .at3 {animation: show3 14.4s infinite}
+@keyframes show4 {0%,23.61% {opacity:0} 24.21%,100% {opacity:1}} .at4 {animation: show4 14.4s infinite}
+@keyframes show5 {0%,29.86% {opacity:0} 30.46%,100% {opacity:1}} .at5 {animation: show5 14.4s infinite}
+@keyframes show6 {0%,31.60% {opacity:0} 32.20%,100% {opacity:1}} .at6 {animation: show6 14.4s infinite}
+@keyframes show7 {0%,33.33% {opacity:0} 33.93%,100% {opacity:1}} .at7 {animation: show7 14.4s infinite}
+@keyframes show8 {0%,35.07% {opacity:0} 35.67%,100% {opacity:1}} .at8 {animation: show8 14.4s infinite}
+@keyframes show9 {0%,36.81% {opacity:0} 37.41%,100% {opacity:1}} .at9 {animation: show9 14.4s infinite}
+@keyframes show10 {0%,38.54% {opacity:0} 39.14%,100% {opacity:1}} .at10 {animation: show10 14.4s infinite}
+@keyframes show11 {0%,40.28% {opacity:0} 40.88%,100% {opacity:1}} .at11 {animation: show11 14.4s infinite}
+@keyframes show12 {0%,42.01% {opacity:0} 42.61%,100% {opacity:1}} .at12 {animation: show12 14.4s infinite}
+@keyframes show13 {0%,53.12% {opacity:0} 53.73%,100% {opacity:1}} .at13 {animation: show13 14.4s infinite}
+@keyframes show14 {0%,59.38% {opacity:0} 59.98%,100% {opacity:1}} .at14 {animation: show14 14.4s infinite}
+@keyframes show15 {0%,61.11% {opacity:0} 61.71%,100% {opacity:1}} .at15 {animation: show15 14.4s infinite}
+}
+</style>
+
+    <defs>
+    <clipPath id="kt-clip-terminal">
+      <rect x="0" y="0" width="1243.3999999999999" height="389.4" />
+    </clipPath>
+    <clipPath id="kt-line-0">
+    <rect x="0" y="1.5" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-1">
+    <rect x="0" y="25.9" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-2">
+    <rect x="0" y="50.3" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-3">
+    <rect x="0" y="74.7" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-4">
+    <rect x="0" y="99.1" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-5">
+    <rect x="0" y="123.5" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-6">
+    <rect x="0" y="147.9" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-7">
+    <rect x="0" y="172.3" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-8">
+    <rect x="0" y="196.7" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-9">
+    <rect x="0" y="221.1" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-10">
+    <rect x="0" y="245.5" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-11">
+    <rect x="0" y="269.9" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-12">
+    <rect x="0" y="294.3" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-13">
+    <rect x="0" y="318.7" width="1244.4" height="24.65"/>
+            </clipPath>
+<clipPath id="kt-line-14">
+    <rect x="0" y="343.1" width="1244.4" height="24.65"/>
+            </clipPath>
+    </defs>
+
+    <rect fill="#16201a" stroke="rgba(255,255,255,0.35)" stroke-width="1" x="1" y="1" width="1261" height="438.4" rx="8"/><text class="kt-title" fill="#d6e0d0" text-anchor="middle" x="630" y="27">kicad-terrarium</text>
+            <g transform="translate(26,22)">
+            <circle cx="0" cy="0" r="7" fill="#ff5f57"/>
+            <circle cx="22" cy="0" r="7" fill="#febc2e"/>
+            <circle cx="44" cy="0" r="7" fill="#28c840"/>
+            </g>
+        
+    <g transform="translate(9, 41)" clip-path="url(#kt-clip-terminal)">
+    
+    <g class="kt-matrix">
+    <text class="kt-r1 at0" x="0" y="20" textLength="24.4" clip-path="url(#kt-line-0)">$&#160;</text><text class="kt-r2 at0" x="24.4" y="20" textLength="109.8" clip-path="url(#kt-line-0)">kt&#160;verify</text><text class="kt-r3 at0" x="1244.4" y="20" textLength="12.2" clip-path="url(#kt-line-0)">
+</text><text class="kt-r4 at1" x="0" y="44.4" textLength="122" clip-path="url(#kt-line-1)">error&#160;&#160;&#160;&#160;&#160;</text><text class="kt-r3 at1" x="122" y="44.4" textLength="1024.8" clip-path="url(#kt-line-1)">Parts:&#160;registered&#160;symbol&#160;library:&#160;../parts/Parts.kicad_sym&#160;leaves&#160;the&#160;project&#160;folder</text><text class="kt-r3 at1" x="1244.4" y="44.4" textLength="12.2" clip-path="url(#kt-line-1)">
+</text><text class="kt-r4 at2" x="0" y="68.8" textLength="122" clip-path="url(#kt-line-2)">error&#160;&#160;&#160;&#160;&#160;</text><text class="kt-r3 at2" x="122" y="68.8" textLength="1024.8" clip-path="url(#kt-line-2)">Parts:&#160;registered&#160;footprint&#160;library:&#160;../parts/Parts.pretty&#160;leaves&#160;the&#160;project&#160;folder</text><text class="kt-r3 at2" x="1244.4" y="68.8" textLength="12.2" clip-path="url(#kt-line-2)">
+</text><text class="kt-r3 at3" x="1244.4" y="93.2" textLength="12.2" clip-path="url(#kt-line-3)">
+</text><text class="kt-r1 at4" x="0" y="117.6" textLength="24.4" clip-path="url(#kt-line-4)">$&#160;</text><text class="kt-r2 at4" x="24.4" y="117.6" textLength="85.4" clip-path="url(#kt-line-4)">kt&#160;seal</text><text class="kt-r3 at4" x="1244.4" y="117.6" textLength="12.2" clip-path="url(#kt-line-4)">
+</text><text class="kt-r5 at5" x="0" y="142" textLength="463.6" clip-path="url(#kt-line-5)">libraries&#160;of&#160;KiCad&#160;10.0&#160;(~/kicad/10.0)</text><text class="kt-r3 at5" x="1244.4" y="142" textLength="12.2" clip-path="url(#kt-line-5)">
+</text><text class="kt-r5 at6" x="0" y="166.4" textLength="512.4" clip-path="url(#kt-line-6)">kept&#160;4&#160;backups&#160;(*.bak)&#160;beside&#160;what&#160;changed</text><text class="kt-r3 at6" x="1244.4" y="166.4" textLength="12.2" clip-path="url(#kt-line-6)">
+</text><text class="kt-r1 at7" x="0" y="190.8" textLength="122" clip-path="url(#kt-line-7)">done&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="kt-r3 at7" x="122" y="190.8" textLength="585.6" clip-path="url(#kt-line-7)">Parts&#160;-&gt;&#160;Terrarium__Parts:&#160;1&#160;symbol&#160;used,&#160;1&#160;kept</text><text class="kt-r3 at7" x="1244.4" y="190.8" textLength="12.2" clip-path="url(#kt-line-7)">
+</text><text class="kt-r5 at8" x="24.4" y="215.2" textLength="524.6" clip-path="url(#kt-line-8)">from&#160;~/borrowed-parts/parts/Parts.kicad_sym</text><text class="kt-r3 at8" x="1244.4" y="215.2" textLength="12.2" clip-path="url(#kt-line-8)">
+</text><text class="kt-r1 at9" x="0" y="239.6" textLength="122" clip-path="url(#kt-line-9)">done&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="kt-r3 at9" x="122" y="239.6" textLength="622.2" clip-path="url(#kt-line-9)">Parts&#160;-&gt;&#160;Terrarium__Parts:&#160;1&#160;footprint&#160;used,&#160;1&#160;kept</text><text class="kt-r3 at9" x="1244.4" y="239.6" textLength="12.2" clip-path="url(#kt-line-9)">
+</text><text class="kt-r5 at10" x="24.4" y="264" textLength="488" clip-path="url(#kt-line-10)">from&#160;~/borrowed-parts/parts/Parts.pretty</text><text class="kt-r3 at10" x="1244.4" y="264" textLength="12.2" clip-path="url(#kt-line-10)">
+</text><text class="kt-r1 at11" x="0" y="288.4" textLength="122" clip-path="url(#kt-line-11)">done&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="kt-r3 at11" x="122" y="288.4" textLength="341.6" clip-path="url(#kt-line-11)">project&#160;sources&#160;are&#160;portable</text><text class="kt-r3 at11" x="1244.4" y="288.4" textLength="12.2" clip-path="url(#kt-line-11)">
+</text><text class="kt-r3 at12" x="1244.4" y="312.8" textLength="12.2" clip-path="url(#kt-line-12)">
+</text><text class="kt-r1 at13" x="0" y="337.2" textLength="24.4" clip-path="url(#kt-line-13)">$&#160;</text><text class="kt-r2 at13" x="24.4" y="337.2" textLength="109.8" clip-path="url(#kt-line-13)">kt&#160;verify</text><text class="kt-r3 at13" x="1244.4" y="337.2" textLength="12.2" clip-path="url(#kt-line-13)">
+</text><text class="kt-r1 at14" x="0" y="361.6" textLength="122" clip-path="url(#kt-line-14)">done&#160;&#160;&#160;&#160;&#160;&#160;</text><text class="kt-r3 at14" x="122" y="361.6" textLength="988.2" clip-path="url(#kt-line-14)">portable;&#160;1&#160;symbol&#160;from&#160;1&#160;library,&#160;1&#160;footprint&#160;from&#160;1&#160;library,&#160;0&#160;custom&#160;3D&#160;models</text><text class="kt-r3 at14" x="1244.4" y="361.6" textLength="12.2" clip-path="url(#kt-line-14)">
+</text><text class="kt-r3 at15" x="1244.4" y="386" textLength="12.2" clip-path="url(#kt-line-15)">
+</text>
+    </g>
+    </g>
+</svg>

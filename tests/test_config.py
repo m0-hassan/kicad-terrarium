@@ -2,22 +2,29 @@ from pathlib import Path
 
 import pytest
 
-from kicad_terrarium.core.config import Config, ConfigError, dump_config, load_config, parse_config
+from kicad_terrarium.core.config import (
+    Config,
+    ConfigError,
+    Theme,
+    dump_config,
+    load_config,
+    parse_config,
+)
 
 
 def test_parse_empty_yields_defaults():
     cfg = parse_config("")
-    assert cfg == Config(curated_library=None, project_roots=[])
+    assert cfg == Config(vault=None, project_roots=[])
 
 
 def test_parse_expands_user_paths():
-    cfg = parse_config('{"curated_library": "~/lib/mo.kicad_sym", "project_roots": ["~/ee"]}')
-    assert cfg.curated_library == Path.home() / "lib/mo.kicad_sym"
+    cfg = parse_config('{"curated_library": "~/lib/parts.kicad_sym", "project_roots": ["~/ee"]}')
+    assert cfg.vault == Path.home() / "lib/parts.kicad_sym"
     assert cfg.project_roots == [Path.home() / "ee"]
 
 
 def test_dump_then_parse_round_trips():
-    cfg = Config(curated_library=Path("/abs/mo.kicad_sym"), project_roots=[Path("/abs/ee")])
+    cfg = Config(vault=Path("/abs/parts.kicad_sym"), project_roots=[Path("/abs/ee")])
     assert parse_config(dump_config(cfg)) == cfg
 
 
@@ -36,6 +43,11 @@ def test_dump_omits_unset_fields():
         ('{"fit_profile":""}', "fit_profile"),
         ('{"fit_profile":"magic"}', "hand-solder or custom"),
         ('{"theme":"papyrus"}', "theme"),
+        ('{"theme":[]}', "theme"),
+        ('{"project_ignore":"old"}', "project_ignore"),
+        ('{"project_ignore":[""]}', "project_ignore"),
+        ('{"vault":"~nosuchuser/lib"}', "no home folder for ~nosuchuser/lib"),
+        ('{"project_roots":["~nosuchuser"]}', "no home folder"),
         ('{"valut":"typo"}', "unknown configuration"),
         ('{"vault":"a","curated_library":"b"}', "not both"),
     ],
@@ -56,8 +68,19 @@ def test_load_rejects_non_utf8_config(tmp_path):
         load_config(path)
 
 
+def test_load_names_the_file_with_the_mistake(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"theme":"papyrus"}')
+    with pytest.raises(ConfigError, match="config.json: theme"):
+        load_config(path)
+    with pytest.raises(ConfigError, match="is a folder"):
+        load_config(tmp_path)
+    with pytest.raises(ConfigError, match="no home folder"):
+        load_config(Path("~nosuchuser/config.json"))
+
+
 def test_nondefault_profile_and_theme_round_trip():
-    config = Config(fit_profile="custom", theme="light")
+    config = Config(fit_profile="custom", theme=Theme.LIGHT, project_ignore=["*-recovery-*"])
     assert parse_config(dump_config(config)) == config
 
 

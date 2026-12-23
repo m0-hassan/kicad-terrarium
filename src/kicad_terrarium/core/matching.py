@@ -1,0 +1,316 @@
+"""Whether a symbol, its footprint and its datasheet describe the same part.
+
+The checks without a datasheet only report what is wrong for nearly every part, because
+nothing in the files says which package was meant. ``DEVELOPMENT.md`` has the reasons for
+each one and what they were measured on.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from kicad_terrarium.core.datasheets import Datasheet, compare_pins, is_unconnected
+from kicad_terrarium.core.footprints import read_footprint
+from kicad_terrarium.core.io import read_utf8
+from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.models import DiagnosticLevel, FootprintId
+from kicad_terrarium.core.pads import (
+    Pad,
+    PadDifferences,
+    compare_pads,
+    is_mounting_pad,
+    read_pads,
+    runs_clockwise,
+    thermal_pad,
+)
+from kicad_terrarium.core.stock import stock_libraries
+
+Problem = tuple[DiagnosticLevel, str, str]
+
+_DIODE_LIBRARIES = ("Diode_SMD", "Diode_THT", "LED_SMD", "LED_THT")
+_ANODE = {"A", "ANODE"}
+_CATHODE = {"K", "C", "CATHODE"}
+_CHIP = re.compile(r"(U|IC|Q)\d")
+_SAYS_CLOCKWISE = re.compile(r"clockwise|reverse|mirror", re.IGNORECASE)
+_MOST_SPELLED_OUT = 4
+
+
+@dataclass(frozen=True)
+class Pair:
+    """One symbol on one footprint, however often a project places the two together.
+
+    ``module`` is the footprint's text, or None when this computer doesn't have it.
+    """
+
+    symbol: str
+    pins: Mapping[str, str]
+    footprint: FootprintId
+    module: str | None
+    datasheet: Datasheet | None = None
+
+
+def pad_names(module: str) -> list[str]:
+    """Pad numbers or names in a footprint file, each once; unnamed pads are left out."""
+    pads = read_footprint(module).all("pad")
+    return list(dict.fromkeys(name for pad in pads if (name := pad.text())))
+
+
+def number_order(name: str) -> list[tuple[bool, int, str]]:
+    """A sorting key that puts R2 before R10, as people count."""
+    return [
+        (part.isdecimal(), int(part) if part.isdecimal() else 0, part)
+        for part in re.split(r"(\d+)", name)
+    ]
+
+
+def listed(items: Sequence[str]) -> str:
+    """The items as a person would say them."""
+    *others, last = items
+    return f"{', '.join(others)} and {last}" if others else last
+
+
+def _next(name: str) -> str | None:
+    counted = re.fullmatch(r"(.*?)(\d+)", name)
+    return f"{counted[1]}{int(counted[2]) + 1}" if counted else None
+
+
+def _counted(noun: str, names: Sequence[str]) -> str:
+    """The numbers in order. Three or more in a row are written as 1-6 or A1-A6."""
+    runs: list[list[str]] = []
+    for name in sorted(names, key=number_order):
+        if runs and _next(runs[-1][-1]) == name:
+            runs[-1].append(name)
+        else:
+            runs.append([name])
+    short = [part for run in runs for part in (run if len(run) < 3 else [f"{run[0]}-{run[-1]}"])]
+    return f"{noun}{'s' if len(names) > 1 else ''} {listed(short)}"
+
+
+def _compared(pins: Sequence[tuple[str, str, str]], place: str) -> str:
+    """The first pins with both of their names, and the numbers of the others."""
+    told = [f"pin {number} ({name}) is {right}" for number, name, right in pins]
+    if len(pins) <= _MOST_SPELLED_OUT + 1:
+        return f"{listed(told)} {place}"
+    others = _counted("pin", [number for number, _name, _right in pins[_MOST_SPELLED_OUT:]])
+    return f"{listed(told[:_MOST_SPELLED_OUT])} {place}, and {others} differ too"
+
+
+def _off(noun: str, pads: Sequence[tuple[str, float]]) -> str:
+    names = [name for name, _distance in pads]
+    farthest = max(distance for _name, distance in pads)
+    return (
+        f"{_counted(noun, names)} {'is' if len(names) == 1 else 'are up to'} {farthest:.2f} mm off"
+    )
+
+
+def _told(found: PadDifferences) -> str:
+    if found.mirrored:
+        return "it is a mirror image of it, as if drawn from below"
+    parts = []
+    for names, one, many in (
+        (found.missing, "is missing", "are missing"),
+        (found.extra, "is extra", "are extra"),
+        (found.no_hole, "has no hole that fits the pin", "have no holes that fit the pins"),
+        (found.small, "is less than half as long or wide", "are less than half as long or wide"),
+        (found.bare, "has no copper under one of its leads", "have no copper under some leads"),
+    ):
+        if names:
+            parts.append(f"{_counted('pad', names)} {one if len(names) == 1 else many}")
+    if found.moved or found.askew:
+        parts.append(_off("pad", found.moved + found.askew))
+    return ", ".join(parts)
+
+
+def _kicad_pads(file: Path) -> list[Pad] | None:
+    """The pads of a footprint from KiCad's own folder, or None if its file is damaged."""
+    try:
+        return read_pads(read_utf8(file))
+    except (OSError, ValueError):
+        return None
+
+
+class Matcher:
+    """The checks for one project, with KiCad's own footprints to compare against."""
+
+    def __init__(self, setup: KicadSetup) -> None:
+        major = setup.version.major
+        self._stock = stock_libraries(major) or stock_libraries(OLDEST_SUPPORTED)
+        folder = setup.lookup(f"KICAD{major}_FOOTPRINT_DIR")
+        self._folder = Path(folder) if folder and Path(folder).is_dir() else None
+
+    def _file(self, package: FootprintId) -> Path | None:
+        if self._folder is None:
+            return None
+        path = self._folder / f"{package.library}.pretty" / f"{package.name}.kicad_mod"
+        return path if path.is_file() else None
+
+    def _counts_clockwise(self, name: str) -> bool:
+        """Whether KiCad has a footprint of this name that is numbered clockwise as well.
+
+        A copy of it may be in any library. Without KiCad's own file, the name has to do.
+        """
+        folders = self._folder.iterdir() if self._folder is not None else ()
+        files = [file for folder in folders if (file := folder / f"{name}.kicad_mod").is_file()]
+        if files:
+            return any(runs_clockwise(_kicad_pads(file) or ()) for file in files)
+        return self._stock is not None and self._stock.has_part("footprints", name)
+
+    def knows(self, package: FootprintId) -> bool:
+        """Whether KiCad ships this footprint, here or in another of its releases."""
+        if self._file(package) is not None:
+            return True
+        stock = self._stock
+        return stock is not None and (
+            stock.releases_with("footprints", package.library, package.name) is not None
+        )
+
+    def check(self, pair: Pair, references: Sequence[str]) -> Iterator[Problem]:
+        """Everything that doesn't match, the footprint's own mistakes first."""
+        module, datasheet = pair.module, pair.datasheet
+        if module is not None:
+            yield from self._pads(pair, module)
+        yield from self._reversed_diode(pair)
+        if datasheet is not None:
+            yield from self._pins(pair, datasheet)
+        if module is None:
+            return
+        if datasheet is not None and datasheet.package is not None:
+            yield from self._package(pair, module, datasheet, datasheet.package)
+        elif any(_CHIP.match(reference) for reference in references):
+            yield from self._mirrored(pair, module)
+
+    def _ships(self, footprint: FootprintId, *libraries: str) -> bool:
+        """Whether KiCad has a footprint of this name in one of these libraries."""
+        return any(self.knows(FootprintId(library, footprint.name)) for library in libraries)
+
+    def _pads(self, pair: Pair, module: str) -> Iterator[Problem]:
+        pads = pad_names(module)
+        if missing := [number for number in pair.pins if number not in pads]:
+            yield (
+                "error",
+                "pin-pad-mismatch",
+                f"{_counted('pin', missing)} of {pair.symbol} "
+                f"{'has' if len(missing) == 1 else 'have'} no pad on {pair.footprint}",
+            )
+            return
+        known = pair.datasheet.pins if pair.datasheet is not None else {}
+        unused = [
+            pad
+            for pad in pads
+            if pad not in pair.pins
+            and not is_mounting_pad(pad)
+            and not is_unconnected(known.get(pad, ""))
+        ]
+        if not pair.pins or not unused:
+            return
+        if unused == [thermal_pad(read_pads(module))]:
+            where = f"pad {unused[0]}, the thermal pad of {pair.footprint.name}"
+            advice = ""
+        else:
+            where = f"{_counted('pad', unused)} of {pair.footprint.name}"
+            advice = "; check that this is the right package"
+        yield (
+            "warning",
+            "pad-without-pin",
+            f"{pair.symbol} has no pin for {where}, so nothing connects there{advice}",
+        )
+
+    def _reversed_diode(self, pair: Pair) -> Iterator[Problem]:
+        if set(pair.pins) != {"1", "2"} or not self._ships(pair.footprint, *_DIODE_LIBRARIES):
+            return
+        first, second = pair.pins["1"].upper(), pair.pins["2"].upper()
+        named = first or second
+        if named and first in {*_ANODE, ""} and second in {*_CATHODE, ""}:
+            yield (
+                "error",
+                "reversed-diode",
+                f"pin 1 of {pair.symbol} is the anode, but pad 1 of {pair.footprint.name} is the "
+                "cathode, so the diode would be fitted backwards",
+            )
+
+    def _mirrored(self, pair: Pair, module: str) -> Iterator[Problem]:
+        if not runs_clockwise(read_pads(module)):
+            return
+        footprint = read_footprint(module)
+        words = [footprint.value_of(head) or "" for head in ("descr", "tags")]
+        says_so = _SAYS_CLOCKWISE.search(" ".join([pair.footprint.name, *words]))
+        if not says_so and not self._counts_clockwise(pair.footprint.name):
+            yield (
+                "warning",
+                "mirrored-footprint",
+                f"the pads of {pair.footprint.name} are numbered clockwise, and nearly every chip "
+                "counts the other way; check that it wasn't drawn from below",
+            )
+
+    def _pins(self, pair: Pair, datasheet: Datasheet) -> Iterator[Problem]:
+        found = compare_pins(pair.pins, datasheet.pins)
+        if found.missing or found.extra:
+            parts = [
+                f"{_counted('pin', numbers)} {'is' if len(numbers) == 1 else 'are'} only in {place}"
+                for numbers, place in (
+                    (found.missing, datasheet.shown),
+                    (found.extra, f"the symbol {pair.symbol}"),
+                )
+                if numbers
+            ]
+            yield "error", "datasheet-pin-mismatch", ", ".join(parts)
+        if found.swapped:
+            yield (
+                "error",
+                "swapped-pins",
+                f"the symbol {pair.symbol} has the wrong pins: "
+                f"{_compared(found.swapped, f'in {datasheet.shown}')}",
+            )
+        if found.renamed:
+            yield (
+                "warning",
+                "pin-name-differs",
+                f"the symbol {pair.symbol} has other names than {datasheet.shown}: "
+                f"{_compared(found.renamed, 'there')}; check that they mean the same",
+            )
+        if found.unnamed:
+            yield (
+                "warning",
+                "pin-name-differs",
+                f"the symbol {pair.symbol} has no names for {_counted('pin', found.unnamed)}, so "
+                f"they can't be compared with {datasheet.shown}",
+            )
+
+    def _package(
+        self, pair: Pair, module: str, datasheet: Datasheet, package: FootprintId
+    ) -> Iterator[Problem]:
+        file = self._file(package)
+        wanted = _kicad_pads(file) if file is not None else None
+        if wanted is None:
+            library = pair.footprint.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+            if FootprintId(library, pair.footprint.name) != package:
+                reason = (
+                    "this computer doesn't have KiCad's own footprint"
+                    if file is None
+                    else f"KiCad's own file {file} is damaged"
+                )
+                yield (
+                    "warning",
+                    "package-not-compared",
+                    f"{pair.footprint.name} was not compared with {package.name}, because {reason}",
+                )
+            return
+        found = compare_pads(read_pads(module), wanted)
+        if found.wrong:
+            yield (
+                "error",
+                "package-mismatch",
+                f"{pair.footprint.name} isn't {package.name}, the package in {datasheet.shown}: "
+                f"{_told(found)}",
+            )
+        elif found:
+            yield (
+                "warning",
+                "package-differs",
+                f"{pair.footprint.name} is drawn differently from {package.name}, the package in "
+                f"{datasheet.shown}: {_told(found)}; check that the leads land on the pads",
+            )

@@ -3,31 +3,66 @@
 from __future__ import annotations
 
 import sys
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import typer
 from rich.markup import escape
 
 from kicad_terrarium.commands.common import (
+    JSON_OPTION,
     apply_plan,
     console,
+    emit,
     fail,
+    fail_on_error,
+    full_home,
     load_user_config,
     resolve_root,
+    say,
     short_path,
 )
-from kicad_terrarium.core.config import CONFIG_PATH, Config, dump_config
-from kicad_terrarium.core.io import MutationError, OperationPlan
-from kicad_terrarium.core.sexpr import SExprError
-from kicad_terrarium.core.sizing import SizingConfigError, default_rules, rules_from_config
-from kicad_terrarium.core.workflows import footprint_summary, plan_fit
-from kicad_terrarium.presentation import DONE, PLAN, UNCHANGED, status_line
+from kicad_terrarium.core import report
+from kicad_terrarium.core.config import CONFIG_PATH, Config, dump_config, relative_paths
+from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.library import check_vault, discover_libraries
+from kicad_terrarium.core.sizing import chosen_rules
+from kicad_terrarium.core.workflows import plan_fit
+from kicad_terrarium.presentation import DONE, UNCHANGED, WARNING, counted, outcome
 
-_EMPTY_LIBRARY = '(kicad_symbol_lib\n\t(version 20251024)\n\t(generator "kicad-terrarium")\n)\n'
+_SHOWN = 8
+
+
+def _full_path(value: str | Path) -> Path:
+    """A path that means the same folder wherever kt is run from later."""
+    path = Path.cwd() / full_home(Path(value))
+    return path.resolve() if ".." in path.parts else path
 
 
 def _parse_roots(value: str) -> list[Path]:
-    return [Path(item.strip()).expanduser() for item in value.split(",") if item.strip()]
+    return [_full_path(item.strip()) for item in value.split(",") if item.strip()]
+
+
+def _ask(existing: Config) -> tuple[Path | None, list[Path]]:
+    """The vault and the project folders that the user types, or else the saved ones."""
+    suggestion = existing.vault or Path.home() / "Documents/KiCad/libraries"
+    qualifier = "keep current" if existing.vault else "skip"
+    vault = typer.prompt(
+        f"Vault file/folder (suggested: {suggestion}; Enter to {qualifier})",
+        default="",
+        show_default=False,
+    ).strip()
+    current = ", ".join(str(path) for path in existing.project_roots) or "none"
+    roots = typer.prompt(
+        f"Project folders, comma-separated (current: {current}; Enter to keep)",
+        default="",
+        show_default=False,
+    ).strip()
+    return (
+        _full_path(vault) if vault else existing.vault,
+        _parse_roots(roots) if roots else existing.project_roots,
+    )
 
 
 def init(
@@ -44,63 +79,53 @@ def init(
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
 ) -> None:
     """Configure a file/folder vault and the roots searched by list/browse."""
-    existing = load_user_config()
-    interactive = vault is None and projects is None
-    if interactive and not sys.stdin.isatty():
-        fail("init needs --vault and/or --projects when stdin is not interactive", code=2)
+    existing = load_user_config(allow_relative=True)
+    if vault is not None or projects is not None:
+        selected_vault = _full_path(vault) if vault is not None else existing.vault
+        selected_roots = _parse_roots(projects) if projects is not None else existing.project_roots
+    elif sys.stdin.isatty():
+        selected_vault, selected_roots = _ask(existing)
+    else:
+        fail("init needs --vault and/or --projects when stdin is not interactive")
 
-    selected_vault = vault.expanduser() if vault is not None else existing.vault
-    selected_roots = _parse_roots(projects) if projects is not None else existing.project_roots
-    if interactive:
-        suggestion = existing.vault or Path.home() / "Documents/KiCad/libraries"
-        qualifier = "keep current" if existing.vault else "skip"
-        entered = typer.prompt(
-            f"Vault file/folder (suggested: {suggestion}; Enter to {qualifier})",
-            default="",
-            show_default=False,
-        ).strip()
-        if entered:
-            selected_vault = Path(entered).expanduser()
-        roots_hint = ", ".join(str(path) for path in existing.project_roots)
-        entered_roots = typer.prompt(
-            f"Project folders, comma-separated (current: {roots_hint or 'none'}; Enter to keep)",
-            default="",
-            show_default=False,
-        ).strip()
-        if entered_roots:
-            selected_roots = _parse_roots(entered_roots)
+    config = replace(existing, vault=selected_vault, project_roots=selected_roots)
+    if relative := relative_paths(config):
+        fail(
+            f"the saved {', '.join(map(str, relative))} depends on the current folder; "
+            "give the full path with --vault or --projects",
+        )
+    config_file = CONFIG_PATH.resolve()
+    created_later = False
+    with fail_on_error():
+        plan = OperationPlan(
+            config_file.parent, *([selected_vault.parent] if selected_vault is not None else [])
+        )
+        if selected_vault is not None and not selected_vault.is_dir():
+            if selected_vault != existing.vault:
+                check_vault(selected_vault)
+            if selected_vault.suffix == ".kicad_sym":
+                created_later = not selected_vault.exists()
+            else:
+                plan.mkdir(selected_vault, "create vault folder")
+        plan.write(config_file, dump_config(config), "write Terrarium configuration")
+    for folder in selected_roots:
+        if not folder.is_dir():
+            say(WARNING, f"{short_path(folder)} isn't a folder yet")
 
-    config = Config(
-        curated_library=selected_vault,
-        project_roots=selected_roots,
-        sizing=existing.sizing,
-        fit_profile=existing.fit_profile,
-        theme=existing.theme,
-    )
-    roots = [CONFIG_PATH.parent]
-    if selected_vault is not None:
-        roots.append(selected_vault.parent)
-    try:
-        plan = OperationPlan(*roots)
-        if (
-            selected_vault is not None
-            and selected_vault.suffix == ".kicad_sym"
-            and not selected_vault.exists()
-        ):
-            plan.write(selected_vault, _EMPTY_LIBRARY, "create file vault")
-        elif selected_vault is not None and selected_vault.suffix != ".kicad_sym":
-            plan.mkdir(selected_vault, "create vault folder")
-        plan.write(CONFIG_PATH, dump_config(config), "write Terrarium configuration")
-    except (OSError, MutationError) as error:
-        fail(str(error), code=2)
-
-    if dry_run:
-        apply_plan(plan, dry_run=True)
-        if not plan.changes:
-            console().print(status_line(UNCHANGED, "configuration already matches"))
-        return
-    changed = apply_plan(plan, dry_run=False)
-    console().print(status_line(DONE if changed else UNCHANGED, short_path(CONFIG_PATH)))
+    apply_plan(plan, dry_run=dry_run)
+    if not dry_run:
+        say(DONE if plan.changes else UNCHANGED, short_path(CONFIG_PATH))
+    elif not plan.changes:
+        say(UNCHANGED, "configuration already matches")
+    if created_later and selected_vault is not None:
+        console().print(
+            f"[dim]the first 'kt sprout' will create {escape(short_path(selected_vault))}[/dim]"
+        )
+    elif selected_vault is not None and not discover_libraries(selected_vault, []):
+        console().print(
+            "[dim]the vault is empty; add a part with "
+            "'kt sprout SYMBOL --from FILE.kicad_sym'[/dim]"
+        )
 
 
 def fit(
@@ -111,48 +136,32 @@ def fit(
         help="hand-solder or custom; defaults to the configured profile.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
-    precise: bool = typer.Option(False, "--precise", help="List every assigned component."),
+    precise: bool = typer.Option(False, "--precise", help="List every component."),
+    as_json: bool = JSON_OPTION,
 ) -> None:
     """Fill empty resistor/non-polar-C footprints with a named policy."""
     project = resolve_root(root)
-    config = load_user_config()
-    chosen = profile or config.fit_profile
-    try:
-        if chosen == "hand-solder":
-            rules = default_rules()
-        elif chosen == "custom":
-            if not config.sizing:
-                raise SizingConfigError(
-                    "custom fit profile selected, but config has no sizing rules"
-                )
-            rules = rules_from_config(config.sizing, strict_footprints=True)
-        else:
-            raise SizingConfigError(f"unknown fit profile {chosen!r}; use hand-solder or custom")
+    config = load_user_config(allow_relative=True)
+    with fail_on_error():
+        rules = chosen_rules(profile or config.fit_profile, config.sizing)
         result = plan_fit(project, rules)
-    except (OSError, UnicodeError, ValueError, SExprError, MutationError) as error:
-        fail(str(error), code=2)
-    changed = apply_plan(result.plan, dry_run=dry_run)
+    apply_plan(result.plan, dry_run=dry_run)
     console().print(f"[dim]policy: {escape(rules.description)}[/dim]")
     if precise:
         for reference, footprint in sorted(result.applied):
             console().print(f"  {escape(reference)}  {escape(footprint)}")
     else:
-        for footprint, count in sorted(footprint_summary(result.applied).items()):
+        used = Counter(footprint for _reference, footprint in result.applied)
+        for footprint, count in sorted(used.items()):
             console().print(f"  {count:>3}  {footprint}")
-    status = PLAN if dry_run and result.applied else (DONE if changed else UNCHANGED)
-    console().print(status_line(status, f"{len(result.applied)} empty footprints assigned"))
-    if result.skipped_inductors:
-        console().print(
-            "[dim]left unassigned: "
-            f"{escape(', '.join(sorted(result.skipped_inductors)))}; "
-            "inductor package needs current data[/dim]"
-        )
-    if result.skipped_polarized_capacitors:
-        console().print(
-            "[dim]left unassigned: "
-            f"{escape(', '.join(sorted(result.skipped_polarized_capacitors)))}; "
-            "polarized capacitor technology/package needs explicit selection[/dim]"
-        )
+    assigned = counted(len(result.applied), "empty footprint")
+    say(outcome(result.applied, dry_run=dry_run), f"{assigned} assigned")
+    for reason, parts in sorted(result.skipped.items()):
+        shown = parts if precise else parts[:_SHOWN]
+        names = ", ".join(f"{part.reference} {part.value}".strip() for part in shown)
+        more = f" and {len(parts) - len(shown)} more" if len(parts) > len(shown) else ""
+        console().print(f"[dim]left unassigned: {escape(names)}{more}; {escape(reason)}[/dim]")
+    emit(report.fit_data(project, rules, result, dry_run=dry_run))
 
 
 def register(app: typer.Typer) -> None:

@@ -2,193 +2,173 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.discover import (
-    placed_symbols,
-    reassign_footprints,
-    used_symbols,
-)
+from kicad_terrarium.core.discover import find_lib_ids, reassign_footprints
 from kicad_terrarium.core.extract import (
+    SymbolConflictError,
+    SymbolDefinition,
     assemble_library,
     extends_closure,
     merge_symbols,
     pluck_symbols,
 )
-from kicad_terrarium.core.io import OperationPlan, read_utf8
-from kicad_terrarium.core.library import LibrarySource, SymbolSource, source_blocks, source_version
+from kicad_terrarium.core.formats import kicad_for_schematic, unsupported_feature
+from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.kicad import KicadSetup, find_setup
+from kicad_terrarium.core.library import (
+    LibrarySource,
+    SymbolSource,
+    discover_libraries,
+    source_definitions,
+    symbol_files,
+)
 from kicad_terrarium.core.managed import (
     TERRARIUM_LIBRARY_DIRECTORY,
-    TERRARIUM_LIBRARY_PREFIX,
-    is_terrarium_managed,
     managed_description,
     terrarium_library_nickname,
 )
-from kicad_terrarium.core.models import SymbolId
-from kicad_terrarium.core.physical import FootprintSealLibraryResult, extend_seal_plan
-from kicad_terrarium.core.project import project_lib_ids, project_schematics
-from kicad_terrarium.core.repoint import repoint_libraries
-from kicad_terrarium.core.resolve import (
-    direct_library_registration,
-    resolve_global_library_details,
-    resolve_library_details,
+from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol, SymbolId, by_library
+from kicad_terrarium.core.physical import extend_seal_plan
+from kicad_terrarium.core.project import (
+    ProjectRoot,
+    locate_root,
+    project_schematics,
+    projects_sharing_folder,
+    require_own_root,
 )
-from kicad_terrarium.core.sizing import (
-    INDUCTOR_SYMBOLS,
-    POLARIZED_CAPACITOR_SYMBOLS,
-    Rules,
-    footprint_for,
+from kicad_terrarium.core.repoint import CacheConflictError, repoint_libraries
+from kicad_terrarium.core.sizing import Rules, choose_footprint
+from kicad_terrarium.core.sources import (
+    SYMBOLS,
+    SealedLibrary,
+    SealGroup,
+    SealSources,
+    SourceCase,
+    SourceTables,
+    UsedLibrary,
+    plan_sources,
+    project_uri,
+    refuse_shared_change,
 )
-from kicad_terrarium.core.tables import (
-    portable_project_uri,
-    remove_from_sym_lib_table,
-    upsert_sym_lib_uris,
-    validate_library_nickname,
-)
+from kicad_terrarium.core.sources import WorkflowError as WorkflowError
+from kicad_terrarium.core.stock import StockKind, StockLibraries, stock_libraries
+from kicad_terrarium.core.tables import NewRow, set_rows, validate_library_nickname
 
 
-class WorkflowError(ValueError):
-    """A complete operation cannot be planned without risking bad output."""
-
-
-@dataclass
+@dataclass(frozen=True)
 class TransferResult:
+    nickname: str
     destination: Path
     parents: list[str]
     plan: OperationPlan
 
 
-@dataclass
-class SealLibraryResult:
-    nickname: str
-    used: int
-    kept: int
-    changed: bool
-    sources: tuple[str, ...] = ()
-
-
-@dataclass
+@dataclass(frozen=True)
 class SealResult:
     plan: OperationPlan
-    libraries: list[SealLibraryResult] = field(default_factory=list)
-    footprint_libraries: list[FootprintSealLibraryResult] = field(default_factory=list)
-    model_files: int = 0
-    changed_model_files: int = 0
+    setup: KicadSetup
+    level: Level
+    libraries: list[SealedLibrary]
+    left_out: Mapping[StockKind, Sequence[str]]
+    model_files: int
+    changed_model_files: int
+    missing_models: tuple[str, ...]
 
 
-@dataclass
-class _SealGroup:
-    nickname: str
-    destination: Path
-    wanted: set[str] = field(default_factory=set)
-    sources: set[str] = field(default_factory=set)
-    candidates: list[Path] = field(default_factory=list)
-    hidden: bool = True
-    description: str = ""
-
-
-@dataclass
+@dataclass(frozen=True)
 class FitResult:
     plan: OperationPlan
     applied: list[tuple[str, str]]
-    skipped_inductors: set[str]
-    skipped_polarized_capacitors: set[str]
+    skipped: dict[str, list[PlacedSymbol]]
 
 
-def _validate_root(root: Path) -> Path:
-    resolved = root.resolve()
-    if not resolved.is_file() or resolved.suffix != ".kicad_sch":
-        raise WorkflowError(f"not a root .kicad_sch file: {root}")
-    return resolved
+def _open_project(root: Path) -> tuple[ProjectRoot, OperationPlan]:
+    """A project kt may change, and an empty plan limited to its folder."""
+    sheet = locate_root(root)
+    plan = OperationPlan(sheet.parent, protected_projects=(sheet,))
+    plan.guard(sheet.with_suffix(".kicad_pro"))
+    return require_own_root(sheet), plan
 
 
-def _validate_project_ids(values: list[str]) -> None:
-    for value in values:
-        try:
-            symbol_id = SymbolId.parse(value)
-            validate_library_nickname(symbol_id.library)
-        except ValueError as error:
-            raise WorkflowError(str(error)) from error
+def _read_sheets(project: ProjectRoot, plan: OperationPlan) -> dict[Path, str]:
+    """Every reachable sheet, each remembered as an input of the plan."""
+    sheets = project_schematics(project.sheet, plan.read_text)
+    return {sheet: plan.read_text(sheet) for sheet in sheets}
 
 
-def _project_plan(root: Path) -> OperationPlan:
-    return OperationPlan(root.parent, protected_projects=(root,))
+def _definitions_at(path: Path, nickname: str, plan: OperationPlan) -> dict[str, SymbolDefinition]:
+    """Every definition in a packed file or an unpacked library folder."""
+    if path.is_dir():
+        plan.list_folder(path, "*.kicad_sym")
+        source = LibrarySource(nickname, symbol_files(path), unpacked=True)
+    else:
+        source = LibrarySource(nickname, (path,))
+    return source_definitions(source, plan.read_text)
 
 
-def _project_uri(project_dir: Path, path: Path) -> str:
-    resolved = path.resolve()
-    if not resolved.is_relative_to(project_dir):
-        raise WorkflowError(f"project library is outside the project: {path}")
-    return f"${{KIPRJMOD}}/{resolved.relative_to(project_dir).as_posix()}"
+def _refuse_unsupported(definitions: Mapping[str, SymbolDefinition], action: str) -> None:
+    for name, definition in definitions.items():
+        feature = unsupported_feature(definition.block)
+        if feature is not None:
+            raise WorkflowError(f"{name} uses {feature}, which kt can't {action} safely yet")
 
 
-def plan_pluck(
-    source: SymbolSource,
-    root: Path,
-) -> TransferResult:
+def _symbol_additions(source: SymbolSource) -> dict[str, SymbolDefinition]:
+    """The chosen symbol and its parents, ready to copy into another library."""
+    additions, missing = pluck_symbols(source_definitions(source.library), {source.symbol})
+    if missing:
+        raise WorkflowError(f"source is missing symbol definitions or parents: {sorted(missing)}")
+    _refuse_unsupported(additions, "copy")
+    return additions
+
+
+def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
     """Plan an unambiguous symbol transfer into a self-contained project."""
-    root = _validate_root(root)
-    project_dir = root.parent
-    nickname = terrarium_library_nickname(
-        source.library.nickname,
-        source.library.group,
-    )
-    destination = project_dir / TERRARIUM_LIBRARY_DIRECTORY
-    destination = destination.joinpath(
+    project, plan = _open_project(root)
+    project_dir = project.sheet.parent
+    for file in source.library.files:
+        plan.guard(file)
+    nickname = terrarium_library_nickname(source.library.nickname, source.library.group)
+    destination = (project_dir / TERRARIUM_LIBRARY_DIRECTORY).joinpath(
         *source.library.group,
         f"{source.library.nickname}.kicad_sym",
     )
-    registration = direct_library_registration(project_dir, nickname, table_name="sym-lib-table")
-    registered_path = registration[1] if registration is not None else None
-    if registration is not None and (
-        not is_terrarium_managed(registration[0]) or registered_path != destination.resolve()
-    ):
+    tables = SourceTables(SYMBOLS, find_setup(project.sheet), plan)
+    claimed, _entry = tables.claim(nickname, destination)
+    if claimed.resolve() != destination.resolve():
         raise WorkflowError(
-            f"reserved destination nickname {nickname!r} is not a Terrarium workbench library"
+            f"{nickname!r} already points at a different project-local library: {claimed}"
         )
-    if (
-        registered_path is not None
-        and registered_path.is_relative_to(project_dir)
-        and registered_path != destination.resolve()
-    ):
-        raise WorkflowError(
-            f"{nickname!r} already points at a different project-local library: {registered_path}"
-        )
-    if registration is None:
-        collision = resolve_library_details(project_dir).libraries.get(nickname)
-        if collision is not None and collision.path.resolve() != destination.resolve():
-            raise WorkflowError(f"reserved destination nickname {nickname!r} already exists")
 
-    blocks = source_blocks(source.library)
-    additions, missing = pluck_symbols(
-        assemble_library(list(blocks), blocks, read_utf8(source.library.files[0])),
-        {source.symbol},
-    )
-    if missing:
-        raise WorkflowError(f"source is missing symbol definitions or parents: {sorted(missing)}")
-    existing = read_utf8(destination) if destination.is_file() else None
-    output, _ = merge_symbols(existing, additions, source_version(source.library))
+    additions = _symbol_additions(source)
+    existing = plan.read_text(destination) if destination.is_file() else None
+    output = merge_symbols(existing, additions, destination)
+    if output != existing:
+        if destination in tables.unregistered:
+            raise WorkflowError(tables.unregistered[destination])
+        refuse_shared_change(destination, tables.other_users(destination, ignoring={nickname}))
 
-    table = project_dir / "sym-lib-table"
-    table_text = read_utf8(table) if table.is_file() else None
-    new_table = upsert_sym_lib_uris(
-        table_text,
-        {nickname: _project_uri(project_dir, destination)},
-        descriptions={nickname: managed_description("workbench", [source.library.selector])},
+    table = project_dir / SYMBOLS.table_name
+    table_text = plan.read_text(table) if table.is_file() else None
+    row = NewRow(
+        project_uri(project_dir, destination),
+        managed_description("workbench", [source.library.selector]),
     )
-    plan = _project_plan(root)
     plan.write(destination, output, f"add {source.symbol} to {nickname}")
-    plan.write(table, new_table, f"register {nickname}")
-    return TransferResult(
-        destination,
-        sorted(set(additions) - {source.symbol}),
-        plan,
-    )
+    plan.write(table, set_rows(table_text, table.name, {nickname: row}), f"register {nickname}")
+    return TransferResult(nickname, destination, sorted(additions.keys() - {source.symbol}), plan)
 
 
 def _safe_vault_destination(vault: Path, library: str | None, fallback: str) -> tuple[Path, str]:
+    """The one packed file a sprouted symbol goes into, and its library name."""
+    if vault.suffix == ".kicad_symdir":
+        raise WorkflowError(
+            f"{vault.name} is an unpacked library, which kt can read but not add to; "
+            "use a .kicad_sym file or an ordinary folder as the vault"
+        )
     if vault.is_file() and vault.suffix != ".kicad_sym":
         raise WorkflowError(f"file vault must end in .kicad_sym: {vault}")
     if vault.is_file() or (not vault.exists() and vault.suffix == ".kicad_sym"):
@@ -197,14 +177,31 @@ def _safe_vault_destination(vault: Path, library: str | None, fallback: str) -> 
             raise WorkflowError(
                 f"file vault has one library named {nickname!r}; --library cannot change it"
             )
-        return vault, nickname
+        return vault.resolve(), nickname
     parts = Path(library or fallback).parts
     if not parts or any(part in {"", ".", ".."} for part in parts):
         raise WorkflowError("vault sub-library path is invalid")
     for part in parts:
         validate_library_nickname(part)
+        if part.casefold().endswith(".kicad_symdir"):
+            raise WorkflowError(f"{part} is an unpacked library, which kt can't add to")
     nickname = parts[-1]
-    return vault.joinpath(*parts[:-1], f"{nickname}.kicad_sym"), nickname
+    destination = vault.joinpath(*parts[:-1], f"{nickname}.kicad_sym")
+    selector = "/".join(parts)
+    for existing in discover_libraries(vault, problems=[]):
+        if existing.selector.casefold() != selector.casefold():
+            continue
+        if existing.unpacked:
+            raise WorkflowError(
+                f"the vault already has {existing.selector} as an unpacked library, which kt "
+                "can't add to; choose another name with --library"
+            )
+        if existing.selector != selector:
+            raise WorkflowError(
+                f"the vault already has a library called {existing.selector}; "
+                f"use that spelling instead of {selector}"
+            )
+    return destination, nickname
 
 
 def plan_sprout(
@@ -215,353 +212,243 @@ def plan_sprout(
 ) -> TransferResult:
     """Plan a symbol transfer into a file vault or nested library folder."""
     destination, nickname = _safe_vault_destination(vault, library, source.library.nickname)
-    blocks = source_blocks(source.library)
-    synthetic = assemble_library(list(blocks), blocks, read_utf8(source.library.files[0]))
-    additions, missing = pluck_symbols(synthetic, {source.symbol})
-    if missing:
-        raise WorkflowError(f"source is missing symbol definitions or parents: {sorted(missing)}")
-    existing = read_utf8(destination) if destination.is_file() else None
-    output, _ = merge_symbols(existing, additions, source_version(source.library))
-    boundary = vault if vault.is_dir() else vault.parent
-    plan = OperationPlan(boundary)
+    plan = OperationPlan(destination.parent if vault.suffix == ".kicad_sym" else vault)
+    for file in source.library.files:
+        plan.guard(file)
+    additions = _symbol_additions(source)
+    existing = plan.read_text(destination) if destination.is_file() else None
+    output = merge_symbols(existing, additions, destination)
     plan.write(destination, output, f"sprout {source.symbol} into {nickname}")
-    return TransferResult(
-        destination,
-        sorted(set(additions) - {source.symbol}),
-        plan,
+    return TransferResult(nickname, destination, sorted(additions.keys() - {source.symbol}), plan)
+
+
+def _check_owned_symbols(
+    used: UsedLibrary, wanted: set[str], sources: SealSources, plan: OperationPlan
+) -> SealedLibrary:
+    """Confirm that a library the user keeps in the project has every used symbol."""
+    assert used.path is not None
+    definitions = _definitions_at(used.path, used.nickname, plan)
+    needed, missing = pluck_symbols(definitions, wanted)
+    if missing:
+        raise WorkflowError(
+            f"{used.nickname}: project-local library is missing {', '.join(sorted(missing))}"
+        )
+    _refuse_unsupported(needed, "seal")
+    return SealedLibrary(
+        SYMBOLS,
+        used.nickname,
+        len(wanted),
+        len(definitions),
+        used.nickname in sources.table.rows,
+        (used.nickname,),
+        registered=used.path if used.case is SourceCase.UNREGISTERED else None,
     )
 
 
-def _resolved_source(path: Path, nickname: str) -> LibrarySource:
-    files = tuple(sorted(path.rglob("*.kicad_sym"))) if path.is_dir() else (path,)
-    return LibrarySource(nickname, files, unpacked=path.is_dir())
+def _choose_definitions(
+    group: SealGroup,
+    wanted: Mapping[str, set[str]],
+    current: Mapping[str, SymbolDefinition],
+    pools: Mapping[str, Mapping[str, SymbolDefinition]],
+) -> dict[str, SymbolDefinition]:
+    """Take each used symbol from the library that was asked for it.
 
-
-def plan_seal(root: Path) -> SealResult:
-    """Vendor external sources under unique nicknames without hiding globals."""
-    root = _validate_root(root)
-    project_dir = root.parent
-    all_ids = project_lib_ids(root, allow_external=False)
-    _validate_project_ids(all_ids)
-    used = sorted({lib_id.partition(":")[0] for lib_id in all_ids if ":" in lib_id})
-    project_table = project_dir / "sym-lib-table"
-    if used and project_table.is_file() and not project_table.resolve().is_relative_to(project_dir):
-        raise WorkflowError("project sym-lib-table resolves outside the project")
-
-    visible = resolve_library_details(project_dir)
-    global_visible = resolve_global_library_details(project_dir)
-    plan = _project_plan(root)
-    results: list[SealLibraryResult] = []
-    groups: dict[str, _SealGroup] = {}
-    rewritten: dict[str, str] = {}
-    remove_registrations: set[str] = set()
-    delete_legacy_paths: set[Path] = set()
-    registrations: dict[str, str] = {}
-    hidden_names: set[str] = set()
-    descriptions: dict[str, str] = {}
-
-    table_text = read_utf8(project_table) if project_table.is_file() else None
-
-    def add_candidate(group: _SealGroup, path: Path | None) -> None:
-        if path is not None and path not in group.candidates:
-            group.candidates.append(path)
-
-    for source_nickname in used:
-        validate_library_nickname(source_nickname)
-        wanted = used_symbols(all_ids, source_nickname)
-        visible_source = visible.libraries.get(source_nickname)
-        current_path = visible_source.path.resolve() if visible_source else None
-        direct_registration = direct_library_registration(
-            project_dir, source_nickname, table_name="sym-lib-table"
+    The other sources of the group only fill gaps. When two libraries are both
+    asked for one name and define it differently, neither is right for every
+    placement, so nothing is chosen.
+    """
+    chosen: dict[str, SymbolDefinition] = {}
+    missing: set[str] = set()
+    clashes: set[str] = set()
+    for member in group.members:
+        available = dict(pools[member.nickname])
+        for other in (current, *pools.values()):
+            for name, definition in other.items():
+                available.setdefault(name, definition)
+        needed, absent = pluck_symbols(available, wanted[member.nickname])
+        missing |= absent
+        for name, definition in needed.items():
+            if not chosen.setdefault(name, definition).same_as(definition):
+                clashes.add(name)
+    origins = ", ".join(group.sources)
+    if missing:
+        raise WorkflowError(
+            f"{origins}: cannot seal missing definition(s): {', '.join(sorted(missing))}; "
+            f"{group.whereabouts}"
         )
-        source_entry = (
-            direct_registration[0]
-            if direct_registration is not None
-            else (visible_source.entry if visible_source is not None else None)
+    if clashes:
+        raise SymbolConflictError(
+            f"{' and '.join(group.sources)} define {', '.join(sorted(clashes))} differently, and "
+            "the project uses both. In KiCad, use Edit > Change Symbols... to move every "
+            "placement to one of them, save, and seal again"
         )
-        managed_local = (
-            current_path is not None
-            and current_path.is_relative_to(project_dir)
-            and is_terrarium_managed(source_entry)
-        )
-        direct_external_source = (
-            direct_registration is not None
-            and direct_registration[0].library_type.casefold() == "kicad"
-            and current_path is not None
-            and not current_path.is_relative_to(project_dir)
-        )
-        already_namespaced = managed_local and source_nickname.startswith(TERRARIUM_LIBRARY_PREFIX)
+    everything = {name for names in wanted.values() for name in names}
+    ordered, _ = extends_closure(everything, {name: d.block for name, d in chosen.items()})
+    return {name: chosen[name] for name in ordered}
 
-        # A user-owned project-local library is already a valid part of the
-        # terrarium. Preserve its nickname, contents, and organization.
-        if (
-            current_path is not None
-            and current_path.is_relative_to(project_dir)
-            and not managed_local
+
+def _build_symbol_library(
+    group: SealGroup, wanted: Mapping[str, set[str]], sources: SealSources, plan: OperationPlan
+) -> SealedLibrary:
+    """Plan one managed library holding exactly the symbols the project uses."""
+    current = (
+        _definitions_at(group.destination, group.nickname, plan)
+        if group.destination.exists()
+        else {}
+    )
+    pools = {
+        member.nickname: _definitions_at(member.path, member.nickname, plan) if member.path else {}
+        for member in group.members
+    }
+    asked = {member.nickname: wanted[member.nickname] for member in group.members}
+    chosen = _choose_definitions(group, asked, current, pools)
+    _refuse_unsupported(chosen, "seal")
+    rebuilt = current.keys() != chosen.keys() or any(
+        not current[name].same_as(definition) for name, definition in chosen.items()
+    )
+    if rebuilt:
+        group.refuse_change()
+        plan.write(group.destination, assemble_library(chosen), f"seal {group.nickname}")
+    held = set(current)
+    for member in group.members:
+        if member.path is not None and any(
+            path.resolve() == member.path.resolve() for path in sources.retired
         ):
-            if (
-                direct_registration is not None
-                and direct_registration[0].library_type.casefold() != "kicad"
-            ):
-                raise WorkflowError(
-                    f"{source_nickname}: direct project nickname is already used by "
-                    f"a {direct_registration[0].library_type!r} entry"
-                )
-            blocks = source_blocks(_resolved_source(current_path, source_nickname))
-            _ordered, missing = extends_closure(wanted, blocks)
-            if missing:
-                raise WorkflowError(
-                    f"{source_nickname}: project-local library is missing "
-                    f"{', '.join(sorted(missing))}"
-                )
-            needs_direct_registration = (
-                direct_registration is None
-                or direct_registration[0].library_type.casefold() != "kicad"
-                or direct_registration[1] != current_path
-                or not portable_project_uri(direct_registration[0].uri)
+            held |= set(pools[member.nickname])
+    return SealedLibrary(
+        SYMBOLS,
+        group.nickname,
+        len(set().union(*asked.values())),
+        len(chosen),
+        rebuilt or any(sources.renamed.get(name) == group.nickname for name in group.sources),
+        group.sources,
+        origins=group.origins,
+        edited=tuple(group.edited),
+        removed=tuple(sorted(held - set(chosen))),
+        replaced=tuple(
+            sorted(
+                name for name, item in chosen.items() if not current.get(name, item).same_as(item)
             )
-            if needs_direct_registration:
-                registrations[source_nickname] = _project_uri(project_dir, current_path)
-                descriptions[source_nickname] = (
-                    source_entry.description
-                    if source_entry is not None and source_entry.description
-                    else "Project-local library; portable registration maintained "
-                    "by kicad-terrarium"
-                )
-                if source_entry is not None and source_entry.hidden:
-                    hidden_names.add(source_nickname)
-            results.append(
-                SealLibraryResult(
-                    source_nickname,
-                    len(wanted),
-                    len(blocks),
-                    needs_direct_registration,
-                    (source_nickname,),
-                )
-            )
-            continue
+        ),
+    )
 
-        final_nickname = (
-            source_nickname if already_namespaced else terrarium_library_nickname(source_nickname)
-        )
-        if final_nickname != source_nickname:
-            rewritten[source_nickname] = final_nickname
 
-        target_registration = direct_library_registration(
-            project_dir, final_nickname, table_name="sym-lib-table"
-        )
-        target_entry = target_registration[0] if target_registration is not None else None
-        target_path = target_registration[1] if target_registration is not None else None
-        if target_registration is not None:
-            target_entry, target_path = target_registration
-            if (
-                not is_terrarium_managed(target_entry)
-                or target_entry.library_type.casefold() != "kicad"
-                or target_path is None
-                or not target_path.is_relative_to(project_dir)
-                or target_path.is_dir()
-                or target_path.suffix != ".kicad_sym"
-            ):
-                raise WorkflowError(
-                    f"{final_nickname}: reserved Terrarium nickname is already used by "
-                    "a non-managed library"
-                )
-            destination = target_path
-        elif already_namespaced and current_path is not None:
-            destination = current_path
-            target_entry = source_entry
-        else:
-            destination = project_dir / TERRARIUM_LIBRARY_DIRECTORY / f"{source_nickname}.kicad_sym"
-            collision = visible.libraries.get(final_nickname)
-            if collision is not None:
-                raise WorkflowError(
-                    f"{final_nickname}: reserved Terrarium nickname already exists; "
-                    "rename that library before sealing"
-                )
-            if destination.exists():
-                raise WorkflowError(
-                    f"{final_nickname}: refusing to adopt unregistered destination {destination}"
-                )
+def _placed_ids(sheets: Mapping[Path, str]) -> list[str]:
+    """Every placed symbol ID, once kt is sure it understands each sheet."""
+    ids: list[str] = []
+    for sheet, text in sheets.items():
+        feature = unsupported_feature(text)
+        if feature is not None:
+            raise WorkflowError(f"{sheet.name} uses {feature}, which kt can't seal safely yet")
+        ids += find_lib_ids(text)
+    for value in ids:
+        try:
+            validate_library_nickname(SymbolId.parse(value).library)
+        except ValueError as error:
+            raise WorkflowError(str(error)) from error
+    return ids
 
-        if destination.suffix != ".kicad_sym":
+
+def _repoint_sheets(sheets: Mapping[Path, str], renamed: dict[str, str]) -> dict[Path, str]:
+    outputs: dict[Path, str] = {}
+    for sheet, text in sheets.items():
+        try:
+            outputs[sheet] = repoint_libraries(text, renamed)
+        except CacheConflictError as error:
             raise WorkflowError(
-                f"{final_nickname}: managed Terrarium output must be a packed .kicad_sym file"
-            )
+                f"{sheet.name}: {error}. In KiCad, use Tools > Update Symbols from Library..., "
+                "save, and seal again"
+            ) from error
+    return outputs
 
-        group = groups.get(final_nickname)
-        if group is None:
-            source_stays_searchable = (
-                (visible_source is not None and visible_source.entry.scope != "project")
-                or source_nickname in global_visible.libraries
-                or (
-                    direct_registration is not None
-                    and not managed_local
-                    and not direct_external_source
-                )
-            )
-            group = _SealGroup(
-                final_nickname,
-                destination,
-                hidden=(
-                    target_entry.hidden if target_entry is not None else source_stays_searchable
-                ),
-                description=(
-                    target_entry.description
-                    if target_entry is not None and is_terrarium_managed(target_entry)
-                    else ""
-                ),
-            )
-            groups[final_nickname] = group
-            add_candidate(group, target_path if target_path and target_path.exists() else None)
-        elif group.destination != destination:
-            raise WorkflowError(
-                f"{final_nickname}: sources resolve to conflicting project destinations"
-            )
 
-        group.wanted.update(wanted)
-        group.sources.add(source_nickname)
-        add_candidate(group, current_path)
-
-        if managed_local and not already_namespaced:
-            remove_registrations.add(source_nickname)
-            legacy = project_dir / "library" / f"{source_nickname}.kicad_sym"
-            if (
-                direct_registration is not None
-                and not legacy.is_symlink()
-                and legacy.is_file()
-                and legacy.resolve() == current_path
-                and not any(
-                    nickname != source_nickname and library.path.resolve() == current_path
-                    for nickname, library in visible.libraries.items()
-                )
-            ):
-                delete_legacy_paths.add(current_path)
-        elif direct_external_source:
-            # Once the used definitions are local, retaining a machine-specific
-            # project row would make the handoff noisy or broken elsewhere.
-            remove_registrations.add(source_nickname)
-
-    for group in groups.values():
-        combined: dict[str, str] = {}
-        version_source: Path | None = None
-        for candidate in group.candidates:
-            source = _resolved_source(candidate, group.nickname)
-            if version_source is None and source.files:
-                version_source = source.files[0]
-            for name, block in source_blocks(source).items():
-                combined.setdefault(name, block)
-        ordered, missing = extends_closure(group.wanted, combined)
-        if missing:
-            origins = ", ".join(sorted(group.sources))
-            raise WorkflowError(
-                f"{origins}: cannot seal missing definition(s): {', '.join(sorted(missing))}"
-            )
-        if version_source is None:
-            raise WorkflowError(
-                f"{', '.join(sorted(group.sources))}: no resolvable symbol-library source"
-            )
-        output = assemble_library(ordered, combined, read_utf8(version_source))
-        before = group.destination.read_bytes() if group.destination.is_file() else None
-        plan.write(group.destination, output, f"seal {group.nickname}")
-        registrations[group.nickname] = _project_uri(project_dir, group.destination)
-        descriptions[group.nickname] = group.description or managed_description(
-            "sealed", group.sources
-        )
-        if group.hidden:
-            hidden_names.add(group.nickname)
-        results.append(
-            SealLibraryResult(
-                group.nickname,
-                len(group.wanted),
-                len(ordered),
-                before != output.encode("utf-8")
-                or any(rewritten.get(source) == group.nickname for source in group.sources),
-                tuple(sorted(group.sources)),
-            )
+def _refuse_shared_folder(project: ProjectRoot, plan: OperationPlan) -> None:
+    plan.list_folder(project.sheet.parent, "*.kicad_pro")
+    others = projects_sharing_folder(project.project_file)
+    if others:
+        raise WorkflowError(
+            f"{project.project_file.name} shares its folder and library tables with "
+            f"{', '.join(path.name for path in others)}, so sealing one could remove parts the "
+            "other uses; give each project its own folder first"
         )
 
-    sheet_outputs: dict[Path, str] = {}
-    for sheet in project_schematics(root, allow_external=False):
-        output, _counts = repoint_libraries(read_utf8(sheet), rewritten)
-        sheet_outputs[sheet] = output
 
-    if remove_registrations or registrations:
-        updated = table_text
-        if updated is not None and remove_registrations:
-            updated = remove_from_sym_lib_table(updated, sorted(remove_registrations))
-        updated = upsert_sym_lib_uris(
-            updated,
-            registrations,
-            hidden_names=hidden_names,
-            descriptions=descriptions,
+def _parts_of_kicad(sheets: Mapping[Path, str]) -> StockLibraries:
+    """What the KiCad version that this project needs ships itself."""
+    kicad = 0
+    for sheet, text in sheets.items():
+        try:
+            kicad = max(kicad, kicad_for_schematic(text))
+        except ValueError as error:
+            raise WorkflowError(f"cannot seal {sheet.name}: {error}") from error
+    stock = stock_libraries(kicad)
+    if stock is None:
+        raise WorkflowError(
+            f"this version of kt has no list of the libraries that come with KiCad {kicad}, so it "
+            "can't leave them out; add --level sealed to copy every used part"
         )
-        plan.write(project_table, updated, "activate namespaced Terrarium libraries")
+    return stock
 
-    for legacy_path in sorted(delete_legacy_paths):
-        plan.delete(legacy_path, "retire migrated Terrarium shadow")
 
-    physical = extend_seal_plan(root, plan, sheet_outputs)
+def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
+    """Vendor external sources under unique nicknames without hiding globals.
+
+    ``PORTABLE`` leaves out what KiCad itself ships, as ``verify_project`` accepts it.
+    """
+    project, plan = _open_project(root)
+    _refuse_shared_folder(project, plan)
+    sheets = _read_sheets(project, plan)
+    wanted = by_library(_placed_ids(sheets))
+    setup = find_setup(project.sheet)
+    stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
+    tables = SourceTables(SYMBOLS, setup, plan)
+    sources = plan_sources(tables, wanted, stock, sheets.values(), plan.read_text)
+    results = [
+        _check_owned_symbols(used, wanted[used.nickname], sources, plan) for used in sources.owned
+    ]
+    results += [
+        _build_symbol_library(group, wanted, sources, plan) for group in sources.groups.values()
+    ]
+    table = project.sheet.parent / SYMBOLS.table_name
+    updated = sources.table.apply(plan.read_text(table) if table.is_file() else None)
+    if updated is not None:
+        plan.write(table, updated, "activate namespaced Terrarium libraries")
+    for path in sources.retired:
+        plan.delete(path, "retire migrated Terrarium shadow")
+
+    repointed = _repoint_sheets(sheets, sources.renamed)
+    physical = extend_seal_plan(project.sheet, plan, repointed, setup, stock)
     for sheet, output in physical.sheets.items():
         plan.write(sheet, output, "point project at namespaced Terrarium sources")
 
     return SealResult(
         plan,
-        results,
-        physical.libraries,
+        setup,
+        level,
+        results + physical.libraries,
+        {"symbols": sources.left_out, "footprints": physical.left_out},
         physical.model_files,
         physical.changed_model_files,
+        physical.missing_models,
     )
 
 
 def plan_fit(root: Path, rules: Rules) -> FitResult:
-    root = _validate_root(root)
-    plan = _project_plan(root)
+    project, plan = _open_project(root)
     applied: list[tuple[str, str]] = []
-    inductors: set[str] = set()
-    polarized_capacitors: set[str] = set()
-    for sheet in project_schematics(root, allow_external=False):
-        text = read_utf8(sheet)
-        placements = placed_symbols(text)
-        eligible = frozenset(
-            (item.reference, str(item.symbol_id))
-            for item in placements
-            if item.on_board and not item.dnp
-        )
+    skipped: dict[str, list[PlacedSymbol]] = {}
 
-        def decide(
-            reference: str,
-            lib_id: str,
-            value: str,
-            current: str,
-            eligible_symbols: frozenset[tuple[str, str]] = eligible,
-        ) -> str | None:
-            if current or (reference, lib_id) not in eligible_symbols:
-                return None
-            return footprint_for(lib_id, value, rules)
+    def decide(item: PlacedSymbol) -> str | None:
+        if item.footprint or not item.on_board or item.dnp:
+            return None
+        choice = choose_footprint(item.symbol_id, item.value, rules)
+        if choice.reason is not None:
+            skipped.setdefault(choice.reason, []).append(item)
+        return choice.footprint
 
+    for sheet, text in _read_sheets(project, plan).items():
         output, changed = reassign_footprints(text, decide)
-        unique_changed = sorted(set(changed))
-        if unique_changed:
+        if changed:
             plan.write(sheet, output, f"apply fit profile {rules.name}")
-            applied.extend(unique_changed)
-        inductors.update(
-            item.reference
-            for item in placements
-            if item.on_board
-            and not item.dnp
-            and not item.footprint
-            and item.symbol_id.name in INDUCTOR_SYMBOLS
-        )
-        polarized_capacitors.update(
-            item.reference
-            for item in placements
-            if item.on_board
-            and not item.dnp
-            and not item.footprint
-            and item.symbol_id.name in POLARIZED_CAPACITOR_SYMBOLS
-        )
-    return FitResult(plan, applied, inductors, polarized_capacitors)
-
-
-def footprint_summary(applied: list[tuple[str, str]]) -> Counter[str]:
-    return Counter(footprint for _reference, footprint in applied)
+            applied += changed
+    return FitResult(plan, applied, skipped)

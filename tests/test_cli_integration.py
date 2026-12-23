@@ -1,11 +1,14 @@
 import json
+import shutil
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from kicad_terrarium import __version__
 from kicad_terrarium.cli import app
-from kicad_terrarium.core.config import Config
+from kicad_terrarium.core.config import Config, ConfigError, Theme
+from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.verify import verify_project
 
 runner = CliRunner()
@@ -49,10 +52,16 @@ def test_version_is_a_stable_top_level_option():
     assert result.stdout.strip() == f"kicad-terrarium {__version__}"
 
 
+def test_kt_alone_says_how_to_go_on():
+    result = runner.invoke(app, [])
+    assert result.exit_code == 0
+    assert "kt --help lists the commands" in result.stdout
+
+
 def test_bad_project_error_has_no_traceback(tmp_path):
     result = runner.invoke(app, ["verify", str(tmp_path / "missing.kicad_sch")])
     assert result.exit_code == 2
-    assert "not a .kicad_sch" in result.stderr
+    assert "missing.kicad_sch doesn't exist" in result.stderr
     assert "Traceback" not in result.stdout + result.stderr
 
 
@@ -66,7 +75,11 @@ def test_scan_and_verify_describe_a_source_complete_project(tmp_path):
 
     verify = runner.invoke(app, ["verify", str(root)])
     assert verify.exit_code == 0
-    assert "source-complete" in verify.stdout
+    assert "portable; 1 symbol from 1 library" in verify.stdout
+    assert "from KiCad" not in verify.stdout
+    strict = runner.invoke(app, ["verify", str(root), "--level", "sealed"])
+    assert strict.exit_code == 0
+    assert "source-complete; 1 symbol from 1 library" in strict.stdout
 
 
 def test_verify_reports_missing_definition_not_just_registration(tmp_path):
@@ -82,9 +95,10 @@ def test_verify_reports_missing_definition_not_just_registration(tmp_path):
 def test_verify_accepts_an_empty_project_without_a_library_table(tmp_path):
     root = tmp_path / "empty.kicad_sch"
     root.write_text("(kicad_sch)")
-    result = runner.invoke(app, ["verify", str(root)])
-    assert result.exit_code == 0
-    assert "source-complete" in result.stdout
+    for level, answer in (("portable", "portable; 0 symbols"), ("sealed", "source-complete; 0")):
+        result = runner.invoke(app, ["verify", str(root), "--level", level])
+        assert result.exit_code == 0
+        assert answer in result.stdout
 
 
 def test_verify_rejects_a_malformed_symbol_id(tmp_path):
@@ -105,7 +119,7 @@ def test_verify_rejects_a_project_table_symlinked_outside(tmp_path):
     result = runner.invoke(app, ["verify", str(root)])
 
     assert result.exit_code == 1
-    assert "table resolves outside" in result.stdout
+    assert "goes through sym-lib-table, a link to" in result.stdout
 
 
 def test_verify_rejects_machine_specific_variables_even_when_they_resolve(tmp_path, monkeypatch):
@@ -119,7 +133,7 @@ def test_verify_rejects_machine_specific_variables_even_when_they_resolve(tmp_pa
     result = runner.invoke(app, ["verify", str(root)])
 
     assert result.exit_code == 1
-    assert "non-portable URI" in result.stdout
+    assert "doesn't start with ${KIPRJMOD}/" in result.stdout.replace("\n", "")
 
 
 def test_audit_reports_unassigned_footprints(tmp_path):
@@ -137,7 +151,7 @@ def test_audit_excludes_virtual_power_references_after_seal_namespacing(tmp_path
     result = runner.invoke(app, ["audit", str(root), "--precise"])
 
     assert result.exit_code == 0
-    assert "0 physical symbols checked" in result.stdout
+    assert "0 placed parts checked" in result.stdout
 
 
 def test_audit_reports_warning_only_findings_without_failing(tmp_path):
@@ -149,7 +163,7 @@ def test_audit_reports_warning_only_findings_without_failing(tmp_path):
 
     assert result.exit_code == 0
     assert "orphaned sheet" in result.stdout
-    assert "1 warning(s)" in result.stdout
+    assert "1 warning" in result.stdout
 
 
 def test_audit_rejects_path_like_footprint_ids_before_filesystem_lookup(tmp_path):
@@ -177,7 +191,7 @@ def test_audit_and_verify_reject_machine_local_footprint_sources(tmp_path):
     assert audit.exit_code == 1
     assert "not contained in the project" in audit.stdout
     assert verify.exit_code == 1
-    assert "non-portable URI" in verify.stdout
+    assert "doesn't start with ${KIPRJMOD}/" in verify.stdout.replace("\n", "")
 
 
 def test_list_reads_nested_vault_libraries(tmp_path):
@@ -209,7 +223,7 @@ def test_pluck_and_sprout_execute_complete_transfer_plans(tmp_path, monkeypatch)
     file_vault.write_text('(kicad_symbol_lib (version 20251024) (symbol "NewPart"))')
     monkeypatch.setattr(
         "kicad_terrarium.commands.common.load_config",
-        lambda: Config(curated_library=file_vault),
+        lambda: Config(vault=file_vault),
     )
     pluck = runner.invoke(app, ["pluck", "NewPart", "--into", str(root)])
     assert pluck.exit_code == 0
@@ -222,7 +236,7 @@ def test_pluck_and_sprout_execute_complete_transfer_plans(tmp_path, monkeypatch)
     folder_vault.mkdir()
     monkeypatch.setattr(
         "kicad_terrarium.commands.common.load_config",
-        lambda: Config(curated_library=folder_vault),
+        lambda: Config(vault=folder_vault),
     )
     sprout = runner.invoke(
         app,
@@ -308,6 +322,18 @@ def test_init_dry_run_describes_folder_without_creating_it(tmp_path, monkeypatch
     assert not config_path.exists()
 
 
+def test_the_sample_in_the_readme_behaves_as_described(tmp_path):
+    repository = Path(__file__).parents[1]
+    readme = (repository / "README.md").read_text()
+    shutil.copytree(repository / "examples/borrowed-parts", tmp_path / "sample")
+    project = str(tmp_path / "sample/project")
+    before = runner.invoke(app, ["verify", project])
+    assert before.exit_code == 1 and before.stdout in readme
+    assert runner.invoke(app, ["seal", project]).exit_code == 0
+    after = runner.invoke(app, ["verify", project])
+    assert after.exit_code == 0 and after.stdout in readme
+
+
 def test_help_exposes_only_the_focused_command_surface():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
@@ -326,3 +352,249 @@ def test_help_exposes_only_the_focused_command_surface():
         assert command in result.stdout
     assert "prune" not in result.stdout
     assert "graft" not in result.stdout
+
+
+MANAGED = '(descr "Managed by kicad-terrarium; mode=sealed; source=Foo")'
+
+
+def _sealed(workspace):
+    sealed = workspace.library(workspace.project / "library/terrarium/Foo.kicad_sym", "A", "B")
+    workspace.table(
+        ("Terrarium__Foo", "${KIPRJMOD}/library/terrarium/Foo.kicad_sym", MANAGED),
+    )
+    return sealed
+
+
+def test_seal_names_what_it_removes_in_the_preview_and_the_real_run(workspace):
+    sealed = _sealed(workspace)
+    workspace.sheet("Terrarium__Foo:A")
+    before = workspace.snapshot()
+    preview = runner.invoke(app, ["seal", str(workspace.root), "--dry-run"])
+    assert preview.exit_code == 0
+    assert "removes 1: B" in preview.stdout
+    assert workspace.snapshot() == before
+
+    real = runner.invoke(app, ["seal", str(workspace.root)])
+    assert real.exit_code == 0
+    assert "removes 1: B" in real.stdout
+    assert '(symbol "B"' not in sealed.read_text()
+
+
+@pytest.mark.parametrize(
+    "command", [["seal"], ["fit"], ["pluck", "A", "--from", "SOURCE", "--into"]]
+)
+def test_writing_commands_refuse_a_child_sheet(workspace, command):
+    source = workspace.library(workspace.machine / "Source.kicad_sym", "A")
+    child = workspace.sheet(path=workspace.project / "child.kicad_sch")
+    before = workspace.snapshot()
+    arguments = [str(source) if item == "SOURCE" else item for item in command]
+    result = runner.invoke(app, [*arguments, str(child)])
+    assert result.exit_code == 2
+    assert "isn't the root sheet of board.kicad_pro" in result.stderr.replace("\n", " ")
+    assert workspace.snapshot() == before
+
+
+def test_verify_says_when_it_only_checked_part_of_a_project(workspace):
+    child = workspace.sheet(path=workspace.project / "child.kicad_sch")
+    result = runner.invoke(app, ["verify", str(child)])
+    assert result.exit_code == 0
+    assert "only this part of the project was checked" in result.stdout.replace("\n", " ")
+
+
+def test_verify_fails_for_a_project_kt_would_only_partly_check(workspace):
+    workspace.sheet(path=workspace.project / "second.kicad_sch")
+    (workspace.project / "board.kicad_pro").write_text(
+        '{"schematic": {"top_level_sheets": [{"filename": "board.kicad_sch"},'
+        ' {"filename": "second.kicad_sch"}]}}'
+    )
+    result = runner.invoke(app, ["verify", str(workspace.root)])
+    assert result.exit_code == 1
+    assert "2 top-level sheets" in result.stdout.replace("\n", " ")
+
+
+def test_ctrl_c_during_a_write_puts_everything_back(workspace, monkeypatch):
+    _sealed(workspace)
+    workspace.sheet("Terrarium__Foo:A")
+    before = workspace.snapshot()
+
+    def interrupted(_path):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(OperationPlan, "_sync_directory", staticmethod(interrupted))
+    result = runner.invoke(app, ["seal", str(workspace.root)])
+    assert result.exit_code == 130
+    assert "every file is back" in result.stderr
+    assert workspace.snapshot() == before
+
+
+def _init(monkeypatch, tmp_path, *arguments, saved=None):
+    config_path = tmp_path / "config/config.json"
+    monkeypatch.setattr("kicad_terrarium.commands.setup.CONFIG_PATH", config_path)
+    monkeypatch.setattr(
+        "kicad_terrarium.commands.common.load_config", lambda: saved if saved else Config()
+    )
+    result = runner.invoke(app, ["init", *arguments])
+    return result, json.loads(config_path.read_text()) if config_path.is_file() else None
+
+
+def test_init_saves_full_paths(tmp_path, monkeypatch):
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    result, saved = _init(
+        monkeypatch, tmp_path, "--vault", "vault", "--projects", "../boards, ~/kicad"
+    )
+    assert result.exit_code == 0
+    assert saved["vault"] == str(tmp_path / "work/vault")
+    assert saved["project_roots"] == [str(tmp_path / "boards"), str(Path.home() / "kicad")]
+
+
+def test_init_leaves_a_new_file_vault_to_the_first_sprout(workspace, tmp_path, monkeypatch):
+    vault = tmp_path / "vault.kicad_sym"
+    result, _ = _init(monkeypatch, tmp_path, "--vault", str(vault))
+    assert result.exit_code == 0
+    assert "first 'kt sprout' will create" in result.stdout.replace("\n", " ")
+    assert not vault.exists()
+
+    source = workspace.library(workspace.machine / "Old.kicad_sym", "A", version="20231120")
+    monkeypatch.setattr("kicad_terrarium.commands.common.load_config", lambda: Config(vault=vault))
+    sprout = runner.invoke(app, ["sprout", "A", "--from", str(source)])
+    assert sprout.exit_code == 0
+    assert "(version 20231120)" in vault.read_text()
+
+
+@pytest.mark.parametrize(
+    "name", ["new.kicad_symdir", "notes.txt", "NUL.kicad_sym", "broken.kicad_sym", "Parts.pretty"]
+)
+def test_init_refuses_a_vault_kt_cannot_add_to(tmp_path, monkeypatch, name):
+    (tmp_path / "notes.txt").write_text("mine")
+    (tmp_path / "broken.kicad_sym").write_text("(kicad_symbol_lib")
+    result, saved = _init(monkeypatch, tmp_path, "--vault", str(tmp_path / name))
+    assert result.exit_code == 2
+    assert saved is None
+
+
+def test_init_points_out_an_empty_vault_and_missing_project_folders(tmp_path, monkeypatch):
+    result, saved = _init(
+        monkeypatch, tmp_path, "--vault", str(tmp_path / "v"), "--projects", str(tmp_path / "gone")
+    )
+    output = result.stdout.replace("\n", " ")
+    assert result.exit_code == 0 and saved is not None
+    assert "the vault is empty" in output and "isn't a folder yet" in output
+
+
+def test_init_keeps_settings_it_does_not_ask_about(tmp_path, monkeypatch):
+    kept = Config(project_ignore=["old-*"], theme=Theme.LIGHT)
+    result, saved = _init(monkeypatch, tmp_path, "--vault", str(tmp_path / "v"), saved=kept)
+    assert result.exit_code == 0
+    assert saved["project_ignore"] == ["old-*"] and saved["theme"] == "light"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["list", "~nosuchuser/x"],
+        ["verify", "~nosuchuser/x"],
+        ["pluck", "A", "--from", "~nosuchuser/x"],
+        ["init", "--vault", "~nosuchuser/x"],
+        ["pluck", "NoSuchPart", "--from", "."],
+        ["list", "empty"],
+    ],
+)
+def test_a_command_that_cannot_go_on_exits_with_2(tmp_path, monkeypatch, command):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setattr("kicad_terrarium.commands.common.load_config", Config)
+    result = runner.invoke(app, command)
+    assert result.exit_code == 2, result.output
+    assert "error" in result.stderr
+
+
+def test_a_broken_config_does_not_stop_a_check_of_a_project(workspace, monkeypatch):
+    def broken():
+        raise ConfigError("theme must be auto, dark, or light")
+
+    monkeypatch.setattr("kicad_terrarium.cli.load_config", broken)
+    monkeypatch.setattr("kicad_terrarium.commands.common.load_config", broken)
+    assert runner.invoke(app, ["verify", str(workspace.root)]).exit_code == 0
+    assert runner.invoke(app, ["list"]).exit_code == 2
+
+
+def test_list_leaves_out_backup_copies_and_says_how_many(tmp_path, monkeypatch):
+    for name in ("live/amp", "Backups/2026/amp", "amp-recovery-1/amp", ".history/amp", "ups/ups"):
+        project = tmp_path / f"{name}.kicad_pro"
+        project.parent.mkdir(parents=True)
+        project.write_text("{}")
+    config = Config(project_roots=[tmp_path, tmp_path / "live"], project_ignore=["*-recovery-*"])
+    monkeypatch.setattr("kicad_terrarium.commands.common.load_config", lambda: config)
+    usual = runner.invoke(app, ["list"])
+    assert usual.exit_code == 0
+    assert [line.split()[0] for line in usual.stdout.splitlines() if line.strip()] == ["amp", "ups"]
+    assert "2 more" in usual.stderr
+    everything = runner.invoke(app, ["list", "--all"])
+    assert everything.stdout.count("amp  ") == 3
+    assert "history" not in everything.stdout
+
+
+def test_init_writes_through_a_linked_settings_file(tmp_path, monkeypatch):
+    real = tmp_path / "dotfiles/config.json"
+    real.parent.mkdir()
+    real.write_text("{}")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/config.json").symlink_to(real)
+    result, _ = _init(monkeypatch, tmp_path, "--vault", str(tmp_path / "vault"))
+    assert result.exit_code == 0
+    assert json.loads(real.read_text())["vault"] == str(tmp_path / "vault")
+    assert (tmp_path / "config/config.json").is_symlink()
+
+
+def test_a_saved_relative_vault_is_refused_until_init_replaces_it(tmp_path, monkeypatch):
+    saved = Config(vault=Path("vault"))
+    result, _ = _init(monkeypatch, tmp_path, "--projects", str(tmp_path), saved=saved)
+    assert result.exit_code == 2
+    assert "depends on the current folder" in result.stderr.replace("\n", " ")
+    for command in (["list"], ["sprout", "A"], ["pluck", "A"]):
+        assert runner.invoke(app, command).exit_code == 2
+
+    result, _ = _init(monkeypatch, tmp_path, "--vault", str(tmp_path / "vault"), saved=saved)
+    assert result.exit_code == 0
+
+
+def test_seal_says_what_it_could_not_repair(workspace):
+    folder = workspace.project / "library/Parts.pretty"
+    workspace.footprint(folder, "Pad", '(model "kicad-embed://ghost.step")')
+    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
+    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    preview = runner.invoke(app, ["seal", str(workspace.root), "--dry-run"])
+    result = runner.invoke(app, ["seal", str(workspace.root)])
+    assert preview.exit_code == 0
+    assert result.exit_code == 1
+    assert "can't fix 1 remaining problem" in result.stdout
+    assert "ghost.step" in result.stdout
+
+
+def test_one_broken_library_does_not_hide_the_others(tmp_path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "good.kicad_sym").write_text('(kicad_symbol_lib (version 20251024) (symbol "A"))')
+    (vault / "bad.kicad_sym").write_text("(kicad_symbol_lib")
+    (vault / "._good.kicad_sym").write_bytes(b"\x00\x05\x16\x07")
+    result = runner.invoke(app, ["list", str(vault)])
+    assert result.exit_code == 0
+    assert "good" in result.stdout
+    assert "bad.kicad_sym" in result.stderr and "._good" not in result.stderr
+
+
+def test_the_seal_preview_shows_where_everything_comes_from(workspace):
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
+    workspace.library(workspace.project / "library/Mine.kicad_sym", "B")
+    workspace.footprint(workspace.machine / "Pads.pretty", "Pad", '(model "/gone/part.step")')
+    workspace.table(("Foo", source, ""), where="global")
+    workspace.table(("Pads", workspace.machine / "Pads.pretty", ""), kind="fp", where="global")
+    workspace.sheet("Foo:A", "Mine:B", footprint="Pads:Pad")
+    result = runner.invoke(app, ["seal", str(workspace.root), "--dry-run"])
+    shown = "".join(result.stdout.split())
+    assert result.exit_code == 0
+    assert "librariesofKiCad10.0" in shown
+    assert f"from{source}" in shown
+    assert "library/Mine.kicad_sym,whichnolibrarytablelisted" in shown
+    assert "13Dmodelcan'tbefound" in shown and "/gone/part.step" in shown

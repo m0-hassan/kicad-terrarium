@@ -4,13 +4,8 @@ import pytest
 
 from kicad_terrarium.core.extract import SymbolConflictError, symbol_blocks
 from kicad_terrarium.core.library import find_symbol_sources
-from kicad_terrarium.core.models import LibraryEntry, ResolutionResult, ResolvedLibrary
 from kicad_terrarium.core.verify import verify_project
-from kicad_terrarium.core.workflows import (
-    WorkflowError,
-    plan_pluck,
-    plan_seal,
-)
+from kicad_terrarium.core.workflows import WorkflowError, plan_pluck, plan_seal
 
 LIB = '(kicad_symbol_lib\n (version 20251024)\n (symbol "{name}"))\n'
 
@@ -40,17 +35,12 @@ def _add_local_symbol_source(project: Path) -> None:
 def test_pluck_rejects_same_name_different_definition(tmp_path):
     source = tmp_path / "source.kicad_sym"
     source.write_text(LIB.format(name="A"))
-    symbol = find_symbol_sources(source, "A")[0]
-    project = tmp_path / "project"
-    project.mkdir()
-    root = _project(project)
-    library = project / "library/terrarium"
-    library.mkdir(parents=True)
-    (library / "source.kicad_sym").write_text(
-        '(kicad_symbol_lib (version 20251024) (symbol "A" (property "Value" "different")))'
-    )
-    with pytest.raises(SymbolConflictError):
-        plan_pluck(symbol, root)
+    root = _project(tmp_path / "project")
+    plan_pluck(find_symbol_sources(source, "A")[0], root).plan.apply()
+
+    source.write_text(LIB.format(name="A").replace('"A")', '"A" (property "Value" "different"))'))
+    with pytest.raises(SymbolConflictError, match="different definitions for: A"):
+        plan_pluck(find_symbol_sources(source, "A")[0], root)
 
 
 def test_pluck_preserves_nested_source_identity_in_its_project_namespace(tmp_path):
@@ -69,48 +59,21 @@ def test_pluck_preserves_nested_source_identity_in_its_project_namespace(tmp_pat
     )
 
 
-def test_seal_fails_before_writing_when_definition_is_missing(tmp_path, monkeypatch):
-    root = _project(tmp_path)
-    empty = ResolutionResult()
-    monkeypatch.setattr(
-        "kicad_terrarium.core.workflows.resolve_library_details", lambda _path: empty
-    )
-    with pytest.raises(WorkflowError, match="cannot seal"):
-        plan_seal(root)
-    assert not (tmp_path / "library").exists()
+def test_a_sealed_library_is_checked_for_the_parts_that_are_used(workspace):
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
+    workspace.table(("Foo", source, ""), where="machine")
+    workspace.sheet("Foo:A")
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).ok
 
-
-def test_seal_then_deep_verify_checks_actual_symbol_definitions(tmp_path, monkeypatch):
-    project = tmp_path / "project"
-    root = _project(project)
-    source = tmp_path / "global" / "Foo.kicad_sym"
-    source.parent.mkdir()
-    source.write_text(LIB.format(name="A"))
-    entry = LibraryEntry("Foo", "KiCad", str(source), scope="global")
-    resolved = ResolutionResult({"Foo": ResolvedLibrary(entry, source)})
-    monkeypatch.setattr(
-        "kicad_terrarium.core.workflows.resolve_library_details", lambda _path: resolved
-    )
-    monkeypatch.setattr(
-        "kicad_terrarium.core.workflows.resolve_global_library_details",
-        lambda _path: resolved,
-    )
-    result = plan_seal(root)
-    assert result.plan is not None
-    result.plan.apply()
-    assert verify_project(root).ok
-
-    assert "Terrarium__Foo:A" in root.read_text()
-    table = (project / "sym-lib-table").read_text()
+    assert "Terrarium__Foo:A" in workspace.root.read_text()
+    table = (workspace.project / "sym-lib-table").read_text()
     assert '(name "Foo")' not in table
     assert '(name "Terrarium__Foo")' in table
     assert "(hidden)" in table
 
-    sealed = project / "library/terrarium/Foo.kicad_sym"
-    sealed.write_text(LIB.format(name="Wrong"))
-    report = verify_project(root)
-    assert not report.ok
-    assert any(item.code == "missing-symbol" for item in report.diagnostics)
+    workspace.library(workspace.project / "library/terrarium/Foo.kicad_sym", "Wrong")
+    assert "missing-symbol" in [item.code for item in verify_project(workspace.root).diagnostics]
 
 
 def test_seal_directly_registers_a_nested_project_local_source(tmp_path):
@@ -161,120 +124,58 @@ def test_seal_does_not_replace_a_same_named_nested_table_registration(tmp_path):
     assert not (project / "library/terrarium").exists()
 
 
-def test_seal_migrates_a_managed_shadow_and_keeps_global_search_available(tmp_path, monkeypatch):
-    project = tmp_path / "project"
-    root = _project(project)
-    old_library = project / "library/Foo.kicad_sym"
-    old_library.parent.mkdir()
-    old_library.write_text(LIB.format(name="A"))
-    (project / "sym-lib-table").write_text(
-        '(sym_lib_table (lib (name "Foo")(type "KiCad")'
-        '(uri "${KIPRJMOD}/library/Foo.kicad_sym")(options "")'
-        '(descr "Managed by kicad-terrarium")))'
-    )
-    global_source = tmp_path / "global/Foo.kicad_sym"
-    global_source.parent.mkdir()
-    global_source.write_text('(kicad_symbol_lib (version 20251024) (symbol "A") (symbol "B"))')
-    global_entry = LibraryEntry("Foo", "KiCad", str(global_source), scope="global")
-    globals_only = ResolutionResult({"Foo": ResolvedLibrary(global_entry, global_source)})
-    monkeypatch.setattr(
-        "kicad_terrarium.core.workflows.resolve_global_library_details",
-        lambda _path: globals_only,
-    )
+def test_seal_replaces_a_copy_that_hides_the_original_under_its_own_name(workspace):
+    old = workspace.library(workspace.project / "library/Foo.kicad_sym", "A")
+    managed = '(descr "Managed by kicad-terrarium")'
+    table = workspace.table(("Foo", "${KIPRJMOD}/library/Foo.kicad_sym", managed))
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B")
+    workspace.table(("Foo", source, ""), where="machine")
+    workspace.sheet("Foo:A")
 
-    result = plan_seal(root)
-    result.plan.apply()
+    plan_seal(workspace.root).plan.apply()
 
-    target = project / "library/terrarium/Foo.kicad_sym"
+    target = workspace.project / "library/terrarium/Foo.kicad_sym"
     assert set(symbol_blocks(target.read_text())) == {"A"}
-    assert "Terrarium__Foo:A" in root.read_text()
-    table = (project / "sym-lib-table").read_text()
-    assert '(name "Foo")' not in table
-    assert '(name "Terrarium__Foo")' in table
-    assert "(hidden)" in table
-    assert not old_library.exists()
-    assert old_library.with_name("Foo.kicad_sym.bak").is_file()
-    assert root.with_name("board.kicad_sch.bak").is_file()
-    assert (project / "sym-lib-table.bak").is_file()
-    assert verify_project(root).ok
-
-    second = plan_seal(root)
-    assert second.plan.changes == []
+    assert "Terrarium__Foo:A" in workspace.root.read_text()
+    assert '(name "Foo")' not in table.read_text()
+    assert '(name "Terrarium__Foo")' in table.read_text()
+    assert "(hidden)" in table.read_text()
+    assert not old.exists()
+    for path in (old, workspace.root, table):
+        assert path.with_name(f"{path.name}.bak").is_file()
+    assert verify_project(workspace.root).ok
+    assert plan_seal(workspace.root).plan.changes == []
 
 
-def test_seal_merges_new_global_usage_into_an_existing_namespaced_workbench(tmp_path, monkeypatch):
-    project = tmp_path / "project"
-    root = _project(project)
-    root.write_text(
-        '(kicad_sch (lib_symbols (symbol "Foo:A") (symbol "Terrarium__Foo:B"))'
-        '(symbol (lib_id "Foo:A")) (symbol (lib_id "Terrarium__Foo:B")))'
-    )
-    target = project / "library/terrarium/Foo.kicad_sym"
-    target.parent.mkdir(parents=True)
-    target.write_text(LIB.format(name="B"))
-    (project / "sym-lib-table").write_text(
-        '(sym_lib_table (lib (name "Terrarium__Foo")(type "KiCad")'
-        '(uri "${KIPRJMOD}/library/terrarium/Foo.kicad_sym")(options "")'
-        '(descr "Managed by kicad-terrarium; mode=workbench; source=Foo")))'
-    )
-    global_source = tmp_path / "global/Foo.kicad_sym"
-    global_source.parent.mkdir()
-    global_source.write_text(LIB.format(name="A"))
-    global_entry = LibraryEntry("Foo", "KiCad", str(global_source), scope="global")
-    target_entry = LibraryEntry(
-        "Terrarium__Foo",
-        "KiCad",
-        "${KIPRJMOD}/library/terrarium/Foo.kicad_sym",
-        description="Managed by kicad-terrarium; mode=workbench; source=Foo",
-    )
-    visible = ResolutionResult(
-        {
-            "Foo": ResolvedLibrary(global_entry, global_source),
-            "Terrarium__Foo": ResolvedLibrary(target_entry, target),
-        }
-    )
-    monkeypatch.setattr(
-        "kicad_terrarium.core.workflows.resolve_library_details",
-        lambda _path: visible,
-    )
-    monkeypatch.setattr(
-        "kicad_terrarium.core.workflows.resolve_global_library_details",
-        lambda _path: ResolutionResult({"Foo": ResolvedLibrary(global_entry, global_source)}),
-    )
+def test_seal_adds_to_a_library_that_was_plucked_into(workspace):
+    target = workspace.library(workspace.project / "library/terrarium/Foo.kicad_sym", "B")
+    plucked = '(descr "Managed by kicad-terrarium; mode=workbench; source=Foo")'
+    uri = "${KIPRJMOD}/library/terrarium/Foo.kicad_sym"
+    table = workspace.table(("Terrarium__Foo", uri, plucked))
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
+    workspace.table(("Foo", source, ""), where="machine")
+    workspace.sheet("Foo:A", "Terrarium__Foo:B")
 
-    result = plan_seal(root)
-    result.plan.apply()
+    plan_seal(workspace.root).plan.apply()
 
     assert set(symbol_blocks(target.read_text())) == {"A", "B"}
-    assert 'lib_id "Terrarium__Foo:A"' in root.read_text()
-    assert "(hidden)" not in (project / "sym-lib-table").read_text()
-    assert verify_project(root).ok
+    assert 'lib_id "Terrarium__Foo:A"' in workspace.root.read_text()
+    assert "(hidden)" not in table.read_text()
+    assert verify_project(workspace.root).ok
 
 
-def test_seal_retires_a_used_machine_specific_project_registration(tmp_path, monkeypatch):
-    project = tmp_path / "project"
-    root = _project(project)
-    external = tmp_path / "personal/Foo.kicad_sym"
-    external.parent.mkdir()
-    external.write_text(LIB.format(name="A"))
-    (project / "sym-lib-table").write_text(
-        f'(sym_lib_table (lib (name "Foo")(type "KiCad")(uri "{external}")'
-        '(options "")(descr "Personal source")))'
-    )
-    monkeypatch.setattr(
-        "kicad_terrarium.core.workflows.resolve_global_library_details",
-        lambda _path: ResolutionResult(),
-    )
+def test_seal_replaces_a_row_that_points_at_this_computer(workspace):
+    outside = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
+    table = workspace.table(("Foo", outside, '(descr "Personal source")'))
+    workspace.sheet("Foo:A")
 
-    result = plan_seal(root)
-    result.plan.apply()
+    plan_seal(workspace.root).plan.apply()
 
-    table = (project / "sym-lib-table").read_text()
-    assert '(name "Foo")' not in table
-    assert '(name "Terrarium__Foo")' in table
-    assert "(hidden)" not in table
-    assert external.is_file()
-    assert verify_project(root).ok
+    assert '(name "Foo")' not in table.read_text()
+    assert '(name "Terrarium__Foo")' in table.read_text()
+    assert "(hidden)" not in table.read_text()
+    assert outside.is_file()
+    assert verify_project(workspace.root).ok
 
 
 def test_seal_vendors_used_footprints_board_links_and_custom_models(tmp_path):
@@ -327,7 +228,7 @@ def test_seal_vendors_used_footprints_board_links_and_custom_models(tmp_path):
     assert any(item.code == "missing-model" for item in broken.diagnostics)
 
 
-def test_seal_fails_before_writing_when_a_custom_model_is_missing(tmp_path):
+def test_a_missing_model_does_not_stop_the_rest_from_being_sealed(tmp_path):
     project = tmp_path / "project"
     root = _project(project, lib_id="Local:A", footprint="Parts:Widget")
     _add_local_symbol_source(project)
@@ -338,10 +239,14 @@ def test_seal_fails_before_writing_when_a_custom_model_is_missing(tmp_path):
         f'(fp_lib_table (lib (name "Parts")(type "KiCad")(uri "{source}")))'
     )
 
-    with pytest.raises(ValueError, match="3D model does not exist"):
-        plan_seal(root)
+    result = plan_seal(root)
+    assert result.missing_models == ("/missing/widget.step",)
+    result.plan.apply()
 
-    assert not (project / "library/terrarium/footprints").exists()
+    sealed = project / "library/terrarium/footprints/Parts.pretty/Widget.kicad_mod"
+    assert '(model "/missing/widget.step")' in sealed.read_text()
+    [problem] = verify_project(root).diagnostics
+    assert problem.code == "nonportable-model"
 
 
 def test_seal_carries_a_custom_model_from_an_unlinked_board_footprint(tmp_path):

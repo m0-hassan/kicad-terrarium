@@ -3,133 +3,128 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import typer
 
-from kicad_terrarium.commands.common import console, fail, load_user_config, resolve_root
-from kicad_terrarium.commands.transfer import _execute_pluck, _execute_sprout, _find_projects
-from kicad_terrarium.core.browse import Browser, Item, Screen, search_items
-from kicad_terrarium.core.library import (
-    LibrarySource,
-    SymbolSource,
-    discover_libraries,
-    source_blocks,
+from kicad_terrarium.commands.common import (
+    console,
+    fail,
+    fail_on_error,
+    load_user_config,
+    resolve_root,
+    short_path,
 )
+from kicad_terrarium.commands.transfer import execute_pluck, execute_sprout, show_skipped
+from kicad_terrarium.core.browse import Action, Browser, Item, Screen, search_items
+from kicad_terrarium.core.config import Config
+from kicad_terrarium.core.library import LibrarySource, SymbolSource, read_libraries
+from kicad_terrarium.core.managed import terrarium_library_nickname
+from kicad_terrarium.core.models import Diagnostic
+from kicad_terrarium.core.project import find_projects
 
 
-@dataclass(frozen=True)
-class _PluckAction:
-    source: SymbolSource
+class TerminalError(RuntimeError):
+    """The terminal can't show a full-screen view."""
 
 
-@dataclass(frozen=True)
-class _SproutAction:
-    source: SymbolSource
+def _symbols(
+    source: Path, problems: list[Diagnostic]
+) -> Iterator[tuple[LibrarySource, list[SymbolSource]]]:
+    for library, definitions in read_libraries(source, problems):
+        yield library, [SymbolSource(name, library) for name in sorted(definitions)]
 
 
-def _curated_source_items(library: LibrarySource) -> list[Item]:
-    return [
-        Item(
-            name,
-            action=_PluckAction(SymbolSource(name, library)),
-        )
-        for name in sorted(source_blocks(library))
-    ]
+def _vault_items(symbols: list[SymbolSource], root: Path) -> list[Item]:
+    """A row for each symbol of a vault library, which brings it into the project."""
+    return [Item(item.symbol, action=partial(execute_pluck, item, root)) for item in symbols]
 
 
-def _project_source_items(
-    library: LibrarySource,
-    dest_name: str,
-    curated_name: str | None,
-) -> list[Item]:
+def _project_items(symbols: list[SymbolSource], root: Path, vault: Path | None) -> list[Item]:
+    """A row for each symbol of another project, with the places it can go to."""
     items: list[Item] = []
-    for name in sorted(source_blocks(library)):
+    for item in symbols:
+        library = item.library
+        nickname = terrarium_library_nickname(library.nickname, library.group)
         choices = [
             Item(
-                f"Pluck into {dest_name}",
-                action=_PluckAction(SymbolSource(name, library)),
+                f"Pluck into {root.parent.name} as {nickname}:{item.symbol}",
+                action=partial(execute_pluck, item, root),
             )
         ]
-        if curated_name is not None:
+        if vault is not None:
             choices.append(
                 Item(
-                    f"Sprout into {curated_name}",
-                    action=_SproutAction(SymbolSource(name, library)),
+                    f"Sprout into {vault.stem} as {library.nickname}",
+                    action=partial(execute_sprout, item, vault),
                 )
             )
-        items.append(Item(f"{name}  [{library.nickname}]", children=choices))
+        items.append(Item(f"{item.symbol}  [{library.selector}]", children=choices))
     return items
 
 
 @dataclass
 class _VaultNode:
+    """A folder of the vault, a library, or both when the two have the same name."""
+
     children: dict[str, _VaultNode] = field(default_factory=dict)
-    library: LibrarySource | None = None
+    symbols: list[Item] | None = None
 
-
-def _nest_vault_libraries(libraries: list[LibrarySource]) -> list[Item]:
-    """Turn directory groups into navigable folder → library → symbol screens."""
-    root = _VaultNode()
-    for library in libraries:
-        cursor = root
-        for segment in library.group:
-            cursor = cursor.children.setdefault(segment, _VaultNode())
-        leaf = cursor.children.setdefault(library.nickname, _VaultNode())
-        if leaf.library is not None:
-            raise ValueError(f"duplicate vault library path: {library.label}")
-        leaf.library = library
-
-    def materialize(node: _VaultNode) -> list[Item]:
+    def items(self) -> list[Item]:
         rows: list[Item] = []
-        for label, child in sorted(node.children.items()):
-            nested = materialize(child)
-            if child.library is not None and child.children:
-                nested.insert(
-                    0,
-                    Item("Symbols", children=_curated_source_items(child.library)),
-                )
-                rows.append(Item(label, children=nested))
-            elif child.library is not None:
-                rows.append(Item(label, children=_curated_source_items(child.library)))
-            else:
-                rows.append(Item(label, children=nested))
+        for label, child in sorted(self.children.items()):
+            nested = child.items()
+            if child.symbols is not None and nested:
+                nested.insert(0, Item("Symbols", children=child.symbols))
+            rows.append(Item(label, children=nested or child.symbols))
         return rows
 
-    return materialize(root)
+
+def _nest_vault_libraries(libraries: Iterable[tuple[LibrarySource, list[Item]]]) -> list[Item]:
+    """Turn directory groups into navigable folder → library → symbol screens."""
+    root = _VaultNode()
+    for library, symbols in libraries:
+        node = root
+        for segment in (*library.group, library.nickname):
+            node = node.children.setdefault(segment, _VaultNode())
+        if node.symbols is not None:
+            raise ValueError(f"duplicate vault library path: {library.label}")
+        node.symbols = symbols
+    return root.items()
 
 
-def _build_browse_tree(
-    config_curated: Path | None,
-    project_roots: list[Path],
-    dest_name: str,
-    exclude: Path | None = None,
-) -> Screen:
-    curated_name = config_curated.stem if config_curated else None
+def _build_browse_tree(config: Config, root: Path, problems: list[Diagnostic]) -> Screen:
+    """The vault and the user's other projects, as screens that end in something to do."""
     top: list[Item] = []
-    if config_curated and config_curated.exists():
-        libraries = discover_libraries(config_curated)
-        if config_curated.is_file() and len(libraries) == 1:
-            vault_items = _curated_source_items(libraries[0])
-        else:
-            vault_items = _nest_vault_libraries(libraries)
-        if vault_items:
-            top.append(Item("Vault", children=vault_items))
+    vault = config.vault
+    if vault is not None and vault.exists():
+        libraries = [(item, _vault_items(found, root)) for item, found in _symbols(vault, problems)]
+        single = vault.is_file() and len(libraries) == 1
+        items = libraries[0][1] if single else _nest_vault_libraries(libraries)
+        if items:
+            top.append(Item("Vault", children=items))
 
     projects: list[Item] = []
-    for project in _find_projects(project_roots):
-        if exclude is not None and project.parent.resolve() == exclude.resolve():
+    for project in find_projects(config.project_roots, ignore=config.project_ignore)[0]:
+        if project.parent.resolve() == root.parent.resolve():
             continue
         symbols: list[Item] = []
-        for library in discover_libraries(project.parent / "library"):
-            symbols.extend(_project_source_items(library, dest_name, curated_name))
+        for library, found in _symbols(project.parent, problems):
+            try:
+                symbols += _project_items(found, root, vault)
+            except ValueError as error:
+                message = f"skipped {library.label}: {error}"
+                problems.append(Diagnostic("warning", message, library.files[0], "skipped-library"))
         if symbols:
-            projects.append(Item(project.parent.name, children=symbols))
+            label = f"{project.stem}  ({short_path(project.parent)})"
+            projects.append(Item(label, children=symbols))
     if projects:
         top.append(Item("Projects", children=projects))
-    return Screen(f"kicad-terrarium  /  into {dest_name}", top)
+    return Screen(f"kicad-terrarium  /  into {root.parent.name}", top)
 
 
 def _prompt_search(stdscr: Any, height: int, width: int) -> str:
@@ -142,23 +137,38 @@ def _prompt_search(stdscr: Any, height: int, width: int) -> str:
         stdscr.move(height - 1, 0)
         stdscr.clrtoeol()
         stdscr.addnstr(height - 1, 0, prompt, width - 1)
-        raw = cast(
-            bytes,
-            stdscr.getstr(height - 1, len(prompt), max(1, width - len(prompt) - 1)),
-        )
-        return raw.decode(errors="replace").strip()
+        typed: bytes = stdscr.getstr(height - 1, len(prompt), max(1, width - len(prompt) - 1))
+        return typed.decode(errors="replace").strip()
     finally:
         curses.noecho()
         stdscr.timeout(-1)
 
 
-def _run_browser(root: Screen) -> object | None:
-    """Drive navigation/search and return the selected action."""
+def _draw(stdscr: Any, screen: Screen, height: int, width: int) -> None:
+    """One screen, scrolled so that the selected row is in view."""
     import curses
 
-    picked: list[object] = []
+    rows = max(1, height - 5)
+    start = max(0, min(screen.cursor - rows // 2, max(0, len(screen.items) - rows)))
+    stdscr.addnstr(0, 0, screen.title, width - 1, curses.A_BOLD)
+    if not screen.items:
+        hint = "No matches. Search again with / or go back with left."
+        stdscr.addnstr(2, 2, hint, width - 3, curses.A_DIM)
+    for row, item in enumerate(screen.items[start : start + rows]):
+        selected = start + row == screen.cursor
+        marker = "> " if selected else "  "
+        arrow = " /" if item.children is not None else ""
+        style = curses.A_REVERSE if selected else curses.A_NORMAL
+        stdscr.addnstr(row + 2, 0, f"{marker}{item.label}{arrow}", width - 1, style)
+    keys = "up/down move  enter select  / search  left back  q quit"
+    stdscr.addnstr(height - 1, 0, keys, width - 1)
 
-    def loop(stdscr: Any) -> None:
+
+def _run_browser(root: Screen) -> Action | None:
+    """Drive navigation and search, and return what the user picked."""
+    import curses
+
+    def loop(stdscr: Any) -> Action | None:
         try:
             curses.curs_set(0)
         except curses.error:
@@ -169,45 +179,16 @@ def _run_browser(root: Screen) -> object | None:
         while True:
             stdscr.erase()
             height, width = stdscr.getmaxyx()
-            if height < 8 or width < 38:
+            fits = height >= 8 and width >= 38
+            if fits:
+                _draw(stdscr, browser.screen, height, width)
+            else:
                 stdscr.addnstr(0, 0, "Terminal too small (minimum 38x8). q to quit.", width - 1)
-                key = stdscr.getch()
-                if key in (ord("q"), 27):
-                    return
-                continue
-            screen = browser.screen
-            menu_width = width
-            rows = max(1, height - 5)
-            start = max(0, min(screen.cursor - rows // 2, max(0, len(screen.items) - rows)))
-            stdscr.addnstr(0, 0, screen.title, menu_width - 1, curses.A_BOLD)
-            if not screen.items:
-                stdscr.addnstr(
-                    2,
-                    2,
-                    "No matches. Search again with / or go back with left.",
-                    menu_width - 3,
-                    curses.A_DIM,
-                )
-            for row, item in enumerate(screen.items[start : start + rows]):
-                selected = start + row == screen.cursor
-                marker = "> " if selected else "  "
-                arrow = " /" if item.children is not None else ""
-                stdscr.addnstr(
-                    row + 2,
-                    0,
-                    f"{marker}{item.label}{arrow}",
-                    menu_width - 1,
-                    curses.A_REVERSE if selected else curses.A_NORMAL,
-                )
-            stdscr.addnstr(
-                height - 1,
-                0,
-                "up/down move  enter select  / search  left back  q quit",
-                width - 1,
-            )
             key = stdscr.getch()
             if key in (ord("q"), 27):
-                return
+                return None
+            if not fits:
+                continue
             if key in (curses.KEY_UP, ord("k")):
                 browser.move(-1)
             elif key in (curses.KEY_DOWN, ord("j")):
@@ -223,11 +204,12 @@ def _run_browser(root: Screen) -> object | None:
             elif key in (curses.KEY_ENTER, 10, 13):
                 action = browser.enter()
                 if action is not None:
-                    picked.append(action)
-                    return
+                    return action
 
-    curses.wrapper(loop)
-    return picked[0] if picked else None
+    try:
+        return curses.wrapper(loop)
+    except curses.error as error:
+        raise TerminalError(str(error)) from error
 
 
 def browse(
@@ -239,32 +221,25 @@ def browse(
 ) -> None:
     """Search and browse vault/project symbols, then pluck or sprout one."""
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        fail("browse needs an interactive input/output terminal; use list/pluck/sprout", code=2)
-    root = resolve_root(into)
+        fail("browse needs an interactive input/output terminal; use list/pluck/sprout")
+    root = resolve_root(into, writing=True)
     config = load_user_config()
-    try:
-        tree = _build_browse_tree(
-            config.vault,
-            config.project_roots,
-            root.parent.name,
-            exclude=root.parent,
-        )
-    except (OSError, UnicodeError, ValueError) as error:
-        fail(f"cannot build browser catalog: {error}", code=2)
+    problems: list[Diagnostic] = []
+    with fail_on_error("build browser catalog"):
+        tree = _build_browse_tree(config, root, problems)
     if not tree.items:
         fail("nothing to browse; configure a vault or project_roots with 'kt init'")
     try:
         action = _run_browser(tree)
     except ModuleNotFoundError:
-        fail("this Python installation has no curses support; use list/pluck/sprout", code=2)
-    if isinstance(action, _PluckAction):
-        _execute_pluck(action.source, root)
-    elif isinstance(action, _SproutAction):
-        if config.vault is None:
-            fail("no vault configured; run 'kt init'", code=2)
-        _execute_sprout(action.source, config.vault)
-    else:
+        fail("this Python installation has no curses support; use list/pluck/sprout")
+    except TerminalError as error:
+        fail(f"cannot draw in this terminal ({error}); use list/pluck/sprout")
+    if action is None:
         console().print("[dim]nothing changed[/dim]")
+    else:
+        action()
+    show_skipped(problems)
 
 
 def register(app: typer.Typer) -> None:

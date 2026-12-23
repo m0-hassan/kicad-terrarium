@@ -9,16 +9,10 @@ from kicad_terrarium.core.tables import MANAGED_DESCRIPTION, validate_library_ni
 
 TERRARIUM_LIBRARY_PREFIX = "Terrarium__"
 TERRARIUM_LIBRARY_DIRECTORY = Path("library/terrarium")
-_LEGACY_MANAGED_DESCRIPTIONS = (
-    MANAGED_DESCRIPTION.casefold(),
-    "vendored by kicad-terrarium",
-)
+_OWNED = (MANAGED_DESCRIPTION.casefold(), "vendored by kicad-terrarium")
 
 
-def terrarium_library_nickname(
-    source_nickname: str,
-    group: tuple[str, ...] = (),
-) -> str:
+def terrarium_library_nickname(source_nickname: str, group: tuple[str, ...] = ()) -> str:
     """The deterministic project-local identity for one external source."""
     components = (*group, source_nickname)
     for component in components:
@@ -34,10 +28,4 @@ def managed_description(mode: str, sources: set[str] | list[str]) -> str:
 
 def is_terrarium_managed(entry: LibraryEntry | None) -> bool:
     """Whether a table entry explicitly gives Terrarium ownership."""
-    if entry is None:
-        return False
-    description = entry.description.casefold()
-    return any(
-        description == prefix or description.startswith(prefix + ";")
-        for prefix in _LEGACY_MANAGED_DESCRIPTIONS
-    )
+    return entry is not None and entry.description.casefold().partition(";")[0] in _OWNED

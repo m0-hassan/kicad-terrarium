@@ -8,71 +8,45 @@ import typer
 from rich.markup import escape
 
 from kicad_terrarium.commands.common import (
+    JSON_OPTION,
     apply_plan,
     console,
+    emit,
     fail,
+    fail_on_error,
+    full_home,
     load_user_config,
     resolve_root,
+    say,
     short_path,
 )
-from kicad_terrarium.core.extract import SymbolConflictError
-from kicad_terrarium.core.io import MutationError
-from kicad_terrarium.core.library import (
-    LibrarySource,
-    SymbolSource,
-    discover_libraries,
-    find_symbol_sources,
-    source_blocks,
-)
-from kicad_terrarium.core.sexpr import SExprError
-from kicad_terrarium.core.workflows import (
-    plan_pluck,
-    plan_seal,
-    plan_sprout,
-)
-from kicad_terrarium.presentation import DONE, PLAN, UNCHANGED, status_line
+from kicad_terrarium.core import report
+from kicad_terrarium.core.kicad import KicadSetup
+from kicad_terrarium.core.library import SymbolSource, choose_source, read_libraries
+from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
+from kicad_terrarium.core.project import find_projects
+from kicad_terrarium.core.sources import SealedLibrary
+from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import plan_pluck, plan_seal, plan_sprout
+from kicad_terrarium.presentation import DONE, UNCHANGED, WARNING, counted, outcome
 
 
-def _find_projects(roots: list[Path]) -> list[Path]:
-    projects: list[Path] = []
-    seen: set[Path] = set()
-    for root in roots:
-        if not root.is_dir():
-            continue
-        for project in sorted(root.rglob("*.kicad_pro")):
-            relative = project.relative_to(root)
-            if any(
-                part.endswith("-backups") or part.startswith("_autosave") or part.startswith(".")
-                for part in relative.parts
-            ):
-                continue
-            resolved = project.resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                projects.append(project)
-    return projects
+def show_skipped(problems: list[Diagnostic]) -> None:
+    """Say which libraries were left out, without mixing it into the results."""
+    for problem in problems:
+        say(WARNING, problem.message, stderr=True)
 
 
-def _choose_source(
-    source: Path,
-    symbol: str,
-    source_library: str | None,
-) -> SymbolSource:
-    source = source.expanduser()
+def _choose_source(source: Path, symbol: str, library: str | None) -> SymbolSource:
+    problems: list[Diagnostic] = []
     try:
-        matches = find_symbol_sources(source, symbol, library=source_library)
-    except (OSError, UnicodeError, ValueError, SymbolConflictError) as error:
-        fail(f"cannot inspect source {source}: {error}", code=2)
-    if not matches:
-        qualifier = f" in library {source_library!r}" if source_library else ""
-        fail(f"symbol {symbol!r} was not found{qualifier} under {source}")
-    if len(matches) > 1:
-        choices = ", ".join(match.library.selector for match in matches)
-        fail(
-            f"symbol {symbol!r} is ambiguous ({choices}); select one with --from-library",
-            code=2,
-        )
-    return matches[0]
+        found = choose_source(full_home(source), symbol, library, problems)
+    except (OSError, ValueError) as error:
+        show_skipped(problems)
+        hint = "; use --from-library" if "ambiguous" in str(error) else ""
+        fail(f"{error}{hint}")
+    show_skipped(problems)
+    return found
 
 
 def list_(
@@ -80,41 +54,44 @@ def list_(
         None,
         help="Library/vault/project to inspect; omit to list configured projects.",
     ),
+    everything: bool = typer.Option(
+        False, "--all", help="Include projects in backup folders and ignored folders."
+    ),
+    as_json: bool = JSON_OPTION,
 ) -> None:
     """List configured projects or symbols in packed, unpacked, or nested libraries."""
     if target is None:
         config = load_user_config()
-        try:
-            projects = _find_projects(config.project_roots)
-        except OSError as error:
-            fail(f"cannot search configured project roots: {error}", code=2)
+        missing = [folder for folder in config.project_roots if not folder.is_dir()]
+        for folder in missing:
+            say(WARNING, f"{short_path(folder)} isn't a folder", stderr=True)
+        projects, copies = find_projects(
+            config.project_roots, ignore=config.project_ignore, everything=everything
+        )
         if not projects:
-            console().print(status_line(UNCHANGED, "no projects found in configured roots"))
-            return
+            say(UNCHANGED, "no projects found in configured roots")
         for project in projects:
             console().print(
                 f"  {escape(project.stem)}  [dim]{escape(short_path(project.parent))}[/dim]"
             )
+        if copies:
+            console(stderr=True).print(
+                f"[dim]{copies} more in backup or ignored folders; use --all[/dim]"
+            )
+        emit(report.projects_data(projects, copies, missing))
         return
 
-    try:
-        libraries = discover_libraries(target.expanduser())
-    except (OSError, UnicodeError, ValueError) as error:
-        fail(f"cannot inspect {target}: {error}", code=2)
-    if not libraries:
-        fail(f"no symbol libraries found under {target}")
-    catalog: list[tuple[LibrarySource, list[str]]] = []
-    for library in libraries:
-        try:
-            names = sorted(source_blocks(library))
-        except (OSError, UnicodeError, ValueError) as error:
-            fail(f"cannot read {library.label}: {error}", code=2)
-        catalog.append((library, names))
-    for library, names in catalog:
-        group = " / ".join((*library.group, library.nickname))
-        console().print(f"[bold]{escape(group)}[/bold]  {len(names)}")
-        for name in names:
+    problems: list[Diagnostic] = []
+    with fail_on_error(f"inspect {target}"):
+        catalog = list(read_libraries(full_home(target), problems))
+    show_skipped(problems)
+    if not catalog:
+        fail(f"no readable symbol libraries found under {target}")
+    for library, definitions in catalog:
+        console().print(f"[bold]{escape(library.label)}[/bold]  {len(definitions)}")
+        for name in sorted(definitions):
             console().print(f"  {escape(name)}")
+    emit(report.libraries_data(full_home(target), catalog, problems))
 
 
 def pluck(
@@ -135,37 +112,32 @@ def pluck(
         help="Destination project; defaults to the project here.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
+    as_json: bool = JSON_OPTION,
 ) -> None:
     """Bring one reusable symbol into a project in a few keystrokes."""
     config = load_user_config()
     source_path = from_ or config.vault
     if source_path is None:
-        fail("no source given and no vault configured; run 'kt init'", code=2)
+        fail("no source given and no vault configured; run 'kt init'")
     source = _choose_source(source_path, symbol, from_library)
-    root = resolve_root(into)
-    _execute_pluck(source, root, dry_run=dry_run)
+    execute_pluck(source, resolve_root(into), dry_run=dry_run)
 
 
-def _execute_pluck(
-    source: SymbolSource,
-    root: Path,
-    *,
-    dry_run: bool = False,
-) -> None:
-    """Apply one already-resolved symbol transfer without rediscovering its source."""
-    try:
+def execute_pluck(source: SymbolSource, root: Path, *, dry_run: bool = False) -> None:
+    """Copy a symbol into a project, once it is clear where it comes from."""
+    with fail_on_error():
         result = plan_pluck(source, root)
-    except (OSError, UnicodeError, ValueError, SExprError, MutationError) as error:
-        fail(str(error), code=2)
-    changed = apply_plan(result.plan, dry_run=dry_run)
-    status = PLAN if dry_run and result.plan.changes else (DONE if changed else UNCHANGED)
-    parent_note = f" with {', '.join(result.parents)}" if result.parents else ""
-    console().print(
-        status_line(
-            status,
-            f"plucked {source.symbol}{parent_note} into {short_path(result.destination)}",
-        )
+    apply_plan(result.plan, dry_run=dry_run)
+    parents = f" with {', '.join(result.parents)}" if result.parents else ""
+    say(
+        outcome(result.plan.changes, dry_run=dry_run),
+        f"plucked {source.symbol}{parents} into {short_path(result.destination)}",
     )
+    if not dry_run:
+        console().print(
+            f"[dim]place it in KiCad as {escape(result.nickname)}:{escape(source.symbol)}[/dim]"
+        )
+    emit(report.transfer_data(source.symbol, result, dry_run=dry_run))
 
 
 def sprout(
@@ -186,33 +158,52 @@ def sprout(
         help="Vault sub-library, optionally nested (for example sensors/environmental).",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
+    as_json: bool = JSON_OPTION,
 ) -> None:
     """Promote a project symbol into your reusable vault."""
     config = load_user_config()
     if config.vault is None:
-        fail("no vault configured; run 'kt init'", code=2)
-    source_path = from_ or resolve_root(None)
-    source = _choose_source(source_path, symbol, from_library)
-    _execute_sprout(source, config.vault, library=library, dry_run=dry_run)
+        fail("no vault configured; run 'kt init'")
+    source = _choose_source(from_ or resolve_root(None), symbol, from_library)
+    execute_sprout(source, config.vault, library=library, dry_run=dry_run)
 
 
-def _execute_sprout(
-    source: SymbolSource,
-    vault: Path,
-    *,
-    library: str | None = None,
-    dry_run: bool = False,
+def execute_sprout(
+    source: SymbolSource, vault: Path, *, library: str | None = None, dry_run: bool = False
 ) -> None:
-    """Apply one already-resolved symbol transfer without rediscovering its source."""
-    try:
+    """Copy a symbol into the vault, once it is clear where it comes from."""
+    with fail_on_error():
         result = plan_sprout(source, vault, library=library)
-    except (OSError, UnicodeError, ValueError, SExprError, MutationError) as error:
-        fail(str(error), code=2)
-    changed = apply_plan(result.plan, dry_run=dry_run)
-    status = PLAN if dry_run and result.plan.changes else (DONE if changed else UNCHANGED)
-    console().print(
-        status_line(status, f"sprouted {source.symbol} into {short_path(result.destination)}")
+    apply_plan(result.plan, dry_run=dry_run)
+    say(
+        outcome(result.plan.changes, dry_run=dry_run),
+        f"sprouted {source.symbol} into {short_path(result.destination)}",
     )
+    emit(report.transfer_data(source.symbol, result, dry_run=dry_run))
+
+
+def _print_sealed_library(library: SealedLibrary, *, dry_run: bool) -> None:
+    """One library's line, then every part its project copy loses or gets anew."""
+    migrated = [source for source in library.sources if source != library.nickname]
+    label = f"{', '.join(migrated)} -> {library.nickname}" if migrated else library.nickname
+    say(
+        outcome(library.changed, dry_run=dry_run),
+        f"{label}: {counted(library.used, library.kind.part)} used, {library.kept} kept",
+    )
+    for origin in library.origins:
+        console().print(f"  [dim]from {escape(short_path(origin))}[/dim]")
+    if library.edited:
+        edited = escape(", ".join(library.edited))
+        console().print(
+            f"  changed there, so others have different {library.kind.contacts}: {edited}"
+        )
+    if library.registered is not None:
+        console().print(
+            f"  registers {escape(short_path(library.registered))}, which no library table listed"
+        )
+    for action, names in (("removes", library.removed), ("replaces", library.replaced)):
+        if names:
+            console().print(f"  {action} {len(names)}: {escape(', '.join(names))}")
 
 
 def seal(
@@ -220,81 +211,64 @@ def seal(
         None,
         help="Root .kicad_sch or project directory; defaults to the project here.",
     ),
+    level: Level = typer.Option(
+        DEFAULT_LEVEL,
+        "--level",
+        help="portable: copy what KiCad itself doesn't ship. sealed: copy every used part.",
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
+    as_json: bool = JSON_OPTION,
 ) -> None:
-    """Finalize used symbol, footprint, and custom-model sources inside the project."""
+    """Copy used symbols, footprints, and 3D models that others don't have into the project."""
     project = resolve_root(root)
-    try:
-        result = plan_seal(project)
-    except (
-        OSError,
-        UnicodeError,
-        ValueError,
-        SExprError,
-        SymbolConflictError,
-        MutationError,
-    ) as error:
-        fail(str(error), code=2)
-    backup_count = sum(change.expected_digest is not None for change in result.plan.changes)
-    changed = apply_plan(result.plan, dry_run=dry_run)
-    for symbol_library in result.libraries:
-        status = (
-            PLAN
-            if dry_run and symbol_library.changed
-            else (DONE if symbol_library.changed else UNCHANGED)
-        )
-        migrated = [
-            source for source in symbol_library.sources if source != symbol_library.nickname
-        ]
-        label = (
-            f"{', '.join(migrated)} -> {symbol_library.nickname}"
-            if migrated
-            else symbol_library.nickname
-        )
-        console().print(
-            status_line(
-                status,
-                f"{label}: {symbol_library.used} used, {symbol_library.kept} definitions",
-            )
-        )
-    for footprint_library in result.footprint_libraries:
-        status = (
-            PLAN
-            if dry_run and footprint_library.changed
-            else (DONE if footprint_library.changed else UNCHANGED)
-        )
-        migrated = [
-            source for source in footprint_library.sources if source != footprint_library.nickname
-        ]
-        label = (
-            f"{', '.join(migrated)} -> {footprint_library.nickname}"
-            if migrated
-            else footprint_library.nickname
-        )
-        console().print(
-            status_line(
-                status,
-                f"{label}: {footprint_library.used} used, {footprint_library.kept} footprints",
-            )
-        )
+    with fail_on_error():
+        result = plan_seal(project, level)
+    if any(library.origins for library in result.libraries):
+        _print_setup(result.setup)
+    apply_plan(result.plan, dry_run=dry_run)
+    for library in result.libraries:
+        _print_sealed_library(library, dry_run=dry_run)
     if result.model_files:
-        model_status = (
-            PLAN
-            if dry_run and result.changed_model_files
-            else (DONE if result.changed_model_files else UNCHANGED)
+        say(
+            outcome(result.changed_model_files, dry_run=dry_run),
+            f"{counted(result.model_files, 'custom 3D model')} inside the project",
         )
-        console().print(
-            status_line(
-                model_status,
-                f"{result.model_files} project-contained custom 3D model file(s)",
-            )
-        )
-    if not result.libraries and not result.footprint_libraries and not result.model_files:
-        console().print(status_line(UNCHANGED, "project uses no external library definitions"))
+    if dry_run and result.missing_models:
+        missing = counted(len(result.missing_models), "3D model")
+        say(WARNING, f"{missing} can't be found, so the paths stay as they are")
+        for model in result.missing_models:
+            console().print(f"  {escape(model)}")
+    left_out = sorted({name for names in result.left_out.values() for name in names})
+    if left_out:
+        say(UNCHANGED, f"left out {counted(len(left_out), 'library')} of KiCad itself")
+        console().print(f"  [dim]{escape(', '.join(left_out))}[/dim]")
+    if not (result.libraries or result.model_files or left_out):
+        say(UNCHANGED, "project uses no external library definitions")
     elif not dry_run:
-        console().print(status_line(DONE if changed else UNCHANGED, "project sources are sealed"))
-        if backup_count:
-            console().print(status_line(DONE, f"{backup_count} adjacent recovery backups created"))
+        say(DONE if result.plan.changes else UNCHANGED, f"project sources are {level.value}")
+    left = [] if dry_run else _report_what_is_left(project, level)
+    emit(report.seal_data(project, result, left, dry_run=dry_run), ok=not left)
+    if left:
+        raise typer.Exit(code=1)
+
+
+def _print_setup(setup: KicadSetup) -> None:
+    """Which KiCad the copied parts come from, and anything odd about it."""
+    settings = short_path(setup.settings) if setup.settings is not None else "no settings"
+    console().print(f"[dim]libraries of KiCad {setup.version} ({escape(settings)})[/dim]")
+    for note in setup.notes:
+        say(WARNING, note)
+
+
+def _report_what_is_left(project: Path, level: Level) -> list[Diagnostic]:
+    """Say so when the project still isn't complete, because seal can't repair everything."""
+    errors = [item for item in verify_project(project, level).diagnostics if item.level == "error"]
+    if not errors:
+        return []
+    say(WARNING, f"seal can't fix {counted(len(errors), 'remaining problem')}; see kt verify")
+    for item in errors[:8]:
+        console().print(f"  {escape(item.message)}")
+    return errors
 
 
 def register(app: typer.Typer) -> None:

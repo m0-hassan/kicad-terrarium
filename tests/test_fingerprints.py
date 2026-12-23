@@ -1,0 +1,204 @@
+"""What makes a symbol or footprint another part, and what doesn't."""
+
+import pytest
+
+from kicad_terrarium.core.fingerprints import (
+    FINGERPRINT_LENGTH,
+    fingerprints_in_sheet,
+    fingerprints_on_board,
+    footprint_fingerprint,
+    symbol_fingerprint,
+)
+from kicad_terrarium.core.sexpr import SExprError
+from kicad_terrarium.core.stock import stock_libraries
+
+UPPER = ' (pin passive line (at 0 3.81 270) (length 1.27) (name "") (number "1"))'
+LOWER = ' (pin passive line (at 0 -3.81 90) (length 1.27) (name "") (number "2"))'
+RESISTOR = f'(symbol "R" (property "Value" "R") (symbol "R_1_1"{UPPER}{LOWER}))'
+PADS = (
+    '(footprint "R_0603_1608Metric" (layer "F.Cu") (descr "Resistor")'
+    ' (pad "1" smd roundrect (at -0.825 0) (size 0.8 0.95) (layers "F.Cu" "F.Mask" "F.Paste"))'
+    ' (pad "2" smd roundrect (at 0.825 0) (size 0.8 0.95) (layers "F.Cu" "F.Mask" "F.Paste")))'
+)
+UNEVEN = (
+    '(footprint "Uneven" (layer "F.Cu")'
+    ' (pad "" np_thru_hole circle (at 2 2) (size 0.5 0.5) (drill 0.5) (layers "*.Cu" "*.Mask"))'
+    ' (pad "1" smd rect (at -1 0.5) (size 0.8 0.4) (layers "F.Cu" "F.Mask" "F.Paste"))'
+    ' (pad "2" thru_hole oval (at 1 -0.75 90) (size 1.6 0.8)'
+    ' (drill oval 0.6 0.4 (offset 0.2 0.1)) (layers "*.Cu" "*.Mask"))'
+    ' (pad "3" smd custom (at 0 2) (size 0.2 0.2) (layers "F.Cu" "F.Mask")'
+    " (primitives (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 0.5)) (width 0) (fill yes)))))"
+)
+TURNED = (
+    '(footprint "Parts:Uneven" (layer "F.Cu") (at 20 10 90)'
+    ' (pad "" np_thru_hole circle (at 2 2 90) (size 0.5 0.5) (drill 0.5) (layers "*.Cu" "*.Mask"))'
+    ' (pad "1" smd rect (at -1 0.5 90) (size 0.8 0.4) (layers "F.Cu" "F.Mask" "F.Paste"))'
+    ' (pad "2" thru_hole oval (at 1 -0.75 180) (size 1.6 0.8)'
+    ' (drill oval 0.6 0.4 (offset 0.2 0.1)) (layers "*.Cu" "*.Mask") (remove_unused_layers no))'
+    ' (pad "3" smd custom (at 0 2 90) (size 0.2 0.2) (layers "F.Cu" "F.Mask")'
+    " (primitives (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 0.5)) (width 0) (fill yes)))))"
+)
+ON_THE_BACK = (
+    '(footprint "Parts:Uneven" (layer "B.Cu") (at 20 10 150)'
+    ' (pad "" np_thru_hole circle (at 2 -2 150) (size 0.5 0.5) (drill 0.5)'
+    ' (layers "*.Cu" "*.Mask"))'
+    ' (pad "1" smd rect (at -1 -0.5 150) (size 0.8 0.4) (layers "B.Cu" "B.Mask" "B.Paste"))'
+    ' (pad "2" thru_hole oval (at 1 0.75 60) (size 1.6 0.8)'
+    ' (drill oval 0.6 0.4 (offset 0.2 -0.1)) (layers "*.Cu" "*.Mask") (remove_unused_layers no))'
+    ' (pad "3" smd custom (at 0 -2 150) (size 0.2 0.2) (layers "B.Cu" "B.Mask")'
+    " (primitives (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 -0.5)) (width 0) (fill yes)))))"
+)
+
+
+def _changed(text, old, new):
+    assert old in text
+    return text.replace(old, new, 1)
+
+
+def _footprint_with(form):
+    return PADS if form in PADS and form not in UNEVEN else UNEVEN
+
+
+@pytest.mark.parametrize("kicad", [10, 11])
+def test_the_lists_were_written_with_the_same_fingerprints(kicad):
+    stock = stock_libraries(kicad)
+    assert stock.fingerprints("symbols", "Device", "R") == {symbol_fingerprint([RESISTOR])}
+    resistor = stock.fingerprints("footprints", "Resistor_SMD", "R_0603_1608Metric")
+    assert resistor == {footprint_fingerprint(PADS)}
+    assert stock.fingerprints("symbols", "Device", "Homemade") == set()
+
+
+@pytest.mark.parametrize("kicad", [10, 11])
+@pytest.mark.parametrize("kind", ["symbols", "footprints"])
+def test_every_listed_part_has_a_fingerprint(kicad, kind):
+    listed = stock_libraries(kicad).content[kind]
+    assert listed["steady"].keys() == listed["fingerprints"].keys()
+    for library, names in listed["steady"].items():
+        assert len(listed["fingerprints"][library]) == FINGERPRINT_LENGTH * len(names), library
+    assert listed["changed"].keys() <= listed["other_fingerprints"].keys()
+
+
+def test_a_part_that_kicad_changed_has_the_fingerprints_of_both_versions():
+    stock = stock_libraries(10)
+    assert len(stock.fingerprints("footprints", "Package_SO", "TSSOP-14_4.4x5mm_P0.65mm")) == 2
+    assert len(stock.fingerprints("symbols", "Device", "LED_Dual_AAK")) == 2
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"Value" "R"', '"Value" "Resistor"'),
+        ('(symbol "R_1_1"', '(symbol "R_0_1" (rectangle (start 0 0) (end 1 1))) (symbol "R_1_1"'),
+        ("3.81 270) (length 1.27)", "3.8100 0) (length 2.54)"),
+        ('(name "")', '(name "~" (effects (font (size 1 1))))'),
+        ('(number "1")', '(number "1") (hide yes)'),
+        ("(at 0 -3.81 90)", "(at -0 -3.81 90)"),
+        (UPPER + LOWER, LOWER + UPPER),
+    ],
+)
+def test_the_looks_of_a_symbol_do_not_matter(old, new):
+    assert symbol_fingerprint([_changed(RESISTOR, old, new)]) == symbol_fingerprint([RESISTOR])
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('(number "1")', '(number "3")'),
+        ('(name "")', '(name "A")'),
+        ("(pin passive", "(pin input"),
+        ("(at 0 3.81", "(at 0 5.08"),
+        ('"R_1_1"', '"R_2_1"'),
+        ('"R_1_1"', '"R_1_2"'),
+        (
+            '(number "2"))',
+            '(number "2")) (pin passive line (at 0 0 0) (name "") (number "3"))',
+        ),
+    ],
+)
+def test_other_pins_make_another_symbol(old, new):
+    assert symbol_fingerprint([_changed(RESISTOR, old, new)]) != symbol_fingerprint([RESISTOR])
+
+
+@pytest.mark.parametrize("hide", ["(hide yes)", "(hide)", "hide"])
+def test_hiding_a_supply_pin_connects_it_so_it_matters(hide):
+    supply = RESISTOR.replace("passive", "power_in")
+    hidden = symbol_fingerprint([_changed(supply, "(length 1.27)", f"(length 1.27) {hide}")])
+    assert hidden != symbol_fingerprint([supply])
+    shown = _changed(supply, "(length 1.27)", "(length 1.27) (hide no)")
+    assert symbol_fingerprint([shown]) == symbol_fingerprint([supply])
+
+
+def test_a_derived_symbol_has_the_pins_of_its_parent():
+    child = '(symbol "R_Shunt" (extends "R") (property "Value" "R_Shunt"))'
+    assert symbol_fingerprint([child, RESISTOR]) == symbol_fingerprint([RESISTOR])
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"Resistor"', '"A small resistor"'),
+        ("(size 0.8 0.95)", '(size 0.80 0.95) (roundrect_rratio 0.25) (uuid "a")'),
+        ("(at -0.825 0)", "(at -0.8250001 0 0)"),
+        ('(pad "1"', '(fp_line (start 0 0) (end 1 1)) (model "x.step") (pad "1"'),
+        ('"F.Cu" "F.Mask" "F.Paste"', '"F.Paste" "F.Mask" "F.Cu"'),
+        ("(at 1 -0.75 90)", "(at 1 -0.75 -270)"),
+        ("(drill 0.5)", "(drill oval 0.5 0.5)"),
+    ],
+)
+def test_the_looks_of_a_footprint_do_not_matter(old, new):
+    text = _footprint_with(old)
+    changed = _changed(text, old, new)
+    assert footprint_fingerprint(changed) == footprint_fingerprint(text)
+    wrapped = f"(kicad_footprint_lib (version 20261031) {changed})"
+    assert footprint_fingerprint(wrapped) == footprint_fingerprint(text)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('(pad "1"', '(pad "3"'),
+        ("(at -0.825 0)", "(at -0.9 0)"),
+        ("(at 1 -0.75 90)", "(at 1 -0.75)"),
+        ("(size 0.8 0.4)", "(size 1.2 0.4)"),
+        ("smd rect", "smd roundrect"),
+        ("(drill 0.5)", "(drill 0.6)"),
+        ("(offset 0.2 0.1)", "(offset 0.2 0.2)"),
+        ("(drill oval 0.6 0.4", "(drill oval 0.6 0.6"),
+        ('"F.Cu" "F.Mask" "F.Paste"', '"F.Cu" "F.Mask"'),
+        ("(xy 1 0.5)", "(xy 1 0.7)"),
+        ('(pad "" np_thru_hole circle (at 2 2)', '(pad "" np_thru_hole circle (at 2 3)'),
+    ],
+)
+def test_other_pads_or_holes_make_another_footprint(old, new):
+    text = _footprint_with(old)
+    assert footprint_fingerprint(_changed(text, old, new)) != footprint_fingerprint(text)
+
+
+def test_a_footprint_is_the_same_part_wherever_kicad_put_it_on_the_board():
+    board = f"(kicad_pcb {TURNED} {ON_THE_BACK} {PADS})"
+    assert fingerprints_on_board(board, "Parts:Uneven") == {footprint_fingerprint(UNEVEN)}
+    assert fingerprints_on_board(board, "Parts:Other") == set()
+    moved = _changed(board, "(at -1 -0.5 150)", "(at -1 -0.6 150)")
+    assert len(fingerprints_on_board(moved, "Parts:Uneven")) == 2
+
+
+def test_a_sheet_shows_the_copies_that_its_parts_really_use():
+    edited = _changed(RESISTOR, '(number "1")', '(number "9")')
+    copies = (
+        RESISTOR.replace('(symbol "R" ', '(symbol "Device:R" ')
+        + edited.replace('(symbol "R" ', '(symbol "R_1" ')
+        + edited.replace('(symbol "R" ', '(symbol "Device:C" ')
+    )
+    placed = '(symbol (lib_id "Device:R"))'
+    sheet = f'(kicad_sch (lib_symbols {copies}) {placed} (symbol (lib_id "Device:C")))'
+    assert fingerprints_in_sheet(sheet, "Device:R") == {symbol_fingerprint([RESISTOR])}
+    other = _changed(sheet, placed, '(symbol (lib_name "R_1") (lib_id "Device:R"))')
+    assert fingerprints_in_sheet(other, "Device:R") == {symbol_fingerprint([edited])}
+
+
+@pytest.mark.parametrize("number", ["wide", "nan"])
+def test_a_place_without_numbers_is_refused(number):
+    with pytest.raises(SExprError, match="something other than numbers"):
+        footprint_fingerprint(_changed(PADS, "(size 0.8", f"(size {number}"))
+    with pytest.raises(SExprError, match="something other than numbers"):
+        symbol_fingerprint([_changed(RESISTOR, "(at 0 3.81", f"(at {number} 3.81")])

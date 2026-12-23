@@ -1,0 +1,194 @@
+"""Results as plain data, for ``--json`` and for the MCP server.
+
+Both use these functions, so they always agree. ``FORMAT`` goes up when a field is
+removed or changes its meaning; new fields can appear at any time. ``docs/json.md``
+describes the fields and the diagnostic codes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from kicad_terrarium import __version__
+from kicad_terrarium.core.audit import AuditReport
+from kicad_terrarium.core.extract import SymbolDefinition
+from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.library import LibrarySource
+from kicad_terrarium.core.models import Diagnostic, Level
+from kicad_terrarium.core.scan import ScanReport
+from kicad_terrarium.core.sizing import Rules
+from kicad_terrarium.core.sources import SealedLibrary
+from kicad_terrarium.core.verify import VerificationReport
+from kicad_terrarium.core.workflows import FitResult, SealResult, TransferResult
+
+FORMAT = 1
+Data = dict[str, Any]
+
+
+def envelope(command: str, ok: bool, data: Mapping[str, object]) -> Data:
+    """What every answer starts with, whichever command gave it."""
+    return {"kt": __version__, "format": FORMAT, "command": command, "ok": ok, **data}
+
+
+def shown_path(path: Path, folder: Path) -> str:
+    """Relative to the project where possible, so reports compare between computers."""
+    try:
+        return path.relative_to(folder).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def diagnostics_data(items: Iterable[Diagnostic], folder: Path) -> list[Data]:
+    return [
+        {
+            "level": item.level,
+            "code": item.code,
+            "message": item.message,
+            "path": shown_path(item.path, folder) if item.path is not None else None,
+        }
+        for item in items
+    ]
+
+
+def verify_data(root: Path, report: VerificationReport) -> Data:
+    return {
+        "project": str(root),
+        "level": report.level.value,
+        "stock_release": report.stock_release,
+        "counts": {
+            "symbols": report.symbols,
+            "symbol_libraries": report.libraries,
+            "footprints": report.footprints,
+            "footprint_libraries": report.footprint_libraries,
+            "stock_libraries": report.stock_libraries,
+            "custom_models": report.model_files,
+        },
+        "problems": diagnostics_data(report.diagnostics, root.parent),
+    }
+
+
+def audit_data(root: Path, report: AuditReport, level: Level) -> Data:
+    return {
+        "project": str(root),
+        "level": level.value,
+        "placed_parts": report.symbols,
+        "datasheet_parts": report.datasheet_parts,
+        "problems": diagnostics_data(report.findings, root.parent),
+    }
+
+
+def scan_data(report: ScanReport) -> Data:
+    folder = report.root.parent
+    return {
+        "project": str(report.root),
+        "sheets": [shown_path(sheet, folder) for sheet in report.sheets],
+        "placements": report.placements,
+        "libraries": [
+            {"name": name, "placements": used.placements, "symbols": sorted(used.names)}
+            for name, used in report.libraries.items()
+        ],
+    }
+
+
+def projects_data(projects: Iterable[Path], left_out: int, missing_roots: Iterable[Path]) -> Data:
+    return {
+        "projects": [{"name": item.stem, "path": str(item)} for item in projects],
+        "left_out": left_out,
+        "missing_roots": [str(item) for item in missing_roots],
+    }
+
+
+def libraries_data(
+    source: Path,
+    catalog: Iterable[tuple[LibrarySource, Mapping[str, SymbolDefinition]]],
+    problems: Iterable[Diagnostic],
+) -> Data:
+    return {
+        "source": str(source),
+        "libraries": [
+            {"name": library.selector, "symbols": sorted(definitions)}
+            for library, definitions in catalog
+        ],
+        "problems": diagnostics_data(problems, source),
+    }
+
+
+def plan_data(plan: OperationPlan, folder: Path, *, dry_run: bool) -> Data:
+    return {
+        "dry_run": dry_run,
+        "changes": [
+            {
+                "action": change.kind,
+                "path": shown_path(change.path, folder),
+                "description": change.description,
+            }
+            for change in plan.changes
+        ],
+    }
+
+
+def transfer_data(symbol: str, result: TransferResult, *, dry_run: bool) -> Data:
+    return {
+        "symbol": f"{result.nickname}:{symbol}",
+        "library": str(result.destination),
+        "parents": result.parents,
+        **plan_data(result.plan, result.destination.parent, dry_run=dry_run),
+    }
+
+
+def _sealed_library(item: SealedLibrary) -> Data:
+    return {
+        "kind": item.kind.stock,
+        "name": item.nickname,
+        "sources": list(item.sources),
+        "copied_from": [str(path) for path in item.origins],
+        "edited": list(item.edited),
+        "newly_registered": str(item.registered) if item.registered is not None else None,
+        "used": item.used,
+        "kept": item.kept,
+        "changed": item.changed,
+        "removed": list(item.removed),
+        "replaced": list(item.replaced),
+    }
+
+
+def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry_run: bool) -> Data:
+    settings = result.setup.settings
+    return {
+        "project": str(root),
+        "kicad": {
+            "version": str(result.setup.version),
+            "settings": str(settings) if settings is not None else None,
+            "notes": list(result.setup.notes),
+        },
+        "level": result.level.value,
+        "left_out": [
+            {"kind": kind, "name": name}
+            for kind, names in result.left_out.items()
+            for name in names
+        ],
+        "libraries": [_sealed_library(item) for item in result.libraries],
+        "custom_models": result.model_files,
+        "missing_models": list(result.missing_models),
+        **plan_data(result.plan, root.parent, dry_run=dry_run),
+        "problems": diagnostics_data(left, root.parent),
+    }
+
+
+def fit_data(root: Path, rules: Rules, result: FitResult, *, dry_run: bool) -> Data:
+    return {
+        "project": str(root),
+        "policy": {"name": rules.name, "description": rules.description},
+        "assigned": [
+            {"reference": reference, "footprint": footprint}
+            for reference, footprint in result.applied
+        ],
+        "left_unassigned": [
+            {"reference": part.reference, "value": part.value, "reason": reason}
+            for reason, parts in result.skipped.items()
+            for part in parts
+        ],
+        **plan_data(result.plan, root.parent, dry_run=dry_run),
+    }

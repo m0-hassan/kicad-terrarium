@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.discover import placed_symbols
+from kicad_terrarium.core.discover import footprint_words
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     is_embedded_model_path,
@@ -16,82 +17,48 @@ from kicad_terrarium.core.footprints import (
     rewrite_board_assets,
     rewrite_model_paths,
 )
-from kicad_terrarium.core.io import OperationPlan, read_utf8
-from kicad_terrarium.core.managed import (
-    TERRARIUM_LIBRARY_DIRECTORY,
-    TERRARIUM_LIBRARY_PREFIX,
-    is_terrarium_managed,
-    managed_description,
-    terrarium_library_nickname,
+from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.kicad import KicadSetup, unresolved_variables
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
+from kicad_terrarium.core.model_files import StockModel, StockModels
+from kicad_terrarium.core.models import FootprintId, by_library
+from kicad_terrarium.core.portable import PathError, ProjectFiles, content_problem
+from kicad_terrarium.core.sources import (
+    FOOTPRINTS,
+    SealedLibrary,
+    SealGroup,
+    SealSources,
+    SourceCase,
+    SourceTables,
+    UsedLibrary,
+    WorkflowError,
+    plan_sources,
+    project_uri,
 )
-from kicad_terrarium.core.models import FootprintId
-from kicad_terrarium.core.resolve import (
-    configured_path_variables,
-    direct_library_registration,
-    expand_uri,
-    resolve_global_library_details,
-    resolve_library_details,
-)
-from kicad_terrarium.core.tables import (
-    portable_project_uri,
-    remove_from_fp_lib_table,
-    upsert_fp_lib_uris,
-    validate_library_nickname,
-)
+from kicad_terrarium.core.stock import StockLibraries
+from kicad_terrarium.core.tables import validate_library_nickname
 
-TERRARIUM_FOOTPRINT_DIRECTORY = TERRARIUM_LIBRARY_DIRECTORY / "footprints"
 TERRARIUM_MODEL_DIRECTORY = TERRARIUM_LIBRARY_DIRECTORY / "models"
-_VARIABLE = re.compile(r"\$\{[^}]+\}")
 _SAFE_MODEL_STEM = re.compile(r"[^A-Za-z0-9._-]+")
 
 
-class PhysicalSealError(ValueError):
-    """A footprint/model seal cannot be safely and completely planned."""
-
-
-@dataclass
-class FootprintSealLibraryResult:
-    nickname: str
-    used: int
-    kept: int
-    changed: bool
-    sources: tuple[str, ...] = ()
-
-
-@dataclass
+@dataclass(frozen=True)
 class PhysicalSealResult:
     sheets: dict[Path, str]
-    libraries: list[FootprintSealLibraryResult] = field(default_factory=list)
-    model_files: int = 0
-    changed_model_files: int = 0
-    board: Path | None = None
+    libraries: list[SealedLibrary]
+    left_out: list[str]
+    model_files: int
+    changed_model_files: int
+    missing_models: tuple[str, ...]
 
 
-@dataclass
-class _FootprintGroup:
-    nickname: str
-    destination: Path
-    wanted: set[str] = field(default_factory=set)
-    sources: set[str] = field(default_factory=set)
-    candidates: list[Path] = field(default_factory=list)
-    hidden: bool = True
-    description: str = ""
-
-
-def _project_uri(project_dir: Path, path: Path) -> str:
-    resolved = path.resolve()
-    if not resolved.is_relative_to(project_dir):
-        raise PhysicalSealError(f"project asset is outside the project: {path}")
-    return f"${{KIPRJMOD}}/{resolved.relative_to(project_dir).as_posix()}"
-
-
-def _module(directory: Path, footprint: str) -> Path | None:
-    if not directory.is_dir():
+def _module(directory: Path | None, footprint: str) -> Path | None:
+    if directory is None or not directory.is_dir():
         return None
     candidate = directory / f"{footprint}.kicad_mod"
     resolved = candidate.resolve()
     if not resolved.is_relative_to(directory.resolve()):
-        raise PhysicalSealError(f"footprint path escapes its source library: {candidate}")
+        raise WorkflowError(f"footprint path escapes its source library: {candidate}")
     return candidate if candidate.is_file() else None
 
 
@@ -101,11 +68,13 @@ def _model_stem(path: Path) -> str:
 
 
 class _ModelVendor:
-    def __init__(self, project_dir: Path, plan: OperationPlan) -> None:
-        self.project_dir = project_dir
+    def __init__(self, setup: KicadSetup, plan: OperationPlan) -> None:
+        self.setup = setup
+        self.project_dir = setup.project_dir
         self.plan = plan
-        self.variables = configured_path_variables()
+        self.stock = StockModels(setup)
         self.pending: dict[Path, bytes] = {}
+        self.missing: set[str] = set()
         self.portable_files: set[Path] = set()
 
     @staticmethod
@@ -124,7 +93,7 @@ class _ModelVendor:
         group: str,
     ) -> tuple[Path, list[tuple[Path, bytes]]]:
         family = self._family(source)
-        payloads = [(path, path.read_bytes()) for path in family]
+        payloads = [(path, self.plan.read_bytes(path)) for path in family]
         digest = hashlib.sha256()
         for path, payload in payloads:
             digest.update(path.suffix.casefold().encode("ascii", errors="ignore"))
@@ -139,35 +108,70 @@ class _ModelVendor:
         ]
         return destination, outputs
 
+    def _find(self, original: str, base_dir: Path) -> Path | None:
+        """The file KiCad loads for a model path, or None when there is none.
+
+        KiCad looks for a relative path in the project folder first and in the
+        footprint's own library second. When both hold a different file, the
+        footprint's author and this board disagree about which one is meant.
+        """
+        places: list[Path] = []
+        for folder in (self.project_dir, base_dir):
+            place = self.setup.expand(original, folder).resolve()
+            if place not in places:
+                places.append(place)
+        if unresolved_variables(places[0]):
+            return None
+        found = [place for place in places if place.is_file()]
+        for place in places:
+            if place not in found:
+                self.plan.guard(place)
+        if not found:
+            return None
+        if len(found) == 2 and self.plan.read_bytes(found[0]) != self.plan.read_bytes(found[1]):
+            raise WorkflowError(
+                f"3D model {original} could be either of two different files: {found[0]}, which "
+                f"KiCad uses, or {found[1]}, beside the footprint. Rename or remove one of them"
+            )
+        problem = content_problem(found[0])
+        if problem is not None:
+            raise WorkflowError(f"3D model {found[0]} {problem}")
+        return found[0]
+
+    def _shipped_uri(self, original: str, base_dir: Path) -> str | None:
+        """KiCad's own model behind a relative path, which KiCad tries last of all."""
+        if original.startswith(("/", "$", "~")) or "\\" in original:
+            return None
+        if any((folder / original).is_file() for folder in (self.project_dir, base_dir)):
+            return None
+        written = f"${{KICAD{self.setup.version.major}_3DMODEL_DIR}}/{original}"
+        return written if self.stock.classify(written) is StockModel.SHIPPED else None
+
     def portable_uri(self, original: str, *, base_dir: Path, group: str) -> str:
-        if is_stock_model_path(original) or is_embedded_model_path(original):
+        if is_embedded_model_path(original) or (
+            is_stock_model_path(original) and self.stock.classify(original) is not StockModel.CUSTOM
+        ):
             return original
         validate_library_nickname(group)
-        source = expand_uri(
-            original,
-            self.project_dir,
-            variables=self.variables,
-            base_dir=base_dir,
-        )
-        if _VARIABLE.search(str(source)):
-            raise PhysicalSealError(f"3D model has an unresolved path variable: {original}")
-        resolved = source.resolve()
-        if original.startswith("${KIPRJMOD}") and not resolved.is_relative_to(self.project_dir):
-            raise PhysicalSealError(f"3D model escapes the project: {original}")
-        if not resolved.is_file():
-            raise PhysicalSealError(f"3D model does not exist: {original} ({resolved})")
-        if resolved.is_relative_to(self.project_dir):
-            self.portable_files.add(resolved)
-            return _project_uri(self.project_dir, resolved)
+        shipped = self._shipped_uri(original, base_dir)
+        if shipped is not None:
+            return shipped
+        source = self._find(original, base_dir)
+        if source is None:
+            self.missing.add(original)
+            return original
+        if source.is_relative_to(self.project_dir):
+            self.portable_files.add(source)
+            return project_uri(self.project_dir, source)
 
-        destination, outputs = self._destination_family(resolved, group)
+        destination, outputs = self._destination_family(source, group)
         for target, payload in outputs:
             previous = self.pending.get(target)
             if previous is not None and previous != payload:
-                raise PhysicalSealError(f"3D model destination collision: {target}")
+                raise WorkflowError(f"3D model destination collision: {target}")
             self.pending[target] = payload
         self.portable_files.add(destination.resolve())
-        return _project_uri(self.project_dir, destination)
+        return project_uri(self.project_dir, destination)
 
     def add_writes(self) -> int:
         before = len(self.plan.changes)
@@ -176,324 +180,230 @@ class _ModelVendor:
         return len(self.plan.changes) - before
 
 
-def _used_footprint_ids(
-    sheets: dict[Path, str],
-    board_text: str | None,
-) -> list[FootprintId]:
-    values = [
-        item.footprint
-        for text in sheets.values()
-        for item in placed_symbols(text)
-        if item.footprint
-    ]
+def _used_footprints(sheets: dict[Path, str], board_text: str | None) -> dict[str, set[str]]:
+    """The footprints that the sheets and the board use, by library."""
+    ids = [word.text for text in sheets.values() for word in footprint_words(text)]
     if board_text is not None:
-        values.extend(board_footprint_ids(board_text))
-    result: list[FootprintId] = []
-    for value in values:
+        ids += board_footprint_ids(board_text)
+    for value in ids:
         try:
-            footprint_id = FootprintId.parse(value)
-            validate_library_nickname(footprint_id.library)
+            validate_library_nickname(FootprintId.parse(value).library)
         except ValueError as error:
-            raise PhysicalSealError(str(error)) from error
-        result.append(footprint_id)
-    return result
+            raise WorkflowError(str(error)) from error
+    return by_library(ids)
+
+
+def _portable_module(module: Path, group: str, vendor: _ModelVendor, plan: OperationPlan) -> str:
+    """A footprint file's text with every custom model path made portable."""
+
+    def portable(model: str) -> str:
+        return vendor.portable_uri(model, base_dir=module.parent, group=group)
+
+    return rewrite_model_paths(plan.read_text(module), portable)
+
+
+def _seal_owned_footprints(
+    used: UsedLibrary,
+    wanted: set[str],
+    sources: SealSources,
+    vendor: _ModelVendor,
+    plan: OperationPlan,
+) -> SealedLibrary:
+    """Keep a user's library where it is and only bring its outside models in."""
+    if used.path is None or not used.path.is_dir():
+        raise WorkflowError(f"{used.nickname}: project footprint library is not a directory")
+    changed = used.nickname in sources.table.rows
+    for name in sorted(wanted):
+        module = _module(used.path, name)
+        if module is None:
+            raise WorkflowError(
+                f"{used.nickname}: project-local library is missing {name}.kicad_mod"
+            )
+        try:
+            ProjectFiles(used.path.resolve()).find(module.name)
+        except PathError as error:
+            raise WorkflowError(f"{used.nickname}: {error}") from error
+        output = _portable_module(module, used.nickname, vendor, plan)
+        if output != plan.read_text(module):
+            plan.write(module, output, "make footprint 3D models portable")
+            changed = True
+    return SealedLibrary(
+        FOOTPRINTS,
+        used.nickname,
+        len(wanted),
+        len(list(used.path.glob("*.kicad_mod"))),
+        changed,
+        (used.nickname,),
+        registered=used.path if used.case is SourceCase.UNREGISTERED else None,
+    )
+
+
+def _choose_footprint(
+    group: SealGroup,
+    name: str,
+    wanted: Mapping[str, set[str]],
+    vendor: _ModelVendor,
+    plan: OperationPlan,
+) -> str:
+    """One footprint's sealed text, taken from the library that was asked for it.
+
+    The group's other sources only fill gaps. Two libraries that are both asked
+    for one name have to agree on it, once their model paths are comparable.
+    """
+    texts: dict[str, str] = {}
+    for member in group.members:
+        if name not in wanted[member.nickname]:
+            continue
+        places = [member.path, group.destination, *(other.path for other in group.members)]
+        module = next(
+            (found for place in places if (found := _module(place, name)) is not None), None
+        )
+        if module is None:
+            raise WorkflowError(
+                f"{', '.join(group.sources)}: cannot seal missing footprint {name}; "
+                f"{group.whereabouts}"
+            )
+        texts[member.nickname] = _portable_module(module, group.nickname, vendor, plan)
+    if len({text.replace("\r\n", "\n") for text in texts.values()}) > 1:
+        raise WorkflowError(
+            f"{' and '.join(sorted(texts))} define the footprint {name} differently, and the "
+            "project uses both. In KiCad, use Edit > Change Footprints... on the board and check "
+            "the Footprint field in the schematic so that only one is used, then seal again"
+        )
+    return next(iter(texts.values()))
+
+
+def _refuse_case_twins(wanted: list[str], current: Mapping[str, Path]) -> None:
+    """Raise for names that are one file on a disk that ignores upper and lower case.
+
+    Writing ``widget.kicad_mod`` over ``Widget.kicad_mod`` keeps the old spelling
+    there, and KiCad takes a footprint's name from its file name.
+    """
+    spelling: dict[str, str] = {}
+    for name in [*wanted, *current]:
+        twin = spelling.setdefault(name.casefold(), name)
+        if twin == name:
+            continue
+        advice = (
+            "rename one of them in its library and update the project"
+            if name in wanted
+            else f"the project no longer uses {name}, so delete {current[name]} and try again"
+        )
+        raise WorkflowError(
+            f"the footprints {twin} and {name} differ only in upper and lower case, which most "
+            f"Mac and Windows disks can't store side by side; {advice}"
+        )
+
+
+def _build_footprint_library(
+    group: SealGroup,
+    wanted: Mapping[str, set[str]],
+    sources: SealSources,
+    vendor: _ModelVendor,
+    plan: OperationPlan,
+) -> SealedLibrary:
+    """Plan one managed library holding exactly the footprints the project uses."""
+    names = sorted(set().union(*(wanted[member.nickname] for member in group.members)))
+    current = {
+        path.name.removesuffix(".kicad_mod"): path
+        for path in plan.list_folder(group.destination, "*.kicad_mod")
+    }
+    _refuse_case_twins(names, current)
+    replaced: list[str] = []
+    changed = any(sources.renamed.get(name) == group.nickname for name in group.sources)
+    for name in names:
+        output = _choose_footprint(group, name, wanted, vendor, plan)
+        module = group.destination / f"{name}.kicad_mod"
+        before = plan.read_bytes(module) if module.is_file() else None
+        if before == output.encode("utf-8"):
+            continue
+        group.refuse_change(adding=before is None)
+        plan.write(module, output, f"seal {group.nickname}:{name}")
+        changed = True
+        if before is not None:
+            replaced.append(name)
+    removed = [name for name in current if name not in names]
+    if removed:
+        group.refuse_change()
+    for name in removed:
+        plan.delete(current[name], f"remove unused footprint from {group.nickname}")
+    return SealedLibrary(
+        FOOTPRINTS,
+        group.nickname,
+        len(names),
+        len(names),
+        changed or bool(removed),
+        group.sources,
+        origins=group.origins,
+        edited=tuple(group.edited),
+        removed=tuple(removed),
+        replaced=tuple(replaced),
+    )
 
 
 def extend_seal_plan(
     root: Path,
     plan: OperationPlan,
     sheets: dict[Path, str],
+    setup: KicadSetup,
+    stock: StockLibraries | None = None,
 ) -> PhysicalSealResult:
-    """Add complete footprint/model containment to an existing seal plan."""
+    """Add footprint and model containment to an existing seal plan.
+
+    With ``stock``, the footprint libraries that KiCad itself ships stay outside.
+    """
     project_dir = root.parent
     board = root.with_suffix(".kicad_pcb")
-    board_text = read_utf8(board) if board.is_file() else None
-    footprint_ids = _used_footprint_ids(sheets, board_text)
-    used_libraries = sorted({item.library for item in footprint_ids})
+    plan.guard(board)
+    board_text = plan.read_text(board) if board.is_file() else None
+    wanted = _used_footprints(sheets, board_text)
+    tables = SourceTables(FOOTPRINTS, setup, plan)
+    boards = [board_text] if board_text is not None else []
+    sources = plan_sources(tables, wanted, stock, boards, plan.read_text)
 
-    table = project_dir / "fp-lib-table"
-    table_text = read_utf8(table) if table.is_file() else None
-    visible = resolve_library_details(project_dir, table_name="fp-lib-table")
-    global_visible = resolve_global_library_details(project_dir, table_name="fp-lib-table")
-    vendor = _ModelVendor(project_dir, plan)
-    results: list[FootprintSealLibraryResult] = []
-    groups: dict[str, _FootprintGroup] = {}
-    rewritten: dict[str, str] = {}
-    remove_registrations: set[str] = set()
-    registrations: dict[str, str] = {}
-    hidden_names: set[str] = set()
-    descriptions: dict[str, str] = {}
-    source_bases: dict[str, Path] = {}
+    vendor = _ModelVendor(setup, plan)
+    results = [
+        _seal_owned_footprints(used, wanted[used.nickname], sources, vendor, plan)
+        for used in sources.owned
+    ]
+    results += [
+        _build_footprint_library(group, wanted, sources, vendor, plan)
+        for group in sources.groups.values()
+    ]
 
-    def add_candidate(group: _FootprintGroup, path: Path | None) -> None:
-        if path is not None and path.is_dir() and path not in group.candidates:
-            group.candidates.append(path)
-
-    for source_nickname in used_libraries:
-        wanted = {item.name for item in footprint_ids if item.library == source_nickname}
-        visible_source = visible.libraries.get(source_nickname)
-        current_path = visible_source.path.resolve() if visible_source else None
-        if current_path is not None and current_path.is_dir():
-            source_bases[source_nickname] = current_path
-        direct_registration = direct_library_registration(
-            project_dir, source_nickname, table_name="fp-lib-table"
-        )
-        source_entry = (
-            direct_registration[0]
-            if direct_registration is not None
-            else (visible_source.entry if visible_source is not None else None)
-        )
-        managed_local = (
-            current_path is not None
-            and current_path.is_relative_to(project_dir)
-            and is_terrarium_managed(source_entry)
-        )
-        direct_external_source = (
-            direct_registration is not None
-            and direct_registration[0].library_type.casefold() == "kicad"
-            and current_path is not None
-            and not current_path.is_relative_to(project_dir)
-        )
-        already_namespaced = managed_local and source_nickname.startswith(TERRARIUM_LIBRARY_PREFIX)
-
-        if (
-            current_path is not None
-            and current_path.is_relative_to(project_dir)
-            and not managed_local
-        ):
-            if (
-                direct_registration is not None
-                and direct_registration[0].library_type.casefold() != "kicad"
-            ):
-                raise PhysicalSealError(
-                    f"{source_nickname}: direct project nickname is already used by "
-                    f"a {direct_registration[0].library_type!r} entry"
-                )
-            if not current_path.is_dir():
-                raise PhysicalSealError(
-                    f"{source_nickname}: project footprint library is not a directory"
-                )
-            changed = False
-            for name in sorted(wanted):
-                source_module = _module(current_path, name)
-                if source_module is None:
-                    raise PhysicalSealError(
-                        f"{source_nickname}: project-local library is missing {name}.kicad_mod"
-                    )
-                original = read_utf8(source_module)
-
-                def portable_local_model(
-                    model: str,
-                    base: Path = source_module.parent,
-                    group: str = source_nickname,
-                ) -> str:
-                    return vendor.portable_uri(model, base_dir=base, group=group)
-
-                output, replacements = rewrite_model_paths(
-                    original,
-                    portable_local_model,
-                )
-                if replacements:
-                    plan.write(source_module, output, "make footprint 3D models portable")
-                    changed = True
-            needs_direct_registration = (
-                direct_registration is None
-                or direct_registration[0].library_type.casefold() != "kicad"
-                or direct_registration[1] != current_path
-                or not portable_project_uri(direct_registration[0].uri)
-            )
-            if needs_direct_registration:
-                registrations[source_nickname] = _project_uri(project_dir, current_path)
-                descriptions[source_nickname] = (
-                    source_entry.description
-                    if source_entry is not None and source_entry.description
-                    else "Project-local footprint library; portable registration maintained "
-                    "by kicad-terrarium"
-                )
-                if source_entry is not None and source_entry.hidden:
-                    hidden_names.add(source_nickname)
-            results.append(
-                FootprintSealLibraryResult(
-                    source_nickname,
-                    len(wanted),
-                    len(list(current_path.glob("*.kicad_mod"))),
-                    changed or needs_direct_registration,
-                    (source_nickname,),
-                )
-            )
-            continue
-
-        final_nickname = (
-            source_nickname if already_namespaced else terrarium_library_nickname(source_nickname)
-        )
-        if final_nickname != source_nickname:
-            rewritten[source_nickname] = final_nickname
-
-        target_registration = direct_library_registration(
-            project_dir, final_nickname, table_name="fp-lib-table"
-        )
-        target_entry = target_registration[0] if target_registration is not None else None
-        target_path = target_registration[1] if target_registration is not None else None
-        if target_registration is not None:
-            target_entry, target_path = target_registration
-            if (
-                not is_terrarium_managed(target_entry)
-                or target_entry.library_type.casefold() != "kicad"
-                or target_path is None
-                or not target_path.is_relative_to(project_dir)
-                or target_path.suffix != ".pretty"
-                or (target_path.exists() and not target_path.is_dir())
-            ):
-                raise PhysicalSealError(
-                    f"{final_nickname}: reserved Terrarium nickname is already used by "
-                    "a non-managed footprint library"
-                )
-            destination = target_path
-        elif already_namespaced and current_path is not None:
-            destination = current_path
-            target_entry = source_entry
-        else:
-            destination = project_dir / TERRARIUM_FOOTPRINT_DIRECTORY / f"{source_nickname}.pretty"
-            collision = visible.libraries.get(final_nickname)
-            if collision is not None:
-                raise PhysicalSealError(
-                    f"{final_nickname}: reserved Terrarium nickname already exists"
-                )
-            if destination.exists():
-                raise PhysicalSealError(
-                    f"{final_nickname}: refusing to adopt unregistered destination {destination}"
-                )
-
-        group = groups.get(final_nickname)
-        if group is None:
-            source_stays_searchable = (
-                (visible_source is not None and visible_source.entry.scope != "project")
-                or source_nickname in global_visible.libraries
-                or (
-                    direct_registration is not None
-                    and not managed_local
-                    and not direct_external_source
-                )
-            )
-            group = _FootprintGroup(
-                final_nickname,
-                destination,
-                hidden=target_entry.hidden if target_entry is not None else source_stays_searchable,
-                description=(
-                    target_entry.description
-                    if target_entry is not None and is_terrarium_managed(target_entry)
-                    else ""
-                ),
-            )
-            groups[final_nickname] = group
-            add_candidate(group, target_path)
-        elif group.destination != destination:
-            raise PhysicalSealError(
-                f"{final_nickname}: sources resolve to conflicting footprint destinations"
-            )
-        group.wanted.update(wanted)
-        group.sources.add(source_nickname)
-        add_candidate(group, current_path)
-
-        if managed_local and not already_namespaced:
-            remove_registrations.add(source_nickname)
-        elif direct_external_source:
-            remove_registrations.add(source_nickname)
-
-    for group in groups.values():
-        changed = False
-        desired: set[Path] = set()
-        for name in sorted(group.wanted):
-            source_module = next(
-                (
-                    module
-                    for candidate in group.candidates
-                    if (module := _module(candidate, name)) is not None
-                ),
-                None,
-            )
-            if source_module is None:
-                raise PhysicalSealError(
-                    f"{', '.join(sorted(group.sources))}: cannot seal missing footprint {name}"
-                )
-
-            def portable_managed_model(
-                model: str,
-                base: Path = source_module.parent,
-                nickname: str = group.nickname,
-            ) -> str:
-                return vendor.portable_uri(model, base_dir=base, group=nickname)
-
-            output, _replacements = rewrite_model_paths(
-                read_utf8(source_module), portable_managed_model
-            )
-            destination_module = group.destination / f"{name}.kicad_mod"
-            desired.add(destination_module.resolve())
-            before = destination_module.read_bytes() if destination_module.is_file() else None
-            plan.write(destination_module, output, f"seal {group.nickname}:{name}")
-            changed = changed or before != output.encode("utf-8")
-        existing_registration = direct_library_registration(
-            project_dir, group.nickname, table_name="fp-lib-table"
-        )
-        existing_entry = existing_registration[0] if existing_registration is not None else None
-        if group.destination.is_dir() and is_terrarium_managed(existing_entry):
-            for stale in sorted(group.destination.glob("*.kicad_mod")):
-                if stale.resolve() not in desired:
-                    plan.delete(stale, f"remove unused footprint from {group.nickname}")
-                    changed = True
-        registrations[group.nickname] = _project_uri(project_dir, group.destination)
-        descriptions[group.nickname] = group.description or managed_description(
-            "sealed-footprints", group.sources
-        )
-        if group.hidden:
-            hidden_names.add(group.nickname)
-        source_bases[group.nickname] = group.destination
-        results.append(
-            FootprintSealLibraryResult(
-                group.nickname,
-                len(group.wanted),
-                len(group.wanted),
-                changed or any(rewritten.get(source) == group.nickname for source in group.sources),
-                tuple(sorted(group.sources)),
-            )
-        )
-
-    updated_sheets: dict[Path, str] = {}
-    for sheet, text in sheets.items():
-        output, _counts = repoint_schematic_footprints(text, rewritten)
-        updated_sheets[sheet] = output
+    updated_sheets = {
+        sheet: repoint_schematic_footprints(text, sources.renamed) for sheet, text in sheets.items()
+    }
 
     if board_text is not None:
+        folders = {
+            name: library.path
+            for name, library in tables.visible.libraries.items()
+            if name in wanted and library.path.is_dir()
+        }
+        folders.update({used.nickname: used.path for used in sources.owned if used.path})
 
         def board_model(library: str, model: str) -> str:
-            base = source_bases.get(library, project_dir)
-            group = rewritten.get(library, library or "Board")
-            return vendor.portable_uri(model, base_dir=base, group=group)
+            return vendor.portable_uri(
+                model,
+                base_dir=folders.get(library, project_dir),
+                group=sources.renamed.get(library, library or "Board"),
+            )
 
-        board_output, _counts, _models = rewrite_board_assets(
-            board_text,
-            rewritten,
-            board_model,
-        )
+        board_output = rewrite_board_assets(board_text, sources.renamed, board_model)
         plan.write(board, board_output, "point board at sealed footprints and models")
 
-    if remove_registrations or registrations:
-        updated_table = table_text
-        if updated_table is not None and remove_registrations:
-            updated_table = remove_from_fp_lib_table(updated_table, sorted(remove_registrations))
-        updated_table = upsert_fp_lib_uris(
-            updated_table,
-            registrations,
-            hidden_names=hidden_names,
-            descriptions=descriptions,
-        )
+    table = project_dir / FOOTPRINTS.table_name
+    updated_table = sources.table.apply(plan.read_text(table) if table.is_file() else None)
+    if updated_table is not None:
         plan.write(table, updated_table, "activate namespaced Terrarium footprints")
 
     changed_model_files = vendor.add_writes()
     return PhysicalSealResult(
         updated_sheets,
         sorted(results, key=lambda item: item.nickname),
+        sources.left_out,
         len(vendor.portable_files),
         changed_model_files,
-        board if board_text is not None else None,
+        tuple(sorted(vendor.missing)),
     )

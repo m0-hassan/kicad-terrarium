@@ -1,25 +1,54 @@
-"""Deep verification of Terrarium's source-level self-containment promise."""
+"""Deep verification of Terrarium's source-level self-containment promise.
+
+Everything is read the way KiCad reads it on another computer. Whatever kt can't
+read, or KiCad would refuse, is an error here rather than something to skip.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kicad_terrarium.core.discover import placed_symbols, used_symbols
-from kicad_terrarium.core.extract import InheritanceError, extends_closure, symbol_blocks
+from kicad_terrarium.core.discover import file_version, footprint_words
+from kicad_terrarium.core.extract import InheritanceError, extends_closure, symbol_definitions
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
-    is_embedded_model_path,
-    is_stock_model_path,
-    model_paths,
+    board_models,
+    embedded_files,
+    model_words,
+    read_board,
+    read_footprint,
+)
+from kicad_terrarium.core.formats import (
+    BOARD_VERSIONS,
+    SYMBOL_LIBRARY_VERSIONS,
+    check_footprint,
+    kicad_for_schematic,
+    kicad_needed,
 )
 from kicad_terrarium.core.io import read_utf8
-from kicad_terrarium.core.models import Diagnostic, FootprintId, LibraryEntry, SymbolId
-from kicad_terrarium.core.project import project_lib_ids, project_schematics
-from kicad_terrarium.core.resolve import expand_uri
+from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
+from kicad_terrarium.core.model_files import ModelChecker
+from kicad_terrarium.core.models import (
+    DEFAULT_LEVEL,
+    Diagnostic,
+    DiagnosticLevel,
+    FootprintId,
+    Level,
+    LibraryEntry,
+    SymbolId,
+    by_library,
+)
+from kicad_terrarium.core.portable import PathError, ProjectFiles, path_in_project
+from kicad_terrarium.core.project import placed_ids, read_sheet_tree, root_to_check
+from kicad_terrarium.core.sexpr import Node, parse
+from kicad_terrarium.core.sources import FOOTPRINTS, SYMBOLS, LibraryKind
+from kicad_terrarium.core.stock import stock_libraries, stock_name
 from kicad_terrarium.core.tables import (
+    KICAD_TYPE,
+    TABLE_TYPE,
     parse_library_entries,
-    portable_project_uri,
     validate_library_nickname,
 )
 
@@ -34,391 +63,380 @@ class VerificationReport:
     footprint_libraries: int = 0
     footprints: int = 0
     model_files: int = 0
+    level: Level = DEFAULT_LEVEL
+    stock_libraries: int = 0
+    stock_release: str | None = None
 
     @property
     def ok(self) -> bool:
         return not any(item.level == "error" for item in self.diagnostics)
 
 
-def _library_blocks(path: Path) -> tuple[dict[str, str], list[Diagnostic]]:
-    files = sorted(path.rglob("*.kicad_sym")) if path.is_dir() else [path]
-    merged: dict[str, str] = {}
-    diagnostics: list[Diagnostic] = []
-    for source in files:
+@dataclass(frozen=True)
+class _Row:
+    entry: LibraryEntry
+    table: Path
+
+
+class _Verifier:
+    """One pass over one project. Each check reports what it finds and carries on."""
+
+    def __init__(self, root: Path, report: VerificationReport) -> None:
+        self.portable = report.level is Level.PORTABLE
+        self.root = root
+        self.report = report
+        self.files = ProjectFiles(root.parent)
+        self.models = ModelChecker(self.files, find_setup(root))
+        self.kicad = OLDEST_SUPPORTED
+
+    def note(
+        self, code: str, message: str, path: Path | None, level: DiagnosticLevel = "error"
+    ) -> None:
+        found = Diagnostic(level, message, path, code)
+        if found not in self.report.diagnostics:
+            self.report.diagnostics.append(found)
+
+    def run(self) -> None:
+        tree = read_sheet_tree(self.root)
+        self.report.diagnostics += tree.problems
+        sheets = [sheet for sheet in tree.sheets if self._is_readable_format(sheet)]
+        symbols = self._valid_ids(placed_ids(sheets), SymbolId.parse, "invalid-symbol-id")
+        self._check_symbols(symbols)
+        words = [word.text for sheet in sheets for word in footprint_words(read_utf8(sheet))]
+        board = self._board()
+        placed: list[tuple[Node, dict[str, bool]]] = []
+        if board is not None:
+            words += board_footprint_ids(board)
+            placed = list(board_models(read_board(board)))
+        self._check_footprints(self._valid_ids(words, FootprintId.parse, "invalid-footprint-id"))
+        self._check_board_models(placed)
+        self.report.diagnostics += self.models.notes(self.root.with_suffix(".kicad_pro"))
+        self.report.model_files = len(self.models.found)
+
+    def _is_readable_format(self, sheet: Path) -> bool:
         try:
-            current = symbol_blocks(read_utf8(source))
-        except (OSError, UnicodeError, ValueError) as error:
-            diagnostics.append(
-                Diagnostic(
-                    "error",
-                    f"cannot read symbol library: {error}",
-                    source,
-                    "invalid-library",
-                )
-            )
-            continue
-        for name, block in current.items():
-            if name in merged and merged[name] != block:
-                diagnostics.append(
-                    Diagnostic(
-                        "error",
-                        f"symbol {name!r} has conflicting definitions in directory library",
-                        source,
-                        "duplicate-symbol",
-                    )
+            self.kicad = max(self.kicad, kicad_for_schematic(read_utf8(sheet)))
+        except ValueError as error:
+            self.note("unknown-format", f"cannot check {sheet.name}: {error}", sheet)
+            return False
+        return True
+
+    def _valid_ids(
+        self,
+        values: Iterable[str],
+        read: Callable[[str], SymbolId | FootprintId],
+        code: str,
+    ) -> dict[str, set[str]]:
+        """The well-formed ones among some library links, by library."""
+        found: list[str] = []
+        for value in values:
+            try:
+                validate_library_nickname(read(value).library)
+            except ValueError as error:
+                self.note(code, str(error), self.root)
+            else:
+                found.append(value)
+        return by_library(found)
+
+    def _board(self) -> str | None:
+        """The board's text, or None when the project has none or it can't be used."""
+        board = self.root.with_suffix(".kicad_pcb")
+        if board.name not in self.files.names(board.parent):
+            return None
+        try:
+            text = read_utf8(self.files.find(board.name))
+            kicad_needed(file_version(read_board(text)), BOARD_VERSIONS)
+        except PathError as error:
+            self.note("external-board", f"the board can't travel: {error}", board)
+        except (OSError, ValueError) as error:
+            self.note("invalid-board", f"cannot read {board.name}: {error}", board)
+        else:
+            return text
+        return None
+
+    def _rows(self, kind: LibraryKind) -> dict[str, list[_Row]] | None:
+        """Rows by nickname in KiCad's order, including those of nested tables."""
+        main = self.files.folder / kind.table_name
+        rows: dict[str, list[_Row]] = {}
+        seen: set[Path] = set()
+
+        def load(table: Path) -> bool:
+            if table in seen:
+                return True
+            seen.add(table)
+            try:
+                entries = parse_library_entries(read_utf8(table), kind.table_name, kicad=self.kicad)
+            except (OSError, ValueError) as error:
+                self.note("invalid-table", f"invalid {table.name}: {error}", table)
+                return False
+            for entry in entries:
+                if entry.library_type != TABLE_TYPE:
+                    rows.setdefault(entry.nickname, []).append(_Row(entry, table))
+                elif entry.enabled:
+                    nested = self._registered_path(_Row(entry, table), "nested table")
+                    if nested is not None:
+                        load(nested)
+            return True
+
+        try:
+            found = self.files.find(kind.table_name)
+        except PathError as error:
+            if error.code == "missing-path" and self.portable:
+                return {}
+            if error.code == "missing-path":
+                self.note("missing-project-table", f"project has no {kind.table_name}", main)
+            else:
+                self.note("external-project-table", f"project {error}", main)
+            return None
+        return rows if load(found) else None
+
+    def _registered_path(self, row: _Row, noun: str) -> Path | None:
+        """Where a row leads on another computer, or None after reporting why not."""
+        name = row.entry.nickname
+        try:
+            return self.files.find(path_in_project(row.entry.uri))
+        except PathError as error:
+            if error.code == "missing-path":
+                self.note(
+                    "missing-library",
+                    f"{name}: registered {noun} does not exist: {row.entry.uri}",
+                    row.table,
                 )
             else:
-                merged[name] = block
-    return merged, diagnostics
+                self.note(error.code, f"{name}: registered {noun}: {error}", row.table)
+        return None
 
+    def _stock_name(self, rows: dict[str, list[_Row]], name: str) -> str | None:
+        """The library of KiCad's own that a used nickname means at the portable level."""
+        if not self.portable:
+            return None
+        found = rows.get(name)
+        return stock_name(name, found[-1].entry if found else None)
 
-def _table_entries(
-    project_dir: Path,
-    table_name: str,
-    report: VerificationReport,
-) -> tuple[Path, dict[str, list[LibraryEntry]]] | None:
-    table_path = project_dir / table_name
-    if not table_path.is_file():
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"project has no {table_name}",
-                table_path,
-                "missing-project-table",
+    def _check_stock(self, kind: LibraryKind, library: str, wanted: set[str]) -> None:
+        """Parts that every recipient already has, because KiCad ships them."""
+        table = self.files.folder / kind.table_name
+        stock = stock_libraries(self.kicad)
+        if stock is None:
+            self.note(
+                "unknown-stock-library",
+                f"this version of kt has no list of the libraries that come with KiCad "
+                f"{self.kicad}, so it can't tell whether {library} is one of them",
+                table,
             )
-        )
-        return None
-    if not table_path.resolve().is_relative_to(project_dir):
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"project {table_name} resolves outside the project",
-                table_path,
-                "external-project-table",
-            )
-        )
-        return None
-    try:
-        entries = parse_library_entries(read_utf8(table_path), scope="project")
-    except (OSError, UnicodeError, ValueError) as error:
-        report.diagnostics.append(
-            Diagnostic("error", f"invalid {table_name}: {error}", table_path, "invalid-table")
-        )
-        return None
-    by_name: dict[str, list[LibraryEntry]] = {}
-    for entry in entries:
-        if entry.enabled:
-            by_name.setdefault(entry.nickname, []).append(entry)
-    return table_path, by_name
-
-
-def _portable_source(
-    library: str,
-    entries: dict[str, list[LibraryEntry]],
-    table_path: Path,
-    project_dir: Path,
-    report: VerificationReport,
-    *,
-    footprint: bool,
-) -> Path | None:
-    matches = entries.get(library, [])
-    noun = "footprint source" if footprint else "source"
-    if not matches:
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: used but not registered in the project",
-                table_path,
+            return
+        if not stock.has_library(kind.stock, library):
+            self.note(
                 "external-library",
+                f"{library}: not in the project, and not one of KiCad's own libraries",
+                table,
             )
-        )
-        return None
-    if len(matches) > 1:
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: registered more than once",
-                table_path,
+            return
+        self.report.stock_libraries += 1
+        self.report.stock_release = stock.newest
+        code = f"missing-{kind.part}"
+        for name in sorted(wanted):
+            span = stock.releases_with(kind.stock, library, name)
+            if span is None:
+                self.note(code, f"{library}: KiCad's own library has no {name}", table)
+            elif span[1] != stock.newest:
+                self.note(
+                    code,
+                    f"{library}: {name} is gone from KiCad {stock.newest}; {span[1]} still has it",
+                    table,
+                )
+            elif span[0] != stock.releases[0]:
+                self.note(
+                    "newer-stock-part",
+                    f"{library}: {name} needs KiCad {span[0]} or newer",
+                    table,
+                    "warning",
+                )
+
+    def _library(self, kind: LibraryKind, rows: dict[str, list[_Row]], name: str) -> Path | None:
+        """The folder or file of a used library that KiCad would load from the project."""
+        table = self.files.folder / kind.table_name
+        found = rows.get(name, [])
+        if not found:
+            self.note("external-library", f"{name}: used but not registered in the project", table)
+            return None
+        if len({row.entry.uri for row in found if row.entry.enabled}) > 1:
+            self.note(
                 "duplicate-registration",
+                f"{name}: registered more than once, with different paths",
+                table,
             )
-        )
-        return None
-    entry = matches[0]
-    if entry.library_type.casefold() != "kicad":
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: project {noun} has unsupported type {entry.library_type!r}",
-                table_path,
+            return None
+        row = found[-1]
+        if not row.entry.enabled:
+            self.note("disabled-library", f"{name}: used but switched off in the table", row.table)
+            return None
+        if row.entry.library_type != KICAD_TYPE:
+            self.note(
                 "unsupported-library-type",
+                f"{name}: project {kind.noun} has unsupported type {row.entry.library_type!r}",
+                row.table,
             )
-        )
-        return None
-    if not portable_project_uri(entry.uri):
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: project {noun} has a non-portable URI: {entry.uri}",
-                table_path,
-                "nonportable-uri",
-            )
-        )
-        return None
-    path = expand_uri(entry.uri, project_dir, base_dir=table_path.parent)
-    if "${" in str(path):
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: project path contains an unresolved variable: {entry.uri}",
-                table_path,
-                "unresolved-variable",
-            )
-        )
-        return None
-    resolved = path.resolve()
-    if not resolved.is_relative_to(project_dir):
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: registration points outside the project: {path}",
-                path,
-                "external-path",
-            )
-        )
-        return None
-    if not resolved.exists():
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: registered source does not exist: {path}",
-                path,
-                "missing-library",
-            )
-        )
-        return None
-    if footprint and not resolved.is_dir():
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: footprint source is not a directory: {path}",
-                path,
+            return None
+        path = self._registered_path(row, kind.noun)
+        if path is None:
+            return None
+        if kind.is_folder and not path.is_dir():
+            self.note("unsupported-library-format", f"{name}: {kind.noun} is not a directory", path)
+            return None
+        if path.is_file() and path.suffix != kind.suffix:
+            self.note(
                 "unsupported-library-format",
+                f"{name}: expected a {kind.suffix} file or unpacked-library folder, "
+                f"found {path.name}",
+                path,
             )
-        )
-        return None
-    if not footprint and resolved.is_file() and resolved.suffix != ".kicad_sym":
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"{library}: expected a .kicad_sym file or unpacked-library folder, "
-                f"found {resolved.name}",
-                resolved,
-                "unsupported-library-format",
-            )
-        )
-        return None
-    return resolved
+            return None
+        return path
 
+    def _members(self, folder: Path, suffix: str) -> Iterator[tuple[str, Path]]:
+        """The files KiCad reads from a library folder, which it never searches deeper.
 
-def _verify_symbols(
-    all_ids: list[str],
-    project_dir: Path,
-    report: VerificationReport,
-) -> None:
-    symbol_ids: list[SymbolId] = []
-    for value in all_ids:
-        try:
-            symbol_id = SymbolId.parse(value)
-            validate_library_nickname(symbol_id.library)
-        except ValueError as error:
-            report.diagnostics.append(
-                Diagnostic("error", str(error), project_dir, "invalid-symbol-id")
-            )
-        else:
-            symbol_ids.append(symbol_id)
-    used_libraries = sorted({symbol_id.library for symbol_id in symbol_ids})
-    report.libraries = len(used_libraries)
-    report.symbols = len(set(symbol_ids))
-    if not used_libraries:
-        return
-    table = _table_entries(project_dir, "sym-lib-table", report)
-    if table is None:
-        return
-    table_path, entries = table
-    for library in used_libraries:
-        resolved = _portable_source(
-            library,
-            entries,
-            table_path,
-            project_dir,
-            report,
-            footprint=False,
-        )
-        if resolved is None:
-            continue
-        blocks, diagnostics = _library_blocks(resolved)
-        report.diagnostics.extend(diagnostics)
-        wanted = used_symbols(all_ids, library)
-        try:
-            _ordered, missing = extends_closure(wanted, blocks)
-        except InheritanceError as error:
-            report.diagnostics.append(
-                Diagnostic("error", f"{library}: {error}", resolved, "inheritance-cycle")
-            )
-            continue
-        if missing:
-            report.diagnostics.append(
-                Diagnostic(
-                    "error",
-                    f"{library}: missing symbol definitions or parents: "
-                    f"{', '.join(sorted(missing))}",
-                    resolved,
-                    "missing-symbol",
-                )
-            )
-
-
-def _verify_model(
-    model: str,
-    owner: Path,
-    project_dir: Path,
-    report: VerificationReport,
-    project_models: set[Path],
-) -> None:
-    if is_stock_model_path(model) or is_embedded_model_path(model):
-        return
-    if not model.startswith("${KIPRJMOD}"):
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"3D model has a non-portable path: {model}",
-                owner,
-                "nonportable-model",
-            )
-        )
-        return
-    resolved = expand_uri(model, project_dir).resolve()
-    if not resolved.is_relative_to(project_dir):
-        report.diagnostics.append(
-            Diagnostic(
-                "error",
-                f"3D model escapes the project: {model}",
-                owner,
-                "external-model",
-            )
-        )
-    elif not resolved.is_file():
-        report.diagnostics.append(
-            Diagnostic("error", f"3D model does not exist: {model}", owner, "missing-model")
-        )
-    else:
-        project_models.add(resolved)
-
-
-def _verify_footprints(
-    root: Path,
-    sheets: list[Path],
-    project_dir: Path,
-    report: VerificationReport,
-) -> None:
-    values = [
-        item.footprint
-        for sheet in sheets
-        for item in placed_symbols(read_utf8(sheet))
-        if item.footprint
-    ]
-    board = root.with_suffix(".kicad_pcb")
-    board_text = read_utf8(board) if board.is_file() else None
-    if board_text is not None:
-        values.extend(board_footprint_ids(board_text))
-    footprint_ids: list[FootprintId] = []
-    for value in values:
-        try:
-            footprint_id = FootprintId.parse(value)
-            validate_library_nickname(footprint_id.library)
-        except ValueError as error:
-            report.diagnostics.append(Diagnostic("error", str(error), root, "invalid-footprint-id"))
-        else:
-            footprint_ids.append(footprint_id)
-    used_libraries = sorted({item.library for item in footprint_ids})
-    report.footprint_libraries = len(used_libraries)
-    report.footprints = len(set(footprint_ids))
-    project_models: set[Path] = set()
-    if not used_libraries:
-        if board_text is not None:
-            for model in model_paths(board_text):
-                _verify_model(model, board, project_dir, report, project_models)
-        report.model_files = len(project_models)
-        return
-    table = _table_entries(project_dir, "fp-lib-table", report)
-    if table is None:
-        return
-    table_path, entries = table
-    for library in used_libraries:
-        resolved = _portable_source(
-            library,
-            entries,
-            table_path,
-            project_dir,
-            report,
-            footprint=True,
-        )
-        if resolved is None:
-            continue
-        wanted = sorted({item.name for item in footprint_ids if item.library == library})
-        for name in wanted:
-            module = (resolved / f"{name}.kicad_mod").resolve()
-            if not module.is_relative_to(resolved):
-                report.diagnostics.append(
-                    Diagnostic(
-                        "error",
-                        f"{library}:{name} escapes its footprint library",
-                        module,
-                        "invalid-footprint-id",
-                    )
-                )
-                continue
-            if not module.is_file():
-                report.diagnostics.append(
-                    Diagnostic(
-                        "error",
-                        f"{library}: missing footprint definition {name}.kicad_mod",
-                        module,
-                        "missing-footprint",
-                    )
-                )
+        Each comes with its name there, which a link may have changed.
+        """
+        for name in sorted(self.files.names(folder)):
+            if not name.endswith(suffix):
                 continue
             try:
-                models = model_paths(read_utf8(module))
-            except (OSError, UnicodeError, ValueError) as error:
-                report.diagnostics.append(
-                    Diagnostic(
-                        "error",
-                        f"cannot read footprint: {error}",
-                        module,
-                        "invalid-footprint",
-                    )
+                yield name.removesuffix(suffix), self.files.find(name, folder)
+            except PathError as error:
+                self.note(error.code, f"{folder.name}: {error}", folder / name)
+
+    def _check_library_version(self, version: int, limits: dict[int, int], path: Path) -> None:
+        if kicad_needed(version, limits) > self.kicad:
+            self.note(
+                "newer-library",
+                f"{path.name} needs a newer KiCad than the schematic, which still opens in "
+                f"KiCad {self.kicad}",
+                path,
+                "warning",
+            )
+
+    def _library_blocks(self, path: Path) -> dict[str, str]:
+        files = (
+            [member for _name, member in self._members(path, ".kicad_sym")]
+            if path.is_dir()
+            else [path]
+        )
+        merged: dict[str, str] = {}
+        for source in files:
+            try:
+                definitions = symbol_definitions(read_utf8(source), source)
+            except (OSError, ValueError) as error:
+                self.note(
+                    "invalid-library", f"cannot read symbol library {source.name}: {error}", source
                 )
                 continue
-            for model in models:
-                _verify_model(model, module, project_dir, report, project_models)
-    if board_text is not None:
-        for model in model_paths(board_text):
-            _verify_model(model, board, project_dir, report, project_models)
-    report.model_files = len(project_models)
+            for name, item in definitions.items():
+                if merged.setdefault(name, item.block) != item.block:
+                    self.note(
+                        "duplicate-symbol",
+                        f"symbol {name!r} has conflicting definitions in {path.name}",
+                        source,
+                    )
+            if definitions:
+                version = int(next(iter(definitions.values())).version)
+                self._check_library_version(version, SYMBOL_LIBRARY_VERSIONS, source)
+        return merged
+
+    def _check_symbols(self, used: dict[str, set[str]]) -> None:
+        self.report.libraries = len(used)
+        self.report.symbols = sum(map(len, used.values()))
+        rows = self._rows(SYMBOLS) if used else None
+        if rows is None:
+            return
+        for name, wanted in used.items():
+            stock = self._stock_name(rows, name)
+            if stock is not None:
+                self._check_stock(SYMBOLS, stock, wanted)
+                continue
+            path = self._library(SYMBOLS, rows, name)
+            if path is None:
+                continue
+            blocks = self._library_blocks(path)
+            try:
+                _ordered, missing = extends_closure(wanted, blocks)
+            except InheritanceError as error:
+                self.note("inheritance-cycle", f"{name}: {error}", path)
+                continue
+            if missing:
+                self.note(
+                    "missing-symbol",
+                    f"{name}: missing symbol definitions or parents: {', '.join(sorted(missing))}",
+                    path,
+                )
+
+    def _read_module(self, path: Path) -> Node | None:
+        """A footprint file. KiCad drops the whole library when it can't read one."""
+        try:
+            text = read_utf8(path)
+            footprint = read_footprint(text)
+            version = file_version(parse(text))
+            check_footprint(footprint, version)
+        except (OSError, ValueError) as error:
+            self.note("invalid-footprint", f"cannot read footprint {path.name}: {error}", path)
+            return None
+        self._check_library_version(version, BOARD_VERSIONS, path)
+        return footprint
+
+    def _check_footprints(self, used: dict[str, set[str]]) -> None:
+        self.report.footprint_libraries = len(used)
+        self.report.footprints = sum(map(len, used.values()))
+        rows = self._rows(FOOTPRINTS) if used else None
+        if rows is None:
+            return
+        for name, wanted in used.items():
+            stock = self._stock_name(rows, name)
+            if stock is not None:
+                self._check_stock(FOOTPRINTS, stock, wanted)
+                continue
+            folder = self._library(FOOTPRINTS, rows, name)
+            if folder is None:
+                continue
+            for member, path in self._members(folder, ".kicad_mod"):
+                footprint = self._read_module(path)
+                if footprint is not None and member in wanted:
+                    self._check_models(footprint, path, embedded_files(footprint))
+            for missing in sorted(wanted):
+                try:
+                    self.files.find(f"{missing}.kicad_mod", folder)
+                except PathError as error:
+                    detail = (
+                        f"missing footprint definition {missing}.kicad_mod"
+                        if error.code == "missing-path"
+                        else str(error)
+                    )
+                    self.note("missing-footprint", f"{name}: {detail}", folder)
+
+    def _check_models(self, footprint: Node, owner: Path, embedded: dict[str, bool]) -> None:
+        for word in model_words(footprint):
+            problem = self.models.check(word.text, owner, embedded)
+            if problem is not None and problem not in self.report.diagnostics:
+                self.report.diagnostics.append(problem)
+
+    def _check_board_models(self, placed: list[tuple[Node, dict[str, bool]]]) -> None:
+        path = self.root.with_suffix(".kicad_pcb")
+        for footprint, embedded in placed:
+            self._check_models(footprint, path, embedded)
 
 
-def verify_project(root: Path) -> VerificationReport:
-    """Verify symbol, footprint, and custom-model source containment."""
-    report = VerificationReport()
-    project_dir = root.resolve().parent
+def verify_project(root: Path, level: Level = DEFAULT_LEVEL) -> VerificationReport:
+    """Verify symbol, footprint, and custom-model source containment.
+
+    ``SEALED`` wants every source inside the project. ``PORTABLE`` also accepts what
+    KiCad itself ships in the version the project needs.
+    """
+    report = VerificationReport(level=level)
     try:
-        sheets = project_schematics(root, allow_external=False)
-        all_ids = project_lib_ids(root, allow_external=False)
-        _verify_symbols(all_ids, project_dir, report)
-        _verify_footprints(root, sheets, project_dir, report)
-    except (OSError, UnicodeError, ValueError) as error:
+        sheet, report.diagnostics = root_to_check(root)
+        _Verifier(sheet, report).run()
+    except (OSError, ValueError) as error:
         report.diagnostics.append(
-            Diagnostic("error", f"cannot read project: {error}", root, "invalid-project")
+            Diagnostic("error", f"cannot check project: {error}", root, "invalid-project")
         )
     return report

@@ -1,0 +1,344 @@
+import json
+
+import pytest
+from typer.testing import CliRunner
+
+from kicad_terrarium.cli import app
+from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.models import Level
+from kicad_terrarium.core.stock import StockLibraries
+from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import WorkflowError, plan_seal
+
+RESISTOR = "R_0603_1608Metric"
+
+
+@pytest.fixture
+def kicad(workspace, monkeypatch):
+    """A project that uses two of KiCad's own parts, on a computer that has KiCad."""
+    workspace.share = workspace.machine / "share"
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(workspace.share))
+    workspace.library(workspace.share / "symbols/Device.kicad_sym", "R", "C", "Homemade")
+    workspace.library(workspace.machine / "Mine.kicad_sym", "Sensor")
+    for name in (RESISTOR, "Homemade"):
+        workspace.footprint(workspace.share / "footprints/Resistor_SMD.pretty", name)
+    workspace.footprint(workspace.machine / "Mine.pretty", "Sensor")
+    workspace.table(
+        ("Device", "${KICAD10_SYMBOL_DIR}/Device.kicad_sym", ""),
+        ("Mine", workspace.machine / "Mine.kicad_sym", ""),
+        where="machine",
+    )
+    workspace.table(
+        ("Resistor_SMD", "${KICAD10_FOOTPRINT_DIR}/Resistor_SMD.pretty", ""),
+        ("Mine", workspace.machine / "Mine.pretty", ""),
+        kind="fp",
+        where="machine",
+    )
+    workspace.sheet("Device:R", footprint=f"Resistor_SMD:{RESISTOR}")
+    return workspace
+
+
+def _seal(workspace, level=Level.PORTABLE):
+    result = plan_seal(workspace.root, level)
+    result.plan.apply()
+    return result
+
+
+def _found(report):
+    items = report.findings if hasattr(report, "findings") else report.diagnostics
+    return [(item.level, item.code) for item in items]
+
+
+def _resistor(workspace, pins=("1", "2"), footprint=f"Resistor_SMD:{RESISTOR}", version=""):
+    """One placed resistor, drawn with these pins."""
+    drawn = "".join(f'(pin line (name "P{number}") (number "{number}"))' for number in pins)
+    workspace.root.write_text(
+        f"(kicad_sch {version} (lib_symbols"
+        f' (symbol "Device:R" (symbol "R_1_1" {drawn})))'
+        ' (symbol (lib_id "Device:R") (property "Reference" "R1") (property "Value" "R")'
+        f' (property "Footprint" "{footprint}")))'
+    )
+
+
+@pytest.mark.parametrize("command", [["verify"], ["audit"], ["seal", "--dry-run"]])
+def test_every_command_leaves_kicads_parts_to_kicad_by_default(kicad, command):
+    answer = CliRunner().invoke(app, [*command, str(kicad.root), "--json"])
+    data = json.loads(answer.stdout)
+    assert answer.exit_code == 0 and data["level"] == "portable"
+    if command[0] == "seal":
+        assert data["changes"] == [] and len(data["left_out"]) == 2
+    strict = CliRunner().invoke(app, [*command, str(kicad.root), "--level", "sealed", "--json"])
+    data = json.loads(strict.stdout)
+    assert data["level"] == "sealed" and (
+        data["changes"] if command[0] == "seal" else not data["ok"]
+    )
+
+
+def _copied(result):
+    return {source for item in result.libraries for source in item.sources}
+
+
+def test_a_project_with_only_kicads_parts_stays_as_it_is(kicad):
+    before = kicad.snapshot()
+    result = _seal(kicad)
+    assert result.left_out == {"symbols": ["Device"], "footprints": ["Resistor_SMD"]}
+    assert result.plan.changes == [] and kicad.snapshot() == before
+    assert verify_project(kicad.root, Level.PORTABLE).ok
+    assert not verify_project(kicad.root, Level.SEALED).ok
+
+
+def test_only_the_parts_that_others_lack_are_copied(kicad):
+    kicad.sheet("Device:R", "Mine:Sensor", footprint="Mine:Sensor")
+    result = _seal(kicad)
+    assert _copied(result) == {"Mine"} and result.left_out["symbols"] == ["Device"]
+    text = kicad.root.read_text()
+    assert '(lib_id "Device:R")' in text and '(lib_id "Terrarium__Mine:Sensor")' in text
+    assert '"Footprint" "Terrarium__Mine:Sensor"' in text
+    assert "Device" not in (kicad.project / "sym-lib-table").read_text()
+    assert verify_project(kicad.root, Level.PORTABLE).diagnostics == []
+    assert _seal(kicad).plan.changes == []
+
+
+def test_the_full_copy_takes_kicads_parts_too(kicad):
+    result = _seal(kicad, Level.SEALED)
+    assert result.level is Level.SEALED and _copied(result) == {"Device", "Resistor_SMD"}
+    assert result.left_out == {"symbols": [], "footprints": []}
+    assert verify_project(kicad.root, Level.SEALED).ok
+
+
+@pytest.mark.parametrize("place", ["own library", "changed folder"])
+def test_a_library_that_only_has_the_name_of_kicads_is_copied(kicad, monkeypatch, place):
+    mine = kicad.library(kicad.machine / "changed/Device.kicad_sym", "R")
+    if place == "own library":
+        kicad.table(("Device", mine, ""), where="machine")
+    else:
+        monkeypatch.setenv("KICAD10_SYMBOL_DIR", str(mine.parent))
+    result = _seal(kicad)
+    assert result.left_out == {"symbols": [], "footprints": ["Resistor_SMD"]}
+    assert result.libraries[0].origins == (mine,)
+
+
+def test_a_library_with_a_part_that_kicad_never_shipped_is_copied(kicad):
+    kicad.sheet("Device:R", "Device:Homemade", footprint="Resistor_SMD:Homemade")
+    result = _seal(kicad)
+    assert result.left_out == {"symbols": [], "footprints": []}
+    assert result.libraries[0].kept == 2
+    assert verify_project(kicad.root, Level.PORTABLE).diagnostics == []
+
+
+@pytest.mark.parametrize("releases", [[0, 1], [1, 2]])
+def test_a_part_that_only_some_releases_have_is_copied(kicad, monkeypatch, releases):
+    listed = {"steady": {"Device": ["C"]}, "changed": {"Device:R": releases}}
+    stock = StockLibraries(
+        ("10.0.0", "10.0.1", "10.0.2"), {"symbols": listed, "footprints": listed}
+    )
+    monkeypatch.setattr("kicad_terrarium.core.workflows.stock_libraries", lambda _kicad: stock)
+    assert _copied(plan_seal(kicad.root, Level.PORTABLE)) == {"Device", "Resistor_SMD"}
+    kicad.sheet("Device:C")
+    assert plan_seal(kicad.root, Level.PORTABLE).left_out["symbols"] == ["Device"]
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_a_row_of_the_project_that_leads_to_kicad_stays(kicad, monkeypatch, installed):
+    table = kicad.table(("Parts", "${KICAD10_SYMBOL_DIR}/Device.kicad_sym", ""))
+    kicad.sheet("Parts:R")
+    before = table.read_bytes()
+    if not installed:
+        monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
+    assert _seal(kicad).left_out["symbols"] == ["Parts"]
+    assert table.read_bytes() == before
+    assert verify_project(kicad.root, Level.PORTABLE).ok
+
+
+@pytest.mark.parametrize("here", ["no table", "switched off", "not installed"])
+def test_a_library_that_only_this_computer_lacks_is_left_out(kicad, monkeypatch, here):
+    if here == "no table":
+        (kicad.settings / "sym-lib-table").unlink()
+    elif here == "switched off":
+        row = ("Device", "${KICAD10_SYMBOL_DIR}/Device.kicad_sym", "(disabled)")
+        kicad.table(row, where="machine")
+    else:
+        monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
+    with pytest.raises(WorkflowError, match="cannot seal missing definition"):
+        plan_seal(kicad.root, Level.SEALED)
+    kicad.library(kicad.project / "old/Device.kicad_sym", "R")
+    before = kicad.snapshot()
+    assert _seal(kicad).left_out == {"symbols": ["Device"], "footprints": ["Resistor_SMD"]}
+    assert kicad.snapshot() == before and verify_project(kicad.root, Level.PORTABLE).ok
+
+
+def test_a_row_that_is_switched_off_in_the_project_is_refused(kicad):
+    kicad.table(("Device", "${KICAD10_SYMBOL_DIR}/Device.kicad_sym", "(disabled)"))
+    assert not verify_project(kicad.root, Level.PORTABLE).ok
+    with pytest.raises(WorkflowError, match="switched off"):
+        plan_seal(kicad.root, Level.PORTABLE)
+
+
+def test_a_missing_library_of_that_name_is_not_taken_for_kicads(kicad):
+    kicad.table(("Device", kicad.machine / "unplugged/Device.kicad_sym", ""), where="machine")
+    with pytest.raises(WorkflowError, match="unplugged"):
+        plan_seal(kicad.root, Level.PORTABLE)
+
+
+def test_a_copy_from_an_earlier_seal_stays_in_the_project(kicad):
+    _seal(kicad, Level.SEALED)
+    before = kicad.snapshot()
+    result = _seal(kicad)
+    assert result.left_out == {"symbols": [], "footprints": []}
+    assert kicad.snapshot() == before and verify_project(kicad.root, Level.SEALED).ok
+
+
+def test_the_full_copy_can_follow_later(kicad):
+    kicad.sheet("Device:R", "Mine:Sensor", footprint=f"Resistor_SMD:{RESISTOR}")
+    _seal(kicad)
+    result = _seal(kicad, Level.SEALED)
+    assert _copied(result) == {"Device", "Resistor_SMD", "Terrarium__Mine"}
+    assert verify_project(kicad.root, Level.SEALED).ok
+
+
+def test_your_own_model_on_one_of_kicads_footprints_still_comes_in(kicad):
+    model = kicad.machine / "knob.step"
+    model.write_text("ISO-10303-21;")
+    kicad.board.write_text(
+        f'(kicad_pcb (footprint "Resistor_SMD:{RESISTOR}" (property "Reference" "R1")'
+        f' (model "{model}")))'
+    )
+    result = _seal(kicad)
+    assert result.left_out["footprints"] == ["Resistor_SMD"] and result.model_files == 1
+    assert "${KIPRJMOD}/library/terrarium/models/Resistor_SMD/knob-" in kicad.board.read_text()
+    assert verify_project(kicad.root, Level.PORTABLE).ok
+
+
+@pytest.mark.parametrize(
+    ("version", "reason"),
+    [
+        ("20261130", "no list of the libraries that come with KiCad 11"),
+        ("20990101", "cannot seal board.kicad_sch: .*newer than this version of kt knows"),
+    ],
+)
+def test_a_project_for_a_kicad_without_a_list_is_refused(kicad, monkeypatch, version, reason):
+    monkeypatch.setattr("kicad_terrarium.core.workflows.stock_libraries", lambda _kicad: None)
+    _resistor(kicad, version=f"(version {version})")
+    before = kicad.snapshot()
+    with pytest.raises(WorkflowError, match=reason):
+        plan_seal(kicad.root, Level.PORTABLE)
+    assert kicad.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    ("version", "newest"), [("20260306", "10.0.9"), ("20261130", "11.0.0-rc1")]
+)
+@pytest.mark.parametrize("settings", ["9.0", "10.0", "11.0"])
+def test_the_project_decides_which_kicad_counts_and_not_this_computer(
+    kicad, version, newest, settings
+):
+    for kind in ("sym", "fp"):
+        table = kicad.settings / f"{kind}-lib-table"
+        table.write_text(table.read_text().replace("KICAD10", f"KICAD{settings[:-2]}"))
+    kicad.settings.rename(kicad.settings.parent / settings)
+    _resistor(kicad, version=f"(version {version})")
+    report = verify_project(kicad.root, Level.PORTABLE)
+    assert report.ok and report.stock_release == newest
+    assert _found(audit_project(kicad.root, Level.PORTABLE)) == [
+        ("error", "pin-pad-mismatch"),
+    ]
+    assert plan_seal(kicad.root, Level.PORTABLE).plan.changes == []
+
+
+@pytest.mark.parametrize("place", ["own library", "changed folder", "no installation"])
+def test_audit_reports_the_library_that_seal_would_copy(kicad, monkeypatch, place):
+    mine = kicad.machine / "changed/Resistor_SMD.pretty"
+    kicad.footprint(mine, RESISTOR)
+    if place == "own library":
+        kicad.table(("Resistor_SMD", mine, ""), kind="fp", where="machine")
+    else:
+        monkeypatch.setenv("KICAD10_FOOTPRINT_DIR", str(mine.parent))
+    if place == "no installation":
+        monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
+    [finding] = audit_project(kicad.root, Level.PORTABLE).findings
+    assert (finding.level, finding.code) == ("error", "external-footprint-library")
+    assert finding.message.endswith(f"it is {mine} here, but others get KiCad's own")
+    assert _seal(kicad).left_out["footprints"] == []
+    assert _found(audit_project(kicad.root, Level.PORTABLE)) == []
+
+
+@pytest.mark.parametrize("here", ["no table", "switched off", "not registered"])
+def test_audit_compares_kicads_footprints_whatever_the_table_here_says(kicad, here):
+    kicad.footprint(kicad.share / "footprints/Resistor_SMD.pretty", RESISTOR, '(pad "1" smd)')
+    _resistor(kicad)
+    if here == "no table":
+        (kicad.settings / "fp-lib-table").unlink()
+    else:
+        path = "${KICAD10_FOOTPRINT_DIR}/Resistor_SMD.pretty"
+        rows = [("Resistor_SMD", path, "(disabled)")] if here == "switched off" else []
+        kicad.table(*rows, kind="fp", where="machine")
+    assert _found(audit_project(kicad.root, Level.PORTABLE)) == [("error", "pin-pad-mismatch")]
+    assert _found(audit_project(kicad.root, Level.SEALED)) == [
+        ("error", "unknown-footprint-library")
+    ]
+
+
+@pytest.mark.parametrize("table", [True, False])
+def test_audit_goes_on_without_kicads_footprints_and_says_so(kicad, monkeypatch, table):
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
+    if not table:
+        (kicad.settings / "fp-lib-table").unlink()
+    _resistor(kicad)
+    [note] = audit_project(kicad.root, Level.PORTABLE).findings
+    assert (note.level, note.code) == ("warning", "unchecked-footprints")
+    assert note.message.startswith("1 placed part(s) ") and RESISTOR in note.message
+    assert _found(audit_project(kicad.root, Level.SEALED)) == [
+        ("error", "unknown-footprint-library")
+    ]
+
+
+@pytest.mark.parametrize("name", ["Resistor_SMD:Homemade", "Unknown:Part"])
+def test_audit_without_kicad_still_knows_what_kicad_lacks(kicad, monkeypatch, name):
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
+    _resistor(kicad, footprint=name)
+    code = "missing-footprint" if "Homemade" in name else "unknown-footprint-library"
+    assert _found(audit_project(kicad.root, Level.PORTABLE)) == [("error", code)]
+
+
+def test_a_datasheet_is_compared_even_without_kicads_footprint(kicad, monkeypatch):
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
+    _resistor(kicad)
+    folder = kicad.project / "datasheets"
+    folder.mkdir()
+    sheet = {
+        "source": "ds.pdf, page 1",
+        "package": f"Resistor_SMD:{RESISTOR}",
+        "pins": {"1": "P2", "2": "P1"},
+    }
+    (folder / "R.json").write_text(json.dumps(sheet))
+    assert _found(audit_project(kicad.root, Level.PORTABLE)) == [
+        ("error", "swapped-pins"),
+        ("warning", "unchecked-footprints"),
+    ]
+
+
+def test_a_row_into_kicads_folder_still_needs_the_right_type(kicad):
+    table = kicad.table(("Parts", "${KICAD10_SYMBOL_DIR}/Device.kicad_sym", ""))
+    table.write_text(table.read_text().replace('(type "KiCad")', '(type "Legacy")'))
+    kicad.sheet("Parts:R")
+    assert _found(verify_project(kicad.root, Level.PORTABLE)) == [
+        ("error", "unsupported-library-type")
+    ]
+
+
+def test_the_command_says_what_it_left_out(kicad):
+    kicad.sheet("Device:R", "Mine:Sensor", footprint=f"Resistor_SMD:{RESISTOR}")
+    command = ["seal", str(kicad.root)]
+    runner = CliRunner()
+    preview = json.loads(runner.invoke(app, [*command, "--dry-run", "--json"]).stdout)
+    assert preview["level"] == "portable"
+    assert preview["left_out"] == [
+        {"kind": "symbols", "name": "Device"},
+        {"kind": "footprints", "name": "Resistor_SMD"},
+    ]
+    text = runner.invoke(app, command)
+    assert text.exit_code == 0
+    assert "left out 2 libraries of KiCad itself\n  Device, Resistor_SMD\n" in text.stdout
+    assert text.stdout.endswith("project sources are portable\n")
+    again = runner.invoke(app, command)
+    assert "unchanged project sources are portable" in again.stdout

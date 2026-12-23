@@ -1,6 +1,5 @@
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
-    model_paths,
     repoint_schematic_footprints,
     rewrite_board_assets,
 )
@@ -13,10 +12,9 @@ def test_repoint_schematic_footprints_touches_only_placed_properties():
         (property "Description" "Parts:Widget")
         (property "Footprint" "Parts:Widget")))"""
 
-    output, counts = repoint_schematic_footprints(text, {"Parts": "Terrarium__Parts"})
+    output = repoint_schematic_footprints(text, {"Parts": "Terrarium__Parts"})
 
-    assert counts == {"Parts": 1}
-    assert '"Terrarium__Parts:Widget"' in output
+    assert output.count('"Terrarium__Parts:Widget"') == 1
     assert '"Parts:Cached"' in output
     assert '"Parts:Widget"' in output
 
@@ -29,7 +27,7 @@ def test_board_discovery_and_rewrite_are_scoped_to_footprint_forms():
         (model "/models/widget.step")))"""
 
     assert board_footprint_ids(text) == ["Parts:Widget"]
-    output, counts, models = rewrite_board_assets(
+    output = rewrite_board_assets(
         text,
         {"Parts": "Terrarium__Parts"},
         lambda library, model: (
@@ -39,8 +37,6 @@ def test_board_discovery_and_rewrite_are_scoped_to_footprint_forms():
         ),
     )
 
-    assert counts == {"Parts": 1}
-    assert models == 1
-    assert '"Terrarium__Parts:Widget"' in output
+    assert output.count('"Terrarium__Parts:Widget"') == 1
     assert output.count('"Parts:Untouched"') == 2
-    assert model_paths(output) == ["${KIPRJMOD}/library/widget.step"]
+    assert '(model "${KIPRJMOD}/library/widget.step")' in output

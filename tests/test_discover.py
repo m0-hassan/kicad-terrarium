@@ -1,4 +1,5 @@
-from kicad_terrarium.core.discover import find_lib_ids, library_counts, sheet_files, used_symbols
+from kicad_terrarium.core.discover import find_lib_ids, sheet_files
+from kicad_terrarium.core.models import by_library
 
 
 def test_find_lib_ids_extracts_each_reference():
@@ -6,14 +7,9 @@ def test_find_lib_ids_extracts_each_reference():
     assert find_lib_ids(text) == ["Device:R", "Device:C"]
 
 
-def test_library_counts_tallies_per_library():
-    ids = ["Device:R", "Device:C", "Connector:X"]
-    assert library_counts(ids) == {"Device": 2, "Connector": 1}
-
-
-def test_used_symbols_keeps_only_named_library():
-    ids = ["my-parts:C", "my-parts:R", "Device:X"]
-    assert used_symbols(ids, "my-parts") == {"C", "R"}
+def test_used_parts_are_grouped_by_their_library():
+    ids = ["my-parts:C", "my-parts:R", "Device:X", "my-parts:C"]
+    assert list(by_library(ids).items()) == [("Device", {"X"}), ("my-parts", {"C", "R"})]
 
 
 def test_sheet_files_only_reads_hierarchical_sheet_properties():

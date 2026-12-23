@@ -1,20 +1,28 @@
 """Transactional, containment-checked filesystem changes.
 
-Commands build one plan first. Applying it verifies that inputs have not
-changed, stages every write beside its destination, creates unique backups,
-and rolls back already-applied changes if a later operation fails.
+Commands build one plan first. Applying it keeps other kt processes out, checks that
+no input has changed since kt read it, stages every write beside its destination, makes
+backups, and puts everything back if a later step fails or the user presses Ctrl-C.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import re
+import secrets
 import shutil
+import signal
 import stat
-import tempfile
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from itertools import count
 from pathlib import Path
 from typing import Literal
+
+with suppress(ImportError):
+    import fcntl
 
 
 class MutationError(RuntimeError):
@@ -22,9 +30,19 @@ class MutationError(RuntimeError):
 
 
 ChangeKind = Literal["write", "delete", "mkdir"]
+_STAGED_NAME = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
 
 
-def _digest(data: bytes | None) -> str | None:
+def home_path(value: str | Path) -> Path:
+    """A path with ``~`` filled in; ``ValueError`` when there is no such user."""
+    try:
+        return Path(value).expanduser()
+    except RuntimeError as error:
+        raise ValueError(f"there is no home folder for {value}") from error
+
+
+def content_digest(data: bytes | None) -> str | None:
+    """A file's fingerprint, or None when there is no such file."""
     return hashlib.sha256(data).hexdigest() if data is not None else None
 
 
@@ -37,6 +55,33 @@ def read_utf8(path: Path) -> str:
     return path.read_bytes().decode("utf-8")
 
 
+def linked_part(path: Path, root: Path) -> Path | None:
+    """The first link on the way from ``root`` down to ``path``, or None.
+
+    ``root`` must already be resolved. Links at or above it are fine, because a
+    whole project may be reached through one. A link below it could carry a write
+    into a library that kt was not asked to change.
+    """
+    absolute = path.absolute()
+    inside = False
+    for step in (*reversed(absolute.parents), absolute):
+        if inside:
+            if step.is_symlink():
+                return step
+        elif step.resolve() == root:
+            inside = True
+    return None
+
+
+def refuse_link(path: Path, root: Path) -> None:
+    """Raise when reaching ``path`` from ``root`` would follow a link."""
+    link = linked_part(path, root)
+    if link is not None:
+        raise MutationError(
+            f"{link} is a link to {link.resolve()}; kt doesn't change files through links"
+        )
+
+
 @dataclass(frozen=True)
 class PlannedChange:
     kind: ChangeKind
@@ -45,12 +90,204 @@ class PlannedChange:
     expected_digest: str | None
     description: str
 
-    @property
-    def changed(self) -> bool:
+    def matches_expected(self) -> bool:
+        """Whether the destination is still as it was when the change was planned."""
+        if self.kind == "mkdir" or self.expected_digest is None:
+            return not self.path.exists()
+        return content_digest(read_bytes_if_exists(self.path)) == self.expected_digest
+
+    def is_done(self) -> bool:
+        """Whether another kt has done the same thing in the meantime."""
         if self.kind == "mkdir":
-            return not self.path.is_dir()
-        current = read_bytes_if_exists(self.path)
-        return self.kind == "delete" or current != self.content
+            return self.path.is_dir()
+        return read_bytes_if_exists(self.path) == self.content
+
+    @property
+    def turn(self) -> int:
+        """When the change is made, so that the next run can finish one that was cut off.
+
+        A library comes before the table that names it, and both come before the sheets
+        and the board that use it. What is no longer needed goes last.
+        """
+        if self.kind == "delete":
+            return 3
+        if self.path.suffix in {".kicad_sch", ".kicad_pcb"}:
+            return 2
+        return int(self.path.name.endswith("-lib-table"))
+
+
+@contextmanager
+def _signals_held(*names: str) -> Iterator[None]:
+    """Deliver these signals after the block, so they can't stop it halfway."""
+    if not hasattr(signal, "pthread_sigmask"):
+        yield
+        return
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {getattr(signal, name) for name in names})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+def _lock_folder(folder: Path) -> int | None:
+    """Keep other kt processes out of a folder until the returned descriptor is closed.
+
+    The lock is on the folder itself, so it leaves no file behind and ends with the
+    process. None means that there is no such lock here: Windows doesn't have one, and
+    neither do some network drives.
+    """
+    try:
+        descriptor = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        os.close(descriptor)
+        raise MutationError(
+            f"another kt is changing {folder} right now; run the command again when it is done"
+        ) from error
+    except OSError:
+        os.close(descriptor)
+        return None
+    return descriptor
+
+
+@contextmanager
+def _locked(folders: Iterable[Path]) -> Iterator[bool]:
+    """Hold the lock of each folder, or of the nearest one above it that exists.
+
+    The value says whether every lock is there, so that no other kt can be at work.
+    """
+    places: dict[tuple[int, int], Path] = {}
+    for folder in folders:
+        while not folder.exists():
+            folder = folder.parent
+        found = folder.stat()
+        places[found.st_dev, found.st_ino] = folder
+    held: list[int | None] = []
+    try:
+        for folder in places.values():
+            held.append(_lock_folder(folder))
+        yield None not in held
+    finally:
+        for descriptor in held:
+            if descriptor is not None:
+                os.close(descriptor)
+
+
+class _Attempt:
+    """One try at applying a plan, with enough memory to undo it.
+
+    Every file and folder is remembered before it is created or replaced. An
+    interrupt between the two steps can then never leave something untracked.
+    """
+
+    def __init__(self, changes: list[PlannedChange]) -> None:
+        self.changes = changes
+        self.originals = {change.path: read_bytes_if_exists(change.path) for change in changes}
+        self.modes = {
+            change.path: stat.S_IMODE(change.path.stat().st_mode)
+            for change in changes
+            if change.path.is_file()
+        }
+        self.staged: dict[Path, Path] = {}
+        self.temporary: list[Path] = []
+        self.backups: dict[Path, Path] = {}
+        self.folders: list[Path] = []
+        self.started: list[PlannedChange] = []
+
+    def _make_folder(self, folder: Path) -> None:
+        missing: list[Path] = []
+        while not folder.exists():
+            missing.append(folder)
+            folder = folder.parent
+        for path in reversed(missing):
+            self.folders.append(path)
+            path.mkdir(exist_ok=True)
+
+    def _write_beside(self, path: Path, content: bytes) -> Path:
+        self._make_folder(path.parent)
+        staged = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+        self.temporary.append(staged)
+        with staged.open("xb") as handle:
+            staged.chmod(self.modes.get(path, 0o644))
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return staged
+
+    def stage(self) -> None:
+        for change in self.changes:
+            if change.kind != "write":
+                continue
+            if change.content is None:
+                raise MutationError(f"write has no staged content: {change.path}")
+            self.staged[change.path] = self._write_beside(change.path, change.content)
+
+    def _back_up(self, path: Path, content: bytes) -> None:
+        """Save a file under the first free name, which no other process can take as well."""
+        for number in count():
+            backup = path.with_name(f"{path.name}.{number}.bak" if number else f"{path.name}.bak")
+            with suppress(FileExistsError), _signals_held("SIGINT"), backup.open("xb") as handle:
+                self.backups[path] = backup
+                handle.write(content)
+                break
+        shutil.copymode(path, backup)
+        saved = path.stat()
+        os.utime(backup, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+
+    def back_up(self) -> None:
+        for path, content in self.originals.items():
+            if content is not None:
+                self._back_up(path, content)
+
+    def commit(self, change: PlannedChange) -> None:
+        self.started.append(change)
+        if change.kind == "write":
+            os.replace(self.staged[change.path], change.path)
+        elif change.kind == "delete":
+            change.path.unlink(missing_ok=True)
+        else:
+            self._make_folder(change.path)
+
+    def _restore(self, change: PlannedChange) -> None:
+        """Put one file back, unless something else has written to it since."""
+        original = self.originals[change.path]
+        current = read_bytes_if_exists(change.path)
+        if change.kind == "mkdir" or current == original:
+            return
+        if current != change.content:
+            backup = self.backups.get(change.path)
+            saved = f"; the version from before is in {backup.name}" if backup else ""
+            raise MutationError(f"another program changed it, so kt left it alone{saved}")
+        if original is None:
+            change.path.unlink()
+        else:
+            os.replace(self._write_beside(change.path, original), change.path)
+
+    def undo(self) -> list[str]:
+        """Restore every file this attempt touched; report the ones it could not."""
+        problems: list[str] = []
+        for change in reversed(self.started):
+            try:
+                self._restore(change)
+            except Exception as error:
+                problems.append(f"{change.path}: {error}")
+                self.backups.pop(change.path, None)
+        for backup in self.backups.values():
+            with suppress(OSError):
+                backup.unlink(missing_ok=True)
+        self.clean_up()
+        for folder in reversed(self.folders):
+            with suppress(OSError):
+                folder.rmdir()
+        return problems
+
+    def clean_up(self) -> None:
+        for path in self.temporary:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
 
 
 class OperationPlan:
@@ -66,46 +303,87 @@ class OperationPlan:
         self.allowed_roots = tuple(path.resolve() for path in allowed_roots)
         self.protected_projects = tuple(path.resolve() for path in protected_projects)
         self.changes: list[PlannedChange] = []
+        self.inputs: dict[Path, str | None] = {}
+        self.listings: dict[tuple[Path, str], tuple[str, ...]] = {}
 
-    def _checked_path(self, path: Path) -> Path:
+    def expect(self, inputs: Mapping[Path, str | None]) -> None:
+        """Depend on files that were read elsewhere, given their digests."""
+        for path, digest in inputs.items():
+            if self.inputs.setdefault(path.absolute(), digest) != digest:
+                raise MutationError(self._stale_message(path))
+
+    def guard(self, path: Path) -> None:
+        """Depend on a file as it is now, or on it being absent."""
+        self.expect({path: content_digest(read_bytes_if_exists(path))})
+
+    def read_bytes(self, path: Path) -> bytes:
+        """Read an input file and depend on its contents."""
+        data = path.read_bytes()
+        self.expect({path: content_digest(data)})
+        return data
+
+    def read_text(self, path: Path) -> str:
+        """Like ``read_utf8``, and depend on the file's contents."""
+        return self.read_bytes(path).decode("utf-8")
+
+    def list_folder(self, folder: Path, pattern: str) -> list[Path]:
+        """List a folder's matching entries and depend on that list."""
+        found = sorted(folder.glob(pattern))
+        self.listings.setdefault((folder.absolute(), pattern), tuple(map(str, found)))
+        return found
+
+    def _contained_path(self, path: Path) -> Path:
         absolute = path.resolve()
-        if not any(absolute.is_relative_to(root) for root in self.allowed_roots):
+        root = next((root for root in self.allowed_roots if absolute.is_relative_to(root)), None)
+        if root is not None:
+            refuse_link(path, root)
+        else:
+            for allowed in self.allowed_roots:
+                refuse_link(path, allowed)
             raise MutationError(f"refusing to write outside the operation boundary: {path}")
         if absolute in self.allowed_roots:
             raise MutationError(f"refusing to replace an operation root: {path}")
+        for change in self.changes:
+            if change.path == absolute:
+                raise MutationError(f"operation plans the same path twice: {path}")
+            if str(change.path).casefold() == str(absolute).casefold():
+                raise MutationError(
+                    f"{change.path} and {absolute.name} differ only in upper and lower case; "
+                    "most Mac and Windows disks can't hold both"
+                )
+        return absolute
+
+    def _file_target(self, path: Path) -> Path:
+        absolute = self._contained_path(path)
         if absolute.exists() and not absolute.is_file():
             raise MutationError(f"operation target is not a regular file: {path}")
-        if any(change.path == absolute for change in self.changes):
-            raise MutationError(f"operation plans the same path twice: {path}")
         return absolute
 
     def write(self, path: Path, content: str | bytes, description: str) -> None:
-        target = self._checked_path(path)
+        target = self._file_target(path)
         payload = content.encode("utf-8") if isinstance(content, str) else content
         before = read_bytes_if_exists(target)
+        digest = content_digest(before)
+        self.expect({target: digest})
         if before == payload:
             return
-        self.changes.append(PlannedChange("write", target, payload, _digest(before), description))
+        self.changes.append(PlannedChange("write", target, payload, digest, description))
 
     def delete(self, path: Path, description: str) -> None:
-        target = self._checked_path(path)
+        target = self._file_target(path)
         before = read_bytes_if_exists(target)
         if before is None:
             return
-        self.changes.append(PlannedChange("delete", target, None, _digest(before), description))
+        digest = content_digest(before)
+        self.expect({target: digest})
+        self.changes.append(PlannedChange("delete", target, None, digest, description))
 
     def mkdir(self, path: Path, description: str) -> None:
-        absolute = path.resolve()
-        if not any(absolute.is_relative_to(root) for root in self.allowed_roots):
-            raise MutationError(f"refusing to create a directory outside the boundary: {path}")
-        if absolute in self.allowed_roots:
-            raise MutationError(f"refusing to replace an operation root: {path}")
+        absolute = self._contained_path(path)
         if absolute.exists():
             if absolute.is_dir():
                 return
             raise MutationError(f"directory target is an existing file: {path}")
-        if any(change.path == absolute for change in self.changes):
-            raise MutationError(f"operation plans the same path twice: {path}")
         self.changes.append(PlannedChange("mkdir", absolute, None, None, description))
 
     def _assert_unlocked(self) -> None:
@@ -122,16 +400,24 @@ class OperationPlan:
                     root.with_name(f"~{root.stem}.kicad_sch.lck"),
                 }
             )
-        locked = next((path for path in candidates if path.exists()), None)
+        locked = next((path for path in sorted(candidates) if path.exists()), None)
         if locked is not None:
             raise MutationError(f"KiCad appears to have this file open: {locked}")
 
+    @staticmethod
+    def _stale_message(path: Path) -> str:
+        return f"file changed while the operation was being planned: {path}; run the command again"
+
     def _assert_unchanged(self) -> None:
         for change in self.changes:
-            if not self._matches_expected(change):
-                raise MutationError(
-                    f"file changed while the operation was being planned: {change.path}"
-                )
+            if not change.matches_expected():
+                raise MutationError(self._stale_message(change.path))
+        for path, digest in self.inputs.items():
+            if content_digest(read_bytes_if_exists(path)) != digest:
+                raise MutationError(self._stale_message(path))
+        for (folder, pattern), names in self.listings.items():
+            if tuple(map(str, sorted(folder.glob(pattern)))) != names:
+                raise MutationError(self._stale_message(folder))
 
     def _assert_contained(self) -> None:
         for change in self.changes:
@@ -140,40 +426,6 @@ class OperationPlan:
                 resolved.is_relative_to(root) for root in self.allowed_roots
             ):
                 raise MutationError(f"operation path escaped its boundary: {change.path}")
-
-    @staticmethod
-    def _matches_expected(change: PlannedChange) -> bool:
-        if change.kind == "mkdir" or change.expected_digest is None:
-            return not change.path.exists()
-        return _digest(read_bytes_if_exists(change.path)) == change.expected_digest
-
-    @staticmethod
-    def _backup_path(path: Path) -> Path:
-        candidate = path.with_name(path.name + ".bak")
-        counter = 1
-        while candidate.exists():
-            candidate = path.with_name(f"{path.name}.bak.{counter}")
-            counter += 1
-        return candidate
-
-    @staticmethod
-    def _stage(path: Path, content: bytes, mode: int | None = None) -> Path:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-        staged = Path(name)
-        try:
-            target_mode = mode
-            if target_mode is None:
-                target_mode = stat.S_IMODE(path.stat().st_mode) if path.is_file() else 0o644
-            with os.fdopen(descriptor, "wb") as handle:
-                os.chmod(staged, target_mode)
-                handle.write(content)
-                handle.flush()
-                os.fsync(handle.fileno())
-        except Exception:
-            staged.unlink(missing_ok=True)
-            raise
-        return staged
 
     @staticmethod
     def _sync_directory(path: Path) -> None:
@@ -187,70 +439,54 @@ class OperationPlan:
             os.close(descriptor)
 
     def apply(self) -> list[Path]:
-        """Apply the complete plan or restore every destination to its prior bytes."""
+        """Apply the complete plan, or put every file back the way it was."""
         if not self.changes:
+            self._assert_unchanged()
             return []
+        with _locked(self.allowed_roots) as alone:
+            if alone:
+                self._remove_leftovers()
+            self._carry_out()
+        return [change.path for change in self.changes]
+
+    def _remove_leftovers(self) -> None:
+        """Delete the temporary files that a killed kt left beside the files of this plan."""
+        folders = {path.parent for path in self.inputs} | {folder for folder, _ in self.listings}
+        for folder in {folder.resolve() for folder in folders}:
+            if any(folder.is_relative_to(root) for root in self.allowed_roots):
+                for path in folder.glob(".*.tmp"):
+                    if _STAGED_NAME.fullmatch(path.name):
+                        with suppress(OSError):
+                            path.unlink()
+
+    def _carry_out(self) -> None:
         self._assert_contained()
         self._assert_unlocked()
         self._assert_unchanged()
-        originals = {change.path: read_bytes_if_exists(change.path) for change in self.changes}
-        original_modes = {
-            change.path: stat.S_IMODE(change.path.stat().st_mode) if change.path.is_file() else None
-            for change in self.changes
-        }
-        staged: dict[Path, Path] = {}
-        committed: list[Path] = []
+        attempt = _Attempt(self.changes)
         try:
-            for change in self.changes:
-                if change.kind == "write":
-                    if change.content is None:
-                        raise MutationError(f"write has no staged content: {change.path}")
-                    staged[change.path] = self._stage(change.path, change.content)
-            self._assert_contained()
-            self._assert_unlocked()
-            for change in self.changes:
-                if change.kind == "mkdir":
-                    continue
-                original = originals[change.path]
-                if original is not None:
-                    shutil.copy2(change.path, self._backup_path(change.path))
-            for change in self.changes:
-                # Close the plan/apply race immediately before each commit.
-                if not self._matches_expected(change):
-                    raise MutationError(f"file changed before commit: {change.path}")
-                if change.kind == "write":
-                    os.replace(staged.pop(change.path), change.path)
-                elif change.kind == "delete":
-                    change.path.unlink()
-                else:
-                    change.path.mkdir(parents=True)
-                committed.append(change.path)
-                self._sync_directory(change.path.parent)
-        except Exception as error:
-            rollback_errors: list[str] = []
-            for path in reversed(committed):
-                try:
-                    change = next(item for item in self.changes if item.path == path)
-                    if change.kind == "mkdir":
-                        path.rmdir()
-                        continue
-                    original = originals[path]
-                    if original is None:
-                        path.unlink(missing_ok=True)
-                    else:
-                        restore = self._stage(path, original, original_modes[path])
-                        os.replace(restore, path)
-                except Exception as rollback_error:
-                    rollback_errors.append(f"{path}: {rollback_error}")
-            if rollback_errors:
-                details = "; ".join(rollback_errors)
+            with _signals_held("SIGTERM", "SIGHUP"):
+                attempt.stage()
+                attempt.back_up()
+                self._assert_contained()
+                self._assert_unlocked()
+                self._assert_unchanged()
+                for change in sorted(self.changes, key=lambda item: item.turn):
+                    if change.matches_expected():
+                        attempt.commit(change)
+                        self._sync_directory(change.path.parent)
+                    elif not change.is_done():
+                        raise MutationError(f"file changed before commit: {change.path}")
+        except BaseException as error:
+            with _signals_held("SIGINT", "SIGTERM", "SIGHUP"):
+                problems = attempt.undo()
+            if problems:
                 raise MutationError(
-                    f"operation failed and rollback was incomplete: {error}; {details}"
+                    "the operation stopped and these files could not be put back: "
+                    + "; ".join(problems)
                 ) from error
-            if isinstance(error, MutationError):
+            if isinstance(error, MutationError) or not isinstance(error, Exception):
                 raise
             raise MutationError(f"operation failed and was rolled back: {error}") from error
         finally:
-            for path in staged.values():
-                path.unlink(missing_ok=True)
-        return committed
+            attempt.clean_up()

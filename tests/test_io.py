@@ -1,9 +1,15 @@
+import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from kicad_terrarium.core import io
 from kicad_terrarium.core.io import MutationError, OperationPlan
+from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import plan_seal
 
 
 def test_operation_plan_writes_atomically_and_keeps_unique_backups(tmp_path):
@@ -21,7 +27,7 @@ def test_operation_plan_writes_atomically_and_keeps_unique_backups(tmp_path):
     second = OperationPlan(tmp_path / "project")
     second.write(target, "again", "update again")
     second.apply()
-    assert target.with_name("file.txt.bak.1").read_text() == "after"
+    assert target.with_name("file.txt.1.bak").read_text() == "after"
 
 
 def test_operation_plan_detects_a_stale_file(tmp_path):
@@ -135,3 +141,294 @@ def test_operation_plan_rolls_back_a_created_directory(tmp_path, monkeypatch):
         plan.apply()
     assert not directory.exists()
     assert target.read_text() == "before"
+
+
+def _files(root: Path) -> dict[str, str]:
+    """Every regular file below ``root`` with its text; links show their target."""
+    return {
+        str(path.relative_to(root)): (
+            f"-> {path.readlink()}" if path.is_symlink() else path.read_text()
+        )
+        for path in sorted(root.rglob("*"))
+        if path.is_symlink() or path.is_file()
+    }
+
+
+def _two_writes(root: Path) -> OperationPlan:
+    root.mkdir()
+    (root / "a").write_text("a0")
+    (root / "b").write_text("b0")
+    plan = OperationPlan(root)
+    plan.write(root / "a", "a1", "first")
+    plan.write(root / "b", "b1", "second")
+    return plan
+
+
+@pytest.mark.parametrize("operation", ["write", "delete"])
+@pytest.mark.parametrize("linked", ["file", "folder"])
+def test_operation_plan_never_follows_a_link_inside_its_root(tmp_path, operation, linked):
+    root = tmp_path / "project"
+    original = root / "original"
+    original.mkdir(parents=True)
+    (original / "part").write_text("keep me")
+    if linked == "file":
+        (root / "managed").mkdir()
+        (root / "managed/part").symlink_to("../original/part")
+    else:
+        (root / "managed").symlink_to("original")
+    before = _files(root)
+
+    plan = OperationPlan(root)
+    with pytest.raises(MutationError, match="is a link to"):
+        if operation == "write":
+            plan.write(root / "managed/part", "new", "write")
+        else:
+            plan.delete(root / "managed/part", "delete")
+
+    assert plan.apply() == []
+    assert _files(root) == before
+
+
+def test_operation_plan_accepts_a_project_reached_through_a_link(tmp_path):
+    (tmp_path / "real").mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to("real")
+    plan = OperationPlan(alias)
+    plan.write(alias / "file", "x", "write")
+    plan.apply()
+    assert (tmp_path / "real/file").read_text() == "x"
+
+
+def test_operation_plan_rejects_paths_that_differ_only_in_case(tmp_path):
+    plan = OperationPlan(tmp_path)
+    plan.write(tmp_path / "Parts.kicad_sym", "x", "first")
+    with pytest.raises(MutationError, match="upper and lower case"):
+        plan.write(tmp_path / "parts.kicad_sym", "y", "second")
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit, OSError])
+@pytest.mark.parametrize("where", ["after the first file", "between backups and files"])
+def test_a_stopped_operation_leaves_no_trace(tmp_path, monkeypatch, stop, where):
+    root = tmp_path / "project"
+    plan = _two_writes(root)
+    plan.write(root / "new/folder/c", "c1", "third")
+    before = _files(root)
+
+    def interrupted(*_args: object) -> None:
+        raise stop("stopped")
+
+    if where == "after the first file":
+        monkeypatch.setattr(OperationPlan, "_sync_directory", staticmethod(interrupted))
+    else:
+        monkeypatch.setattr("kicad_terrarium.core.io.os.replace", interrupted)
+
+    with pytest.raises(MutationError if stop is OSError else stop):
+        plan.apply()
+
+    assert _files(root) == before
+    assert not (root / "new").exists()
+
+
+def test_a_failed_replace_leaves_no_temporary_file(tmp_path, monkeypatch):
+    root = tmp_path / "project"
+    plan = _two_writes(root)
+    before = _files(root)
+    real_replace = os.replace
+    calls: list[Path] = []
+
+    def fail_second(source: Path, destination: Path) -> None:
+        calls.append(destination)
+        if len(calls) == 2:
+            raise OSError("simulated")
+        real_replace(source, destination)
+
+    monkeypatch.setattr("kicad_terrarium.core.io.os.replace", fail_second)
+    with pytest.raises(MutationError, match="rolled back"):
+        plan.apply()
+    assert _files(root) == before
+
+
+def test_rollback_keeps_a_newer_edit_and_says_where_the_old_version_is(tmp_path, monkeypatch):
+    root = tmp_path / "project"
+    plan = _two_writes(root)
+
+    def someone_else_writes(_path: Path) -> None:
+        (root / "a").write_text("later edit")
+        (root / "b").write_text("b changed")
+
+    monkeypatch.setattr(OperationPlan, "_sync_directory", staticmethod(someone_else_writes))
+    with pytest.raises(MutationError, match=r"kt left it alone; .* is in a\.bak"):
+        plan.apply()
+
+    assert _files(root) == {"a": "later edit", "a.bak": "a0", "b": "b changed"}
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted", "created", "listed"])
+def test_a_plan_expires_when_a_file_it_read_changes(tmp_path, change):
+    root = tmp_path / "project"
+    root.mkdir()
+    schematic, table = root / "board.kicad_sch", root / "sym-lib-table"
+    schematic.write_text("uses R")
+    plan = OperationPlan(root)
+    assert plan.read_text(schematic) == "uses R"
+    plan.guard(table)
+    assert plan.list_folder(root, "*.kicad_mod") == []
+    plan.write(root / "library.kicad_sym", "only R", "prune")
+
+    if change == "edited":
+        schematic.write_text("uses X")
+    elif change == "deleted":
+        schematic.unlink()
+    elif change == "created":
+        table.write_text("(sym_lib_table)")
+    else:
+        (root / "New.kicad_mod").write_text("(footprint)")
+
+    with pytest.raises(MutationError, match="run the command again"):
+        plan.apply()
+    assert not (root / "library.kicad_sym").exists()
+
+
+def test_a_plan_with_nothing_to_do_still_notices_a_changed_input(tmp_path):
+    source = tmp_path / "input"
+    source.write_text("before")
+    plan = OperationPlan(tmp_path)
+    plan.read_text(source)
+    source.write_text("after")
+    with pytest.raises(MutationError, match="changed while"):
+        plan.apply()
+
+
+def test_a_plan_with_nothing_to_do_ignores_kicad_locks(tmp_path):
+    root = tmp_path / "board.kicad_sch"
+    root.write_text("x")
+    (tmp_path / "~board.kicad_sch.lck").write_text("locked")
+    plan = OperationPlan(tmp_path, protected_projects=(root,))
+    plan.write(root, "x", "already right")
+    assert plan.apply() == []
+
+
+HOLD_THE_LOCK = """
+import sys, time
+from pathlib import Path
+from kicad_terrarium.core.io import _locked
+with _locked([Path(sys.argv[1])]):
+    print("locked", flush=True)
+    time.sleep(60)
+"""
+
+SEAL_TOGETHER = """
+import sys
+from pathlib import Path
+from kicad_terrarium.core import io
+from kicad_terrarium.core.workflows import plan_seal
+if sys.argv[2] == "without locks":
+    io._lock_folder = lambda folder: None
+plan = plan_seal(Path(sys.argv[1])).plan
+print("planned", flush=True)
+sys.stdin.readline()
+try:
+    plan.apply()
+except io.MutationError as error:
+    print(error)
+else:
+    print("sealed")
+"""
+
+
+def _start(script: str, *arguments: object) -> subprocess.Popen[str]:
+    return subprocess.Popen(
+        [sys.executable, "-c", script, *map(str, arguments)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows can't lock a folder")
+def test_only_one_kt_at_a_time_changes_a_folder(tmp_path):
+    root = tmp_path / "project"
+    plan = _two_writes(root)
+    before = _files(root)
+    with _start(HOLD_THE_LOCK, root) as other:
+        assert other.stdout.readline() == "locked\n"
+        with pytest.raises(MutationError, match="another kt is changing .*project right now"):
+            plan.apply()
+        assert _files(root) == before
+        other.kill()
+    plan.apply()
+    assert _files(root) == {"a": "a1", "a.bak": "a0", "b": "b1", "b.bak": "b0"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows can't lock a folder")
+def test_the_temporary_files_of_a_killed_kt_are_removed_by_the_next(tmp_path):
+    root = tmp_path / "project"
+    plan = _two_writes(root)
+    left = root / ".a.0123abcd.tmp"
+    others = [root / ".a.tmp", root / ".a.0123.tmp", root / "a.0123abcd.tmp", tmp_path / left.name]
+    for path in (left, *others):
+        path.write_text("text")
+    plan.apply()
+    assert [path.exists() for path in (left, *others)] == [False, True, True, True, True]
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="only a Mac locks a file this way")
+def test_undoing_a_write_leaves_no_backup_of_a_file_locked_in_the_finder(tmp_path):
+    root = tmp_path / "project"
+    plan = _two_writes(root)
+    before = _files(root)
+    os.chflags(root / "b", stat.UF_IMMUTABLE)
+    try:
+        with pytest.raises(MutationError):
+            plan.apply()
+        assert _files(root) == before
+    finally:
+        os.chflags(root / "b", 0)
+
+
+@pytest.mark.parametrize("missing", ["module", "folder lock"])
+def test_a_plan_works_where_folders_cannot_be_locked(tmp_path, monkeypatch, missing):
+    def refused(*_args: object) -> None:
+        raise OSError("not supported")
+
+    if missing == "module":
+        monkeypatch.delattr(io, "fcntl", raising=False)
+        monkeypatch.setattr("kicad_terrarium.core.io.os.open", refused)
+    elif hasattr(io, "fcntl"):
+        monkeypatch.setattr(io.fcntl, "flock", refused)
+    root = tmp_path / "project"
+    plan = _two_writes(root)
+    maybe_in_use = ".a.0123abcd.tmp"
+    (root / maybe_in_use).write_text("")
+    plan.apply()
+    assert _files(root) == {"a": "a1", "a.bak": "a0", "b": "b1", "b.bak": "b0", maybe_in_use: ""}
+
+
+def test_folders_that_are_the_same_are_locked_once(tmp_path):
+    plan = OperationPlan(tmp_path, tmp_path / "not/there/yet", tmp_path)
+    plan.write(tmp_path / "a", "a1", "write")
+    plan.apply()
+    assert (tmp_path / "a").read_text() == "a1"
+
+
+@pytest.mark.parametrize("locks", ["with locks", "without locks"])
+def test_two_seals_at_the_same_moment_leave_a_whole_project(workspace, locks):
+    source = workspace.library(workspace.machine / "Mine.kicad_sym", "A", "B")
+    workspace.table(("Mine", source, ""), where="machine")
+    workspace.sheet("Mine:A", "Mine:B")
+    before = workspace.snapshot()
+    both = [_start(SEAL_TOGETHER, workspace.root, locks) for _ in range(2)]
+    assert [run.stdout.readline() for run in both] == ["planned\n"] * 2
+    for run in both:
+        run.stdin.write("\n")
+        run.stdin.flush()
+    said = [run.communicate()[0].strip() for run in both]
+
+    assert "sealed" in said
+    assert all(x == "sealed" or "run the command again" in x for x in said), said
+    assert verify_project(workspace.root).ok
+    assert plan_seal(workspace.root).plan.changes == []
+    after = workspace.snapshot()
+    copies = [data for name, data in after.items() if name.startswith("board.kicad_sch.")]
+    assert copies and set(copies) == {before["board.kicad_sch"]}
+    assert not [name for name in after if name.endswith(".tmp")]

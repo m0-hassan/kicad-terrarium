@@ -1,12 +1,20 @@
-from collections.abc import Callable
+"""Which sheets belong to a project, and which one is its root."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from pathlib import Path
 
 from kicad_terrarium.core.discover import find_lib_ids, sheet_files
 from kicad_terrarium.core.io import read_utf8
+from kicad_terrarium.core.models import Diagnostic
+from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.sexpr import SExprError
 
-# "How to read a file" remains injectable for tests. The production default is
-# explicitly UTF-8 so Windows' locale encoding cannot corrupt KiCad input.
 ReadText = Callable[[Path], str]
 
 
@@ -14,58 +22,278 @@ class ProjectError(ValueError):
     """The schematic graph is missing or crosses a requested boundary."""
 
 
-def project_schematics(
-    root: Path,
-    read_text: ReadText = read_utf8,
-    *,
-    allow_external: bool = True,
-) -> list[Path]:
-    """
-    Walk from 'root', following sub-sheet references, and return every reachable
-    .kicad_sch file (root included), each exactly once.
+class NotRootError(ProjectError):
+    """The sheet is only part of the project in its folder."""
 
-    A Sheetfile reference is relative to the folder of the file that names it.
+
+@dataclass(frozen=True)
+class ProjectRoot:
+    """A project's root sheet, checked against the project file beside it."""
+
+    sheet: Path
+    project_file: Path
+    notes: tuple[str, ...] = ()
+
+
+def _name_on_disk(path: Path) -> str:
+    """The stored spelling of a file name; most Mac disks open any upper/lower case."""
+    names = os.listdir(path.parent)
+    if path.name in names:
+        return path.name
+    return next(
+        (
+            name
+            for name in names
+            if name.casefold() == path.name.casefold() and (path.parent / name).samefile(path)
+        ),
+        path.name,
+    )
+
+
+def locate_root(root: Path) -> Path:
+    """The sheet's real folder and spelling, refusing a sheet that is a link.
+
+    KiCad takes library tables from the folder a sheet is opened in. Following a
+    linked sheet would check, or change, whichever project it points to instead.
     """
-    boundary = root.resolve().parent
-    ordered: list[Path] = []  # results, in discovery order
-    seen: set[Path] = set()  # guards against revisits and cycles
-    worklist: list[Path] = [root]  # files still waiting to be processed
+    if not root.exists():
+        raise ProjectError(f"{root} doesn't exist")
+    if not root.is_file() or root.suffix != ".kicad_sch":
+        raise ProjectError(f"not a .kicad_sch file: {root}")
+    folder = root.absolute().parent.resolve()
+    sheet = folder / _name_on_disk(folder / root.name)
+    if sheet.is_symlink():
+        raise ProjectError(
+            f"{sheet.name} is a link to {sheet.resolve()}; run kt on that project instead"
+        )
+    return sheet
+
+
+def _top_level_sheets(project_file: Path) -> tuple[list[Path], list[str]]:
+    """Every root sheet KiCad opens for a project, each once, and remarks about the list.
+
+    Older project files have no list and use ``<project>.kicad_sch``. KiCad also
+    uses that file in place of a listed sheet that doesn't exist.
+    """
+    try:
+        settings = json.loads(read_utf8(project_file).removeprefix("\ufeff"))
+    except ValueError as error:
+        raise ProjectError(f"cannot read {project_file.name}: {error}") from error
+    if not isinstance(settings, dict):
+        raise ProjectError(f"cannot read {project_file.name}: it isn't a KiCad project file")
+    schematic = settings.get("schematic")
+    entries = schematic.get("top_level_sheets") if isinstance(schematic, dict) else None
+
+    default = project_file.with_suffix(".kicad_sch")
+    sheets: list[Path] = []
+    notes: list[str] = []
+    for entry in entries or []:
+        filename = entry.get("filename") if isinstance(entry, dict) else None
+        if not isinstance(filename, str) or not filename:
+            raise ProjectError(f"cannot read the sheet list in {project_file.name}")
+        sheet = project_file.parent / filename
+        if not sheet.is_file():
+            if not default.is_file():
+                continue
+            sheet = default
+        sheet = sheet.with_name(_name_on_disk(sheet))
+        if filename != sheet.name and filename.casefold() == sheet.name.casefold():
+            notes.append(f"{project_file.name} lists {filename}, but the file is {sheet.name}")
+        if not any(sheet.samefile(known) for known in sheets):
+            sheets.append(sheet)
+    return sheets or [default], notes
+
+
+def require_own_root(root: Path) -> ProjectRoot:
+    """Check that ``root`` is the only root sheet of the project in its folder.
+
+    Every write needs this. Sealing a child sheet, or one of several root sheets,
+    would remove parts that the rest of the project still uses.
+    """
+    sheet = locate_root(root)
+    project_file = sheet.with_suffix(".kicad_pro")
+    if not project_file.is_file():
+        owners = sorted(path.name for path in sheet.parent.glob("*.kicad_pro"))
+        if owners:
+            raise NotRootError(
+                f"{sheet.name} isn't the root sheet of {' or '.join(owners)}; "
+                "run kt on the project folder or its root sheet"
+            )
+        raise ProjectError(f"{sheet.name} has no {project_file.name} beside it")
+    project_file = project_file.with_name(_name_on_disk(project_file))
+    if project_file.is_symlink():
+        raise ProjectError(
+            f"{project_file.name} is a link to {project_file.resolve()}; "
+            "run kt on that project instead"
+        )
+    sheets, notes = _top_level_sheets(project_file)
+    if len(sheets) > 1:
+        raise ProjectError(
+            f"{project_file.name} has {len(sheets)} top-level sheets "
+            f"({', '.join(path.name for path in sheets)}); kt can only handle one so far"
+        )
+    if not sheets[0].samefile(sheet):
+        raise NotRootError(
+            f"{sheet.name} isn't the root sheet of {project_file.name}, which opens "
+            f"{sheets[0].name}"
+        )
+    return ProjectRoot(sheet, project_file, tuple(notes))
+
+
+def find_root(path: Path) -> Path:
+    """The root sheet meant by a project folder, a project file, or a sheet."""
+    if not path.is_dir():
+        return path.with_suffix(".kicad_sch") if path.suffix == ".kicad_pro" else path
+    sheets = [item.with_suffix(".kicad_sch") for item in sorted(path.glob("*.kicad_pro"))]
+    roots = [sheet for sheet in sheets if sheet.is_file()]
+    if len(roots) != 1:
+        raise ProjectError(f"{path} does not contain exactly one KiCad project")
+    return roots[0]
+
+
+def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:
+    """The sheet a read-only check starts from, and why it may not be the whole project."""
+    sheet = locate_root(root)
+    if not any(sheet.parent.glob("*.kicad_pro")):
+        return sheet, []
+    try:
+        notes = require_own_root(sheet).notes
+    except NotRootError as error:
+        notes = (f"only this part of the project was checked: {error}",)
+    project_file = sheet.with_suffix(".kicad_pro")
+    return sheet, [Diagnostic("warning", note, project_file, "project-root") for note in notes]
+
+
+def is_side_copy(name: str) -> bool:
+    """Whether a folder or file name marks a backup, an autosave or something hidden."""
+    return name.endswith("-backups") or name.startswith((".", "_autosave"))
+
+
+def own_entries(folder: Path) -> Iterator[Path]:
+    """Everything below a project folder except backups and projects of their own."""
+    for place, folders, files in os.walk(folder):
+        here = Path(place)
+        folders[:] = sorted(
+            name
+            for name in folders
+            if not is_side_copy(name) and not any((here / name).glob("*.kicad_pro"))
+        )
+        yield from (here / name for name in (*folders, *sorted(files)) if not is_side_copy(name))
+
+
+def find_projects(
+    roots: Iterable[Path], *, ignore: Iterable[str] = (), everything: bool = False
+) -> tuple[list[Path], int]:
+    """Project files below some folders, and how many were left out as copies.
+
+    A project below a folder with "backup" in its name, or one that matches an
+    ``ignore`` pattern, is a copy. Hidden folders and KiCad's own backups never count.
+    """
+    patterns = tuple(ignore)
+
+    def is_copy(relative: Path) -> bool:
+        return any("backup" in part.casefold() for part in relative.parts[:-1]) or any(
+            fnmatch(text, pattern)
+            for pattern in patterns
+            for text in (*relative.parts, relative.as_posix())
+        )
+
+    found: dict[Path, Path] = {}
+    copies: set[Path] = set()
+    for root in roots:
+        for place, folders, files in os.walk(root):
+            folders[:] = sorted(name for name in folders if not is_side_copy(name))
+            for name in sorted(files):
+                project = Path(place) / name
+                if project.suffix != ".kicad_pro" or is_side_copy(name):
+                    continue
+                if not everything and is_copy(project.relative_to(root)):
+                    copies.add(project.resolve())
+                else:
+                    found.setdefault(project.resolve(), project)
+    return list(found.values()), len(copies - set(found))
+
+
+def projects_sharing_folder(project_file: Path) -> list[Path]:
+    """Other projects in the same folder; KiCad gives them the same library tables."""
+    return [
+        other
+        for other in sorted(project_file.parent.glob("*.kicad_pro"))
+        if not other.samefile(project_file)
+        and any(other.with_suffix(suffix).is_file() for suffix in (".kicad_sch", ".kicad_pcb"))
+    ]
+
+
+@dataclass
+class SheetTree:
+    """Every schematic file a project opens, and every link between them that is unsafe.
+
+    ``complete`` is false when a sheet couldn't be read, so whatever it uses is
+    unknown. ``links`` are file-system links on the way to a sheet.
+    """
+
+    sheets: list[Path] = field(default_factory=list)
+    problems: list[Diagnostic] = field(default_factory=list)
+    links: list[Path] = field(default_factory=list)
+    complete: bool = True
+
+
+def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
+    """Follow sub-sheet references from ``root``, listing each file exactly once.
+
+    A sheet's file name is relative to the folder of the file that names it.
+    """
+    folder = root.resolve().parent
+    files = ProjectFiles(folder)
+    tree = SheetTree(links=files.links)
+    seen: set[Path] = set()
+    worklist = [root.resolve()]
+
+    def problem(message: str, path: Path, code: str) -> None:
+        tree.problems.append(Diagnostic("error", message, path, code))
 
     while worklist:
-        current = worklist.pop().resolve()
-
+        current = worklist.pop()
         if current in seen:
             continue
-
-        if not allow_external and not current.is_relative_to(boundary):
-            raise ProjectError(f"sub-sheet is outside the project: {current}")
-
         seen.add(current)
-        ordered.append(current)
-
-        text = read_text(current)
         try:
-            children = sheet_files(text)
-        except SExprError as error:
-            raise ProjectError(f"invalid schematic {current}: {error}") from error
-        for child_name in children:
-            worklist.append(current.parent / child_name)
+            children = sheet_files(read_text(current))
+        except (SExprError, UnicodeError) as error:
+            problem(f"invalid schematic {current.name}: {error}", current, "invalid-schematic")
+            tree.complete = False
+            continue
+        tree.sheets.append(current)
+        for name in children:
+            try:
+                worklist.append(files.find(name, current.parent))
+            except PathError as error:
+                problem(
+                    f"{current.name} opens a sub-sheet by a path that is unsafe: {error}",
+                    current,
+                    error.code,
+                )
+                nearby = (current.parent / name).resolve()
+                if nearby.is_file() and nearby.is_relative_to(folder):
+                    worklist.append(nearby)
+                else:
+                    tree.complete = False
+    return tree
 
-    return ordered
+
+def project_schematics(root: Path, read_text: ReadText = read_utf8) -> list[Path]:
+    """Every sheet of a project that kt may change, or an error when one is unsafe."""
+    tree = read_sheet_tree(root, read_text)
+    if tree.problems:
+        raise ProjectError(tree.problems[0].message)
+    if tree.links:
+        link = tree.links[0]
+        raise ProjectError(
+            f"{link.name} is a link to {link.resolve()}; kt doesn't change files through links"
+        )
+    return tree.sheets
 
 
-def project_lib_ids(
-    root: Path,
-    read_text: ReadText = read_utf8,
-    *,
-    allow_external: bool = True,
-) -> list[str]:
-    """Every lib_id across the root schematic and all its sub-sheets, in order."""
-    all_ids: list[str] = []
-    for sheet in project_schematics(root, read_text, allow_external=allow_external):
-        text = read_text(sheet)
-        try:
-            all_ids += find_lib_ids(text)
-        except SExprError as error:
-            raise ProjectError(f"invalid schematic {sheet}: {error}") from error
-    return all_ids
+def placed_ids(sheets: list[Path]) -> list[str]:
+    """Every placed symbol's lib_id across the given sheets, in order."""
+    return [lib_id for sheet in sheets for lib_id in find_lib_ids(read_utf8(sheet))]

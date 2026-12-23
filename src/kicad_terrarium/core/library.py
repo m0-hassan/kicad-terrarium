@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.extract import SymbolConflictError, library_version, symbol_blocks
+from kicad_terrarium.core.extract import (
+    SymbolConflictError,
+    SymbolDefinition,
+    symbol_definitions,
+)
 from kicad_terrarium.core.io import read_utf8
+from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup, KicadVersion
+from kicad_terrarium.core.models import Diagnostic
+from kicad_terrarium.core.project import own_entries
+from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.tables import validate_library_nickname
 
 
@@ -35,97 +44,223 @@ class SymbolSource:
     library: LibrarySource
 
 
-def _project_library_target(source: Path) -> Path:
+def _project_folder(source: Path) -> Path | None:
+    """The project that a path stands for, or None for a plain library or vault."""
     if source.is_file() and source.suffix in {".kicad_sch", ".kicad_pro"}:
-        return source.parent / "library"
-    if source.is_dir() and any(source.glob("*.kicad_pro")) and (source / "library").is_dir():
-        return source / "library"
-    return source
+        return source.parent
+    return source if source.is_dir() and any(source.glob("*.kicad_pro")) else None
 
 
-def _inside_unpacked(path: Path, root: Path) -> bool:
-    return any(parent != root and parent.suffix == ".kicad_symdir" for parent in path.parents)
+def symbol_files(folder: Path) -> tuple[Path, ...]:
+    """The files of an unpacked library. Like KiCad, this skips subfolders.
+
+    macOS leaves ``._*`` files with file metadata on some disks. They aren't
+    libraries, whatever their ending says.
+    """
+    return tuple(
+        sorted(
+            path
+            for path in folder.glob("*.kicad_sym")
+            if path.is_file() and not path.name.startswith("._")
+        )
+    )
 
 
-def discover_libraries(source: Path) -> list[LibrarySource]:
+def _library_at(path: Path, group: tuple[str, ...] = ()) -> LibrarySource:
+    unpacked = path.suffix == ".kicad_symdir"
+    return LibrarySource(
+        validate_library_nickname(path.stem),
+        symbol_files(path) if unpacked else (path,),
+        group,
+        unpacked=unpacked,
+    )
+
+
+def _library_paths(folder: Path) -> list[Path]:
+    """Packed and unpacked libraries below a vault folder, leaving out hidden ones."""
+    found: list[Path] = []
+    for path in sorted(folder.iterdir()):
+        if path.name.startswith("."):
+            continue
+        if path.is_dir() and path.suffix != ".kicad_symdir":
+            if not path.is_symlink():
+                found += _library_paths(path)
+        elif path.suffix in {".kicad_sym", ".kicad_symdir"}:
+            found.append(path)
+    return found
+
+
+def check_vault(path: Path) -> None:
+    """Raise when ``path`` can't be a vault that kt reads from and adds to."""
+    if path.suffix == ".kicad_symdir":
+        raise ValueError(
+            f"kt can't add parts to an unpacked library like {path.name}; "
+            "use a .kicad_sym file or an ordinary folder as the vault"
+        )
+    if path.suffix == ".pretty":
+        raise ValueError(f"{path.name} is a footprint library; a vault holds symbol libraries")
+    if path.suffix != ".kicad_sym":
+        if path.is_file():
+            raise ValueError(f"{path} isn't a symbol library; use a .kicad_sym file or a folder")
+        return
+    validate_library_nickname(path.stem)
+    if path.is_dir():
+        raise ValueError(f"{path} is a folder, but its name ends with .kicad_sym")
+    if path.exists():
+        try:
+            source_definitions(_library_at(path))
+        except (OSError, ValueError) as error:
+            raise ValueError(f"cannot use {path} as the vault: {error}") from error
+
+
+def discover_libraries(
+    source: Path, problems: list[Diagnostic] | None = None
+) -> list[LibrarySource]:
     """Discover a file, an unpacked library, or a folder of sub-libraries.
 
     An ordinary directory is a vault hierarchy. Each packed ``.kicad_sym`` is
     a logical library; each ``.kicad_symdir`` is one unpacked logical library.
+    A project offers what is in its ``library`` folder and in its library table.
+    One library that can't be used raises, unless ``problems`` collects it.
     """
-    target = _project_library_target(source)
+    project = _project_folder(source)
+    if project is None:
+        return _libraries_below(source, problems)
+    folder = project / "library"
+    found = _libraries_below(folder, problems) if folder.is_dir() else []
+    found += _registered_libraries(project.resolve(), problems)
+    return found or _collect(own_entries(project), project, problems)
+
+
+def _registered_libraries(project: Path, problems: list[Diagnostic] | None) -> list[LibrarySource]:
+    """Libraries of a project's own table that it keeps outside ``library``."""
+    setup = KicadSetup(project, KicadVersion(OLDEST_SUPPORTED), None, project)
+    resolved = resolve_library_details(setup)
+    for diagnostic in resolved.diagnostics:
+        if diagnostic.level != "error":
+            continue
+        if problems is None:
+            raise ValueError(diagnostic.message)
+        problems.append(diagnostic)
+    paths = {library.path.resolve() for library in resolved.libraries.values()}
+    return [
+        _library_at(path, path.relative_to(project).parts[:-1])
+        for path in sorted(paths)
+        if path.is_relative_to(project)
+        and not path.is_relative_to(project / "library")
+        and path.suffix in {".kicad_sym", ".kicad_symdir"}
+    ]
+
+
+def _libraries_below(target: Path, problems: list[Diagnostic] | None) -> list[LibrarySource]:
+    """A single library, or every library in a folder and its subfolders."""
     if target.is_file():
-        if target.suffix != ".kicad_sym":
-            return []
-        return [LibrarySource(validate_library_nickname(target.stem), (target,))]
+        return [_library_at(target)] if target.suffix == ".kicad_sym" else []
     if not target.is_dir():
         return []
     if target.suffix == ".kicad_symdir":
-        files = tuple(sorted(target.rglob("*.kicad_sym")))
-        return [
-            LibrarySource(
-                validate_library_nickname(target.name.removesuffix(".kicad_symdir")),
-                files,
-                unpacked=True,
-            )
-        ]
+        return [_library_at(target)]
+    return _collect(_library_paths(target), target, problems)
 
-    discovered: list[LibrarySource] = []
-    unpacked_dirs = sorted(path for path in target.rglob("*.kicad_symdir") if path.is_dir())
-    for directory in unpacked_dirs:
-        relative = directory.relative_to(target)
-        discovered.append(
-            LibrarySource(
-                validate_library_nickname(directory.name.removesuffix(".kicad_symdir")),
-                tuple(sorted(directory.rglob("*.kicad_sym"))),
-                tuple(relative.parts[:-1]),
-                unpacked=True,
-            )
-        )
-    for file in sorted(target.rglob("*.kicad_sym")):
-        if _inside_unpacked(file, target):
+
+def _collect(
+    paths: Iterable[Path], base: Path, problems: list[Diagnostic] | None
+) -> list[LibrarySource]:
+    """The libraries among some paths, each grouped by its folders below ``base``."""
+    found = [path for path in paths if path.suffix in {".kicad_sym", ".kicad_symdir"}]
+    unpacked = {path for path in found if path.suffix == ".kicad_symdir"}
+    libraries: list[LibrarySource] = []
+    for path in sorted(found, key=lambda item: (item.is_file(), item)):
+        if unpacked.intersection(path.parents):
             continue
-        relative = file.relative_to(target)
-        discovered.append(
-            LibrarySource(
-                validate_library_nickname(file.stem),
-                (file,),
-                tuple(relative.parts[:-1]),
+        try:
+            libraries.append(_library_at(path, path.relative_to(base).parts[:-1]))
+        except ValueError as error:
+            if problems is None:
+                raise
+            problems.append(
+                Diagnostic("warning", f"skipped {path.name}: {error}", path, "skipped-library")
             )
-        )
-    return discovered
+    return libraries
 
 
-def source_blocks(source: LibrarySource) -> dict[str, str]:
-    """Merge the definitions of a logical library, rejecting conflicts."""
-    merged: dict[str, str] = {}
+def source_definitions(
+    source: LibrarySource,
+    read_text: Callable[[Path], str] = read_utf8,
+) -> dict[str, SymbolDefinition]:
+    """Merge the definitions of a logical library, rejecting conflicts.
+
+    Each file of an unpacked library has its own format version, so every
+    definition keeps the version of the file it came from.
+    """
+    merged: dict[str, SymbolDefinition] = {}
     for file in source.files:
-        for name, block in symbol_blocks(read_utf8(file)).items():
-            if name in merged and merged[name] != block:
+        try:
+            definitions = symbol_definitions(read_text(file), file)
+        except UnicodeError as error:
+            raise ValueError(f"{file.name} isn't a text file") from error
+        except ValueError as error:
+            raise type(error)(f"{file.name}: {error}") from error
+        for name, definition in definitions.items():
+            if name in merged and not merged[name].same_as(definition):
                 raise SymbolConflictError(
                     f"{source.label} has conflicting definitions for symbol {name!r}"
                 )
-            merged[name] = block
+            merged.setdefault(name, definition)
     return merged
 
 
-def source_version(source: LibrarySource) -> str:
-    """The first member's format version, or Terrarium's current default."""
-    return library_version(read_utf8(source.files[0])) if source.files else "20251024"
+def read_libraries(
+    source: Path, problems: list[Diagnostic] | None = None, *, library: str | None = None
+) -> Iterator[tuple[LibrarySource, dict[str, SymbolDefinition]]]:
+    """Each library below ``source`` with its symbols, optionally only one library.
+
+    Like ``discover_libraries``, a broken library raises unless ``problems``
+    collects it, so one bad file doesn't hide a whole vault.
+    """
+    candidates = discover_libraries(source, problems)
+    if library is not None:
+        selector = library.replace("\\", "/").strip("/")
+        exact = [item for item in candidates if item.selector == selector]
+        candidates = exact or [item for item in candidates if item.nickname == selector]
+    for candidate in candidates:
+        try:
+            yield candidate, source_definitions(candidate)
+        except (OSError, ValueError) as error:
+            if problems is None:
+                raise
+            message = f"skipped {candidate.label}: {error}"
+            problems.append(Diagnostic("warning", message, candidate.files[0], "skipped-library"))
 
 
 def find_symbol_sources(
     source: Path,
     symbol: str,
+    problems: list[Diagnostic] | None = None,
     *,
     library: str | None = None,
 ) -> list[SymbolSource]:
     """Every matching definition; callers must resolve ambiguity explicitly."""
-    matches: list[SymbolSource] = []
-    selector = library.replace("\\", "/").strip("/") if library is not None else None
-    for candidate in discover_libraries(source):
-        if selector is not None and selector not in {candidate.nickname, candidate.selector}:
-            continue
-        if symbol in source_blocks(candidate):
-            matches.append(SymbolSource(symbol, candidate))
-    return matches
+    return [
+        SymbolSource(symbol, candidate)
+        for candidate, definitions in read_libraries(source, problems, library=library)
+        if symbol in definitions
+    ]
+
+
+def choose_source(
+    source: Path,
+    symbol: str,
+    library: str | None = None,
+    problems: list[Diagnostic] | None = None,
+) -> SymbolSource:
+    """The one place a symbol comes from. Raises when there is none or more than one."""
+    skipped = problems if problems is not None else []
+    matches = find_symbol_sources(source, symbol, skipped, library=library)
+    if not matches:
+        qualifier = f" in library {library!r}" if library else ""
+        raise ValueError(f"symbol {symbol!r} was not found{qualifier} under {source}")
+    if len(matches) > 1:
+        choices = ", ".join(match.library.selector for match in matches)
+        raise ValueError(f"symbol {symbol!r} is ambiguous ({choices}); choose one of the libraries")
+    return matches[0]

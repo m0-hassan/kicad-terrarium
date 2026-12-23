@@ -1,138 +1,150 @@
-"""Exact discovery and rewriting of KiCad footprint/model references."""
+"""Exact discovery and rewriting of KiCad footprint and 3D-model references."""
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from functools import partial
 
-from kicad_terrarium.core.sexpr import (
-    Form,
-    SExprError,
-    apply_replacements,
-    child_forms,
-    descendant_forms,
-    forms,
-    quote,
-    quoted_tokens,
-)
+from kicad_terrarium.core.discover import footprint_words, variant_footprints
+from kicad_terrarium.core.sexpr import Node, Replacement, Word, apply_replacements, parse
 
-ModelDecider = Callable[[str], str | None]
-BoardModelDecider = Callable[[str, str], str | None]
-_STOCK_MODEL = re.compile(r"^\$\{(?:KICAD\d+_3DMODEL_DIR|KISYS3DMOD)\}(?:[/\\]|$)")
+EMBEDDED_PREFIX = "kicad-embed://"
+_FOOTPRINT_HEADS = ("footprint", "module")
+_STOCK_MODEL = re.compile(r"^\$[{(](?:KICAD\w*_3DMODEL_DIR|KISYS3DMOD)[})](?:[/\\]|$)")
+_ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
 
-def _root_and_forms(text: str, head: str) -> tuple[Form, list[Form]]:
-    all_forms = forms(text)
-    roots = [form for form in all_forms if form.depth == 0 and form.head == head]
-    if len(roots) != 1:
-        raise SExprError(f"expected one {head} root, found {len(roots)}")
-    return roots[0], all_forms
+def read_board(text: str) -> Node:
+    return parse(text, "kicad_pcb")
+
+
+def read_footprint(text: str, *, everything: bool = False) -> Node:
+    """The footprint in a ``.kicad_mod`` file, whichever way it is wrapped.
+
+    KiCad 5 called the form ``module``. KiCad 11 puts the footprint inside a
+    ``kicad_footprint_lib`` form. Positions are only there with ``everything``.
+    """
+    root = parse(text, *_FOOTPRINT_HEADS, "kicad_footprint_lib", everything=everything)
+    if root.head != "kicad_footprint_lib":
+        return root
+    found = root.all("footprint")
+    if len(found) != 1:
+        raise ValueError(f"expected one footprint in the file, found {len(found)}")
+    return found[0]
+
+
+def board_footprints(board: Node) -> list[Node]:
+    return board.all(*_FOOTPRINT_HEADS)
+
+
+def linked_library(footprint: Node) -> str:
+    """The library a board footprint came from, or nothing for a one-off footprint."""
+    library, separator, _name = (footprint.text() or "").partition(":")
+    return library if separator else ""
+
+
+def board_footprint_words(text: str) -> list[Word]:
+    """Every place in a board that names a library footprint, in source order."""
+    words: list[Word] = []
+    for footprint in board_footprints(read_board(text)):
+        words += (word for word in footprint.words[:1] if ":" in word.text)
+        words += (word for word in variant_footprints(footprint) if word.text)
+    return words
 
 
 def board_footprint_ids(text: str) -> list[str]:
-    """Library-linked footprint IDs embedded in a board, in source order."""
-    root, all_forms = _root_and_forms(text, "kicad_pcb")
-    result: list[str] = []
-    for footprint in child_forms(all_forms, root, "footprint"):
-        tokens = quoted_tokens(text, footprint)
-        if tokens and ":" in tokens[0].value:
-            result.append(tokens[0].value)
-    return result
+    return [word.text for word in board_footprint_words(text)]
 
 
-def repoint_schematic_footprints(
-    text: str,
-    mapping: dict[str, str],
-) -> tuple[str, dict[str, int]]:
-    """Rewrite only placed-symbol Footprint properties for mapped libraries."""
-    root, all_forms = _root_and_forms(text, "kicad_sch")
-    counts = {old: 0 for old, new in mapping.items() if old != new}
-    if not counts:
-        return text, counts
-    replacements: list[tuple[int, int, str]] = []
-    for symbol in child_forms(all_forms, root, "symbol"):
-        for prop in child_forms(all_forms, symbol, "property"):
-            tokens = quoted_tokens(text, prop)
-            if len(tokens) < 2 or tokens[0].value != "Footprint":
-                continue
-            library, separator, name = tokens[1].value.partition(":")
-            if separator and library in counts:
-                replacements.append(
-                    (tokens[1].start, tokens[1].end, quote(f"{mapping[library]}:{name}"))
-                )
-                counts[library] += 1
-    return apply_replacements(text, replacements), counts
+def _repoint(words: Iterable[Word], mapping: dict[str, str]) -> list[Replacement]:
+    """Move footprint IDs to other libraries."""
+    moved: list[Replacement] = []
+    for word in words:
+        library, separator, name = word.text.partition(":")
+        new = mapping.get(library, library)
+        if separator and new != library:
+            moved.append(word.replaced_by(f"{new}:{name}"))
+    return moved
 
 
-def model_paths(text: str) -> list[str]:
-    """Every structurally valid 3D model URI in a footprint or board."""
-    result: list[str] = []
-    for form in forms(text):
-        if form.head != "model":
-            continue
-        tokens = quoted_tokens(text, form)
-        if tokens:
-            result.append(tokens[0].value)
-    return result
+def repoint_schematic_footprints(text: str, mapping: dict[str, str]) -> str:
+    """Move every footprint a schematic names, including overrides and variants."""
+    return apply_replacements(text, _repoint(footprint_words(text), mapping))
+
+
+def model_words(footprint: Node) -> list[Word]:
+    """The file of each 3D model. KiCad 11's extruded bodies have no file."""
+    return [model.words[0] for model in footprint.all("model") if model.words]
 
 
 def is_stock_model_path(path: str) -> bool:
-    """Whether a model URI uses a recognized KiCad installation variable."""
+    """Whether a model path starts with the folder of KiCad's own models."""
     return _STOCK_MODEL.match(path) is not None
+
+
+def stock_model_tail(path: str) -> str:
+    """The part of a stock model path below KiCad's own model folder."""
+    return re.split(r"[})]", path, maxsplit=1)[1].replace("\\", "/").strip("/")
 
 
 def is_embedded_model_path(path: str) -> bool:
     """Whether a model is stored inside its KiCad document."""
-    return path.startswith("kicad-embed://")
+    return path.startswith(EMBEDDED_PREFIX)
 
 
-def rewrite_model_paths(text: str, decide: ModelDecider) -> tuple[str, int]:
-    """Rewrite exact model URI tokens selected by ``decide``."""
-    replacements: list[tuple[int, int, str]] = []
-    for form in forms(text):
-        if form.head != "model":
-            continue
-        tokens = quoted_tokens(text, form)
-        if not tokens:
-            continue
-        new = decide(tokens[0].value)
-        if new is not None and new != tokens[0].value:
-            replacements.append((tokens[0].start, tokens[0].end, quote(new)))
-    return apply_replacements(text, replacements), len(replacements)
+def embedded_files(owner: Node) -> dict[str, bool]:
+    """Files stored in a footprint or board, and whether each one has usable data.
+
+    KiCad compresses the data with Zstandard, which older Pythons can't unpack.
+    The start of the data is still enough to tell real content from a stub.
+    """
+    found: dict[str, bool] = {}
+    for holder in owner.all("embedded_files"):
+        for file in holder.all("file"):
+            name = file.value_of("name")
+            if name is None:
+                continue
+            data = file.first("data")
+            encoded = "".join(word.text for word in data.words) if data is not None else ""
+            try:
+                content = base64.b64decode(encoded.strip("|"), validate=True)
+            except (binascii.Error, ValueError):
+                content = b""
+            found[name] = found.get(name, False) or content.startswith(_ZSTD_MAGIC)
+    return found
+
+
+def board_models(board: Node) -> Iterator[tuple[Node, dict[str, bool]]]:
+    """Each footprint on a board with the embedded files it can use.
+
+    A board keeps shared data once, and a footprint may only name it. The result
+    says whether the data is really there.
+    """
+    shared = embedded_files(board)
+    for footprint in board_footprints(board):
+        own = embedded_files(footprint)
+        names = {*own, *shared}
+        yield footprint, {n: own.get(n, False) or shared.get(n, False) for n in names}
+
+
+def _new_models(footprint: Node, decide: Callable[[str], str]) -> list[Replacement]:
+    changed = ((word, decide(word.text)) for word in model_words(footprint))
+    return [word.replaced_by(new) for word, new in changed if new != word.text]
+
+
+def rewrite_model_paths(text: str, decide: Callable[[str], str]) -> str:
+    """Give each 3D model of a footprint file the path that ``decide`` wants for it."""
+    return apply_replacements(text, _new_models(read_footprint(text), decide))
 
 
 def rewrite_board_assets(
-    text: str,
-    library_mapping: dict[str, str],
-    decide_model: BoardModelDecider,
-) -> tuple[str, dict[str, int], int]:
-    """Rewrite board footprint links and their model paths without reserialization."""
-    root, all_forms = _root_and_forms(text, "kicad_pcb")
-    counts = {old: 0 for old, new in library_mapping.items() if old != new}
-    replacements: list[tuple[int, int, str]] = []
-    model_count = 0
-    for footprint in child_forms(all_forms, root, "footprint"):
-        tokens = quoted_tokens(text, footprint)
-        original_library = ""
-        if tokens:
-            library, separator, name = tokens[0].value.partition(":")
-            if separator:
-                original_library = library
-            if separator and library in counts:
-                replacements.append(
-                    (
-                        tokens[0].start,
-                        tokens[0].end,
-                        quote(f"{library_mapping[library]}:{name}"),
-                    )
-                )
-                counts[library] += 1
-        for model in descendant_forms(all_forms, footprint, "model"):
-            model_tokens = quoted_tokens(text, model)
-            if not model_tokens:
-                continue
-            new = decide_model(original_library, model_tokens[0].value)
-            if new is not None and new != model_tokens[0].value:
-                replacements.append((model_tokens[0].start, model_tokens[0].end, quote(new)))
-                model_count += 1
-    return apply_replacements(text, replacements), counts, model_count
+    text: str, library_mapping: dict[str, str], decide: Callable[[str, str], str]
+) -> str:
+    """Move a board's footprint links, and give each 3D model a path by its library."""
+    replacements = _repoint(board_footprint_words(text), library_mapping)
+    for footprint in board_footprints(read_board(text)):
+        replacements += _new_models(footprint, partial(decide, linked_library(footprint)))
+    return apply_replacements(text, replacements)

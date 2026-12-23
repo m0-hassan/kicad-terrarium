@@ -1,0 +1,118 @@
+# JSON output
+
+Every command except `init`, `browse`, and `mcp` takes `--json`. It then prints exactly one JSON
+object to standard output, also when it fails, and no other text. Exit codes stay the
+same: 0 done, 1 a check found a problem, 2 kt couldn't go on.
+
+```bash
+kt verify --json
+```
+
+Every object starts with the same fields:
+
+| Field | Meaning |
+|---|---|
+| `kt` | the version of kt |
+| `format` | the version of this description, now 1; it goes up when a field is removed or changes its meaning |
+| `command` | the command that ran |
+| `ok` | false when the exit code isn't 0 |
+| `error` | only when kt couldn't go on: the reason, in one sentence |
+
+New fields can appear at any time, so ignore the ones you don't know. Paths inside the
+project are relative to it.
+
+## Fields by command
+
+- **`verify`**: `project`, `level`, `stock_release` (the KiCad release whose library list was
+  used, or null), `counts`, `problems`.
+- **`audit`**: `project`, `level`, `placed_parts`, `datasheet_parts` (how many of them have a
+  [datasheet file](datasheets.md)), `problems`.
+- **`scan`**: `project`, `sheets`, `placements`, `libraries` with `name`, `placements`, and
+  `symbols`.
+- **`list`** without a target: `projects` with `name` and `path`, `left_out`,
+  `missing_roots`. With a target: `source`, `libraries` with `name` and `symbols`,
+  `problems`.
+- **`pluck`** and **`sprout`**: `symbol` as it is called at its destination, `library`,
+  `parents`, `dry_run`, `changes`.
+- **`fit`**: `project`, `policy`, `assigned`, `left_unassigned` with `reference`, `value`, and
+  `reason`, `dry_run`, `changes`.
+- **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
+  stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
+  `missing_models`, `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix.
+  In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
+  this computer.
+
+Each entry of `changes` has an `action` (`write`, `delete`, or `mkdir`), a `path`, and a
+`description`. With `--dry-run` it is what would happen, without it what happened.
+
+`level` is `portable`, the default, or `sealed`, as [the README](../README.md#portable-or-sealed)
+explains.
+
+## Problems
+
+Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `message`, and a
+`path`. Rely on the code. Messages may be reworded at any time.
+
+| Code | Meaning |
+|---|---|
+| `absent-models` | 3D models that neither KiCad ships nor this computer has |
+| `absolute-path` | a path that only exists on this computer |
+| `backslash-path` | a path written with `\` |
+| `cache-conflict` | two sheets hold different versions of one library symbol |
+| `datasheet-pin-mismatch` | a pin number that only the symbol or only the datasheet file has |
+| `disabled-library` | a used library is switched off in the table |
+| `duplicate-registration` | one library name with two different paths |
+| `duplicate-symbol` | an unpacked library defines a symbol twice, differently |
+| `edited-kicad-part` | one of KiCad's own parts has other pins or pads here, because somebody changed it in KiCad's library on this computer |
+| `external-board` | the board file is a link that leaves the project |
+| `external-footprint-library` | a footprint library outside the project that others don't have |
+| `external-library` | a used library that isn't in the project's table |
+| `external-model` | a 3D model outside the project |
+| `external-path` | a path or link that leaves the project |
+| `external-project-table` | the library table is a link that leaves the project |
+| `inheritance-cycle` | symbols that extend each other in a circle |
+| `invalid-board` | a board that can't be read |
+| `invalid-datasheet-file` | a datasheet file that kt can't use |
+| `invalid-footprint` | a footprint that can't be read; KiCad then drops the whole library |
+| `invalid-footprint-id` | a footprint name that isn't `Library:Name` |
+| `invalid-library` | a symbol library that can't be read |
+| `invalid-project` | the project couldn't be checked at all |
+| `invalid-schematic` | a sheet that can't be read |
+| `invalid-symbol-id` | a symbol name that isn't `Library:Name` |
+| `invalid-table` | a library table that KiCad can't read |
+| `lost-default-footprint` | a part whose default footprint other people don't have; it matters when the part is placed again |
+| `mirrored-footprint` | a chip's pads are numbered clockwise, as if drawn from below |
+| `missing-cache-symbol` | a placed part without its stored drawing |
+| `missing-footprint` | a used footprint isn't in its library |
+| `missing-library` | a registered library doesn't exist |
+| `missing-model` | a 3D model that isn't there or has no content |
+| `missing-path` | a file or folder that doesn't exist |
+| `missing-project-table` | the project has no library table |
+| `missing-symbol` | a used symbol, or its parent, isn't in its library |
+| `newer-library` | a library that needs a newer KiCad than the schematic |
+| `newer-stock-part` | one of KiCad's own parts that older releases don't have yet |
+| `nonportable-model` | a 3D model path that only works on this computer |
+| `nonportable-path` | a table path that only works on this computer |
+| `orphaned-sheet` | a sheet file that the project never opens |
+| `package-differs` | pads that are small, or only partly where the datasheet's package has them |
+| `package-mismatch` | the footprint isn't the package that the datasheet file names |
+| `package-not-compared` | this computer lacks KiCad's own footprint for that package, or its file is damaged |
+| `pad-without-pin` | a pad that no pin of the symbol uses |
+| `pin-map-not-checked` | a part with a KiCad 11 pin map, which `audit` can't judge |
+| `pin-name-differs` | a pin has another name in the datasheet file, or none in the symbol |
+| `pin-pad-mismatch` | a pin without a pad |
+| `project-root` | the sheet is only part of the project in its folder |
+| `reversed-diode` | a diode or LED with its anode on the pad for the cathode |
+| `skipped-library` | a library that `list` or a search left out |
+| `swapped-pins` | a pin has the name that the datasheet file gives another pin |
+| `table-cycle` | library tables that include each other |
+| `unassigned-footprint` | a part without a footprint |
+| `unchecked-footprints` | parts on KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
+| `unchecked-models` | KiCad's own 3D models couldn't be checked here |
+| `unknown-footprint-library` | the footprint library isn't available on this computer |
+| `unknown-format` | a file format that this version of kt doesn't know |
+| `unknown-stock-library` | kt has no list of this KiCad version's own libraries |
+| `unsupported-library-format` | a library that isn't stored as KiCad files |
+| `unsupported-library-type` | a library of another program or service |
+| `unused-datasheet-file` | a datasheet file that belongs to no part |
+| `wrong-spelling` | upper and lower case differ from the file on disk |

@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
-from typing import Literal
+from enum import Enum
 
 from rich.console import Console
 from rich.text import Text
 
-ColorMode = Literal["auto", "always", "never"]
-Theme = Literal["auto", "dark", "light"]
+from kicad_terrarium.core.config import Theme
 
-DARK_PALETTE = ["#b7d88a", "#69b578", "#2f8f62"]
-LIGHT_PALETTE = ["#183d2b", "#2d6045", "#51734b"]
+DARK_COLORS = ("#b7d88a", "#98ca83", "#79bc7c", "#5dad74", "#469e6b", "#2f8f62")
+LIGHT_COLORS = ("#183d2b", "#204b35", "#295940", "#346446", "#436b49", "#51734b")
 BANNER_LINES = (
     "   __                            _               ",
     "  / /____  ______________ ______(_)_  ______ ___ ",
@@ -24,67 +24,45 @@ BANNER_LINES = (
 )
 
 
-def detect_theme(requested: Theme = "auto") -> Literal["dark", "light"]:
-    if requested != "auto":
+class ColorMode(str, Enum):
+    AUTO = "auto"
+    ALWAYS = "always"
+    NEVER = "never"
+
+
+def detect_theme(requested: Theme) -> Theme:
+    """The theme that was asked for, or what the terminal says about its background."""
+    if requested is not Theme.AUTO:
         return requested
     colorfgbg = os.environ.get("COLORFGBG", "")
     try:
         background = int(colorfgbg.split(";")[-1])
     except ValueError:
         background = -1
-    return "light" if background in {7, 8, 9, 10, 11, 12, 13, 14, 15} else "dark"
+    return Theme.LIGHT if 7 <= background <= 15 else Theme.DARK
 
 
-def make_console(mode: ColorMode = "auto", *, stderr: bool = False) -> Console:
+def make_console(mode: ColorMode, *, stderr: bool = False) -> Console:
+    """A console for one stream. Piped text isn't wrapped, so scripts get whole lines."""
     force_terminal: bool | None = None
-    if mode == "always":
+    if mode is ColorMode.ALWAYS:
         force_terminal = True
-    elif mode == "never" or "NO_COLOR" in os.environ:
+    elif mode is ColorMode.NEVER or "NO_COLOR" in os.environ:
         force_terminal = False
-    return Console(force_terminal=force_terminal, highlight=False, stderr=stderr)
+    stream = sys.stderr if stderr else sys.stdout
+    return Console(
+        force_terminal=force_terminal,
+        highlight=False,
+        stderr=stderr,
+        soft_wrap=not stream.isatty(),
+    )
 
 
-def line_colors(num_lines: int, palette: list[str]) -> list[str]:
-    if num_lines <= 0 or not palette:
-        return []
-    if num_lines == 1 or len(palette) == 1:
-        return [palette[0]] * num_lines
-
-    def channels(color: str) -> tuple[int, int, int]:
-        if len(color) != 7 or not color.startswith("#"):
-            raise ValueError(f"gradient stops must be #RRGGBB colors: {color!r}")
-        try:
-            return (
-                int(color[1:3], 16),
-                int(color[3:5], 16),
-                int(color[5:7], 16),
-            )
-        except ValueError as error:
-            raise ValueError(f"invalid gradient stop: {color!r}") from error
-
-    stops = [channels(color) for color in palette]
-    colors: list[str] = []
-    for index in range(num_lines):
-        position = index * (len(stops) - 1) / (num_lines - 1)
-        left = min(int(position), len(stops) - 2)
-        fraction = position - left
-        interpolated = tuple(
-            round(start + (end - start) * fraction)
-            for start, end in zip(stops[left], stops[left + 1], strict=True)
-        )
-        colors.append("#" + "".join(f"{channel:02x}" for channel in interpolated))
-    return colors
-
-
-def render_banner(theme: Theme = "auto") -> Text:
-    """Render Terrarium's botanical gradient with a light-background variant."""
-    palette = LIGHT_PALETTE if detect_theme(theme) == "light" else DARK_PALETTE
+def render_banner(theme: Theme = Theme.AUTO) -> Text:
+    """Terrarium's name in a botanical gradient, darker on a light background."""
+    colors = LIGHT_COLORS if detect_theme(theme) is Theme.LIGHT else DARK_COLORS
     rendered = Text()
-    for line, color in zip(
-        BANNER_LINES,
-        line_colors(len(BANNER_LINES), palette),
-        strict=True,
-    ):
+    for line, color in zip(BANNER_LINES, colors, strict=True):
         rendered.append(line + "\n", style=color)
     return rendered
 
@@ -100,6 +78,18 @@ PLAN = Status("plan", "yellow")
 WARNING = Status("warning", "yellow")
 ERROR = Status("error", "red")
 UNCHANGED = Status("unchanged", "dim")
+
+
+def outcome(changed: object, *, dry_run: bool) -> Status:
+    """The label for work that is done, only planned, or not needed."""
+    return UNCHANGED if not changed else PLAN if dry_run else DONE
+
+
+def counted(number: int, noun: str) -> str:
+    """``1 symbol``, ``2 symbols``, ``2 libraries``."""
+    if number == 1:
+        return f"1 {noun}"
+    return f"{number} {noun[:-1]}ies" if noun.endswith("ry") else f"{number} {noun}s"
 
 
 def status_line(status: Status, message: str) -> Text:

@@ -2,6 +2,10 @@
 
 This is Terrarium's central KiCad architecture decision.
 
+The examples use KiCad's own `Connector` and `Resistor_SMD` because everybody knows them.
+By default `kt seal` leaves those where they are and treats your own libraries this way.
+`kt seal --level sealed` does it with KiCad's as well.
+
 ## The portability and search problem
 
 KiCad identifies a symbol or footprint as `nickname:name` and maps each nickname
@@ -78,8 +82,9 @@ authoritative reusable work  pinned, portable dependency copy
 
 - `pluck` copies a selected vault definition into `Terrarium__<source>`.
 - `sprout` deliberately promotes project work back into the vault.
-- `seal` captures every remaining external source used by the design.
-- `verify` proves that all currently used source definitions travel.
+- `seal` captures every remaining external source that KiCad doesn't ship, or with
+  `--level sealed` every one.
+- `verify` proves that all currently used source definitions travel or come with KiCad.
 
 There is no silent bidirectional synchronization. Local duplication is the
 deliberate and bounded cost of reproducibility.

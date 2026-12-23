@@ -1,0 +1,371 @@
+"""What `kt verify` has to catch, checked against the way KiCad 10 behaves."""
+
+import base64
+import os
+
+import pytest
+
+from kicad_terrarium.core import sexpr
+from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import plan_seal
+
+SYMBOLS = "${KIPRJMOD}/library/Parts.kicad_sym"
+FOOTPRINTS = "${KIPRJMOD}/library/Parts.pretty"
+MODEL = "${KIPRJMOD}/library/part.step"
+LFS = "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 3\n"
+SHEET = '(sheet (property "Sheetfile" "{}"))'
+
+
+@pytest.fixture
+def complete(workspace):
+    """A project with one symbol, one footprint and one model, all inside it."""
+    workspace.library(workspace.project / "library/Parts.kicad_sym", "R")
+    (workspace.project / "library/part.step").write_text("ISO-10303-21;")
+    workspace.footprint(workspace.project / "library/Parts.pretty", "Pad", f'(model "{MODEL}")')
+    workspace.table(("Parts", SYMBOLS, ""))
+    workspace.table(("Parts", FOOTPRINTS, ""), kind="fp")
+    workspace.sheet("Parts:R", footprint="Parts:Pad")
+    workspace.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model "{MODEL}")))')
+    assert verify_project(workspace.root).diagnostics == []
+    return workspace
+
+
+def _codes(workspace):
+    return {item.code for item in verify_project(workspace.root).diagnostics}
+
+
+def _errors(workspace):
+    found = verify_project(workspace.root).diagnostics
+    return {item.code for item in found if item.level == "error"}
+
+
+def test_a_board_larger_than_the_cache_is_read_only_once(complete, monkeypatch):
+    read = []
+    monkeypatch.setattr(sexpr, "_recent", sexpr._RecentDocuments(limit=1))
+    original = sexpr._read_document
+    monkeypatch.setattr(sexpr, "_read_document", lambda text: read.append(text) or original(text))
+    assert verify_project(complete.root).diagnostics == []
+    assert read.count(complete.board.read_text()) == 1
+
+
+def _table(workspace, text, kind="sym"):
+    (workspace.project / f"{kind}-lib-table").write_text(text)
+
+
+ROW = f'(lib (name "Parts")(type "KiCad")(uri "{SYMBOLS}"))'
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        f"(sym_lib_table {ROW}) (sym_lib_table)",
+        f"(fp_lib_table {ROW})",
+        f"(sym_lib_table\n  # old\n  {ROW}\n)",
+        f"(sym_lib_table {ROW[:-2]} )))",
+        f" (sym_lib_table {ROW})",
+        f"(sym_lib_table {ROW[:-1]}(colour red)))",
+        f"(sym_lib_table {ROW}",
+    ],
+)
+def test_a_table_kicad_ignores_is_an_error(complete, table):
+    _table(complete, table)
+    assert _codes(complete) == {"invalid-table"}
+
+
+@pytest.mark.parametrize(
+    ("rows", "codes"),
+    [
+        (ROW.replace('"', ""), set()),
+        (ROW.replace("KiCad", "kicad"), {"unsupported-library-type"}),
+        (ROW + ROW[:-1] + "(disabled))", {"disabled-library"}),
+        (ROW[:-1] + "(disabled))" + ROW, set()),
+        (ROW + ROW, set()),
+        (ROW + ROW.replace("Parts.kicad_sym", "More.kicad_sym"), {"duplicate-registration"}),
+        ("", {"external-library"}),
+    ],
+)
+def test_rows_count_the_way_kicad_counts_them(complete, rows, codes):
+    _table(complete, f"(sym_lib_table {rows})".replace(" )", ")"))
+    assert _codes(complete) == codes
+
+
+def test_rows_of_a_nested_project_table_count(complete):
+    nested = '(lib (name "all")(type "Table")(uri "${KIPRJMOD}/tables/parts"))'
+    _table(complete, f"(sym_lib_table {nested})")
+    assert _codes(complete) == {"missing-library", "external-library"}
+    (complete.project / "tables").mkdir()
+    (complete.project / "tables/parts").write_text(f"(sym_lib_table {ROW})")
+    assert _codes(complete) == set()
+
+
+@pytest.mark.parametrize(
+    ("uri", "code"),
+    [
+        ("library/Parts.kicad_sym", "nonportable-path"),
+        ("${MY_LIBS}/Parts.kicad_sym", "nonportable-path"),
+        ("{project}/library/Parts.kicad_sym", "nonportable-path"),
+        ("${KIPRJMOD}/${MY_LIBS}/Parts.kicad_sym", "nonportable-path"),
+        ("${KIPRJMOD}/../elsewhere/Parts.kicad_sym", "external-path"),
+        ("${KIPRJMOD}/library/parts.kicad_sym", "wrong-spelling"),
+        ("${KIPRJMOD}/Library/Parts.kicad_sym", "wrong-spelling"),
+        ("${KIPRJMOD}/library/Gone.kicad_sym", "missing-library"),
+    ],
+)
+def test_a_library_path_has_to_work_on_every_computer(complete, monkeypatch, uri, code):
+    monkeypatch.setenv("MY_LIBS", str(complete.project / "library"))
+    complete.table(("Parts", uri.replace("{project}", str(complete.project)), ""))
+    assert _codes(complete) == {code}
+
+
+@pytest.mark.parametrize(
+    ("header", "code"),
+    [
+        ("", "invalid-library"),
+        ("(version 20991231)", "invalid-library"),
+        ("(version 20261130)", "newer-library"),
+        ("(version 20211014)", None),
+        ("(version 20251024) (unheard_of)", "invalid-library"),
+    ],
+)
+def test_a_library_kicad_cannot_load_is_an_error(complete, header, code):
+    path = complete.project / "library/Parts.kicad_sym"
+    path.write_text(f'(kicad_symbol_lib {header} (symbol "R"))')
+    assert code in _codes(complete) if code else _codes(complete) == set()
+
+
+def test_a_newer_library_is_fine_once_the_schematic_needs_that_kicad_too(complete):
+    path = complete.project / "library/Parts.kicad_sym"
+    path.write_text('(kicad_symbol_lib (version 20261130) (symbol "R"))')
+    assert _errors(complete) == set()
+    text = complete.root.read_text()
+    complete.root.write_text(text.replace("(kicad_sch", "(kicad_sch (version 20261130)", 1))
+    assert _codes(complete) == set()
+
+
+@pytest.mark.parametrize("content", ["", LFS, "(symbol", "\ufeff(kicad_symbol_lib)"])
+def test_a_library_file_without_its_content_is_an_error(complete, content):
+    (complete.project / "library/Parts.kicad_sym").write_text(content)
+    assert _codes(complete) == {"invalid-library", "missing-symbol"}
+
+
+@pytest.mark.parametrize("content", ["", LFS, "(footprint", '(kicad_pcb (footprint "x"))'])
+def test_one_unreadable_footprint_hides_its_whole_library(complete, content):
+    (complete.project / "library/Parts.pretty/Other.kicad_mod").write_text(content)
+    assert _codes(complete) == {"invalid-footprint"}
+
+
+@pytest.mark.parametrize("content", ["", LFS])
+def test_a_model_file_without_its_content_is_an_error(complete, content):
+    (complete.project / "library/part.step").write_text(content)
+    assert _codes(complete) == {"missing-model"}
+
+
+@pytest.mark.parametrize(
+    ("model", "code"),
+    [
+        ("part.step", "nonportable-model"),
+        ("${KIPRJMOD}/${MY_LIBS}/part.step", "nonportable-model"),
+        ("${KIPRJMOD}/library/Part.step", "wrong-spelling"),
+        ("${KIPRJMOD}/../part.step", "external-model"),
+        ("${KIPRJMOD}/library/gone.step", "missing-model"),
+        ("${KIPRJMOD}/library", "missing-model"),
+        ("kicad-embed://ghost.step", "missing-model"),
+    ],
+)
+@pytest.mark.parametrize("quotes", ['"{}"', "{}"])
+def test_every_way_a_model_can_be_missing_elsewhere(complete, model, code, quotes):
+    written = quotes.format(model)
+    complete.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model {written})))')
+    assert _codes(complete) == {code}
+
+
+def test_embedded_models_need_their_data_in_the_file(complete):
+    data = base64.b64encode(b"(\xb5/\xfd" + b"x" * 40).decode()
+    entry = '(embedded_files (file (name "a.step") (type model) {}))'
+    link = '(footprint "Parts:Pad" {} (model "kicad-embed://a.step"))'
+    named = link.format(entry.format('(checksum "1")'))
+    complete.board.write_text(f"(kicad_pcb {named})")
+    assert _codes(complete) == {"missing-model"}
+    complete.board.write_text(f"(kicad_pcb {named} {entry.format(f'(data |{data}|)')})")
+    assert _codes(complete) == set()
+
+
+def test_a_stock_model_path_that_was_pointed_elsewhere_is_reported(complete, monkeypatch):
+    share = complete.machine / "share"
+    (share / "3dmodels/R.3dshapes").mkdir(parents=True)
+    (share / "3dmodels/R.3dshapes/R_0603.step").write_text("stock")
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
+    monkeypatch.setenv("KICAD10_3DMODEL_DIR", str(complete.machine))
+    (complete.machine / "mine.step").write_text("mine")
+    board = '(kicad_pcb (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{}")))'
+    for name, codes in (
+        ("R.3dshapes/R_0603.step", set()),
+        ("R.3dshapes/R_0603.wrl", set()),
+        ("R.3dshapes/gone.step", {"absent-models"}),
+        ("mine.step", {"nonportable-model"}),
+    ):
+        complete.board.write_text(board.format(name))
+        assert _codes(complete) == codes
+
+
+def test_stock_models_are_a_warning_where_kicad_is_not_installed(complete, monkeypatch):
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(complete.machine))
+    complete.board.write_text(
+        '(kicad_pcb (footprint "Parts:Pad" (model "${KICAD10_3DMODEL_DIR}/R.step")))'
+    )
+    assert _codes(complete) == {"unchecked-models"} and _errors(complete) == set()
+
+
+def _unpack(workspace, *names):
+    (workspace.project / "library/Parts.kicad_sym").unlink()
+    folder = workspace.project / "library/Parts.kicad_symdir"
+    for name in names:
+        workspace.library(folder / name, "R")
+    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.kicad_symdir", ""))
+    return folder
+
+
+def test_an_unpacked_library_is_only_its_own_folder(complete):
+    folder = _unpack(complete, "R.kicad_sym")
+    assert _codes(complete) == set()
+    (folder / "sub").mkdir()
+    (folder / "R.kicad_sym").rename(folder / "sub/R.kicad_sym")
+    assert _codes(complete) == {"missing-symbol"}
+
+
+def test_a_mac_metadata_file_breaks_an_unpacked_library_in_kicad_too(complete):
+    folder = _unpack(complete, "R.kicad_sym")
+    (folder / "._R.kicad_sym").write_bytes(b"\x00\x05\x16\x07")
+    assert _codes(complete) == {"invalid-library"}
+
+
+def test_a_library_member_that_is_a_link_out_of_the_project_is_an_error(complete):
+    folder = _unpack(complete, "Q.kicad_sym")
+    (folder / "R.kicad_sym").symlink_to(complete.library(complete.machine / "R.kicad_sym", "R"))
+    (folder / "Q.kicad_sym").unlink()
+    assert _codes(complete) == {"external-path", "missing-symbol"}
+
+
+def test_links_that_stay_inside_the_project_are_fine(complete):
+    library = complete.project / "library"
+    (library / "Parts.kicad_sym").rename(library / "Real.kicad_sym")
+    (library / "Parts.kicad_sym").symlink_to("Real.kicad_sym")
+    assert _codes(complete) == set()
+    (library / "Parts.kicad_sym").unlink()
+    (library / "Parts.kicad_sym").symlink_to(library / "Real.kicad_sym")
+    assert _codes(complete) == {"external-path"}
+
+
+def test_a_footprint_name_has_to_match_its_file_exactly(complete):
+    complete.sheet("Parts:R", footprint="Parts:pad")
+    assert _codes(complete) == {"missing-footprint"}
+
+
+OVERRIDES = {
+    "instance": '(instances (project "board" (path "/1" (footprint "Other:Pad"))))',
+    "default": '(default_instance (footprint "Other:Pad"))',
+    "variant": '(instances (project "board" (path "/1" (variant (name "B")'
+    ' (field (name "Footprint") (value "Other:Pad"))))))',
+}
+
+
+@pytest.mark.parametrize("where", sorted(OVERRIDES))
+def test_footprints_given_only_to_an_instance_or_a_variant_count(complete, where):
+    symbol = f'(symbol (lib_id "Parts:R") {OVERRIDES[where]})'
+    complete.root.write_text(f"(kicad_sch (lib_symbols) {symbol})")
+    assert _codes(complete) == {"external-library"}
+
+
+def test_forms_without_quotes_are_not_skipped(complete):
+    complete.root.write_text(
+        "(kicad_sch (lib_symbols) (symbol (lib_id Elsewhere:R) (property Footprint Parts:Pad)))"
+    )
+    assert _codes(complete) == {"external-library"}
+    complete.sheet("Parts:R")
+    complete.board.write_text("(kicad_pcb (module Elsewhere:Pad))")
+    assert _codes(complete) == {"external-library"}
+
+
+@pytest.mark.parametrize(
+    ("child", "codes"),
+    [
+        ("sub.kicad_sch", {"external-library"}),
+        ("{project}/sub.kicad_sch", {"external-library", "absolute-path"}),
+        ("Sub.kicad_sch", {"external-library", "wrong-spelling"}),
+        ("gone.kicad_sch", {"missing-path"}),
+    ],
+)
+def test_every_sheet_is_followed_or_reported(complete, child, codes):
+    complete.sheet("Elsewhere:R", path=complete.project / "sub.kicad_sch")
+    complete.sheet("Parts:R", extra=SHEET.format(child.format(project=complete.project)))
+    assert _codes(complete) == codes
+
+
+def test_a_board_that_kicad_cannot_open_is_an_error(complete):
+    complete.board.write_text("(kicad_pcb (version 20991231))")
+    assert _codes(complete) == {"invalid-board"}
+    complete.board.write_text("(kicad_sch)")
+    assert _codes(complete) == {"invalid-board"}
+    complete.board.unlink()
+    complete.board.symlink_to(complete.machine / "board.kicad_pcb")
+    assert _codes(complete) == {"external-board"}
+
+
+def test_a_schematic_from_an_unknown_kicad_is_an_error(complete):
+    text = complete.root.read_text()
+    complete.root.write_text(text.replace("(kicad_sch", "(kicad_sch (version 20991231)", 1))
+    assert "unknown-format" in _codes(complete)
+
+
+def test_seal_copies_a_custom_model_behind_a_stock_variable(workspace, monkeypatch):
+    share = workspace.machine / "share"
+    (share / "3dmodels").mkdir(parents=True)
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
+    monkeypatch.setenv("KICAD10_3DMODEL_DIR", str(workspace.machine))
+    (workspace.machine / "mine.step").write_text("mine")
+    parts = workspace.machine / "Parts.pretty"
+    model = '(model "${KICAD10_3DMODEL_DIR}/mine.step")'
+    workspace.footprint(parts, "Pad", model)
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    workspace.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" {model}))')
+    plan_seal(workspace.root).plan.apply()
+    assert _codes(workspace) == set()
+    assert "KICAD10_3DMODEL_DIR" not in workspace.board.read_text()
+    [copy] = (workspace.project / "library").rglob("*.step")
+    assert copy.read_text() == "mine"
+
+
+@pytest.mark.parametrize("placed", [True, False])
+def test_seal_keeps_the_model_of_a_footprint_as_jlc2kicad_writes_it(workspace, placed):
+    parts = workspace.machine / "footprint"
+    (parts / "packages3d").mkdir(parents=True)
+    (parts / "packages3d/part.step").write_text("ISO-10303-21;")
+    (parts / "Pad.kicad_mod").write_text(
+        '(module "Pad" (layer F.Cu) (tedit 6B2A3C12)\n'
+        "  (model packages3d/part.step\n    (offset (xyz 0 0 -0.0)) (scale (xyz 1 1 1))\n  )\n)"
+    )
+    workspace.table(("footprint", parts, ""), kind="fp", where="global")
+    workspace.library(workspace.project / "library/Parts.kicad_sym", "R")
+    workspace.table(("Parts", SYMBOLS, ""))
+    workspace.sheet("Parts:R", footprint="footprint:Pad")
+    if placed:
+        workspace.board.write_text(
+            '(kicad_pcb (footprint "footprint:Pad" (model "packages3d/part.step")))'
+        )
+    plan_seal(workspace.root).plan.apply()
+    assert _codes(workspace) == set()
+    [model] = (workspace.project / "library").rglob("*.step")
+    [module] = (workspace.project / "library").rglob("*.kicad_mod")
+    inside = "${KIPRJMOD}/" + model.relative_to(workspace.project).as_posix()
+    assert inside in module.read_text()
+    assert not placed or inside in workspace.board.read_text()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs a file nobody may read")
+def test_a_file_that_cannot_be_opened_is_an_error(complete):
+    library = complete.project / "library/Parts.kicad_sym"
+    library.chmod(0)
+    try:
+        assert "invalid-library" in _codes(complete)
+    finally:
+        library.chmod(0o600)

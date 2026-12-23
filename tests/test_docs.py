@@ -1,0 +1,114 @@
+"""The workflow in the docs, run the way GitHub Actions would run it."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from kicad_terrarium.core.audit import audit_project
+
+REPO = Path(__file__).parents[1]
+
+
+def _scripts():
+    """The scripts of the guide in order: the check itself, then KiCad's footprints."""
+    guide = (REPO / "docs/ci.md").read_text(encoding="utf-8")
+    found = re.findall(r"^ +run: \|\n(.*?)^```", guide, re.DOTALL | re.MULTILINE)
+    return [textwrap.dedent(script) for script in found]
+
+
+@pytest.fixture
+def check(tmp_path):
+    """Run the workflow's script on a copy of the sample, in a repository's folder."""
+    if shutil.which("jq") is None or shutil.which("bash") is None:
+        pytest.skip("the workflow needs bash and jq")
+    [script, _footprints] = _scripts()
+    shutil.copytree(REPO / "examples/borrowed-parts", tmp_path / "hardware")
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    program = "from kicad_terrarium.cli import app; app()"
+    (tools / "kt").write_text(f'#!/bin/sh\nexec "{sys.executable}" -c "{program}" "$@"\n')
+    (tools / "kt").chmod(0o755)
+
+    def run(project: str, folder: str = ".", options: str = "") -> subprocess.CompletedProcess[str]:
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        command = script.replace('kt verify "$PROJECT"', f'kt verify "$PROJECT" {options}')
+        return subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", command],
+            cwd=tmp_path / folder,
+            env={**os.environ, "PATH": path, "PROJECT": project},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    return run
+
+
+def test_the_workflow_puts_each_problem_on_its_file(check):
+    result = check("hardware/project/board.kicad_sch")
+    assert result.returncode == 1 and not result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("::error file=hardware/project/sym-lib-table::Parts: ")
+    assert lines[1].startswith("::error file=hardware/project/fp-lib-table::Parts: ")
+
+
+def test_the_workflow_works_for_a_project_at_the_top_of_a_repository(check):
+    result = check("board.kicad_sch", folder="hardware/project")
+    assert result.stdout.startswith("::error file=sym-lib-table::Parts: ")
+
+
+def test_the_workflow_passes_a_sealed_project(check, tmp_path):
+    kt = tmp_path / "bin/kt"
+    project = tmp_path / "hardware/project"
+    subprocess.run([kt, "seal", project], check=True, capture_output=True)
+    for options in ("", "--level sealed"):
+        result = check("hardware/project/board.kicad_sch", options=options)
+        assert (result.returncode, result.stderr) == (0, "")
+        assert result.stdout == "every used library travels or comes with KiCad\n"
+
+
+def test_the_level_in_the_workflow_makes_a_difference(check, workspace):
+    workspace.sheet("Device:R")
+    assert check(str(workspace.root)).returncode == 0
+    assert check(str(workspace.root), options="--level sealed").returncode == 1
+
+
+def test_the_workflow_says_when_it_could_not_check(check):
+    result = check("hardware/missing.kicad_sch")
+    assert result.returncode == 2
+    assert result.stdout.startswith("::error::")
+
+
+def test_the_step_for_kicads_footprints_puts_them_where_kt_looks(workspace, monkeypatch, tmp_path):
+    if shutil.which("bash") is None:
+        pytest.skip("the workflow needs bash")
+    [_check, footprints] = _scripts()
+    name = "R_0603_1608Metric"
+    release = tmp_path / "kicad-footprints-10.0.9"
+    workspace.footprint(release / "Resistor_SMD.pretty", name, '(pad "1" smd)')
+    with tarfile.open(tmp_path / "release.tar.gz", "w:gz") as archive:
+        archive.add(release, release.name)
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "curl").write_text(f'#!/bin/sh\ncat "{tmp_path}/release.tar.gz"\n')
+    (tools / "curl").chmod(0o755)
+    workspace.sheet("Device:R", footprint=f"Resistor_SMD:{name}")
+    assert [i.code for i in audit_project(workspace.root).findings] == ["unchecked-footprints"]
+
+    settings = tmp_path / "github-env"
+    path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+    places = {"RUNNER_TEMP": str(tmp_path / "runner"), "GITHUB_ENV": str(settings)}
+    subprocess.run(
+        ["bash", "-ec", footprints], env={**os.environ, "PATH": path, **places}, check=True
+    )
+    [(variable, folder)] = [line.split("=") for line in settings.read_text().splitlines()]
+    monkeypatch.setenv(variable, folder)
+    assert audit_project(workspace.root).findings == []
