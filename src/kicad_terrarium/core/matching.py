@@ -44,6 +44,7 @@ class Pair:
     """One symbol on one footprint, however often a project places the two together.
 
     ``module`` is the footprint's text, or None when this computer doesn't have it.
+    ``unconnected`` are the pins that lead nowhere inside the part, so they may have no pad.
     """
 
     symbol: str
@@ -51,6 +52,7 @@ class Pair:
     footprint: FootprintId
     module: str | None
     datasheet: Datasheet | None = None
+    unconnected: frozenset[str] = frozenset()
 
 
 def pad_names(module: str) -> list[str]:
@@ -71,6 +73,11 @@ def listed(items: Sequence[str]) -> str:
     """The items as a person would say them."""
     *others, last = items
     return f"{', '.join(others)} and {last}" if others else last
+
+
+def shortened(names: Sequence[str]) -> str:
+    """The first three names and how many more there are."""
+    return f"{', '.join(names[:3])} and {len(names) - 3} more" if len(names) > 3 else listed(names)
 
 
 def _next(name: str) -> str | None:
@@ -189,7 +196,8 @@ class Matcher:
 
     def _pads(self, pair: Pair, module: str) -> Iterator[Problem]:
         pads = pad_names(module)
-        if missing := [number for number in pair.pins if number not in pads]:
+        wired = [number for number in pair.pins if number not in pair.unconnected]
+        if missing := [number for number in wired if number not in pads]:
             yield (
                 "error",
                 "pin-pad-mismatch",

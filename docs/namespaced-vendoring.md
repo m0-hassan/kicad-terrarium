@@ -54,7 +54,7 @@ It copies only:
 
 - symbols currently used by reachable project sheets;
 - their transitive `(extends ...)` parents;
-- symbols explicitly plucked into a visible workbench library.
+- symbols you plucked, until the next `seal`, which lists and removes those that no sheet uses;
 - footprints referenced by reachable schematics or the matching board;
 - non-stock 3D files those footprints or board instances reference.
 

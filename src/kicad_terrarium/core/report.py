@@ -89,6 +89,7 @@ def scan_data(report: ScanReport) -> Data:
             {"name": name, "placements": used.placements, "symbols": sorted(used.names)}
             for name, used in report.libraries.items()
         ],
+        "problems": diagnostics_data(report.problems, report.root),
     }
 
 
@@ -134,7 +135,7 @@ def transfer_data(symbol: str, result: TransferResult, *, dry_run: bool) -> Data
         "symbol": f"{result.nickname}:{symbol}",
         "library": str(result.destination),
         "parents": result.parents,
-        **plan_data(result.plan, result.destination.parent, dry_run=dry_run),
+        **plan_data(result.plan, result.folder, dry_run=dry_run),
     }
 
 

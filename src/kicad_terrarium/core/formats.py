@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 
 from kicad_terrarium.core.discover import file_version, read_schematic
@@ -66,6 +67,15 @@ def kicad_needed(version: int, limits: dict[int, int]) -> int:
 def kicad_for_schematic(text: str) -> int:
     """The oldest supported KiCad that opens this schematic."""
     return kicad_needed(file_version(read_schematic(text)), SCHEMATIC_VERSIONS)
+
+
+def kicad_for_sheets(texts: Iterable[str]) -> int:
+    """The oldest supported KiCad that opens these sheets, as far as their formats are known."""
+    kicad = min(SCHEMATIC_VERSIONS)
+    for text in texts:
+        with suppress(ValueError):
+            kicad = max(kicad, kicad_for_schematic(text))
+    return kicad
 
 
 def _refuse_unknown_forms(owner: Node, known: frozenset[str], place: str) -> None:

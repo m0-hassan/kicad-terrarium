@@ -28,12 +28,13 @@ project are relative to it.
 - **`audit`**: `project`, `level`, `placed_parts`, `datasheet_parts` (how many of them have a
   [datasheet file](datasheets.md)), `problems`.
 - **`scan`**: `project`, `sheets`, `placements`, `libraries` with `name`, `placements`, and
-  `symbols`.
+  `symbols`, `problems`.
 - **`list`** without a target: `projects` with `name` and `path`, `left_out`,
   `missing_roots`. With a target: `source`, `libraries` with `name` and `symbols`,
   `problems`.
 - **`pluck`** and **`sprout`**: `symbol` as it is called at its destination, `library`,
-  `parents`, `dry_run`, `changes`.
+  `parents`, `dry_run`, `changes`. For `sprout` the paths in `changes` are relative to the
+  vault.
 - **`fit`**: `project`, `policy`, `assigned`, `left_unassigned` with `reference`, `value`, and
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
@@ -55,7 +56,6 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 
 | Code | Meaning |
 |---|---|
-| `absent-models` | 3D models that neither KiCad ships nor this computer has |
 | `absolute-path` | a path that only exists on this computer |
 | `backslash-path` | a path written with `\` |
 | `cache-conflict` | two sheets hold different versions of one library symbol |
@@ -93,7 +93,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `missing-symbol` | a used symbol, or its parent, isn't in its library |
 | `newer-library` | a library that needs a newer KiCad than the schematic |
 | `newer-stock-part` | one of KiCad's own parts that older releases don't have yet |
-| `nonportable-model` | a 3D model that only this computer has |
+| `nonportable-model` | a 3D model that others don't have: its path only works here, or it is in KiCad's folder but doesn't come with KiCad |
 | `nonportable-path` | a table path that only works on this computer |
 | `orphaned-sheet` | a sheet file that the project never opens |
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |

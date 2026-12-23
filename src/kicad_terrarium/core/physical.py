@@ -17,6 +17,7 @@ from kicad_terrarium.core.footprints import (
     rewrite_board_assets,
     rewrite_model_paths,
 )
+from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, unresolved_variables
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
@@ -70,11 +71,11 @@ def _model_stem(path: Path) -> str:
 
 
 class _ModelVendor:
-    def __init__(self, setup: KicadSetup, plan: OperationPlan) -> None:
+    def __init__(self, setup: KicadSetup, plan: OperationPlan, kicad: int) -> None:
         self.setup = setup
         self.project_dir = setup.project_dir
         self.plan = plan
-        self.stock = StockModels(setup)
+        self.stock = StockModels(setup, kicad)
         self.pending: dict[Path, bytes] = {}
         self.missing: set[str] = set()
         self.portable_files: set[Path] = set()
@@ -146,8 +147,9 @@ class _ModelVendor:
             return None
         if any((folder / original).is_file() for folder in (self.project_dir, base_dir)):
             return None
-        written = f"${{KICAD{self.setup.version.major}_3DMODEL_DIR}}/{original}"
-        return written if self.stock.classify(written) is StockModel.SHIPPED else None
+        written = f"${{KICAD{self.stock.kicad}_3DMODEL_DIR}}/{original}"
+        kicads = {StockModel.SHIPPED, StockModel.NAMED}
+        return written if self.stock.classify(written) in kicads else None
 
     def portable_uri(self, original: str, *, base_dir: Path, group: str) -> str:
         if is_embedded_model_path(original) or (
@@ -386,7 +388,7 @@ def extend_seal_plan(
     boards = [board_text] if board_text is not None else []
     sources = plan_sources(tables, wanted, stock, boards, plan.read_text)
 
-    vendor = _ModelVendor(setup, plan)
+    vendor = _ModelVendor(setup, plan, kicad_for_sheets(sheets.values()))
     results = [
         _seal_owned_footprints(used, wanted[used.nickname], sources, vendor, plan)
         for used in sources.owned

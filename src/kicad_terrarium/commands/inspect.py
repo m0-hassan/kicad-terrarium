@@ -50,6 +50,8 @@ def scan(
         f"[bold]{escape(root.name)}[/bold]  {counted(len(result.sheets), 'sheet')}, "
         f"{counted(result.placements, 'symbol placement')}"
     )
+    for problem in result.problems:
+        say(WARNING, problem.message)
     for library, used in result.libraries.items():
         console().print(f"  [bold]{escape(library)}[/bold]  {used.placements}")
         if precise:

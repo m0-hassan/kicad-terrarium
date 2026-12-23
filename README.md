@@ -298,7 +298,8 @@ when `seal` refuses.
 - It has no account, no cloud, no background process, and it sends nothing anywhere.
 - It doesn't choose or download parts.
 - It doesn't replace KiCad's ERC and DRC, or an engineer who looks at the design.
-- It can't take parts out of database or HTTP libraries. It stops and says so.
+- It can't take parts out of database or HTTP libraries, or work on a project with several
+  top-level sheets. It stops and says so.
 
 ## More
 
@@ -309,6 +310,8 @@ when `seal` refuses.
 - [From an LCSC part number to a sealed project](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/jlc2kicad.md)
 - [The JSON output](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/json.md)
 - [Why sealed libraries get their own names](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/namespaced-vendoring.md)
+
+If kt is wrong about your project, please [open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
 
 ## Develop
 

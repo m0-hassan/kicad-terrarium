@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from enum import Enum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from kicad_terrarium.core.footprints import (
     EMBEDDED_PREFIX,
@@ -27,47 +27,47 @@ class StockModel(Enum):
     """What a path below KiCad's own model folder turns out to be."""
 
     SHIPPED = "part of KiCad's own model library"
-    CUSTOM = "a file that somebody put there, or somewhere else behind a changed variable"
-    ABSENT = "neither shipped with KiCad nor found on this computer"
+    NAMED = "a model that KiCad's own parts ask for, although KiCad doesn't come with it"
+    CUSTOM = "somebody's own, whether or not this computer has it"
     UNKNOWN = "impossible to tell, because kt has no list for this version of KiCad"
 
 
 class StockModels:
     """KiCad's own 3D models, to tell them from custom ones behind the same variable."""
 
-    def __init__(self, setup: KicadSetup) -> None:
+    def __init__(self, setup: KicadSetup, kicad: int) -> None:
         self.setup = setup
-        self.stock = stock_libraries(setup.version.major)
+        self.kicad = kicad
+        self.stock = stock_libraries(kicad)
 
     def classify(self, written: str) -> StockModel:
         if self.stock is None:
             return StockModel.UNKNOWN
-        if self.stock.has_model(stock_model_tail(written)):
+        model = stock_model_tail(written)
+        if self.stock.has_model(model):
             return StockModel.SHIPPED
-        place = self.setup.expand(written)
-        return StockModel.CUSTOM if place.is_file() else StockModel.ABSENT
+        if self.stock.knows_model(model) and not self.setup.expand(written).is_file():
+            return StockModel.NAMED
+        return StockModel.CUSTOM
 
 
 class ModelChecker:
     """Checks every 3D model reference of one project and remembers what it saw."""
 
-    def __init__(self, files: ProjectFiles, setup: KicadSetup) -> None:
+    def __init__(self, files: ProjectFiles, setup: KicadSetup, kicad: int) -> None:
         self.files = files
-        self.stock = StockModels(setup)
+        self.stock = StockModels(setup, kicad)
         self.found: set[Path] = set()
         self.unknown: set[str] = set()
-        self.absent: set[str] = set()
 
     def _stock_problem(self, written: str) -> tuple[str, str] | None:
         state = self.stock.classify(written)
         if state is StockModel.CUSTOM:
             return "nonportable-model", (
-                f"3D model isn't one of KiCad's own, it only exists on this computer: {written}"
+                f"3D model doesn't come with KiCad, so others don't have it: {written}"
             )
         if state is StockModel.UNKNOWN:
             self.unknown.add(written)
-        elif state is StockModel.ABSENT:
-            self.absent.add(written)
         return None
 
     def _embedded_problem(
@@ -115,28 +115,11 @@ class ModelChecker:
         return Diagnostic("error", f"{owner.name}: {message}", owner, code)
 
     def notes(self, project_file: Path) -> list[Diagnostic]:
-        """One line each for models that kt couldn't judge or that nobody will see."""
-        notes: list[Diagnostic] = []
-        if self.unknown:
-            notes.append(
-                Diagnostic(
-                    "warning",
-                    f"{len(self.unknown)} of KiCad's own 3D models were not checked, because this "
-                    f"version of kt has no list for KiCad {self.stock.setup.version.major}",
-                    project_file,
-                    "unchecked-models",
-                )
-            )
-        if self.absent:
-            names = sorted(PurePosixPath(stock_model_tail(item)).name for item in self.absent)
-            more = f" and {len(names) - 3} more" if len(names) > 3 else ""
-            notes.append(
-                Diagnostic(
-                    "warning",
-                    f"{len(names)} 3D model(s) are not in KiCad's own library or on this "
-                    f"computer: {', '.join(names[:3])}{more}",
-                    project_file,
-                    "absent-models",
-                )
-            )
-        return notes
+        """One line for all the models that kt couldn't judge."""
+        if not self.unknown:
+            return []
+        message = (
+            f"{len(self.unknown)} of KiCad's own 3D models were not checked, because this "
+            f"version of kt has no list for KiCad {self.stock.kicad}"
+        )
+        return [Diagnostic("warning", message, project_file, "unchecked-models")]

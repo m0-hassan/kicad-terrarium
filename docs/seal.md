@@ -64,7 +64,8 @@ all others:
   with a `${KIPRJMOD}` path.
 
 KiCad's own 3D models are a normal part of its installation, so kt leaves them there. They are on
-the list too, so a model of yours in KiCad's folder isn't taken for one of them.
+the list too, so a model of yours in KiCad's folder isn't taken for one of them. Nearly half of
+KiCad's footprints name a model that doesn't exist yet. kt knows these names and accepts them.
 
 `seal` doesn't copy SPICE models and drawing sheets. If one lies outside the project, `verify`
 warns, but still passes.

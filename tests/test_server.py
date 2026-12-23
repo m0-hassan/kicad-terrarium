@@ -117,6 +117,25 @@ def test_a_request_that_cannot_be_done_says_why(sample, tool, arguments, reason)
     assert failed and reason in text
 
 
+def test_a_source_without_a_library_is_not_an_empty_answer(workspace):
+    text, failed = _call("list_symbols", source=str(workspace.machine / "gone"))
+    assert failed and "no readable symbol libraries found" in text
+
+
+def test_a_check_with_too_many_problems_names_the_errors_first(sample, monkeypatch):
+    complete, _failed = _call("audit", project=str(sample))
+    levels = [item["level"] for item in complete["problems"]]
+    assert "truncated" not in complete and "error" in levels
+    monkeypatch.setattr(server, "MOST_PROBLEMS", 1)
+    monkeypatch.setattr(
+        server.report,
+        "audit_data",
+        lambda *_: {"problems": [{"level": "warning"}, {"level": "error"}]},
+    )
+    data, _failed = _call("audit", project=str(sample))
+    assert data["truncated"] is True and data["problems"] == [{"level": "error"}]
+
+
 def test_long_symbol_lists_are_cut_and_can_be_searched(tmp_path, workspace, monkeypatch):
     monkeypatch.setattr(server, "MOST_SYMBOLS", 3)
     library = workspace.library(tmp_path / "Big.kicad_sym", "A1", "A2", "B1", "B2")

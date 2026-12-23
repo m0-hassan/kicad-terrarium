@@ -107,6 +107,29 @@ def test_text_that_looks_like_a_pad_is_not_a_pad(workspace):
     assert _codes(workspace) == ["pin-pad-mismatch"]
 
 
+def test_a_pin_that_leads_nowhere_needs_no_pad(workspace):
+    _part(workspace, cache={"Parts:R": "123"})
+    assert _codes(workspace) == ["pin-pad-mismatch"]
+    drawn, third = workspace.root.read_text(), '{} line (number "3")'
+    unconnected = drawn.replace(third.format("passive"), third.format("no_connect"))
+    workspace.root.write_text(unconnected)
+    assert _codes(workspace) == []
+
+
+def test_a_footprint_library_that_is_not_here_is_one_finding(workspace):
+    _part(workspace, cache={"Parts:R": "12"})
+    placed = "".join(
+        f'(symbol (lib_id "Parts:R") (property "Reference" "R{number}")'
+        ' (property "Footprint" "Gone:Pad"))'
+        for number in (10, 2, 3, 4)
+    )
+    drawn = workspace.root.read_text().rstrip().removesuffix(")")
+    workspace.root.write_text(f"{drawn}{placed})")
+    [finding] = audit_project(workspace.root).findings
+    assert finding.code == "unknown-footprint-library"
+    assert finding.message.startswith("R2, R3, R4 and 1 more: footprint library 'Gone' is")
+
+
 def test_nested_projects_and_backups_are_not_orphaned_sheets(workspace):
     for name in ("board-backups/old", "_autosave-x", "panel/panel", "stray"):
         sheet = workspace.project / f"{name}.kicad_sch"

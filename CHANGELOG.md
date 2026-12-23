@@ -34,7 +34,8 @@ can use it.
   `datasheets/<part>.json`, or let an assistant do it, and kt reports swapped and missing pins,
   other pin names, and pads that are in the wrong place. `docs/datasheets.md` has the details.
 - Without a datasheet, `audit` finds pads that no pin uses, diodes that would be fitted
-  backwards, and chips whose pads are numbered the wrong way round.
+  backwards, and chips whose pads are numbered the wrong way round. A pin that KiCad marks as
+  unconnected may have no pad.
 - `kt mcp` lets AI assistants use the checks and previews over the Model Context Protocol.
   None of its tools writes a file. It needs Python 3.11 and `kicad-terrarium[mcp]`.
 - `--json` works on every command except `init`, `browse` and `mcp`. `docs/json.md` describes
@@ -43,6 +44,7 @@ can use it.
 - `docs/ci.md` has a GitHub Actions workflow that checks a project on every push, and
   `docs/jlc2kicad.md` shows how to use parts from JLC2KiCad.
 - `examples/borrowed-parts` is a small project to try kt on.
+- `sprout` adds to the vault's library of the same name, also when it is in a subfolder.
 - `list` and `browse` leave out backup folders and what matches the new `project_ignore`
   setting. `list --all` shows them.
 - Large boards are checked in seconds.
@@ -58,7 +60,8 @@ can use it.
 - footprints that only one sheet instance or design variant uses;
 - parts that somebody changed inside KiCad's own library. Nobody else has that version, so
   `seal` copies it and `audit` reports it as `edited-kicad-part`;
-- your own 3D models inside KiCad's model folder. Every model that KiCad ships is on kt's list;
+- your own 3D models inside KiCad's model folder, also on a computer that doesn't have them.
+  Every model that KiCad ships is on kt's list;
 - a part whose sheet has no copy of its symbol, so KiCad can't draw or connect it;
 - SPICE models and drawing sheets outside the project, as a warning;
 - a sealed symbol that would lose its footprint when it is placed again.

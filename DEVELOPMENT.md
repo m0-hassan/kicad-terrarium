@@ -206,7 +206,8 @@ Footprint sealing mirrors those principles:
 - copy non-stock external model files to content-stable project paths;
 - leave project-contained, embedded, and standard KiCad model paths in place;
 - let the custom design rules in `.kicad_dru` follow a renamed library, and fail the plan
-  if a pattern in them would then cover other footprints;
+  if a pattern in them would then cover other footprints. A single quote only opens a text
+  inside a condition, never in a comment or a rule's name;
 - fail the complete plan if an assigned footprint or custom model is unavailable.
 
 The standard KiCad 3D-model catalog is an accepted installation dependency. Do
@@ -543,7 +544,9 @@ pad a mapped pin belongs to, so it says that it didn't compare them.
 - Build both wheel and sdist and run `twine check`.
 - When KiCad releases new libraries, rebuild the lists of its own parts with
   `tools/list_stock_libraries.py`. It reads the official repositories. An installed KiCad
-  isn't a safe source, because people edit its libraries. Without a list for a KiCad version
+  isn't a safe source, because people edit its libraries. The lists also name 3D models that
+  don't exist: 47 % of the footprints in KiCad 10.0.9 ask for one, so a missing model there is
+  normal, and any other name is somebody's own model. Without a list for a KiCad version
   `seal` refuses its projects, so a new major version needs one before kt supports it. After
   a change in `core/fingerprints.py` write all lists again; a test fails until you do.
 - `docs/ci.md` is run by `tests/test_docs.py`, except for the download in its second script.

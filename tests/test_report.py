@@ -89,9 +89,12 @@ def test_library_commands_as_json(sample, tmp_path):
     assert _json("list", parts)["libraries"] == [{"name": "Parts", "symbols": ["R"]}]
     sprouted = _json("sprout", "R", "--from", parts, "--library", "passives")
     assert sprouted["library"] == str(tmp_path / "vault/passives.kicad_sym")
+    assert sprouted["changes"][-1]["path"] == "passives.kicad_sym"
     plucked = _json("pluck", "R", "--into", sample, "--dry-run")
     assert plucked["symbol"] == "Terrarium__passives:R"
-    assert plucked["dry_run"] is True and plucked["changes"]
+    paths = [item["path"] for item in plucked["changes"] if item["action"] == "write"]
+    assert plucked["dry_run"] is True
+    assert paths == ["library/terrarium/passives.kicad_sym", "sym-lib-table"]
     assert _json("fit", sample)["assigned"] == []
 
 

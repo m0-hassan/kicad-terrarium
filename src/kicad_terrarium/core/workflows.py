@@ -60,7 +60,10 @@ from kicad_terrarium.core.tables import NewRow, set_rows, validate_library_nickn
 
 @dataclass(frozen=True)
 class TransferResult:
+    """``folder`` is the project or the vault that the symbol goes into."""
+
     nickname: str
+    folder: Path
     destination: Path
     parents: list[str]
     plan: OperationPlan
@@ -159,7 +162,32 @@ def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
     )
     plan.write(destination, output, f"add {source.symbol} to {nickname}")
     plan.write(table, set_rows(table_text, table.name, {nickname: row}), f"register {nickname}")
-    return TransferResult(nickname, destination, sorted(additions.keys() - {source.symbol}), plan)
+    parents = sorted(additions.keys() - {source.symbol})
+    return TransferResult(nickname, project_dir, destination, parents, plan)
+
+
+def _library_in_vault(source: LibrarySource, vault: Path) -> str:
+    """The vault library that takes a symbol from this one: its namesake, at any depth.
+
+    Of several, the one that the source came from has the same folders. A new library is
+    created at the top.
+    """
+    if not vault.is_dir():
+        return source.nickname
+    namesakes = [
+        library
+        for library in discover_libraries(vault, problems=[])
+        if library.nickname == source.nickname
+    ]
+    origins = [item for item in namesakes if f"/{source.selector}".endswith(f"/{item.selector}")]
+    if origins:
+        return max(origins, key=lambda item: len(item.group)).selector
+    if len(namesakes) > 1:
+        raise WorkflowError(
+            f"the vault has several libraries called {source.nickname}: "
+            f"{', '.join(item.selector for item in namesakes)}; choose one with --library"
+        )
+    return namesakes[0].selector if namesakes else source.nickname
 
 
 def _safe_vault_destination(vault: Path, library: str | None, fallback: str) -> tuple[Path, str]:
@@ -211,15 +239,18 @@ def plan_sprout(
     library: str | None = None,
 ) -> TransferResult:
     """Plan a symbol transfer into a file vault or nested library folder."""
-    destination, nickname = _safe_vault_destination(vault, library, source.library.nickname)
-    plan = OperationPlan(destination.parent if vault.suffix == ".kicad_sym" else vault)
+    home = source.library.nickname if library else _library_in_vault(source.library, vault)
+    destination, nickname = _safe_vault_destination(vault, library, home)
+    folder = destination.parent if vault.suffix == ".kicad_sym" else vault
+    plan = OperationPlan(folder)
     for file in source.library.files:
         plan.guard(file)
     additions = _symbol_additions(source)
     existing = plan.read_text(destination) if destination.is_file() else None
     output = merge_symbols(existing, additions, destination)
     plan.write(destination, output, f"sprout {source.symbol} into {nickname}")
-    return TransferResult(nickname, destination, sorted(additions.keys() - {source.symbol}), plan)
+    parents = sorted(additions.keys() - {source.symbol})
+    return TransferResult(nickname, folder.resolve(), destination, parents, plan)
 
 
 def _check_owned_symbols(

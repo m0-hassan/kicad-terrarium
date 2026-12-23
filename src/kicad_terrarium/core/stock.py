@@ -36,6 +36,15 @@ def stock_row_name(uri: str) -> str | None:
     return match[1] if match else None
 
 
+def _model_name(path: str) -> tuple[str, str] | None:
+    """The folder and the name of a 3D model below KiCad's model folder, without its format.
+
+    KiCad ships only STEP files now, but takes one for the same model in another format.
+    """
+    match = _MODEL.fullmatch(re.sub("/+", "/", path))
+    return (match[1], match[2]) if match else None
+
+
 def stock_name(nickname: str, entry: LibraryEntry | None) -> str | None:
     """The library of KiCad's own that other computers find under a nickname.
 
@@ -73,17 +82,26 @@ class StockLibraries:
         )
 
     def has_model(self, path: str) -> bool:
-        """Whether any release has this 3D model below its model folder.
-
-        KiCad ships only STEP files now, but takes one for the same model in another format.
-        """
-        match = _MODEL.fullmatch(path)
-        if match is None:
+        """Whether any release has this 3D model below its model folder."""
+        model = _model_name(path)
+        if model is None:
             return False
+        library, name = model
         listed = self.content["models"]
-        return (
-            match[2] in listed["steady"].get(match[1], ())
-            or ":".join(match.groups()) in (listed["changed"])
+        return name in listed["steady"].get(library, ()) or f"{library}:{name}" in listed["changed"]
+
+    def knows_model(self, path: str) -> bool:
+        """Whether KiCad has a name for this 3D model, even if no release has the file.
+
+        Nearly half of KiCad's footprints ask for a model that nobody has drawn yet, mostly one
+        with the footprint's own name. Models that only an older KiCad had count as well.
+        """
+        model = _model_name(path)
+        if model is None:
+            return False
+        library, name = model
+        return name in self.content["models"]["named"].get(library, ()) or (
+            self.releases_with("footprints", library, name) is not None
         )
 
     def always_has(self, kind: StockKind, library: str, names: Iterable[str]) -> bool:

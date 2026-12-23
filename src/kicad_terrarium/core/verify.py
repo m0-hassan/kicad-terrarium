@@ -106,7 +106,6 @@ class _Verifier:
         self.root = root
         self.report = report
         self.files = ProjectFiles(root.parent)
-        self.models = ModelChecker(self.files, find_setup(root))
         self.kicad = OLDEST_SUPPORTED
 
     def note(
@@ -121,6 +120,7 @@ class _Verifier:
         self.report.diagnostics += tree.problems
         sheets = [sheet for sheet in tree.sheets if self._is_readable_format(sheet)]
         texts = {sheet: read_utf8(sheet) for sheet in sheets}
+        self.models = ModelChecker(self.files, find_setup(self.root), self.kicad)
         symbols = self._valid_ids(placed_ids(sheets), SymbolId.parse, "invalid-symbol-id", {})
         self._check_symbols(symbols)
         self._check_copies(texts)

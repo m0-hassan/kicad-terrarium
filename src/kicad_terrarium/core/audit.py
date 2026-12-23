@@ -27,11 +27,11 @@ from kicad_terrarium.core.footprints import (
     read_board,
     read_footprint,
 )
-from kicad_terrarium.core.formats import kicad_for_schematic
+from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.io import read_utf8
-from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
+from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
-from kicad_terrarium.core.matching import Matcher, Pair, listed, number_order
+from kicad_terrarium.core.matching import Matcher, Pair, listed, number_order, shortened
 from kicad_terrarium.core.model_files import ModelChecker
 from kicad_terrarium.core.models import (
     DEFAULT_LEVEL,
@@ -94,6 +94,21 @@ def cache_symbol_pins(sheet_text: str) -> dict[str, dict[str, str]]:
     return {name: _pins(symbol) for name, symbol in cached_symbols(sheet_text)}
 
 
+def unconnected_pins(sheet_text: str) -> dict[str, frozenset[str]]:
+    """The pins of each stored definition that KiCad shows as unconnected inside the part."""
+    found: dict[str, frozenset[str]] = {}
+    for name, symbol in cached_symbols(sheet_text):
+        types: dict[str, set[str | None]] = {}
+        for pin in symbol.walk():
+            if pin.head == "pin":
+                for number in pin_numbers(pin.value_of("number") or ""):
+                    types.setdefault(number, set()).add(pin.text())
+        found[name] = frozenset(
+            number for number, kinds in types.items() if kinds == {"no_connect"}
+        )
+    return found
+
+
 def mapped_symbols(sheet_text: str) -> set[str]:
     """Definitions stored in a schematic that carry KiCad 11 pin maps, by name."""
     return {
@@ -123,6 +138,7 @@ class _Placement:
     sheet: Path
     item: PlacedSymbol
     pins: dict[str, str] | None
+    unconnected: frozenset[str]
     mapped: bool
 
 
@@ -135,24 +151,12 @@ class _Match:
     references: list[str] = field(default_factory=list)
 
 
-def _kicads_list(sheets: list[Path]) -> StockLibraries | None:
-    """What the KiCad version that the project needs ships itself."""
-    kicad = OLDEST_SUPPORTED
-    for sheet in sheets:
-        try:
-            kicad = max(kicad, kicad_for_schematic(read_utf8(sheet)))
-        except ValueError:
-            continue
-    return stock_libraries(kicad)
-
-
 class _Auditor:
     def __init__(self, root: Path, level: Level) -> None:
         self.root = root
         self.level = level
         self.files = ProjectFiles(root.parent)
         self.setup = find_setup(root)
-        self.models = ModelChecker(self.files, self.setup)
         self.report = AuditReport()
         self.modules: dict[Path, Node] = {}
         self.matcher = Matcher(self.setup)
@@ -161,6 +165,7 @@ class _Auditor:
         self.named: set[str] = set()
         self.stock: StockLibraries | None = None
         self.not_here: Counter[str] = Counter()
+        self.unavailable: dict[str, list[_Placement]] = {}
 
     def note(self, code: str, message: str, path: Path, level: DiagnosticLevel = "error") -> None:
         self.report.findings.append(Diagnostic(level, message, path, code))
@@ -168,7 +173,9 @@ class _Auditor:
     def run(self) -> AuditReport:
         tree = read_sheet_tree(self.root)
         self.report.findings += tree.problems
-        self.stock = _kicads_list(tree.sheets)
+        kicad = kicad_for_sheets(read_utf8(sheet) for sheet in tree.sheets)
+        self.stock = stock_libraries(kicad)
+        self.models = ModelChecker(self.files, self.setup, kicad)
         self._check_copies(tree.sheets)
         self._read_datasheets()
         placements = [item for sheet in tree.sheets for item in self._placements(sheet)]
@@ -181,6 +188,7 @@ class _Auditor:
         for placement in placements:
             self._check_placement(placement, libraries)
         self._check_matches()
+        self._report_unavailable(libraries)
         self._report_not_here()
         self._check_defaults(placements, libraries)
         for path, footprint in sorted(self.modules.items()):
@@ -229,7 +237,7 @@ class _Auditor:
     def _placements(self, sheet: Path) -> Iterator[_Placement]:
         """Parts that end up on the board, with one entry for all units of a part."""
         text = read_utf8(sheet)
-        pins = cache_symbol_pins(text)
+        pins, unconnected = cache_symbol_pins(text), unconnected_pins(text)
         mapped = mapped_symbols(text)
         seen: set[tuple[str, str, str]] = set()
         for item in placed_symbols(text):
@@ -242,6 +250,7 @@ class _Auditor:
                 sheet,
                 item,
                 pins.get(item.definition),
+                unconnected.get(item.definition, frozenset()),
                 item.remapped or item.definition in mapped,
             )
 
@@ -389,13 +398,7 @@ class _Auditor:
         elif library is not None and library.path.is_dir():
             folder = library.path
         else:
-            reason = libraries.problems.get(link.library)
-            self.note(
-                "unknown-footprint-library",
-                f"{reference}: footprint library {link.library!r} is unavailable"
-                + (f": {reason.message}" if reason is not None else ""),
-                sheet,
-            )
+            self.unavailable.setdefault(link.library, []).append(placement)
             return None
         module = folder / f"{link.name}.kicad_mod"
         if not module.is_file() and not (shipped and self._kicad_has(shipped, link.name)):
@@ -447,8 +450,9 @@ class _Auditor:
             return
         datasheet = self._datasheet(item)
         footprint, name = FootprintId.parse(item.footprint), item.symbol_id.name
-        same = (name, frozenset(placement.pins.items()), footprint, datasheet and datasheet.path)
-        pair = Pair(name, placement.pins, footprint, text, datasheet)
+        pair = Pair(name, placement.pins, footprint, text, datasheet, placement.unconnected)
+        pins = frozenset(placement.pins.items())
+        same = (name, pins, placement.unconnected, footprint, datasheet and datasheet.path)
         file = module if text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
 
@@ -478,16 +482,26 @@ class _Auditor:
                     "warning",
                 )
 
+    def _report_unavailable(self, libraries: ResolutionResult) -> None:
+        """One line for each footprint library that this computer can't open."""
+        for name, placements in sorted(self.unavailable.items()):
+            references = {placement.item.reference for placement in placements}
+            reason = libraries.problems.get(name)
+            self.note(
+                "unknown-footprint-library",
+                f"{shortened(sorted(references, key=number_order))}: footprint library {name!r} is "
+                "unavailable" + (f": {reason.message}" if reason is not None else ""),
+                placements[0].sheet,
+            )
+
     def _report_not_here(self) -> None:
         """One line for all parts whose footprint only other computers have."""
         if not self.not_here:
             return
-        names = sorted(self.not_here)
-        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
         self.note(
             "unchecked-footprints",
             f"{self.not_here.total()} placed part(s) weren't compared with their pads, because "
-            f"this computer doesn't have KiCad's own {', '.join(names[:3])}{more}",
+            f"this computer doesn't have KiCad's own {shortened(sorted(self.not_here))}",
             self.root,
             "warning",
         )

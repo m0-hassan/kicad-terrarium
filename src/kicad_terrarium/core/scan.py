@@ -5,8 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kicad_terrarium.core.models import SymbolId
-from kicad_terrarium.core.project import ProjectError, placed_ids, read_sheet_tree
+from kicad_terrarium.core.models import Diagnostic, SymbolId
+from kicad_terrarium.core.project import (
+    ProjectError,
+    placed_ids,
+    read_sheet_tree,
+    root_to_check,
+)
 
 
 @dataclass
@@ -22,6 +27,7 @@ class ScanReport:
     root: Path
     sheets: list[Path]
     libraries: dict[str, UsedSymbols]
+    problems: list[Diagnostic]
 
     @property
     def placements(self) -> int:
@@ -30,7 +36,8 @@ class ScanReport:
 
 def scan_project(root: Path) -> ScanReport:
     """Count placements by library across every reachable sheet, most used first."""
-    tree = read_sheet_tree(root)
+    sheet, problems = root_to_check(root)
+    tree = read_sheet_tree(sheet)
     libraries: dict[str, UsedSymbols] = {}
     for value in placed_ids(tree.sheets):
         symbol = SymbolId.parse(value)
@@ -40,4 +47,4 @@ def scan_project(root: Path) -> ScanReport:
     if not tree.complete:
         raise ProjectError(tree.problems[-1].message)
     ordered = sorted(libraries.items(), key=lambda item: -item[1].placements)
-    return ScanReport(root, tree.sheets, dict(ordered))
+    return ScanReport(sheet, tree.sheets, dict(ordered), problems)

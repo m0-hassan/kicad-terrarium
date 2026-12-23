@@ -9,6 +9,7 @@ from fnmatch import fnmatchcase
 from kicad_terrarium.core.discover import lib_id_word, read_schematic, symbol_name
 from kicad_terrarium.core.sexpr import Node, Replacement, apply_replacements
 
+_RULE_WORD = re.compile(r'^[ \t]*#.*$|"(?:[^"\\]|\\.)*"|[^\s()"]+', re.MULTILINE)
 _RULE_TEXT = re.compile(r"(Library_Link\s*[=!]=\s*)?'([^'\r\n]*)'")
 
 
@@ -87,6 +88,9 @@ def repoint_rules(text: str, mapping: Mapping[str, str], used: Iterable[str]) ->
     stop covering one of them, or start to, is refused, because the board would then pass a
     check that its designer wanted to fail. A rule that has the new nickname already is what
     a seal that was cut off has left.
+
+    Quotes only belong together inside one word of the file. An apostrophe in a rule's name
+    doesn't open one, and comments are left alone.
     """
     moved = [(name, name.partition(":")[0]) for name in used]
 
@@ -107,4 +111,8 @@ def repoint_rules(text: str, mapping: Mapping[str, str], used: Iterable[str]) ->
             )
         return f"{link}'{new}'"
 
-    return _RULE_TEXT.sub(follow, text)
+    def rewrite(match: re.Match[str]) -> str:
+        word = match[0]
+        return word if word.lstrip().startswith("#") else _RULE_TEXT.sub(follow, word)
+
+    return _RULE_WORD.sub(rewrite, text)

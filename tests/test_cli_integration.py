@@ -610,3 +610,17 @@ def test_the_seal_preview_shows_where_everything_comes_from(workspace):
     assert f"from{source}" in shown
     assert "library/Mine.kicad_sym,whichnolibrarytablelisted" in shown
     assert "13Dmodelcan'tbefound" in shown and "/gone/part.step" in shown
+
+
+def test_scan_says_what_it_leaves_out(workspace):
+    """Its counts would be taken for the whole project's."""
+    workspace.sheet("Parts:R")
+    child = workspace.project / "child.kicad_sch"
+    child.write_text(workspace.root.read_text())
+    result = runner.invoke(app, ["scan", str(child)])
+    assert result.exit_code == 0 and "only this part of the project" in result.stdout
+    sheets = [{"filename": "board.kicad_sch"}, {"filename": "child.kicad_sch"}]
+    settings = workspace.root.with_suffix(".kicad_pro")
+    settings.write_text(json.dumps({"schematic": {"top_level_sheets": sheets}}))
+    result = runner.invoke(app, ["scan", str(workspace.root)])
+    assert result.exit_code == 2 and "2 top-level sheets" in result.output.replace("\n", " ")

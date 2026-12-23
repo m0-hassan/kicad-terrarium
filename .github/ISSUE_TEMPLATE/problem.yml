@@ -1,0 +1,31 @@
+name: Something is wrong
+description: kt reports a problem that isn't there, misses one, stops, or changes something it shouldn't.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: The command and everything it printed
+      description: It can contain names and paths of your project. Replace what you don't want to show.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: What `kt --version` prints, your KiCad version, and your system.
+      placeholder: kicad-terrarium 0.3.0, KiCad 10.0.9, Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: An example
+      description: A small project or a single part that shows it helps most. Attach it as a .zip file if you may share it.

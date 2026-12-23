@@ -199,7 +199,11 @@ MODELLED = '(kicad_pcb (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{
     [
         ("Resistor_SMD.3dshapes/R_0603_1608Metric.step", set()),
         ("Resistor_SMD.3dshapes/R_0603_1608Metric.wrl", set()),
-        ("Resistor_SMD.3dshapes/gone.step", {"absent-models"}),
+        ("/Resistor_SMD.3dshapes/R_0603_1608Metric.step", set()),
+        ("Connector_USB.3dshapes/USB_A_Connfly_DS1095.step", set()),
+        ("Connector_USB.3dshapes/USB_A_Connfly_DS1098_Horizontal.step", {"nonportable-model"}),
+        ("Resistors_SMD.3dshapes/R_0603.wrl", set()),
+        ("Resistor_SMD.3dshapes/gone.step", {"nonportable-model"}),
         ("Resistor_SMD.3dshapes/mine.step", {"nonportable-model"}),
         ("Mine.3dshapes/mine.step", {"nonportable-model"}),
         ("mine.step", {"nonportable-model"}),
@@ -208,13 +212,29 @@ MODELLED = '(kicad_pcb (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{
 def test_only_the_models_that_kicad_ships_can_stay_in_its_folder(
     complete, monkeypatch, name, codes
 ):
-    """Neither a folder variable that was changed nor a file added to KiCad's folder travels."""
+    """Neither a folder variable that was changed nor a file added to KiCad's folder travels.
+
+    A name that KiCad's own footprints use, now or in KiCad 4, says nothing about a project.
+    """
     monkeypatch.setenv("KICAD10_3DMODEL_DIR", str(complete.machine))
-    for mine in ("mine.step", "Mine.3dshapes/mine.step", "Resistor_SMD.3dshapes/mine.step"):
+    for mine in (
+        "mine.step",
+        "Mine.3dshapes/mine.step",
+        "Resistor_SMD.3dshapes/mine.step",
+        "Connector_USB.3dshapes/USB_A_Connfly_DS1098_Horizontal.step",
+    ):
         (complete.machine / mine).parent.mkdir(exist_ok=True)
         (complete.machine / mine).write_text("mine")
     complete.board.write_text(MODELLED.format(name))
     assert _codes(complete) == codes
+
+
+def test_the_list_of_models_belongs_to_the_projects_format(complete):
+    """KiCad 9 may have saved it last, and nobody has a list for that."""
+    text = complete.root.read_text()
+    complete.root.write_text(text.replace("(kicad_sch", '(kicad_sch (generator_version "9.0")', 1))
+    complete.board.write_text(MODELLED.format("Resistor_SMD.3dshapes/R_0603_1608Metric.step"))
+    assert _codes(complete) == set()
 
 
 def test_stock_models_are_a_warning_without_a_list_for_this_kicad(complete, monkeypatch):

@@ -321,6 +321,13 @@ def _modelled_board(workspace, path="models/part.step"):
     return parts
 
 
+def test_seal_names_a_model_of_somebodys_own_that_it_cannot_find(workspace):
+    """On the computer that has the file, the same path is copied."""
+    path = "${KICAD10_3DMODEL_DIR}/Mine.3dshapes/mine.step"
+    _modelled_board(workspace, path)
+    assert plan_seal(workspace.root).missing_models == (path,)
+
+
 @pytest.mark.parametrize("places", [("project",), ("library",), ("project", "library")])
 def test_relative_models_are_found_where_kicad_finds_them(workspace, places):
     parts = _modelled_board(workspace)
@@ -401,6 +408,27 @@ def test_sprout_refuses_vaults_it_would_break(workspace):
         plan_sprout(chosen, vault, library="Unpacked")
     with pytest.raises(WorkflowError, match="use that spelling"):
         plan_sprout(chosen, vault, library="passives")
+
+
+def test_sprout_adds_to_the_library_of_that_name_wherever_it_is(workspace):
+    source = workspace.library(workspace.project / "library/sensors/Air.kicad_sym", "A")
+    [chosen] = find_symbol_sources(workspace.project, "A")
+    vault = workspace.machine / "vault"
+    vault.mkdir()
+
+    def destination():
+        return plan_sprout(chosen, vault).destination.relative_to(vault).as_posix()
+
+    assert destination() == "Air.kicad_sym"
+    workspace.library(vault / "gas/Air.kicad_sym", "B")
+    assert destination() == "gas/Air.kicad_sym"
+    workspace.library(vault / "old/Air.kicad_sym", "B")
+    with pytest.raises(WorkflowError, match="gas/Air, old/Air; choose one with --library"):
+        destination()
+    workspace.library(vault / "sensors/Air.kicad_sym", "B")
+    assert destination() == "sensors/Air.kicad_sym"
+    [plain] = find_symbol_sources(source, "A")
+    assert plan_sprout(plain, vault, library="gas/Air").destination == vault / "gas/Air.kicad_sym"
 
 
 def test_sprout_follows_a_link_the_user_configured_as_the_vault(workspace):
@@ -517,6 +545,19 @@ def test_design_rules_follow_a_library_to_its_new_name(workspace):
     plan_seal(workspace.root).plan.apply()
     assert rule.format("Terrarium__Parts") in rules.read_text()
     assert plan_seal(workspace.root).plan.changes == []
+
+
+def test_an_apostrophe_in_a_rules_name_or_a_comment_opens_no_quote(workspace):
+    """Otherwise the rule keeps the old library name, and stops working without a word."""
+    rules = _named_in_rules(workspace, "")
+    text = """(version 1)
+  # that's what 'Parts:Pad' is for
+(rule "don't crowd the sensor" (condition "A.memberOfFootprint('{0}:Pad')"))
+(rule plain (condition A.Library_Link=='{0}:Pad'))
+"""
+    rules.write_text(text.format("Parts"))
+    plan_seal(workspace.root).plan.apply()
+    assert rules.read_text() == text.format("Terrarium__Parts")
 
 
 @pytest.mark.parametrize("pattern", ["Par*:Pad", "parts:Pad", "Terrarium__*:Pad"])
