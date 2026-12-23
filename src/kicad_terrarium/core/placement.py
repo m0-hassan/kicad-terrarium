@@ -29,11 +29,16 @@ from kicad_terrarium.core.sexpr import (
 )
 
 _NM = 1_000_000
+NUMBER = re.compile(r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 LIBRARY_FIELDS = ("reference", "value", "datasheet", "description")
 OF_THE_PLACEMENT = frozenset(
     "at autoplace_cost180 autoplace_cost90 component_classes locked path placed sheetfile "
     "sheetname tedit tstamp units uuid variant".split()
 )
+OF_ONE_PART = frozenset(
+    "filled_polygon net net_name pinfunction pintype render_cache zone_layer_connections".split()
+)
+IDENTIFIERS = frozenset({"tstamp", "uuid"})
 _THE_SAME_EVERYWHERE = frozenset(
     "clearance descr duplicate_pad_numbers_are_jumpers embedded_fonts group jumper_pad_groups "
     "model net_tie_pad_groups private_layers solder_mask_margin solder_paste_margin "
@@ -43,10 +48,6 @@ _THE_SAME_EVERYWHERE = frozenset(
 _ITEMS = frozenset(
     "fp_arc fp_circle fp_curve fp_line fp_poly fp_rect fp_text fp_text_box pad".split()
 )
-_OF_ONE_PART = frozenset(
-    "filled_polygon net net_name pinfunction pintype render_cache zone_layer_connections".split()
-)
-_IDENTIFIERS = frozenset({"tstamp", "uuid"})
 _POINTS = frozenset("at center end mid offset rect_delta start xy".split())
 _DIFFERENT_ON_EACH_SIDE = frozenset(
     "back_post_machining backdrill front_post_machining padstack tenting tertiary_drill".split()
@@ -58,7 +59,6 @@ _ACROSS = {
     "bottom_right": "top_right",
 }
 _INNER_LAYER = re.compile(r"In(\d+)\.Cu")
-_NUMBER = re.compile(r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _ONE_LEVEL = re.compile(r"^(?:\t|  )", re.MULTILINE)
 
 
@@ -101,16 +101,21 @@ def board_facts(text: str) -> BoardFacts:
     )
 
 
+def one_level_out(text: str) -> str:
+    """A form with less indentation, for a file where it isn't inside another one."""
+    return _ONE_LEVEL.sub("", text)
+
+
 def _numbers(form: Node | None, count: int) -> list[float]:
     """The numbers in a form, with zeros for those that aren't there."""
     words = form.words if form is not None else []
-    values = [float(word.text) for word in words if _NUMBER.fullmatch(word.text)][:count]
+    values = [float(word.text) for word in words if NUMBER.fullmatch(word.text)][:count]
     return values + [0.0] * (count - len(values))
 
 
 def _coordinates(point: Node) -> list[Word]:
     """The two numbers of a point, and the angle if it has one."""
-    numbers = [word for word in point.words if _NUMBER.fullmatch(word.text)]
+    numbers = [word for word in point.words if NUMBER.fullmatch(word.text)]
     if len(numbers) < 2:
         raise PlacementError(f"one of its ({point.head} ...) forms has no coordinates")
     return numbers
@@ -152,7 +157,7 @@ class PlacedFootprint:
         self.x, self.y, self.turned = _numbers(self.root.first("at"), 3)
         self.flipped = self.root.value_of("layer") == "B.Cu"
         grouped = self.root.first("group") is not None
-        self.unwanted = _OF_ONE_PART if grouped else _OF_ONE_PART | _IDENTIFIERS
+        self.unwanted = OF_ONE_PART if grouped else OF_ONE_PART | IDENTIFIERS
         self.fields = dict(zip(LIBRARY_FIELDS, ("REF**", name, "", ""), strict=True))
         self.edits: list[Replacement] = []
 
@@ -168,7 +173,7 @@ class PlacedFootprint:
             self._drop(flag)
         for form in self.root.children:
             self._undo(form)
-        return _ONE_LEVEL.sub("", apply_replacements(self.text, self.edits)) + newline
+        return one_level_out(apply_replacements(self.text, self.edits)) + newline
 
     def _undo(self, form: Node) -> None:
         head = form.head
