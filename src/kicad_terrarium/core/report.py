@@ -89,7 +89,7 @@ def scan_data(report: ScanReport) -> Data:
             {"name": name, "placements": used.placements, "symbols": sorted(used.names)}
             for name, used in report.libraries.items()
         ],
-        "problems": diagnostics_data(report.problems, report.root),
+        "problems": diagnostics_data(report.problems, folder),
     }
 
 

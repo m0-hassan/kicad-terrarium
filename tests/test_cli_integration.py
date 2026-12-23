@@ -619,6 +619,8 @@ def test_scan_says_what_it_leaves_out(workspace):
     child.write_text(workspace.root.read_text())
     result = runner.invoke(app, ["scan", str(child)])
     assert result.exit_code == 0 and "only this part of the project" in result.stdout
+    [problem] = json.loads(runner.invoke(app, ["scan", str(child), "--json"]).stdout)["problems"]
+    assert problem["code"] == "project-root" and problem["path"] == "child.kicad_sch"
     sheets = [{"filename": "board.kicad_sch"}, {"filename": "child.kicad_sch"}]
     settings = workspace.root.with_suffix(".kicad_pro")
     settings.write_text(json.dumps({"schematic": {"top_level_sheets": sheets}}))

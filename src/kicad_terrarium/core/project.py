@@ -198,6 +198,7 @@ def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:
         if project_file.is_file():
             raise ProjectError(f"{error}; kt can't check such a project yet") from error
         notes = (f"only this part of the project was checked: {error}",)
+        project_file = sheet
     return sheet, [Diagnostic("warning", note, project_file, "project-root") for note in notes]
 
 
