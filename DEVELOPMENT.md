@@ -49,7 +49,8 @@ src/kicad_terrarium/
     audit.py               parts, sheets and models before a handoff
     matching.py            whether a symbol, footprint and datasheet are one part
     pads.py                where pads are, and laying one footprint on another
-    datasheets.py          the datasheet files, and comparing pin names
+    datasheets.py          the datasheet files of a project
+    pin_names.py           spellings of a pin's name, and comparing two pin tables
     scan.py                which libraries and symbols a project uses
     stock.py               the parts in KiCad's own libraries, for the portable level
     fingerprints.py        whether a part still has the pins or pads that KiCad released
@@ -417,7 +418,7 @@ datasheet at all may be a synonym, so it is a warning and a person decides. Two 
 two supplies that a symbol doesn't tell apart are a warning too, unless they really are
 exchanged. KiCad's op-amps have no name on their outputs. Such pins are right when all others
 are, so they are only reported when several kinds of pin have no name. New spellings belong
-into `core.datasheets`, with a test for a pair that must stay different.
+into `core.pin_names`, with a test for a pair that must stay different.
 
 A thermal pad has many names, and all of them count as one. Most of KiCad's symbols call it
 after the ground that it is soldered to, so that is fine as well. Any other name there gets

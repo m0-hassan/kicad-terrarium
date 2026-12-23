@@ -12,7 +12,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.datasheets import Datasheet, compare_pins, is_unconnected
+from kicad_terrarium.core.datasheets import Datasheet
 from kicad_terrarium.core.footprints import pad_names, read_footprint
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup
@@ -27,6 +27,7 @@ from kicad_terrarium.core.pads import (
     runs_clockwise,
     thermal_pad,
 )
+from kicad_terrarium.core.pin_names import compare_pins, is_unconnected
 from kicad_terrarium.core.stock import stock_libraries
 
 Problem = tuple[DiagnosticLevel, str, str]
