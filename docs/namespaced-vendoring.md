@@ -1,147 +1,49 @@
-# Why Terrarium namespaces project-contained libraries
+# Why sealed libraries get their own names
 
-This is Terrarium's central KiCad architecture decision.
+`kt seal` copies the parts you use from your library `Sensors` into the project, and calls the copy
+`Terrarium__Sensors`. This page says why the copy doesn't keep the old name.
 
-The examples use KiCad's own `Connector` and `Resistor_SMD` because everybody knows them.
-By default `kt seal` leaves those where they are and treats your own libraries this way.
-`kt seal --level sealed` does it with KiCad's as well.
+## The problem with the same name
 
-## The portability and search problem
+KiCad finds a part by the nickname of its library and its own name, as in `Sensors:SHT41`. If your
+computer and the project both have a library called `Sensors`, KiCad only uses the project's. It
+doesn't merge the two.
 
-KiCad identifies a symbol or footprint as `nickname:name` and maps each nickname
-to one library in the corresponding table. Project entries take precedence over
-global entries; they are not merged.
+A copy has only the parts that this project uses. Under the old name it would hide your complete
+library for as long as the project is open. The project would work anywhere, but you could no longer
+add another sensor to it.
 
-A pruned project library registered as `Connector` therefore makes the project
-portable, but it also hides the complete global `Connector` catalog. That is a
-bad trade for both active development and a professional handoff.
-
-Terrarium instead separates the two identities:
+## Two names, two jobs
 
 ```text
-Connector:Conn_01x02
-    -> Terrarium__Connector:Conn_01x02
-
-global search source:
-    Connector -> installed complete KiCad library
-
-project dependency:
-    Terrarium__Connector
-      -> ${KIPRJMOD}/library/terrarium/Connector.kicad_sym
+Sensors:SHT41                 your library with all its parts, on your computer
+Terrarium__Sensors:SHT41      the project's copy with the parts it uses
 ```
 
-The current design resolves from the project-contained source. The complete
-global catalog remains available for adding new parts.
+The design uses the copy, and your library stays in KiCad's chooser for new parts. Footprints work
+the same way.
 
-The footprint side is deliberately symmetrical:
+- **One copy for each library.** Two parts of the same name from different libraries stay apart, and
+  you can see where a part came from.
+- **A copy is a snapshot.** You work on a part in your library or vault. `pluck` and `seal` copy it
+  into the project, and `sprout` copies it back. Nothing happens on its own, so a change in the vault
+  never changes a finished project.
+- **It keeps only what the design uses.** A part that you plucked but didn't place stays until the
+  design uses another one from the same library. Then the next `seal` lists it and removes it.
+- **KiCad's own libraries** get such copies only with `--level sealed`. KiCad's chooser doesn't show
+  these, because every KiCad has the originals. It does show the copies of yours, because for
+  everybody else they are the only ones.
 
-```text
-Resistor_SMD:R_0603_1608Metric
-    -> Terrarium__Resistor_SMD:R_0603_1608Metric
+The new name goes into every place that names the library: the symbols and footprint fields in the
+schematics, the footprints on the board, and custom design rules. Apart from the paths of copied 3D
+models, nothing else in these files changes. [How `seal` works](seal.md) has the details.
 
-project dependency:
-    Terrarium__Resistor_SMD
-      -> ${KIPRJMOD}/library/terrarium/footprints/Resistor_SMD.pretty
-```
+## Other ways, and why kt doesn't take them
 
-Both the schematic assignment and an existing board's library link are updated.
-The complete installed `Resistor_SMD` catalog remains available.
-
-## What is copied
-
-Terrarium creates at most one managed project library for each logical source.
-It copies only:
-
-- symbols currently used by reachable project sheets;
-- their transitive `(extends ...)` parents;
-- symbols you plucked. Once a sheet uses one of them, the next `seal` lists and removes the
-  others in that library;
-- footprints referenced by reachable schematics or the matching board;
-- non-stock 3D files those footprints or board instances reference.
-
-It never creates a library per symbol and does not mirror an entire installed
-catalog. There is at most one managed symbol library and one managed `.pretty`
-directory per logical source. Separate per-source libraries preserve
-name-collision boundaries and provenance that a consolidated library would lose.
-
-Standard KiCad 3D-model variables remain installation dependencies. Existing
-project-contained and embedded models already travel; private external models
-are copied to deterministic project paths.
-
-KiCad's chooser shows the copies of your libraries, because for everybody else
-they are the only ones. With `--level sealed`, copies of KiCad's own libraries are
-marked hidden there while remaining loaded, because every KiCad offers the originals.
-
-## Vault versus project
-
-The reusable vault and project copy have different jobs:
-
-```text
-vault                         project terrarium
-authoritative reusable work  pinned, portable dependency copy
-```
-
-- `pluck` copies a selected vault definition into `Terrarium__<source>`.
-- `sprout` deliberately promotes project work back into the vault.
-- `seal` captures every remaining external source that KiCad doesn't ship, or with
-  `--level sealed` every one.
-- `verify` proves that all currently used source definitions travel or come with KiCad.
-
-There is no silent bidirectional synchronization. Local duplication is the
-deliberate and bounded cost of reproducibility.
-
-## Atomic reference migration
-
-Namespacing requires source-identifier edits, but they are narrow and
-mechanical. Terrarium changes only actual `lib_id` and `lib_name` forms and
-cached-symbol identifiers. Descriptions, values, properties, and unrelated text are
-left untouched.
-
-The following are committed as one operation:
-
-1. namespaced library files;
-2. exact schematic identifier rewrites;
-3. project table registrations;
-4. retirement of recognized legacy Terrarium shadows;
-5. pruned footprint directories and portable `fp-lib-table` registrations;
-6. schematic Footprint properties, board library links, and model paths;
-7. custom design rules that name a footprint library;
-8. copied non-stock model files.
-
-Every existing file changed or retired receives a unique adjacent backup. A
-failure rolls the complete operation back.
-
-User-owned project-local libraries are not renamed. Automatic migration is
-limited to entries whose description identifies them as managed or vendored by
-kicad-terrarium.
-
-## Alternatives rejected
-
-### Same-nickname shadows
-
-They avoid schematic diffs, but remove all uncopied global symbols from KiCad's
-chooser. This directly damages the workflow Terrarium is meant to improve.
-
-### Copy complete upstream libraries
-
-This preserves the catalog as it existed at sealing time, but copies hundreds
-of unused definitions, becomes stale, and still hides later global updates.
-
-### Consolidate into one project library
-
-One file looks tidy but collapses provenance and creates a collision policy for
-same-named symbols and inheritance parents from different sources.
-
-### Depend on schematic caches alone
-
-Embedded symbols are excellent for rendering and recovery, but are not a
-replacement for editable, registered source libraries.
-
-## The resulting promise
-
-Terrarium does not ship the universe of symbols someone might add in the
-future. It makes the current design source-complete while preserving normal
-access to the user's installed libraries:
-
-> The speed of a personal symbol vault, with the confidence of a
-> self-contained professional handoff.
+- **Keep the old name.** The schematics wouldn't change, but the copy would hide your library.
+- **Copy complete libraries.** That brings hundreds of parts nobody uses, and still hides later
+  changes in the original.
+- **Put everything into one library.** It looks tidy, but parts of the same name collide, and nobody
+  can see where a part came from.
+- **Rely on the copies in the schematics and on the board.** KiCad draws from them, so the project
+  opens anywhere. But nobody can choose such a part again, edit it in a library, or update it.

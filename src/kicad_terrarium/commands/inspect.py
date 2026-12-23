@@ -10,6 +10,8 @@ from rich.markup import escape
 
 from kicad_terrarium.commands.common import (
     JSON_OPTION,
+    PROJECT_ARGUMENT,
+    SHORT_LIST,
     console,
     emit,
     fail_on_error,
@@ -31,10 +33,7 @@ LEVEL_OPTION = typer.Option(
 
 
 def scan(
-    path: Path | None = typer.Argument(
-        None,
-        help="The project's folder or its top .kicad_sch; defaults to the project here.",
-    ),
+    path: Path | None = PROJECT_ARGUMENT,
     precise: bool = typer.Option(
         False,
         "--precise",
@@ -61,10 +60,7 @@ def scan(
 
 
 def audit(
-    root: Path | None = typer.Argument(
-        None,
-        help="The project's folder or its top .kicad_sch; defaults to the project here.",
-    ),
+    root: Path | None = PROJECT_ARGUMENT,
     precise: bool = typer.Option(False, "--precise", help="Show every finding."),
     level: Level = LEVEL_OPTION,
     as_json: bool = JSON_OPTION,
@@ -79,7 +75,7 @@ def audit(
     for code, rows in grouped.items():
         status = ERROR if any(row.level == "error" for row in rows) else WARNING
         say(status, f"{code.replace('-', ' ')} ({len(rows)})")
-        shown = rows if precise else rows[:8]
+        shown = rows if precise else rows[:SHORT_LIST]
         for row in shown:
             console().print(f"  {escape(row.message)}")
         if len(rows) > len(shown):
@@ -100,10 +96,7 @@ def audit(
 
 
 def verify(
-    root: Path | None = typer.Argument(
-        None,
-        help="The project's folder or its top .kicad_sch; defaults to the project here.",
-    ),
+    root: Path | None = PROJECT_ARGUMENT,
     level: Level = LEVEL_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:

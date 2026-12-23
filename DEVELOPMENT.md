@@ -50,7 +50,8 @@ src/kicad_terrarium/
     audit.py               parts, sheets and models before a handoff
     definitions.py         pins and default footprint of the symbol copies in a sheet
     matching.py            whether a symbol, footprint and datasheet are one part
-    pads.py                where pads are, and laying one footprint on another
+    pads.py                where a footprint's pads are, and how large
+    overlay.py             laying one footprint on another, to see which pads differ
     datasheets.py          the datasheet files of a project
     pin_names.py           spellings of a pin's name, and comparing two pin tables
     scan.py                which libraries and symbols a project uses
@@ -598,6 +599,9 @@ Before merging:
 .venv/bin/python -m build
 .venv/bin/twine check dist/*
 ```
+
+If you use [pre-commit](https://pre-commit.com), `pre-commit install` runs both ruff steps
+before every commit.
 
 Mypy runs in strict mode. CI covers Python 3.10, 3.12, and 3.14 on Linux, adds a
 macOS 3.12 gate, and builds the distribution on the newest Linux interpreter.

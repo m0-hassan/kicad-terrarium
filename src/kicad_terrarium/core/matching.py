@@ -18,10 +18,9 @@ from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.models import DiagnosticLevel, FootprintId
+from kicad_terrarium.core.overlay import PadDifferences, compare_pads
 from kicad_terrarium.core.pads import (
     Pad,
-    PadDifferences,
-    compare_pads,
     is_mounting_pad,
     read_pads,
     runs_clockwise,

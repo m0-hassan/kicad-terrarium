@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from kicad_terrarium.core.pads import compare_pads, read_pads
+from kicad_terrarium.core.overlay import compare_pads
+from kicad_terrarium.core.pads import read_pads
 
 FOLDERS = (
     Path("/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints"),

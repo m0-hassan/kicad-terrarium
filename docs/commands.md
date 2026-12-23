@@ -1,0 +1,70 @@
+# Commands, options and exit codes
+
+| Command | Purpose |
+|---|---|
+| `init` | Choose your vault and the folders with your projects |
+| `browse` | Walk through the vault and your projects, look at a part, and copy it with a few keys |
+| `list` | List projects, libraries, or symbols without opening KiCad; `--all` adds backup copies |
+| `pluck` | Copy a symbol, and those it is derived from, into a project |
+| `sprout` | Copy a project's symbol into the vault |
+| `scan` | Show the libraries and symbols that a project uses |
+| `fit` | Fill in empty footprints of resistors and capacitors by fixed rules |
+| `audit` | Check that symbols, footprints and datasheets match, and find lost sheets and models |
+| `seal` | Copy used symbols, footprints, and 3D models that others don't have into the project |
+| `verify` | Check that every used symbol, footprint, and 3D model is in the project or comes with KiCad |
+| `mcp` | Let an AI assistant run the checks and previews; it can't write |
+
+`kt seal --help` and the like list every option of a command.
+
+## Options that several commands share
+
+- **The project.** `scan`, `fit`, `audit`, `seal` and `verify` take the project's folder or its top
+  `.kicad_sch` file. Without it they use the project in the current folder.
+- **`--dry-run`** shows what would change and writes nothing. Every command that writes has it,
+  except `browse`, where Enter copies the part at once.
+- **`--level`** says how much has to be inside the project, for `audit`, `seal` and `verify`. See
+  [below](#the-levels-portable-and-sealed).
+- **`--precise`** shows more: every symbol for `scan`, every part for `fit`, and every finding
+  for `audit`.
+- **`--json`** prints one JSON object instead of text. Every command except `init`, `browse`, and
+  `mcp` has it. [The JSON output](json.md) lists the fields and the problem codes.
+
+The options for [colours](settings.md#colours) go before the command, as in
+`kt --color never audit`.
+
+## Exit codes
+
+They are the same for every command, so scripts and CI can rely on them:
+
+| Code | Meaning |
+|---|---|
+| 0 | done; there may be warnings |
+| 1 | `verify` or `audit` found a problem, or `seal` finished but left one it can't fix |
+| 2 | kt couldn't go on, for example because of a wrong path, a bad setting, or an unsafe change |
+| 130 | stopped with Ctrl-C; a change that wasn't finished is undone |
+
+## Which parts `scan` and `audit` look at
+
+Both count a part once for each schematic file, also when the design uses the same sheet several
+times. `audit` leaves out what doesn't go on the board and what isn't fitted (DNP). Once a part is on
+the board, the board's own copy of the footprint counts, because that is what gets made.
+
+## The levels portable and sealed
+
+`portable` is the default: `seal` copies only parts that KiCad doesn't ship. At the level `sealed`
+it copies every used part. Use the same level for `seal`, `verify` and `audit`.
+
+KiCad's libraries change. A new major version removes some footprints and gives others new pads,
+and symbols move from one library to another. A sealed project keeps the parts it was made with. A
+portable one can still get the full copy later: seal it again with `--level sealed`.
+
+**How kt knows KiCad's own parts.** `portable` goes by the names in KiCad's official libraries:
+those of 10.0.0 to 10.0.9, or of the first release candidate for a project saved by KiCad 11. The
+lists come with kt, so `verify` doesn't need KiCad. `seal` leaves a library out only if each
+release on the list has every part you use from it. It still copies a library of your own that
+merely has the name of one of KiCad's.
+
+**If you changed one of them.** KiCad can also save into its own libraries, and then only your
+computer has that version. So if a file there was saved after KiCad was installed, `seal` and
+`audit` compare the pins and pads of the parts you use with KiCad's. `audit` reports a part that
+differs, and `seal` copies it. `verify` can't notice this, because it only reads the project.

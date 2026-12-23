@@ -21,14 +21,14 @@ manufacturer, or everybody on GitHub.
 </picture>
 
 - **`kt verify`** says what others would miss. It doesn't need KiCad, so it can run on every push.
-- **`kt seal`** copies those parts into the project. `--dry-run` shows the changes first. kt keeps
-  backups, and puts everything back if a step fails.
+- **`kt seal`** copies those parts into the project. `--dry-run` shows the changes first, and
+  the old files stay as backups.
 - **`kt audit`** compares every symbol with its footprint, and both with the datasheet's pin
   table if you add it. It finds swapped pins, missing pads, and wrong packages.
 - **`kt browse`** puts one of your own parts into a project with a few keys.
 - **`kt mcp`** lets an AI assistant run the checks. It can't write.
 
-Everything happens on your computer, and nothing is uploaded.
+Everything happens on your computer: no account, no cloud, and nothing is uploaded.
 
 > **Beta.** When kt can't be sure that a change is safe, it refuses and leaves every file as
 > it was.
@@ -40,22 +40,22 @@ supported yet.
 
 ```bash
 pipx install kicad-terrarium
-kt --version
+cd path/to/your/project
+kt verify
 ```
 
-Start KiCad once before you seal a project of your own, because kt reads the library tables
-that KiCad creates on its first start.
+`verify` only reads, so this can't change anything. What it finds, [`kt seal`](#seal-a-project)
+brings into the project.
 
 ## Try it on a sample
 
-The sample is a small board that borrows a resistor symbol and its footprint from a
-folder outside the project. Send someone only the project folder, and their KiCad
-can't find either library.
+The sample is a small board that borrows a resistor symbol and its footprint from a folder
+outside the project. Send someone only the project folder, and their KiCad can't find either
+library.
 
 ```bash
 git clone https://github.com/m0-hassan/kicad-terrarium.git
-cp -R kicad-terrarium/examples/borrowed-parts .
-cd borrowed-parts/project
+cd kicad-terrarium/examples/borrowed-parts/project
 kt verify
 ```
 
@@ -76,8 +76,8 @@ kt verify
 done      portable; 1 symbol from 1 library, 1 footprint from 1 library, 0 custom 3D models
 ```
 
-The project now carries its own copies in `library/terrarium/`. Delete the
-`../parts` folder, and KiCad still finds every part.
+The project now carries its own copies in `library/terrarium/`. Delete the `../parts` folder, and
+KiCad still finds every part.
 
 ## Doesn't KiCad do this already?
 
@@ -93,37 +93,11 @@ library only on the computer where it is missing.
 
 The name is the idea: a finished project should be a terrarium, complete inside its glass.
 
-## Everyday use
+## Seal a project
 
-**1. Fill a vault.** A vault is a folder with the parts you want to reuse. It starts
-empty, so copy a first part into it from any library or project you have:
-
-```bash
-kt init --vault ~/Documents/KiCad/terrarium-vault --projects ~/Documents/electronics
-kt sprout SHT41 --from ~/Downloads/SHT41.kicad_sym --library sensors
-kt list ~/Documents/KiCad/terrarium-vault
-```
-
-**2. Bring a part into a project.** Run these inside a project folder. `browse` shows
-each part before you take it, and Enter copies it right away:
+Save the project, close it in KiCad, and run these in its folder:
 
 ```bash
-kt pluck SHT41
-kt browse
-```
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/browse.webp" width="697" alt="kt shows its first commands while a fern grows over its name. Then a walk through kt browse. Folders of a vault on the left, a drawing of the selected part with its pins on the right, and a fern around it that moves in the wind. A search for opa finds an amplifier, and Enter copies it into the project.">
-</p>
-
-**3. Place the part in KiCad.** `pluck` adds a library to the project; it doesn't
-draw anything. Open the schematic, place the symbol under the name `pluck` printed
-(here `Terrarium__sensors:SHT41`), finish the design, save, and close the editors.
-
-**4. Seal the project and check it before a handoff.**
-
-```bash
-kt fit --dry-run          # optional: fill in empty R and C footprints by fixed rules
 kt seal --dry-run         # what will change, and where each part comes from
 kt seal
 kt verify                 # every used part is in the project or comes with KiCad
@@ -140,15 +114,13 @@ them into the project as well, add `--level sealed` to `seal`, `verify`, and `au
 If no library here has a part any more, because KiCad renamed it or the library is on another
 computer, `seal` takes it from the project's own sheets and board and says so. A footprint that
 isn't on the board yet can't come from there. In that case `seal` changes nothing, names the
-parts, and says [what you can do](docs/seal.md#parts-that-no-library-here-has).
+parts, and says [what you can do](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#parts-that-no-library-here-has).
 
 ## Check symbols, footprints and datasheets
 
 `kt audit` compares every symbol with its footprint. It reports pins without a pad, pads that
 no pin uses, diodes that would be fitted backwards, and chips whose pads run the wrong way
-round. It treats every part alike, whether you, a converter or an AI assistant made it. Once a
-part is on the board, the board's own copy of the footprint counts, because that is what gets
-made.
+round. It treats every part alike, whether you, a converter or an AI assistant made it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/audit-dark.webp">
@@ -178,21 +150,43 @@ error     swapped pins (1)
 ```
 
 An assistant can write the file from the datasheet, and kt checks the result.
-[docs/datasheets.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/datasheets.md) has the rules, a prompt, and what kt can't tell.
+[Check a part against its datasheet](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/datasheets.md) has the rules, a prompt, and what kt can't tell.
+
+## Reuse your own parts
+
+A vault is a folder with the parts that you use again and again. `sprout` copies a part into it,
+from any library or project. `pluck` copies it into a project:
+
+```bash
+kt init --vault ~/Documents/KiCad/terrarium-vault --projects ~/Documents/electronics
+kt sprout SHT41 --from ~/Downloads/SHT41.kicad_sym --library sensors
+cd ~/Documents/electronics/my-board
+kt pluck SHT41
+```
+
+`kt browse` does the same with a few keys, and shows each part before you take it:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/browse.webp" width="697" alt="kt shows its first commands while a fern grows over its name. Then a walk through kt browse. Folders of a vault on the left, a drawing of the selected part with its pins on the right, and a fern around it that moves in the wind. A search for opa finds an amplifier, and Enter copies it into the project.">
+</p>
+
+The part is now in a library of the project. In KiCad, place it under the name that kt printed,
+here `Terrarium__sensors:SHT41`.
 
 ## Check every push
 
-[docs/ci.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/ci.md) has a GitHub Actions workflow to copy into a hardware
-repository. It fails when a push uses a library that others don't have, and shows the
-problem on the file it belongs to. It runs without KiCad.
+[This GitHub Actions workflow](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/ci.md) fails when a push uses a library that others don't have, and shows
+the problem on the file it belongs to. It runs without KiCad.
 
 ## Use it from an AI assistant
 
-`kt mcp` is a server for the Model Context Protocol, which assistants such as Claude use to
-call tools. It needs Python 3.11 or newer and one more package:
+`kt mcp` is a server for the Model Context Protocol, which assistants use to call tools. It needs
+Python 3.11 or newer and one more package. For Claude Code or Codex:
 
 ```bash
 pipx install --force "kicad-terrarium[mcp]"
+claude mcp add --scope user kicad-terrarium -- kt mcp
+codex mcp add kicad-terrarium -- kt mcp
 ```
 
 <picture>
@@ -200,73 +194,12 @@ pipx install --force "kicad-terrarium[mcp]"
   <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/assistant-light.webp" alt="Check the board before I order it. The assistant runs audit and verify and answers: Don't order it yet, U303 and U304 have the wrong footprint. Lines lead from the two names to the parts on the board.">
 </picture>
 
-This is a real session, shortened. Add the server to Claude Code or Codex with one command:
+This is a real session, shortened. The assistant can check a project, look through your libraries,
+and preview changes. It can't write a file: to apply a change, run the command yourself. Its
+answers contain names and paths from your projects, and your assistant sends them to the company
+that runs its model.
 
-```bash
-claude mcp add --scope user kicad-terrarium -- kt mcp
-codex mcp add kicad-terrarium -- kt mcp
-```
-
-Most other assistants read a JSON file like this one. The first key is `servers` in VS Code's
-own file and `context_servers` in Zed's. If your assistant doesn't find `kt`, write the full
-path that `which kt` prints:
-
-```json
-{
-  "mcpServers": {
-    "kicad-terrarium": { "command": "kt", "args": ["mcp"] }
-  }
-}
-```
-
-The assistant can then check a project (`verify`, `audit`, `scan`), look through your
-projects and libraries (`list_projects`, `list_symbols`), and preview changes
-(`preview_seal`, `preview_pluck`, `preview_fit`). None of these tools writes a file. To
-apply a change, run the command yourself. This also makes kt a useful second opinion on
-projects that another tool or assistant has edited.
-
-The answers contain names and paths from your projects, and your assistant sends them to
-the company that runs its model.
-
-## Commands
-
-| Command | Purpose |
-|---|---|
-| `init` | Choose your vault and the folders with your projects |
-| `browse` | Walk through the vault and your projects, look at a part, and copy it with a few keys |
-| `list` | List projects, libraries, or symbols without opening KiCad; `--all` adds backup copies |
-| `pluck` | Copy a symbol, and those it is derived from, into a project |
-| `sprout` | Copy a project's symbol into the vault |
-| `scan` | Show the libraries and symbols that a project uses |
-| `fit` | Fill in empty footprints of resistors and capacitors by fixed rules |
-| `audit` | Check that symbols, footprints and datasheets match, and find lost sheets and models |
-| `seal` | Copy used symbols, footprints, and 3D models that others don't have into the project |
-| `verify` | Check that every used symbol, footprint, and 3D model is in the project or comes with KiCad |
-| `mcp` | Let an AI assistant run the checks and previews; it can't write |
-
-Every command that writes has `--dry-run`. In `browse`, Enter copies the part at once. Options for
-colours go before the command:
-
-```bash
-kt --color never audit
-kt --theme light
-kt --version
-```
-
-Every command except `init`, `browse`, and `mcp` takes `--json` and then prints one JSON object.
-[docs/json.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/json.md) lists the fields and the problem codes.
-
-Exit codes are the same for every command, so scripts and CI can rely on them:
-
-| Code | Meaning |
-|---|---|
-| 0 | done; there may be warnings |
-| 1 | `verify` or `audit` found a problem, or `seal` finished but left one it can't fix |
-| 2 | kt couldn't go on, for example because of a wrong path, a bad setting, or an unsafe change |
-| 130 | stopped with Ctrl-C; a change that wasn't finished is undone |
-
-`scan` and `audit` count a part once for each schematic file, also when the design uses the
-same sheet several times.
+[Use kt from an AI assistant](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/assistants.md) lists the tools and the settings for other assistants.
 
 ## Portable or sealed
 
@@ -279,32 +212,9 @@ same sheet several times.
 | Another computer needs | KiCad with its own libraries | KiCad |
 | The next big KiCad version brings | its own versions of KiCad's parts | the same parts |
 
-Take `sealed` for an archive, or for a product that somebody has to change years from now.
-KiCad's libraries do change: a new major version removes some footprints and gives others new
-pads, and symbols move from one library to another. A portable project can still get the full
-copy later. Seal it again with `--level sealed`.
-
-`portable` goes by the names in KiCad's official libraries: those of 10.0.0 to 10.0.9, or of
-the first release candidate for a project saved by KiCad 11. The lists come with kt, so
-`verify` doesn't need KiCad. `seal` leaves a library out only if each release on the list has
-every part you use from it. It still copies a library of your own that merely has the name of
-one of KiCad's.
-
-KiCad can also save into its own libraries, and then only your computer has that version. So
-if a file there was saved after KiCad was installed, `seal` and `audit` compare the pins and
-pads of the parts you use with KiCad's. `audit` reports a part that differs, and `seal` copies
-it. `verify` can't notice this, because it only reads the project.
-
-## Supported KiCad versions
-
-kt is for KiCad 10 and 11. Sealed projects are checked with KiCad itself: same nets,
-and no missing library in its reports. For KiCad 11 this was done with its first release
-candidate, on a Mac; the final version isn't out yet. One thing is still missing there: kt
-refuses to copy or seal symbols that use the new pin maps. KiCad finds a map by the
-footprint's library name, which sealing changes, so pins would connect to other pads.
-`audit` lists these parts, because it can't compare their pins with the pads.
-
-With only a KiCad 9 setup kt still runs, and says that this version isn't supported.
+Take `sealed` for an archive, or for a product that somebody has to change years from now. A
+portable project can still get the full copy later. [More about the levels](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#the-levels-portable-and-sealed)
+says how kt knows KiCad's own parts.
 
 ## Is it safe?
 
@@ -317,49 +227,35 @@ With only a KiCad 9 setup kt still runs, and says that this version isn't suppor
 - kt stops when it isn't sure: when KiCad has the project open, when a file has changed
   meanwhile, when two libraries define a part differently, or when a part is missing.
 
-[docs/seal.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md) describes what `seal` copies and renames, what `verify` checks, and
-when `seal` refuses.
+[How `seal` and `verify` work](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md) has the details.
 
 ## What kt doesn't do
 
-- It has no account, no cloud, no background process, and it sends nothing anywhere.
 - It doesn't choose or download parts.
 - It doesn't replace KiCad's ERC and DRC, or an engineer who looks at the design.
 - It can't take parts out of database or HTTP libraries, or work on a project with several
   top-level sheets. It stops and says so.
 
+## Supported KiCad versions
+
+kt is for KiCad 10 and 11. Sealed projects are checked with KiCad itself: same nets, and no
+missing library in its reports. For KiCad 11 this was done with its first release candidate, on a
+Mac; the final version isn't out yet. kt refuses to copy or seal symbols that use KiCad 11's new
+pin maps, because their pins would connect to other pads.
+
 ## More
 
+- [All commands, options and exit codes](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md)
 - [How `seal` and `verify` work](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md)
-- [Vaults, `fit` and settings](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md)
+- [Why sealed libraries get their own names](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/namespaced-vendoring.md)
+- [Vaults, `fit` and the settings file](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md)
 - [Check a part against its datasheet](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/datasheets.md)
 - [Check every push with GitHub Actions](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/ci.md)
+- [Use kt from an AI assistant](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/assistants.md)
 - [From an LCSC part number to a sealed project](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/jlc2kicad.md)
 - [The JSON output](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/json.md)
-- [Why sealed libraries get their own names](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/namespaced-vendoring.md)
 
-If kt is wrong about your project, please [open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
+If kt is wrong about your project, please [open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose). To work on kt itself, start with
+[DEVELOPMENT.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/DEVELOPMENT.md).
 
-## Develop
-
-Install from a checkout:
-
-```bash
-python -m venv .venv
-.venv/bin/python -m pip install -e ".[dev]"
-```
-
-Quality gate:
-
-```bash
-.venv/bin/ruff check src tests tools
-.venv/bin/ruff format --check src tests tools
-.venv/bin/mypy src
-.venv/bin/pytest --cov --cov-fail-under=75
-.venv/bin/python -m build
-.venv/bin/twine check dist/*
-```
-
-[DEVELOPMENT.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/DEVELOPMENT.md) describes the architecture and the rules.
-
-MIT license.
+[MIT license](https://github.com/m0-hassan/kicad-terrarium/blob/main/LICENSE).

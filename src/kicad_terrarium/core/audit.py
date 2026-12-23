@@ -107,18 +107,24 @@ class _Match:
 
 
 class _Auditor:
+    """One pass over one project. Each check reports what it finds and carries on."""
+
     def __init__(self, root: Path, level: Level) -> None:
         self.root = root
         self.level = level
         self.files = ProjectFiles(root.parent)
         self.setup = find_setup(root)
-        self.report = AuditReport()
+        self.tree = read_sheet_tree(root)
+        self.report = AuditReport(findings=list(self.tree.problems))
+        kicad = kicad_for_sheets(read_utf8(sheet) for sheet in self.tree.sheets)
+        self.stock = stock_libraries(kicad)
+        self.models = ModelChecker(self.files, self.setup, kicad)
+        self.libraries = resolve_library_details(self.setup, table_name="fp-lib-table")
         self.modules: dict[Path, Node] = {}
         self.matcher = Matcher(self.setup)
         self.matches: dict[object, _Match] = {}
         self.datasheets: dict[str, Datasheet | None] = {}
         self.named: set[str] = set()
-        self.stock: StockLibraries | None = None
         self.not_here: Counter[str] = Counter()
         self.unavailable: dict[str, list[_Placement]] = {}
         self.outside: set[str] = set()
@@ -130,12 +136,7 @@ class _Auditor:
         self.report.findings.append(Diagnostic(level, message, path, code))
 
     def run(self) -> AuditReport:
-        tree = read_sheet_tree(self.root)
-        self.report.findings += tree.problems
-        kicad = kicad_for_sheets(read_utf8(sheet) for sheet in tree.sheets)
-        self.stock = stock_libraries(kicad)
-        self.models = ModelChecker(self.files, self.setup, kicad)
-        kept = {sheet: read_definitions(read_utf8(sheet)) for sheet in tree.sheets}
+        kept = {sheet: read_definitions(read_utf8(sheet)) for sheet in self.tree.sheets}
         self._check_copies(kept)
         self._read_datasheets()
         placements = _whole_parts(
@@ -145,21 +146,20 @@ class _Auditor:
         self.report.datasheet_parts = sum(
             self._datasheet(placement.item) is not None for placement in placements
         )
-        libraries = resolve_library_details(self.setup, table_name="fp-lib-table")
-        self._check_containment(placements, libraries)
+        self._check_containment(placements)
         self._read_placed_parts()
         for placement in placements:
-            self._check_placement(placement, libraries)
+            self._check_placement(placement)
         self._check_matches()
-        self._report_unavailable(libraries)
+        self._report_unavailable()
         self._report_not_here()
-        self._check_defaults(placements, libraries)
+        self._check_defaults(placements)
         for path, footprint in sorted(self.modules.items()):
             self._check_models(footprint, path, embedded_files(footprint))
-        self._check_edited(tree.sheets, libraries)
+        self._check_edited()
         self._check_board()
         self.report.findings += self.models.notes(self.root)
-        self._check_orphans({sheet.resolve() for sheet in tree.sheets})
+        self._check_orphans()
         return self.report
 
     def _check_copies(self, kept: dict[Path, dict[str, Definition]]) -> None:
@@ -219,11 +219,11 @@ class _Auditor:
             if item.on_board and not item.dnp and not item.reference.startswith("#"):
                 yield _Placement(sheet, item, known.get(item.definition))
 
-    def _check_containment(self, placements: list[_Placement], libraries: ResolutionResult) -> None:
+    def _check_containment(self, placements: list[_Placement]) -> None:
         used = {item.item.footprint.partition(":")[0] for item in placements}
-        for name in sorted(used & set(libraries.libraries)):
-            library = libraries.libraries[name]
-            if self._may_stay_out(name, libraries) is not None:
+        for name in sorted(used & set(self.libraries.libraries)):
+            library = self.libraries.libraries[name]
+            if self._may_stay_out(name) is not None:
                 continue
             try:
                 self.files.find(path_in_project(library.entry.uri))
@@ -247,11 +247,11 @@ class _Auditor:
             return ""
         return f"; it is {library.path} here, but others get KiCad's own"
 
-    def _check_edited(self, sheets: list[Path], libraries: ResolutionResult) -> None:
+    def _check_edited(self) -> None:
         """Parts that others have differently, because somebody changed KiCad's own ones here."""
         if self.level is not Level.PORTABLE or self.stock is None:
             return
-        drawn = [read_utf8(sheet) for sheet in sheets]
+        drawn = [read_utf8(sheet) for sheet in self.tree.sheets]
         used = [value for text in drawn for value in find_lib_ids(text)]
         symbols = resolve_library_details(self.setup)
         self._report_edited(SYMBOLS, symbols, used, drawn, self.stock)
@@ -261,7 +261,7 @@ class _Auditor:
             used += [value for text in placed for value in board_footprint_ids(text)]
         except ValueError:
             placed = []
-        self._report_edited(FOOTPRINTS, libraries, used, placed, self.stock)
+        self._report_edited(FOOTPRINTS, self.libraries, used, placed, self.stock)
 
     def _report_edited(
         self,
@@ -282,14 +282,14 @@ class _Auditor:
                     libraries.libraries[library].path,
                 )
 
-    def _has_footprint(self, footprint: FootprintId, libraries: ResolutionResult) -> bool:
+    def _others_have(self, footprint: FootprintId) -> bool:
         """Whether everyone who gets the project can find this footprint."""
-        library = libraries.libraries.get(footprint.library)
+        library = self.libraries.libraries.get(footprint.library)
         if library is not None and library.entry.scope == "project":
             return (library.path / f"{footprint.name}.kicad_mod").is_file()
         return self._kicad_has(footprint.library, footprint.name)
 
-    def _check_defaults(self, placements: list[_Placement], libraries: ResolutionResult) -> None:
+    def _check_defaults(self, placements: list[_Placement]) -> None:
         """Parts that would come without their footprint when somebody places them again.
 
         A library that is reported already is left out, because its footprints come back with it.
@@ -301,12 +301,10 @@ class _Auditor:
                 footprint = FootprintId.parse(value)
             except ValueError:
                 continue
-            if footprint.library in reported or self._has_footprint(footprint, libraries):
+            if footprint.library in reported or self._others_have(footprint):
                 continue
             sealed = _sealed(footprint)
-            has_copy = sealed.library in libraries.libraries and self._has_footprint(
-                sealed, libraries
-            )
+            has_copy = sealed.library in self.libraries.libraries and self._others_have(sealed)
             lost.setdefault((footprint.library, has_copy), []).append((name, footprint, sheet))
         for (library, has_copy), parts in lost.items():
             names = list(dict.fromkeys(name for name, _footprint, _sheet in parts))
@@ -339,15 +337,15 @@ class _Auditor:
         stock = self.stock
         return stock is None or stock.releases_with("footprints", library, name) is not None
 
-    def _may_stay_out(self, nickname: str, libraries: ResolutionResult) -> str | None:
+    def _may_stay_out(self, nickname: str) -> str | None:
         """The library of KiCad's own behind a nickname, if the project may rely on it."""
         if self.level is not Level.PORTABLE or self.stock is None:
             return None
-        name = kicads_own(self.setup, FOOTPRINTS, nickname, libraries.rows.get(nickname))
+        name = kicads_own(self.setup, FOOTPRINTS, nickname, self.libraries.rows.get(nickname))
         known = name is not None and self.stock.has_library("footprints", name)
         return name if known else None
 
-    def _module(self, placement: _Placement, libraries: ResolutionResult) -> Path | None:
+    def _module(self, placement: _Placement) -> Path | None:
         """Where the placement's footprint file is, or None after reporting what is wrong.
 
         A footprint that KiCad ships may be missing on this computer.
@@ -369,8 +367,8 @@ class _Auditor:
                 "invalid-footprint-id", f"{reference}: malformed footprint ID {footprint!r}", sheet
             )
             return None
-        library = libraries.libraries.get(link.library)
-        shipped = self._may_stay_out(link.library, libraries)
+        library = self.libraries.libraries.get(link.library)
+        shipped = self._may_stay_out(link.library)
         if shipped is not None:
             folder = self.setup.share / FOOTPRINTS.stock / f"{shipped}{FOOTPRINTS.suffix}"
         elif library is not None and library.path.is_dir():
@@ -400,10 +398,10 @@ class _Auditor:
         self.note("invalid-footprint", message, module)
         return None
 
-    def _check_placement(self, placement: _Placement, libraries: ResolutionResult) -> None:
+    def _check_placement(self, placement: _Placement) -> None:
         """Get a part ready for its comparison, unless there is nothing to compare it with."""
         item, text = placement.item, None
-        module = self._module(placement, libraries)
+        module = self._module(placement)
         copies = (
             self.placed.get((item.reference, item.footprint)) if ":" in item.footprint else None
         )
@@ -467,11 +465,11 @@ class _Auditor:
                     "warning",
                 )
 
-    def _report_unavailable(self, libraries: ResolutionResult) -> None:
+    def _report_unavailable(self) -> None:
         """One line for each footprint library that this computer can't open."""
         for name, placements in sorted(self.unavailable.items()):
             references = {placement.item.reference for placement in placements}
-            reason = libraries.problems.get(name)
+            reason = self.libraries.problems.get(name)
             self.note(
                 "unknown-footprint-library",
                 f"{shortened(sorted(references, key=number_order))}: footprint library {name!r} is "
@@ -508,8 +506,9 @@ class _Auditor:
         for footprint, embedded in board_models(board):
             self._check_models(footprint, self.board, embedded)
 
-    def _check_orphans(self, reached: set[Path]) -> None:
+    def _check_orphans(self) -> None:
         """Sheets nobody opens, leaving out backups and projects of their own."""
+        reached = {sheet.resolve() for sheet in self.tree.sheets}
         orphans = [
             entry
             for entry in own_entries(self.root.parent)
