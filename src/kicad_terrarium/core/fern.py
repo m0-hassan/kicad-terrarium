@@ -246,7 +246,8 @@ def _poses(canvas: Canvas, room: Room) -> Iterator[tuple[Pose, float]]:
     """Ways to stand from the largest to the smallest, and how full the leaves have to be."""
     scale = _scale(canvas)
     full = _TALL.length * scale
-    yield Pose(1, full, full, full, 1), 0.95
+    if not any(room):
+        yield Pose(1, full, full, full, 1), 0.0
     x, ground = canvas.width - (_RIGHT + _TALL.root) * scale, canvas.height - 1.0
     top = DOWN * next((row for row, taken in enumerate(room) if taken), 0)
     beside, above = x - ACROSS * max(room), top / 2

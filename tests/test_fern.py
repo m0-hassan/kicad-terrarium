@@ -119,3 +119,12 @@ def test_a_pose_changes_step_by_step_and_arrives():
     for _step in range(30):
         pose = pose.toward(new, 0.4)
     assert pose is new
+
+
+@pytest.mark.parametrize("size", [*SIZES, (47, 23), (120, 24)])
+def test_without_a_part_the_fern_makes_its_wide_arch(size):
+    pose = stand(*size, (0,) * size[1])
+    assert pose.free == 1
+    cells = picture(20, size=size, low=0.0)
+    columns, rows = [c for c, _r in cells], [r for _c, r in cells]
+    assert max(columns) - min(columns) >= 0.9 * 2 * (max(rows) - min(rows)) * 0.8
