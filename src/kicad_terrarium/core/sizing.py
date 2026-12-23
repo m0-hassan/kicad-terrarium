@@ -101,8 +101,8 @@ class Rules:
 
     resistor: str
     capacitor: list[tuple[Decimal | None, str]]
-    name: str = "custom"
-    description: str = "User-defined footprint assignment policy."
+    name: str
+    description: str
     libraries: frozenset[str] = GENERIC_LIBRARIES
 
 
@@ -123,21 +123,12 @@ def default_rules() -> Rules:
     )
 
 
-def _footprint(value: object, field: str, *, strict: bool) -> str:
-    valid_id = False
+def _footprint(value: object, field: str) -> str:
     if isinstance(value, str):
-        library, separator, name = value.partition(":")
-        valid_id = bool(
-            separator
-            and library == library.strip()
-            and name == name.strip()
-            and _SAFE_ID_PART.fullmatch(library)
-            and _SAFE_ID_PART.fullmatch(name)
-        )
-    if not isinstance(value, str) or not value.strip() or (strict and not valid_id):
-        expected = "Library:Footprint" if strict else "footprint"
-        raise SizingConfigError(f"{field} must be a non-empty {expected} string")
-    return value
+        library, _colon, name = value.partition(":")
+        if all(part == part.strip() and _SAFE_ID_PART.fullmatch(part) for part in (library, name)):
+            return value
+    raise SizingConfigError(f"{field} must be a non-empty Library:Footprint string")
 
 
 def _refuse_unknown_keys(block: dict[str, Any], known: set[str], field: str) -> None:
@@ -157,56 +148,52 @@ def _libraries(value: object) -> frozenset[str]:
         raise SizingConfigError(f"sizing.libraries: {error}") from error
 
 
-def rules_from_config(sizing: dict[str, Any], *, strict_footprints: bool = False) -> Rules:
-    """Validate a legacy/custom ``sizing`` block; empty selects hand-solder."""
-    if not sizing:
-        return default_rules()
-    if not isinstance(sizing, dict):
-        raise SizingConfigError("sizing must be an object")
+def _limit(value: object, field: str) -> Decimal | None:
+    """The largest capacitance an entry is for, or None for the one that takes all others."""
+    if value is None:
+        return None
+    farads = parse_capacitance(value) if isinstance(value, str) else None
+    if farads is None:
+        raise SizingConfigError(f"{field} is not a valid capacitance: {value!r}")
+    if farads <= 0:
+        raise SizingConfigError(f"{field} must be positive")
+    return farads
+
+
+def _capacitor_footprints(value: object) -> list[tuple[Decimal | None, str]]:
+    """The limits and footprints of ``sizing.capacitor``, smallest first."""
+    if not isinstance(value, list) or not value:
+        raise SizingConfigError("sizing.capacitor must be a non-empty list")
+    entries: list[tuple[Decimal | None, str]] = []
+    for index, entry in enumerate(value):
+        field = f"sizing.capacitor[{index}]"
+        if not isinstance(entry, dict):
+            raise SizingConfigError(f"{field} must be an object")
+        _refuse_unknown_keys(entry, {"max", "footprint"}, field)
+        footprint = _footprint(entry.get("footprint"), f"{field}.footprint")
+        entries.append((_limit(entry.get("max"), f"{field}.max"), footprint))
+    limits = [limit for limit, _footprint in entries]
+    if limits.count(None) != 1:
+        raise SizingConfigError("sizing.capacitor needs exactly one catch-all entry without max")
+    if len(set(limits)) != len(limits):
+        raise SizingConfigError("sizing.capacitor max thresholds must be unique")
+    return sorted(entries, key=lambda entry: (entry[0] is None, entry[0] or Decimal(0)))
+
+
+def _custom_rules(sizing: dict[str, Any]) -> Rules:
+    """The rules a user wrote. What they leave out is taken from the bundled profile."""
     _refuse_unknown_keys(sizing, {"resistor", "capacitor", "libraries"}, "sizing")
     base = default_rules()
-    description = "Custom passive footprint policy."
     libraries = _libraries(sizing.get("libraries", sorted(base.libraries)))
-    resistor = _footprint(
-        sizing.get("resistor", base.resistor),
-        "sizing.resistor",
-        strict=strict_footprints,
+    resistor = _footprint(sizing.get("resistor", base.resistor), "sizing.resistor")
+    capacitor = sizing.get("capacitor")
+    return Rules(
+        resistor=resistor,
+        capacitor=base.capacitor if capacitor is None else _capacitor_footprints(capacitor),
+        name="custom",
+        description="Custom passive footprint policy.",
+        libraries=libraries,
     )
-    cap_config = sizing.get("capacitor")
-    if cap_config is None:
-        return Rules(resistor, base.capacitor, "custom", description, libraries)
-    if not isinstance(cap_config, list) or not cap_config:
-        raise SizingConfigError("sizing.capacitor must be a non-empty list")
-
-    capacitor: list[tuple[Decimal | None, str]] = []
-    catch_alls = 0
-    for index, raw_entry in enumerate(cap_config):
-        if not isinstance(raw_entry, dict):
-            raise SizingConfigError(f"sizing.capacitor[{index}] must be an object")
-        _refuse_unknown_keys(raw_entry, {"max", "footprint"}, f"sizing.capacitor[{index}]")
-        footprint = _footprint(
-            raw_entry.get("footprint"),
-            f"sizing.capacitor[{index}].footprint",
-            strict=strict_footprints,
-        )
-        maximum = raw_entry.get("max")
-        if maximum is None:
-            catch_alls += 1
-            threshold = None
-        elif not isinstance(maximum, str) or (threshold := parse_capacitance(maximum)) is None:
-            raise SizingConfigError(
-                f"sizing.capacitor[{index}].max is not a valid capacitance: {maximum!r}"
-            )
-        elif threshold <= 0:
-            raise SizingConfigError(f"sizing.capacitor[{index}].max must be positive")
-        capacitor.append((threshold, footprint))
-    if catch_alls != 1:
-        raise SizingConfigError("sizing.capacitor needs exactly one catch-all entry without max")
-    capacitor.sort(key=lambda item: (item[0] is None, item[0] or Decimal(0)))
-    thresholds = [threshold for threshold, _ in capacitor if threshold is not None]
-    if len(thresholds) != len(set(thresholds)):
-        raise SizingConfigError("sizing.capacitor max thresholds must be unique")
-    return Rules(resistor, capacitor, "custom", description, libraries)
 
 
 def chosen_rules(profile: str, sizing: dict[str, Any]) -> Rules:
@@ -217,7 +204,7 @@ def chosen_rules(profile: str, sizing: dict[str, Any]) -> Rules:
         raise SizingConfigError(f"unknown fit profile {profile!r}; use hand-solder or custom")
     if not sizing:
         raise SizingConfigError("custom fit profile selected, but config has no sizing rules")
-    return rules_from_config(sizing, strict_footprints=True)
+    return _custom_rules(sizing)
 
 
 @dataclass(frozen=True)

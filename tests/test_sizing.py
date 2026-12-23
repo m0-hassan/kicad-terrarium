@@ -7,10 +7,10 @@ from kicad_terrarium.core.models import SymbolId
 from kicad_terrarium.core.sizing import (
     SizingConfigError,
     choose_footprint,
+    chosen_rules,
     default_rules,
     parse_capacitance,
     parse_resistance,
-    rules_from_config,
 )
 from kicad_terrarium.core.workflows import plan_fit
 
@@ -145,20 +145,26 @@ def test_other_parts_are_not_the_business_of_fit():
 
 
 def test_custom_rules_override_footprints_thresholds_and_libraries():
-    rules = rules_from_config(
+    rules = chosen_rules(
+        "custom",
         {
             "resistor": "Resistor_SMD:R_0402_1005Metric",
-            "capacitor": [{"max": "100nF", "footprint": "small"}, {"footprint": "big"}],
+            "capacitor": [{"footprint": "Mine:Big"}, {"max": "100nF", "footprint": "Mine:Small"}],
             "libraries": ["Device", "MyParts"],
-        }
+        },
     )
     assert rules.resistor == "Resistor_SMD:R_0402_1005Metric"
-    assert _fit("Device:C", "10nF", rules) == "small"
-    assert _fit("MyParts:C", "1uF", rules) == "big"
+    assert _fit("Device:C", "10nF", rules) == "Mine:Small"
+    assert _fit("MyParts:C", "1uF", rules) == "Mine:Big"
 
 
-def test_rules_from_config_empty_falls_back_to_defaults():
-    assert rules_from_config({}) == default_rules()
+def test_custom_rules_take_what_they_leave_out_from_the_bundled_ones():
+    rules = chosen_rules("custom", {"resistor": "Mine:R"})
+    assert rules.resistor == "Mine:R"
+    assert rules.capacitor == default_rules().capacitor
+    assert rules.libraries == default_rules().libraries
+    with pytest.raises(SizingConfigError, match="no sizing rules"):
+        chosen_rules("custom", {})
 
 
 @pytest.mark.parametrize(
@@ -167,6 +173,10 @@ def test_rules_from_config_empty_falls_back_to_defaults():
         ({"resitor": "Special:Part"}, "unknown field.*resitor"),
         ({"capacitor": [{"mx": "1uF", "footprint": "A:B"}, {"footprint": "A:C"}]}, "unknown.*mx"),
         ({"capacitor": [{"max": "bad", "footprint": "A:B"}, {"footprint": "A:C"}]}, "not a valid"),
+        ({"capacitor": [{"max": 5, "footprint": "A:B"}, {"footprint": "A:C"}]}, "not a valid"),
+        ({"capacitor": [{"max": "0F", "footprint": "A:B"}, {"footprint": "A:C"}]}, "positive"),
+        ({"capacitor": {}}, "non-empty list"),
+        ({"capacitor": ["A:B"]}, "must be an object"),
         ({"capacitor": [{"max": "1uF", "footprint": "A:B"}]}, "catch-all"),
         (
             {
@@ -186,7 +196,7 @@ def test_rules_from_config_empty_falls_back_to_defaults():
 )
 def test_mistakes_in_custom_rules_are_errors(sizing, message):
     with pytest.raises(SizingConfigError, match=message):
-        rules_from_config(sizing, strict_footprints=True)
+        chosen_rules("custom", sizing)
 
 
 def _part(reference, value, *, footprint="", symbol="Device:R", extra=""):
