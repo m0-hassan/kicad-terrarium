@@ -5,7 +5,7 @@ from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
 from kicad_terrarium.core.audit import audit_project
-from kicad_terrarium.core.matching import pad_names
+from kicad_terrarium.core.footprints import pad_names, placed_pads, read_board, read_footprint
 from kicad_terrarium.core.models import Level
 from kicad_terrarium.core.report import audit_data
 
@@ -57,6 +57,14 @@ class Board:
         folder.mkdir(exist_ok=True)
         (folder / f"{name}.json").write_text(json.dumps(content))
 
+    def make(self, *parts):
+        """The board, with (reference, footprint, places of its pads) for each part."""
+        drawn = "".join(
+            f'(footprint "Parts:{name}" (property "Reference" "{reference}") {body(places)})'
+            for reference, name, places in parts
+        )
+        self.workspace.board.write_text(f"(kicad_pcb {drawn})")
+
     def audit(self):
         self.workspace.root.write_text(
             f"(kicad_sch (lib_symbols {' '.join(self.symbols.values())}) {' '.join(self.placed)})"
@@ -82,8 +90,23 @@ def opamps(board):
 
 def test_pad_names_reads_new_and_old_formats_and_drops_unnamed():
     new = '(footprint "A" (pad "1" smd) (pad "SH" thru_hole) (pad "" smd) (pad "1" smd))'
-    assert pad_names(new) == ["1", "SH"]
-    assert pad_names("(module A (pad 3 thru_hole (at 0 0)))") == ["3"]
+    assert pad_names(read_footprint(new)) == ["1", "SH"]
+    assert pad_names(read_footprint("(module A (pad 3 thru_hole (at 0 0)))")) == ["3"]
+
+
+def test_a_part_on_a_panel_has_the_pads_that_every_copy_has():
+    copies = """(kicad_pcb
+        (footprint "Parts:USB" (property "Reference" "J1") (pad "1" smd) (pad "S1" smd))
+        (footprint "Parts:USB" (property "REFERENCE" "J1") (pad "1" smd))
+        (footprint "Parts:USB" (fp_text reference "J2" (at 0 0)) (pad "1" smd) (pad "SH" smd))
+        (module Parts:USB (fp_text user "J3") (fp_text reference J3 (at 0 0)) (pad 1 smd))
+        (footprint "Parts:Hole"))"""
+    assert placed_pads(read_board(copies)) == {
+        ("J1", "Parts:USB"): {"1"},
+        ("J2", "Parts:USB"): {"1", "SH"},
+        ("J3", "Parts:USB"): {"1"},
+        ("", "Parts:Hole"): set(),
+    }
 
 
 def test_a_pad_that_no_pin_uses_is_pointed_out_once_for_all_parts(opamps):
@@ -117,6 +140,69 @@ def test_a_pin_without_a_pad_is_reported_once_and_without_its_consequences(board
     assert (finding.level, finding.code) == ("error", "pin-pad-mismatch")
     message = "U9 and U10: pins 9 and 10 of TLV1872 have no pad on Parts:SOIC"
     assert finding.message == message
+
+
+SOCKET = {"A1": "GND", "S1": "SHIELD"}
+OLD, RENAMED = [("A1", 0, 0), ("S1", 3, 0)], [("A1", 0, 0), ("SH", 3, 0)]
+
+
+@pytest.mark.parametrize(
+    ("library", "copy", "expected"),
+    [
+        (OLD, None, []),
+        (OLD, OLD, []),
+        (RENAMED, None, [("error", "pin-pad-mismatch", "Socket.kicad_mod")]),
+        (RENAMED, RENAMED, [("error", "pin-pad-mismatch", "board.kicad_pcb")]),
+        (RENAMED, OLD, [("warning", "footprint-changed", "Socket.kicad_mod")]),
+        (OLD, RENAMED, [("error", "pin-pad-mismatch", "board.kicad_pcb")]),
+        (None, OLD, []),
+        (None, RENAMED, [("error", "pin-pad-mismatch", "board.kicad_pcb")]),
+    ],
+)
+def test_the_copy_on_the_board_counts_before_the_one_in_the_library(board, library, copy, expected):
+    board.place("J1", symbol="USB", pins=SOCKET, footprint="Socket", pads=body(library or OLD))
+    if library is None:
+        (board.workspace.project / "library/Parts.pretty/Socket.kicad_mod").unlink()
+    if copy is not None:
+        board.make(("J1", "Socket", copy))
+    found = board.audit().findings
+    if library is None:
+        assert found.pop(0).code == "missing-footprint"
+    assert [(item.level, item.code, item.path.name) for item in found] == expected
+
+
+def test_a_pad_that_only_the_board_or_only_the_library_has_is_explained(board):
+    pins, new = {**SOCKET, "S2": "SHIELD"}, [*OLD, ("S2", 6, 0)]
+    board.place("J1", symbol="USB", pins=pins, footprint="Socket", pads=body(RENAMED))
+    board.make(("J1", "Socket", new))
+    [finding] = board.audit().findings
+    assert finding.message == (
+        "J1: pins S1 and S2 of USB have a pad on the board, but the library's version of "
+        "Parts:Socket has none, so updating the footprint would disconnect them"
+    )
+    folder = board.workspace.project / "library/Parts.pretty"
+    board.workspace.footprint(folder, "Socket", body(new))
+    board.make(("J1", "Socket", OLD))
+    [finding] = board.audit().findings
+    assert finding.message == (
+        "J1: pin S2 of USB has no pad on the board's copy of Parts:Socket, but the library's "
+        "version has it; update the footprint on the board"
+    )
+
+
+@pytest.mark.parametrize("copy", [("J2", "Socket"), ("J1", "Other")])
+def test_another_part_or_another_footprint_on_the_board_is_no_help(board, copy):
+    board.place("J1", symbol="USB", pins=SOCKET, footprint="Socket", pads=body(RENAMED))
+    board.make((*copy, OLD))
+    assert board.codes() == [("error", "pin-pad-mismatch")]
+
+
+def test_parts_with_different_copies_on_the_board_are_judged_one_by_one(board):
+    board.place("J1", "J2", "J3", symbol="USB", pins=SOCKET, footprint="S", pads=body(RENAMED))
+    board.make(("J1", "S", OLD), ("J2", "S", OLD), ("J3", "S", RENAMED))
+    changed, wrong = sorted(board.audit().findings, key=lambda item: item.code)
+    assert changed.code == "footprint-changed" and changed.message.startswith("J1 and J2: ")
+    assert wrong.code == "pin-pad-mismatch" and wrong.message.startswith("J3: ")
 
 
 def test_every_part_is_named_however_many_there_are(board):

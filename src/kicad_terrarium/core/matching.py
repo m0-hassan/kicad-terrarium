@@ -8,12 +8,12 @@ each one and what they were measured on.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from kicad_terrarium.core.datasheets import Datasheet, compare_pins, is_unconnected
-from kicad_terrarium.core.footprints import read_footprint
+from kicad_terrarium.core.footprints import pad_names, read_footprint
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
@@ -44,6 +44,7 @@ class Pair:
     """One symbol on one footprint, however often a project places the two together.
 
     ``module`` is the footprint's text, or None when this computer doesn't have it.
+    ``placed`` are the pads that the part has on the board, or None when it isn't there.
     ``unconnected`` are the pins that lead nowhere inside the part, so they may have no pad.
     """
 
@@ -53,12 +54,7 @@ class Pair:
     module: str | None
     datasheet: Datasheet | None = None
     unconnected: frozenset[str] = frozenset()
-
-
-def pad_names(module: str) -> list[str]:
-    """Pad numbers or names in a footprint file, each once; unnamed pads are left out."""
-    pads = read_footprint(module).all("pad")
-    return list(dict.fromkeys(name for pad in pads if (name := pad.text())))
+    placed: frozenset[str] | None = None
 
 
 def number_order(name: str) -> list[tuple[bool, int, str]]:
@@ -95,6 +91,11 @@ def _counted(noun: str, names: Sequence[str]) -> str:
             runs.append([name])
     short = [part for run in runs for part in (run if len(run) < 3 else [f"{run[0]}-{run[-1]}"])]
     return f"{noun}{'s' if len(names) > 1 else ''} {listed(short)}"
+
+
+def _of_symbol(pins: Sequence[str], pair: Pair) -> str:
+    """The start of a sentence about what some pins of the symbol have."""
+    return f"{_counted('pin', pins)} of {pair.symbol} {'has' if len(pins) == 1 else 'have'}"
 
 
 def _compared(pins: Sequence[tuple[str, str, str]], place: str) -> str:
@@ -178,8 +179,7 @@ class Matcher:
     def check(self, pair: Pair, references: Sequence[str]) -> Iterator[Problem]:
         """Everything that doesn't match, the footprint's own mistakes first."""
         module, datasheet = pair.module, pair.datasheet
-        if module is not None:
-            yield from self._pads(pair, module)
+        yield from self._pads(pair)
         yield from self._reversed_diode(pair)
         if datasheet is not None:
             yield from self._pins(pair, datasheet)
@@ -194,17 +194,46 @@ class Matcher:
         """Whether KiCad has a footprint of this name in one of these libraries."""
         return any(self.knows(FootprintId(library, footprint.name)) for library in libraries)
 
-    def _pads(self, pair: Pair, module: str) -> Iterator[Problem]:
-        pads = pad_names(module)
+    def _pads(self, pair: Pair) -> Iterator[Problem]:
+        """Pins and pads that don't meet on the board or, before it is there, in the library.
+
+        The board has its own copy of each footprint, and that copy is what gets made. The
+        library may have changed since then.
+        """
+        drawn = None if pair.module is None else pad_names(read_footprint(pair.module))
+        pads = drawn if pair.placed is None else pair.placed
+        if pads is None:
+            return
         wired = [number for number in pair.pins if number not in pair.unconnected]
-        if missing := [number for number in wired if number not in pads]:
+        missing = [number for number in wired if number not in pads]
+        outdated = [number for number in missing if drawn is not None and number in drawn]
+        lost = [number for number in missing if number not in outdated]
+        if lost:
             yield (
                 "error",
                 "pin-pad-mismatch",
-                f"{_counted('pin', missing)} of {pair.symbol} "
-                f"{'has' if len(missing) == 1 else 'have'} no pad on {pair.footprint}",
+                f"{_of_symbol(lost, pair)} no pad on {pair.footprint}",
             )
-            return
+        if outdated:
+            yield (
+                "error",
+                "pin-pad-mismatch",
+                f"{_of_symbol(outdated, pair)} no pad on the board's copy of {pair.footprint}, "
+                "but the library's version has it; update the footprint on the board",
+            )
+        gone = [] if drawn is None else [n for n in wired if n in pads and n not in drawn]
+        if gone:
+            yield (
+                "warning",
+                "footprint-changed",
+                f"{_of_symbol(gone, pair)} a pad on the board, but the library's version of "
+                f"{pair.footprint} has none, so updating the footprint would disconnect "
+                f"{'it' if len(gone) == 1 else 'them'}",
+            )
+        if not missing:
+            yield from self._unused_pads(pair, pads)
+
+    def _unused_pads(self, pair: Pair, pads: Iterable[str]) -> Iterator[Problem]:
         known = pair.datasheet.pins if pair.datasheet is not None else {}
         unused = [
             pad
@@ -215,7 +244,7 @@ class Matcher:
         ]
         if not pair.pins or not unused:
             return
-        if unused == [thermal_pad(read_pads(module))]:
+        if pair.module is not None and unused == [thermal_pad(read_pads(pair.module))]:
             where = f"pad {unused[0]}, the thermal pad of {pair.footprint.name}"
             advice = ""
         else:
