@@ -8,9 +8,9 @@ KiCad's reader, ``sch_io_kicad_sexpr_parser.cpp``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
-from kicad_terrarium.core.models import PlacedSymbol, SymbolId
+from kicad_terrarium.core.models import FootprintId, PlacedSymbol, SymbolId
 from kicad_terrarium.core.sexpr import (
     Node,
     Replacement,
@@ -53,6 +53,11 @@ def _field(node: Node) -> tuple[str, Word]:
     return words[0].text.casefold(), words[1]
 
 
+def _fields(placement: Node) -> dict[str, str]:
+    """A placement's fields by their name in lower case."""
+    return {name: word.text for name, word in map(_field, placement.all("property"))}
+
+
 def lib_id_word(placement: Node) -> Word:
     """The library link of a placed symbol, which every placement has to have."""
     link = placement.first("lib_id")
@@ -82,6 +87,17 @@ def sheet_files(text: str) -> list[str]:
             raise SExprError("a child sheet has no file name")
         names.append(written[-1])
     return names
+
+
+def parts_by_field(texts: Iterable[str], field: str) -> dict[str, list[str]]:
+    """What the placements have in one field, and the references of those that have it."""
+    found: dict[str, set[str]] = {}
+    for text in texts:
+        for placement in read_schematic(text).all("symbol"):
+            fields = _fields(placement)
+            if value := fields.get(field):
+                found.setdefault(value, set()).add(fields.get("reference", "?"))
+    return {value: sorted(parts) for value, parts in sorted(found.items())}
 
 
 def cached_symbols(text: str) -> list[tuple[str, Node]]:
@@ -126,14 +142,27 @@ def _means_blank(root: Node) -> set[str]:
     return {"", "~"} if file_version(root) < FIRST_LITERAL_TILDE else {""}
 
 
+def _is_footprint(written: str) -> bool:
+    try:
+        FootprintId.parse(written)
+    except ValueError:
+        return False
+    return True
+
+
 def footprint_words(text: str) -> list[Word]:
-    """Every place in a schematic that names a footprint."""
+    """Every place in a schematic that names a footprint.
+
+    A part that isn't on the board can have any note in that field, such as "N/A".
+    """
     root = read_schematic(text)
     words: list[Word] = []
     for placement in root.all("symbol"):
-        words += _own_footprints(placement)
+        named = list(_own_footprints(placement))
         for path in _instance_paths(placement):
-            words += variant_footprints(path)
+            named += variant_footprints(path)
+        on_board = _switched_on(placement, "on_board", True)
+        words += (word for word in named if on_board or _is_footprint(word.text))
     for instances in root.all("symbol_instances"):
         for path in instances.all("path"):
             words += (node.words[0] for node in path.all("footprint") if node.words)
@@ -155,7 +184,7 @@ def _placed_symbol(placement: Node, blank: set[str]) -> PlacedSymbol:
         raise
     except ValueError as error:
         raise ValueError(f"placed symbol has {error}") from error
-    fields = {name: word.text for name, word in map(_field, placement.all("property"))}
+    fields = _fields(placement)
     footprints = [word.text for word in _own_footprints(placement)]
     footprint = footprints[-1] if footprints else ""
     return PlacedSymbol(

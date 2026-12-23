@@ -12,7 +12,7 @@ from pathlib import Path
 
 from kicad_terrarium.core.discover import file_version, symbol_name
 from kicad_terrarium.core.formats import changed_reading, read_symbol_library
-from kicad_terrarium.core.sexpr import parse
+from kicad_terrarium.core.sexpr import SExprError, parse
 
 DEFAULT_VERSION = "20251024"
 
@@ -179,7 +179,10 @@ def merge_symbols(
     """
     if dest_text is None:
         return assemble_library(additions)
-    existing = symbol_definitions(dest_text, origin)
+    try:
+        existing = symbol_definitions(dest_text, origin)
+    except SExprError as error:
+        raise SExprError(f"cannot read {origin or 'the destination'}: {error}") from error
     conflicts = [
         name
         for name, definition in additions.items()

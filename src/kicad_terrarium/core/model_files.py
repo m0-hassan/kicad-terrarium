@@ -20,17 +20,16 @@ from kicad_terrarium.core.portable import (
     content_problem,
     path_in_project,
 )
-
-_MODEL_SUFFIXES = (".step", ".stp", ".wrl", ".stpz", ".step.gz", ".wrz")
+from kicad_terrarium.core.stock import stock_libraries
 
 
 class StockModel(Enum):
     """What a path below KiCad's own model folder turns out to be."""
 
     SHIPPED = "part of KiCad's own model library"
-    CUSTOM = "somewhere else, because the folder variable was changed here"
+    CUSTOM = "a file that somebody put there, or somewhere else behind a changed variable"
     ABSENT = "neither shipped with KiCad nor found on this computer"
-    UNKNOWN = "impossible to tell, because KiCad's models aren't installed here"
+    UNKNOWN = "impossible to tell, because kt has no list for this version of KiCad"
 
 
 class StockModels:
@@ -38,24 +37,12 @@ class StockModels:
 
     def __init__(self, setup: KicadSetup) -> None:
         self.setup = setup
-        self.catalog = ProjectFiles((setup.share / "3dmodels").resolve())
-
-    def _is_shipped(self, tail: str) -> bool:
-        """KiCad also accepts a model it ships in another format under the same name."""
-        path = PurePosixPath(tail)
-        for name in (path.name, *(path.stem + suffix for suffix in _MODEL_SUFFIXES)):
-            try:
-                self.catalog.find(str(path.with_name(name)))
-            except (PathError, ValueError):
-                continue
-            return True
-        return False
+        self.stock = stock_libraries(setup.version.major)
 
     def classify(self, written: str) -> StockModel:
-        tail = stock_model_tail(written)
-        if not self.catalog.folder.is_dir():
+        if self.stock is None:
             return StockModel.UNKNOWN
-        if tail and self._is_shipped(tail):
+        if self.stock.has_model(stock_model_tail(written)):
             return StockModel.SHIPPED
         place = self.setup.expand(written)
         return StockModel.CUSTOM if place.is_file() else StockModel.ABSENT
@@ -134,8 +121,8 @@ class ModelChecker:
             notes.append(
                 Diagnostic(
                     "warning",
-                    f"{len(self.unknown)} of KiCad's own 3D models were not checked, because "
-                    "KiCad's model library isn't installed here",
+                    f"{len(self.unknown)} of KiCad's own 3D models were not checked, because this "
+                    f"version of kt has no list for KiCad {self.stock.setup.version.major}",
                     project_file,
                     "unchecked-models",
                 )

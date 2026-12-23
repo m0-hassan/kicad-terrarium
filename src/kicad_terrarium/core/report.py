@@ -146,6 +146,7 @@ def _sealed_library(item: SealedLibrary) -> Data:
         "copied_from": [str(path) for path in item.origins],
         "edited": list(item.edited),
         "newly_registered": str(item.registered) if item.registered is not None else None,
+        "no_longer_registered": list(item.dropped),
         "used": item.used,
         "kept": item.kept,
         "changed": item.changed,

@@ -106,7 +106,7 @@ def _read(path: Path) -> Datasheet:
         raise ValueError(f"it isn't valid JSON: {error}") from error
     except RecursionError as error:
         raise ValueError("it has too many brackets inside each other") from error
-    except UnicodeDecodeError as error:
+    except UnicodeError as error:
         raise ValueError("it isn't UTF-8 text") from error
     if half:
         raise ValueError(f"it has {half[0]!r}, which is only half of a character")

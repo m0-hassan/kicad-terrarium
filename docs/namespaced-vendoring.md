@@ -67,9 +67,9 @@ Standard KiCad 3D-model variables remain installation dependencies. Existing
 project-contained and embedded models already travel; private external models
 are copied to deterministic project paths.
 
-Sealed external dependencies are marked hidden in KiCad's chooser while
-remaining loaded. Plucked custom libraries stay visible because they are part
-of the daily authoring workflow.
+KiCad's chooser shows the copies of your libraries, because for everybody else
+they are the only ones. With `--level sealed`, copies of KiCad's own libraries are
+marked hidden there while remaining loaded, because every KiCad offers the originals.
 
 ## Vault versus project
 
@@ -92,9 +92,9 @@ deliberate and bounded cost of reproducibility.
 ## Atomic reference migration
 
 Namespacing requires source-identifier edits, but they are narrow and
-mechanical. Terrarium changes only actual `lib_id` forms and cached-symbol
-identifiers. Descriptions, values, properties, and unrelated text are left
-untouched.
+mechanical. Terrarium changes only actual `lib_id` and `lib_name` forms and
+cached-symbol identifiers. Descriptions, values, properties, and unrelated text are
+left untouched.
 
 The following are committed as one operation:
 
@@ -104,7 +104,8 @@ The following are committed as one operation:
 4. retirement of recognized legacy Terrarium shadows;
 5. pruned footprint directories and portable `fp-lib-table` registrations;
 6. schematic Footprint properties, board library links, and model paths;
-7. copied non-stock model files.
+7. custom design rules that name a footprint library;
+8. copied non-stock model files.
 
 Every existing file changed or retired receives a unique adjacent backup. A
 failure rolls the complete operation back.

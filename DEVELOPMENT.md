@@ -115,6 +115,9 @@ source and were confirmed with `kicad-cli`:
 
 - One unreadable file in a `.pretty` or unpacked symbol folder makes KiCad drop
   the whole library, so `verify` reads all of them, not just the used ones.
+- KiCad draws and connects a placed part by the copy of its symbol in the same sheet, and
+  finds it by the exact text of `lib_name`, or else of `lib_id`. KiCad 8 wrote the library
+  into some `lib_name` fields as well. A part without its copy loses its pins.
 - KiCad doesn't look below the top level of either kind of folder. It does read
   hidden files there, including the `._` files that macOS leaves on some disks.
 - A symbol library must start with its version. Files newer than the installed
@@ -202,11 +205,18 @@ Footprint sealing mirrors those principles:
 - keep the complete global footprint source unshadowed and searchable;
 - copy non-stock external model files to content-stable project paths;
 - leave project-contained, embedded, and standard KiCad model paths in place;
+- let the custom design rules in `.kicad_dru` follow a renamed library, and fail the plan
+  if a pattern in them would then cover other footprints;
 - fail the complete plan if an assigned footprint or custom model is unavailable.
 
 The standard KiCad 3D-model catalog is an accepted installation dependency. Do
 not mirror it into projects. This is the physical equivalent of depending on
-KiCad itself, not on one engineer's private filesystem.
+KiCad itself, not on one engineer's private filesystem. The list of KiCad's own parts
+names every model that a release ships, so a user's own file in KiCad's folder counts
+as theirs, and KiCad doesn't have to be installed for the answer.
+
+A copy is hidden in KiCad's chooser only when the original is one of KiCad's own. A copy
+of the user's library is the only one that others have, so they have to find it.
 
 The library write, table edit, reference rewrites, and retirement of recognized
 legacy shadows belong to one `OperationPlan`. An in-place migration therefore
@@ -300,10 +310,11 @@ left alone, and the message names the backup to compare with.
 
 Several files can't be replaced in a single step, so a power cut or `kill -9` can leave
 some files new and some old. `PlannedChange.turn` puts the changes in an order in which
-the next `kt seal` can finish the work: libraries and models, tables, sheets and board,
-removals. A library that is there but in no table is accepted if nothing in it has to
-change. The next run also deletes the temporary files if it could lock the folder. The
-`.bak` files made just before are the way back.
+the next `kt seal` can finish the work: libraries, models and design rules, tables,
+sheets and board, removals. A library that is there but in no table is accepted if
+nothing in it has to change, and so is a design rule that has the new name already. The
+next run also deletes the temporary files if it could lock the folder. The `.bak` files
+made just before are the way back.
 
 Dry-run output is rendered from the same plan that real execution applies. Do
 not add direct `Path.write_text`, `unlink`, or one-off `.bak` logic to commands.

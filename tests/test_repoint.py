@@ -21,6 +21,14 @@ def test_repoint_moves_placements_and_cached_copies_together():
     assert output == text.replace("old:C", "new:C")
 
 
+@pytest.mark.parametrize("name", ["old:C", "old:C_1"])
+def test_repoint_moves_the_name_of_a_copy_that_has_its_library_in_it(name):
+    """KiCad finds the copy by this exact name, so without it the part loses its pins."""
+    placed = f'\t(symbol (lib_name "{name}") (lib_id "old:C"))\n'
+    text = _sheet(_cached(name), placed)
+    assert repoint_libraries(text, {"old": "new"}) == text.replace("old:", "new:")
+
+
 def test_repoint_handles_several_libraries_in_one_pass():
     text = _sheet(
         _cached("Device:R") + _cached("Connector:J"), _placed("Device:R") + _placed("Connector:J")

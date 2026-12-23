@@ -1,6 +1,7 @@
 """What `kt verify` has to catch, checked against the way KiCad 10 behaves."""
 
 import base64
+import json
 import os
 
 import pytest
@@ -190,30 +191,93 @@ def test_embedded_models_need_their_data_in_the_file(complete):
     assert _codes(complete) == set()
 
 
-def test_a_stock_model_path_that_was_pointed_elsewhere_is_reported(complete, monkeypatch):
-    share = complete.machine / "share"
-    (share / "3dmodels/R.3dshapes").mkdir(parents=True)
-    (share / "3dmodels/R.3dshapes/R_0603.step").write_text("stock")
-    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
-    monkeypatch.setenv("KICAD10_3DMODEL_DIR", str(complete.machine))
-    (complete.machine / "mine.step").write_text("mine")
-    board = '(kicad_pcb (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{}")))'
-    for name, codes in (
-        ("R.3dshapes/R_0603.step", set()),
-        ("R.3dshapes/R_0603.wrl", set()),
-        ("R.3dshapes/gone.step", {"absent-models"}),
+MODELLED = '(kicad_pcb (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{}")))'
+
+
+@pytest.mark.parametrize(
+    ("name", "codes"),
+    [
+        ("Resistor_SMD.3dshapes/R_0603_1608Metric.step", set()),
+        ("Resistor_SMD.3dshapes/R_0603_1608Metric.wrl", set()),
+        ("Resistor_SMD.3dshapes/gone.step", {"absent-models"}),
+        ("Resistor_SMD.3dshapes/mine.step", {"nonportable-model"}),
+        ("Mine.3dshapes/mine.step", {"nonportable-model"}),
         ("mine.step", {"nonportable-model"}),
-    ):
-        complete.board.write_text(board.format(name))
-        assert _codes(complete) == codes
+    ],
+)
+def test_only_the_models_that_kicad_ships_can_stay_in_its_folder(
+    complete, monkeypatch, name, codes
+):
+    """Neither a folder variable that was changed nor a file added to KiCad's folder travels."""
+    monkeypatch.setenv("KICAD10_3DMODEL_DIR", str(complete.machine))
+    for mine in ("mine.step", "Mine.3dshapes/mine.step", "Resistor_SMD.3dshapes/mine.step"):
+        (complete.machine / mine).parent.mkdir(exist_ok=True)
+        (complete.machine / mine).write_text("mine")
+    complete.board.write_text(MODELLED.format(name))
+    assert _codes(complete) == codes
 
 
-def test_stock_models_are_a_warning_where_kicad_is_not_installed(complete, monkeypatch):
-    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(complete.machine))
-    complete.board.write_text(
-        '(kicad_pcb (footprint "Parts:Pad" (model "${KICAD10_3DMODEL_DIR}/R.step")))'
-    )
+def test_stock_models_are_a_warning_without_a_list_for_this_kicad(complete, monkeypatch):
+    monkeypatch.setattr("kicad_terrarium.core.model_files.stock_libraries", lambda _kicad: None)
+    complete.board.write_text(MODELLED.format("Resistor_SMD.3dshapes/R_0603_1608Metric.step"))
     assert _codes(complete) == {"unchecked-models"} and _errors(complete) == set()
+
+
+@pytest.mark.parametrize("copy", ["", '(lib_name "R_1")', '(lib_name "Old:R")'])
+def test_a_part_without_its_symbols_copy_is_an_error(complete, copy):
+    """KiCad draws and connects a part by the copy in its sheet, and never by the library."""
+    placed = f'(symbol (lib_id "Parts:R") {copy} (property "Reference" "R7"))'
+    complete.root.write_text(f"(kicad_sch (lib_symbols) {placed})")
+    report = verify_project(complete.root)
+    assert [item.code for item in report.diagnostics] == ["missing-cache-symbol"]
+    assert "R7" in report.diagnostics[0].message
+    name = copy.partition('"')[2].partition('"')[0] or "Parts:R"
+    complete.root.write_text(f'(kicad_sch (lib_symbols (symbol "{name}")) {placed})')
+    assert _codes(complete) == set()
+
+
+def test_files_that_kt_does_not_copy_are_a_warning(complete):
+    placed = '(symbol (lib_id "Parts:R") (property "Reference" "U1") (property "Sim.Library" "{}"))'
+    sheet = f'(kicad_sch (lib_symbols (symbol "Parts:R")) {placed})'
+    (complete.project / "opamp.lib").write_text(".model")
+    inside = ("opamp.lib", "${KIPRJMOD}/opamp.lib", "kicad-embed://opamp.lib")
+    for file in (*inside, "${KICAD10_SYMBOL_DIR}/Simulation_SPICE.sp"):
+        complete.root.write_text(sheet.format(file))
+        assert _codes(complete) == set()
+    for file in ("/Users/me/opamp.lib", "gone.lib", "${SPICE_LIB_DIR}/opamp.lib"):
+        complete.root.write_text(sheet.format(file))
+        assert _codes(complete) == {"external-simulation-model"} and _errors(complete) == set()
+    complete.sheet("Parts:R")
+    settings = {"pcbnew": {"page_layout_descr_file": "/Users/me/frame.kicad_wks"}, "schematic": {}}
+    complete.root.with_suffix(".kicad_pro").write_text(json.dumps(settings))
+    assert _codes(complete) == {"external-drawing-sheet"} and _errors(complete) == set()
+
+
+def test_a_leftover_sheet_is_not_checked_in_place_of_the_real_one(complete):
+    """Its good result would be taken for the project's, for example in CI."""
+    complete.sheet("Elsewhere:R", path=complete.project / "main.kicad_sch")
+    sheets = {"schematic": {"top_level_sheets": [{"filename": "main.kicad_sch"}]}}
+    complete.root.with_suffix(".kicad_pro").write_text(json.dumps(sheets))
+    report = verify_project(complete.root)
+    assert _codes(complete) == {"invalid-project"} and not report.ok
+    assert "opens main.kicad_sch" in report.diagnostics[0].message
+
+
+def test_a_board_that_is_spelled_differently_is_reported(complete):
+    complete.board.write_text("(kicad_pcb)")
+    complete.board.rename(complete.project / "Board.kicad_pcb")
+    assert _codes(complete) == {"wrong-spelling"}
+
+
+def test_a_note_in_place_of_a_footprint_only_matters_on_the_board(complete):
+    placed = '(symbol (lib_id "Parts:R") (on_board {}) {} (property "Reference" "H1"))'
+    sheet = f'(kicad_sch (lib_symbols (symbol "Parts:R")) {placed})'
+    field = '(property "Footprint" "N/A")'
+    complete.root.write_text(sheet.format("no", field))
+    assert _codes(complete) == set()
+    complete.root.write_text(sheet.format("yes", field))
+    report = verify_project(complete.root)
+    assert [item.message for item in report.diagnostics] == ["H1: invalid footprint ID: 'N/A'"]
 
 
 def _unpack(workspace, *names):
@@ -272,13 +336,14 @@ OVERRIDES = {
 @pytest.mark.parametrize("where", sorted(OVERRIDES))
 def test_footprints_given_only_to_an_instance_or_a_variant_count(complete, where):
     symbol = f'(symbol (lib_id "Parts:R") {OVERRIDES[where]})'
-    complete.root.write_text(f"(kicad_sch (lib_symbols) {symbol})")
+    complete.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:R")) {symbol})')
     assert _codes(complete) == {"external-library"}
 
 
 def test_forms_without_quotes_are_not_skipped(complete):
     complete.root.write_text(
-        "(kicad_sch (lib_symbols) (symbol (lib_id Elsewhere:R) (property Footprint Parts:Pad)))"
+        "(kicad_sch (lib_symbols (symbol Elsewhere:R))"
+        " (symbol (lib_id Elsewhere:R) (property Footprint Parts:Pad)))"
     )
     assert _codes(complete) == {"external-library"}
     complete.sheet("Parts:R")

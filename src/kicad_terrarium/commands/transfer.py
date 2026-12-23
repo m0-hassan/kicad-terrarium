@@ -192,6 +192,9 @@ def _print_sealed_library(library: SealedLibrary, *, dry_run: bool) -> None:
     )
     for origin in library.origins:
         console().print(f"  [dim]from {escape(short_path(origin))}[/dim]")
+    if library.dropped:
+        rows = escape(" and ".join(library.dropped))
+        console().print(f"  removes {rows} from the project's table: the path only works here")
     if library.edited:
         edited = escape(", ".join(library.edited))
         console().print(

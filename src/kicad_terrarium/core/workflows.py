@@ -323,6 +323,7 @@ def _build_symbol_library(
         rebuilt or any(sources.renamed.get(name) == group.nickname for name in group.sources),
         group.sources,
         origins=group.origins,
+        dropped=group.dropped,
         edited=tuple(group.edited),
         removed=tuple(sorted(held - set(chosen))),
         replaced=tuple(

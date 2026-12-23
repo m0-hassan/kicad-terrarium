@@ -410,7 +410,7 @@ class _Auditor:
         try:
             text = read_utf8(module)
             self.modules[module] = read_footprint(text)
-        except UnicodeDecodeError:
+        except UnicodeError:
             message = f"{reference}: {module.name} isn't UTF-8 text"
         except (OSError, ValueError) as error:
             message = f"{reference}: {module.name}: {error}"
@@ -431,9 +431,9 @@ class _Auditor:
         if placement.pins is None:
             self.note(
                 "missing-cache-symbol",
-                f"{item.reference}: no cached pin definition found for {item.definition}",
+                f"{item.reference}: its sheet has no copy of the symbol {item.definition}, so "
+                "KiCad can't draw or connect it",
                 placement.sheet,
-                "warning",
             )
             return
         if placement.mapped:

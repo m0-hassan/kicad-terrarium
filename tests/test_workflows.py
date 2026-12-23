@@ -70,7 +70,7 @@ def test_a_sealed_library_is_checked_for_the_parts_that_are_used(workspace):
     table = (workspace.project / "sym-lib-table").read_text()
     assert '(name "Foo")' not in table
     assert '(name "Terrarium__Foo")' in table
-    assert "(hidden)" in table
+    assert "(hidden)" not in table
 
     workspace.library(workspace.project / "library/terrarium/Foo.kicad_sym", "Wrong")
     assert "missing-symbol" in [item.code for item in verify_project(workspace.root).diagnostics]
@@ -139,7 +139,7 @@ def test_seal_replaces_a_copy_that_hides_the_original_under_its_own_name(workspa
     assert "Terrarium__Foo:A" in workspace.root.read_text()
     assert '(name "Foo")' not in table.read_text()
     assert '(name "Terrarium__Foo")' in table.read_text()
-    assert "(hidden)" in table.read_text()
+    assert "(hidden)" not in table.read_text()
     assert not old.exists()
     for path in (old, workspace.root, table):
         assert path.with_name(f"{path.name}.bak").is_file()

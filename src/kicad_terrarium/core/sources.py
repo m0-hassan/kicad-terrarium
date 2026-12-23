@@ -34,7 +34,6 @@ from kicad_terrarium.core.portable import PathError, ProjectFiles, path_in_proje
 from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.resolve import (
     project_rows,
-    resolve_global_library_details,
     resolve_library_details,
 )
 from kicad_terrarium.core.stock import StockKind, StockLibraries, stock_libraries, stock_name
@@ -173,6 +172,11 @@ class SealGroup:
         return tuple(m.path for m in self.members if m.case in outside and m.path is not None)
 
     @property
+    def dropped(self) -> tuple[str, ...]:
+        """The libraries outside the project that only its own table listed until now."""
+        return tuple(sorted(m.nickname for m in self.members if m.case is SourceCase.PROJECT_ROW))
+
+    @property
     def whereabouts(self) -> str:
         """Where kt looked for this library's parts, for an error message."""
         problems = [member.problem for member in self.members if member.problem]
@@ -185,8 +189,9 @@ class SealedLibrary:
     """One library in a seal plan.
 
     ``removed`` and ``replaced`` name what the project's current copy loses or gets a
-    different version of, so a preview can say so before anything happens. ``edited``
-    names the parts that keep a library of KiCad's from being left out.
+    different version of, so a preview can say so before anything happens. ``dropped``
+    names the outside libraries that leave the project's table, with all their other parts.
+    ``edited`` names the parts that keep a library of KiCad's from being left out.
     """
 
     kind: LibraryKind
@@ -198,6 +203,7 @@ class SealedLibrary:
     removed: tuple[str, ...] = ()
     replaced: tuple[str, ...] = ()
     origins: tuple[Path, ...] = ()
+    dropped: tuple[str, ...] = ()
     edited: tuple[str, ...] = ()
     registered: Path | None = None
 
@@ -377,9 +383,7 @@ class SourceTables:
         self.setup = setup
         self.project_dir = setup.project_dir
         self.visible = resolve_library_details(setup, table_name=kind.table_name)
-        self.shared = resolve_global_library_details(setup, table_name=kind.table_name)
         plan.expect(self.visible.inputs)
-        plan.expect(self.shared.inputs)
         self.rows = project_rows(setup, table_name=kind.table_name)
         listed = [(row.entry.nickname, row.path) for row in self.rows if row.path is not None]
         listed += [(name, library.path) for name, library in self.visible.libraries.items()]
@@ -540,17 +544,18 @@ class SourceTables:
         destination, entry = self.claim(nickname, default)
         return nickname, destination, entry
 
-    def stays_searchable(self, used: UsedLibrary) -> bool:
-        """Whether KiCad's chooser still offers the original after sealing."""
-        seen = self.visible.libraries.get(used.nickname)
-        return (
-            (seen is not None and seen.entry.scope != "project")
-            or used.nickname in self.shared.libraries
-            or (
-                used.row is not None
-                and used.case not in {SourceCase.SEALED, SourceCase.LEGACY, SourceCase.PROJECT_ROW}
-            )
-        )
+    def everybody_has(self, used: UsedLibrary) -> bool:
+        """Whether every KiCad offers the original of a sealed library in its chooser.
+
+        Then the copy can be hidden there. One of the user's own library can't, because
+        for everybody else it is the only one.
+        """
+        row = None if used.case is SourceCase.LEGACY else self.visible.rows.get(used.nickname)
+        library = kicads_own(self.setup, self.kind, used.nickname, row)
+        stock = stock_libraries(self.setup.version.major)
+        if library is None or stock is None:
+            return False
+        return stock.has_library(self.kind.stock, library)
 
 
 def _keep_owned(tables: SourceTables, used: UsedLibrary, result: SealSources) -> None:
@@ -588,7 +593,9 @@ def _add_to_group(tables: SourceTables, used: UsedLibrary, result: SealSources) 
         group = SealGroup(
             nickname,
             destination,
-            hidden=entry.hidden if entry is not None else tables.stays_searchable(used),
+            hidden=entry.hidden
+            if entry is not None
+            else used.nickname not in result.edited and tables.everybody_has(used),
             description=entry.description if entry is not None else "",
             unregistered=tables.unregistered.get(destination, ""),
         )

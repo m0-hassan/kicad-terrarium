@@ -21,6 +21,8 @@ can use it.
 - **`seal` checks its own work.** It lists every part it will remove or replace, checks the
   project again at the end, and exits with 1 if something is left that it can't fix. A 3D
   model that can't be found is one of these; it no longer stops the rest.
+- **Sealed copies of your libraries show up in KiCad's chooser**, so the people you send the
+  project to can place more of these parts. Only copies of KiCad's own libraries are hidden.
 - **Backups** are called `<file>.bak`, `<file>.1.bak`, and so on, so one ignore rule for `*.bak`
   covers them all.
 - **`init`** saves full paths, refuses a vault that kt couldn't use later, and leaves it to
@@ -56,6 +58,9 @@ can use it.
 - footprints that only one sheet instance or design variant uses;
 - parts that somebody changed inside KiCad's own library. Nobody else has that version, so
   `seal` copies it and `audit` reports it as `edited-kicad-part`;
+- your own 3D models inside KiCad's model folder. Every model that KiCad ships is on kt's list;
+- a part whose sheet has no copy of its symbol, so KiCad can't draw or connect it;
+- SPICE models and drawing sheets outside the project, as a warning;
 - a sealed symbol that would lose its footprint when it is placed again.
 
 ### kt now refuses
@@ -93,6 +98,11 @@ can use it.
 - Changing a row of a library table keeps its options, description and place.
 - Links, properties and model paths written without quotes, and sub-sheets saved by KiCad 6,
   are read. They used to be skipped without a word.
+- A part keeps its connections after `seal` when its `lib_name` has the library in it, as in
+  some files of KiCad 8. Custom design rules that name a footprint library keep working too.
+- A note such as "N/A" in the footprint field of a part that isn't on the board no longer
+  stops `seal`.
+- An error about a damaged file names the file.
 - Boards saved by KiCad 9 with teardrop settings, and symbols in libraries rescued by KiCad 5,
   can be read.
 - A `.kicad_pro` file that starts with a byte order mark can be read.

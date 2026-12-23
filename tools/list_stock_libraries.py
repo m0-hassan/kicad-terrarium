@@ -5,17 +5,21 @@ libraries may have been changed:
 
     git clone https://gitlab.com/kicad/libraries/kicad-symbols.git
     git clone https://gitlab.com/kicad/libraries/kicad-footprints.git
+    git clone --bare --filter=blob:none https://gitlab.com/kicad/libraries/kicad-packages3D.git
     .venv/bin/python tools/list_stock_libraries.py . 10.0.0 10.0.1 10.0.2
 
 Give every release of one KiCad version, oldest first. The list has the name of each part,
-the first and last release with it, and the fingerprint of every version of it. After a
-change in ``core/fingerprints.py`` all lists have to be written again.
+the first and last release with it, and the fingerprint of every version of it. The 3D
+models are listed by name only, so their clone needs no files. After a change in
+``core/fingerprints.py`` all lists have to be written again.
 """
 
 import gzip
 import json
+import re
 import subprocess
 import sys
+from collections.abc import Collection, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from io import BytesIO
 from itertools import repeat
@@ -27,6 +31,8 @@ from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fing
 Part = tuple[str, str]
 
 DATA = Path(__file__).resolve().parents[1] / "src/kicad_terrarium/data"
+MODELS = "kicad-packages3D"
+MODEL = re.compile(r"([^/]+)\.3dshapes/([^/]+)\.step")
 KINDS = {
     "symbols": ("kicad-symbols", ".kicad_symdir", ".kicad_sym"),
     "footprints": ("kicad-footprints", ".pretty", ".kicad_mod"),
@@ -93,8 +99,33 @@ def parts_by_release(kind: str, clones: Path, releases: list[str]) -> list[dict[
     ]
 
 
+def models_by_release(clones: Path, releases: list[str]) -> list[set[Part]]:
+    """The folder and the name of every 3D model in each release."""
+    found = []
+    for release in releases:
+        paths = git(clones / MODELS, "ls-tree", "-rz", "--name-only", release).decode().split("\0")
+        found.append({(m[1], m[2]) for path in paths if (m := MODEL.fullmatch(path))})
+    return found
+
+
+def spans(found: Sequence[Collection[Part]]) -> tuple[list[Part], dict[str, list[int]]]:
+    """What is in every release, and the first and last release of everything else."""
+    always = set.intersection(*map(set, found))
+    changed = {}
+    for library, name in sorted(set().union(*found) - always):
+        present = [index for index, item in enumerate(found) if (library, name) in item]
+        changed[f"{library}:{name}"] = [present[0], present[-1]]
+    return sorted(always), changed
+
+
 def main(clones: Path, releases: list[str]) -> None:
     content: dict[str, object] = {"releases": releases}
+    always, changed = spans(models_by_release(clones, releases))
+    steady: dict[str, list[str]] = {}
+    for library, name in always:
+        steady.setdefault(library, []).append(name)
+    content["models"] = {"steady": steady, "changed": changed}
+    print("models", len(always), "in every release,", len(changed), "in some")
     for kind in KINDS:
         found = parts_by_release(kind, clones, releases)
         versions: dict[Part, list[str]] = {}
@@ -103,16 +134,12 @@ def main(clones: Path, releases: list[str]) -> None:
                 known = versions.setdefault(part, [])
                 if fingerprint not in known:
                     known.append(fingerprint)
-        always = set.intersection(*map(set, found))
-        steady: dict[str, list[str]] = {}
+        always, changed = spans(found)
+        steady = {}
         first: dict[str, str] = {}
-        for library, name in sorted(always):
+        for library, name in always:
             steady.setdefault(library, []).append(name)
             first[library] = first.get(library, "") + versions[library, name].pop(0)
-        changed = {}
-        for library, name in sorted(set(versions) - always):
-            present = [index for index, item in enumerate(found) if (library, name) in item]
-            changed[f"{library}:{name}"] = [present[0], present[-1]]
         others = {":".join(part): "".join(known) for part, known in versions.items() if known}
         content[kind] = {
             "steady": steady,

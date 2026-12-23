@@ -9,6 +9,7 @@ import pytest
 from kicad_terrarium.core.extract import SymbolConflictError, symbol_blocks
 from kicad_terrarium.core.io import MutationError
 from kicad_terrarium.core.library import find_symbol_sources
+from kicad_terrarium.core.models import Level
 from kicad_terrarium.core.project import ProjectError
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import WorkflowError, plan_pluck, plan_seal, plan_sprout
@@ -472,14 +473,11 @@ def test_the_place_a_part_is_copied_from_is_part_of_the_result(workspace):
     assert str(result.setup.version) == "10.0"
 
 
-def test_a_relative_path_to_a_stock_model_becomes_a_stock_path(workspace, monkeypatch):
-    share = workspace.machine / "share"
-    (share / "3dmodels/R.3dshapes").mkdir(parents=True)
-    (share / "3dmodels/R.3dshapes/R_0603.step").write_text("stock")
-    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
-    _modelled_board(workspace, "R.3dshapes/R_0603.wrl")
+def test_a_relative_path_to_a_stock_model_becomes_a_stock_path(workspace):
+    model = "Resistor_SMD.3dshapes/R_0603_1608Metric.wrl"
+    _modelled_board(workspace, model)
     plan_seal(workspace.root).plan.apply()
-    assert '"${KICAD10_3DMODEL_DIR}/R.3dshapes/R_0603.wrl"' in workspace.board.read_text()
+    assert f'"${{KICAD10_3DMODEL_DIR}}/{model}"' in workspace.board.read_text()
     assert verify_project(workspace.root).diagnostics == []
 
 
@@ -488,3 +486,94 @@ def test_a_model_beside_the_project_folder_is_copied_in(workspace):
     _modelled_board(workspace, "${KIPRJMOD}/../shared.step")
     plan_seal(workspace.root).plan.apply()
     assert verify_project(workspace.root).diagnostics == []
+
+
+def test_a_users_own_model_in_kicads_folder_is_copied(workspace, monkeypatch):
+    share = workspace.machine / "share"
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
+    model = share / "3dmodels/Mine.3dshapes/mine.step"
+    model.parent.mkdir(parents=True)
+    model.write_text("mine")
+    _modelled_board(workspace, "${KICAD10_3DMODEL_DIR}/Mine.3dshapes/mine.step")
+    plan_seal(workspace.root).plan.apply()
+    monkeypatch.delenv("KICAD_TERRARIUM_SHARE")
+    assert "${KIPRJMOD}/library/terrarium/models/" in workspace.board.read_text()
+    assert verify_project(workspace.root).diagnostics == []
+
+
+def _named_in_rules(workspace, rule):
+    source = workspace.machine / "Parts.pretty"
+    workspace.footprint(source, "Pad")
+    workspace.table(("Parts", source, ""), kind="fp")
+    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    rules = workspace.root.with_suffix(".kicad_dru")
+    rules.write_text(f'(version 1)\n(rule "mine" (condition "{rule}"))\n')
+    return rules
+
+
+def test_design_rules_follow_a_library_to_its_new_name(workspace):
+    rule = "A.memberOfFootprint('{0}:Pad') || A.Library_Link == '{0}:*' || A.Reference == 'P*'"
+    rules = _named_in_rules(workspace, rule.format("Parts"))
+    plan_seal(workspace.root).plan.apply()
+    assert rule.format("Terrarium__Parts") in rules.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+@pytest.mark.parametrize("pattern", ["Par*:Pad", "parts:Pad", "Terrarium__*:Pad"])
+def test_a_rule_that_would_cover_other_footprints_stops_the_seal(workspace, pattern):
+    """Otherwise a board that breaks the designer's own rule would pass."""
+    _named_in_rules(workspace, f"A.Library_Link == '{pattern}'")
+    before = workspace.snapshot()
+    with pytest.raises(WorkflowError, match="board.kicad_dru: the rule for"):
+        plan_seal(workspace.root)
+    assert workspace.snapshot() == before
+
+
+def test_a_seal_that_was_cut_off_after_the_design_rules_can_be_finished(workspace):
+    rules = _named_in_rules(workspace, "A.Library_Link == 'Parts:Pad'")
+    rules.write_text(rules.read_text().replace("Parts:", "Terrarium__Parts:"))
+    plan_seal(workspace.root).plan.apply()
+    assert "'Terrarium__Parts:Pad'" in rules.read_text()
+    assert verify_project(workspace.root).ok
+
+
+def test_only_copies_that_everybody_has_an_original_of_are_hidden(workspace, monkeypatch):
+    """A copy of the user's own library is the only one that others can place parts from."""
+    share = workspace.machine / "share"
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
+    stock = workspace.library(share / "symbols/Device.kicad_sym", "R")
+    mine = workspace.library(workspace.machine / "Mine.kicad_sym", "A")
+    workspace.table(("Device", stock, ""), ("Mine", mine, ""), where="machine")
+    workspace.sheet("Device:R", "Mine:A")
+    plan_seal(workspace.root, Level.SEALED).plan.apply()
+    rows = (workspace.project / "sym-lib-table").read_text().splitlines()
+    assert ["(hidden)" in row for row in rows if "Terrarium__Device" in row] == [True]
+    assert ["(hidden)" in row for row in rows if "Terrarium__Mine" in row] == [False]
+
+
+def test_a_file_that_is_not_utf8_is_named(workspace):
+    source = workspace.machine / "Parts.pretty"
+    workspace.footprint(source, "Pad").write_bytes(b'(footprint "Pad" (descr "10 \xb5F"))')
+    workspace.table(("Parts", source, ""), kind="fp")
+    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    with pytest.raises(ValueError, match="Pad.kicad_mod isn't UTF-8 text"):
+        plan_seal(workspace.root)
+
+
+def test_a_broken_footprint_file_is_named(workspace):
+    source = workspace.machine / "Parts.pretty"
+    workspace.footprint(source, "Pad").write_text('(footprint "Pad"')
+    workspace.table(("Parts", source, ""), kind="fp")
+    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    with pytest.raises(WorkflowError, match="cannot read the footprint .*Pad.kicad_mod"):
+        plan_seal(workspace.root)
+
+
+def test_a_library_that_leaves_the_projects_table_is_named(workspace):
+    mine = workspace.library(workspace.machine / "Mine.kicad_sym", "A", "B")
+    workspace.table(("Mine", mine, ""))
+    workspace.sheet("Mine:A")
+    assert [item.dropped for item in plan_seal(workspace.root).libraries] == [("Mine",)]
+    workspace.table()
+    workspace.table(("Mine", mine, ""), where="machine")
+    assert [item.dropped for item in plan_seal(workspace.root).libraries] == [()]

@@ -572,6 +572,18 @@ def test_seal_says_what_it_could_not_repair(workspace):
     assert "ghost.step" in result.stdout
 
 
+def test_seal_says_which_library_leaves_the_projects_table(workspace):
+    mine = workspace.library(workspace.machine / "Mine.kicad_sym", "A")
+    workspace.table(("Mine", mine, ""))
+    workspace.sheet("Mine:A")
+    line = "removes Mine from the project's table: the path only works here"
+    for options in (["--dry-run"], []):
+        result = runner.invoke(app, ["seal", str(workspace.root), *options])
+        assert result.exit_code == 0
+        assert line in " ".join(result.stdout.split())
+    assert line not in runner.invoke(app, ["seal", str(workspace.root)]).stdout
+
+
 def test_one_broken_library_does_not_hide_the_others(tmp_path):
     vault = tmp_path / "vault"
     vault.mkdir()

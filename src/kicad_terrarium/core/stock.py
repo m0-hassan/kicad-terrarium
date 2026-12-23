@@ -1,9 +1,10 @@
-"""Which symbols and footprints KiCad itself ships, by release.
+"""Which symbols, footprints and 3D models KiCad itself ships, by release.
 
 The lists come from KiCad's official library repositories and are part of kt, so the
 answer is the same on every computer, with or without KiCad, and doesn't depend on
 libraries that somebody changed inside their own installation. Each part is listed with
-its name and with the fingerprints of its versions, see ``core.fingerprints``.
+its name and with the fingerprints of its versions, see ``core.fingerprints``. Of a 3D
+model only the name is known.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from kicad_terrarium.core.models import LibraryEntry
 from kicad_terrarium.core.tables import KICAD_TYPE
 
 StockKind = Literal["symbols", "footprints"]
+_MODEL = re.compile(r"([^/]+)\.3dshapes/([^/]+?)\.(?:step|stp|wrl|stpz|step\.gz|wrz)")
 
 _STOCK_ROW = re.compile(
     r"\$\{KICAD\d+_(?:SYMBOL|FOOTPRINT)_DIR\}/([^/\\]+)\.(?:kicad_sym|kicad_symdir|pretty)"
@@ -68,6 +70,20 @@ class StockLibraries:
         listed = self.content[kind]
         return any(name in names for names in listed["steady"].values()) or any(
             part.partition(":")[2] == name for part in listed["changed"]
+        )
+
+    def has_model(self, path: str) -> bool:
+        """Whether any release has this 3D model below its model folder.
+
+        KiCad ships only STEP files now, but takes one for the same model in another format.
+        """
+        match = _MODEL.fullmatch(path)
+        if match is None:
+            return False
+        listed = self.content["models"]
+        return (
+            match[2] in listed["steady"].get(match[1], ())
+            or ":".join(match.groups()) in (listed["changed"])
         )
 
     def always_has(self, kind: StockKind, library: str, names: Iterable[str]) -> bool:

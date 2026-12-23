@@ -1,7 +1,6 @@
 from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.resolve import (
     project_rows,
-    resolve_global_library_details,
     resolve_library_details,
 )
 
@@ -30,8 +29,6 @@ def test_a_project_library_hides_the_global_one(workspace):
     found = _resolve(workspace)
     assert _paths(found) == {"Dev": ours}
     assert "/nope/Ghost.kicad_sym, which doesn't exist" in found.problems["Ghost"].message
-    shared = resolve_global_library_details(find_setup(workspace.root))
-    assert _paths(shared) == {"Dev": theirs}
 
 
 def test_nested_tables_are_followed_and_cycles_stop(workspace):

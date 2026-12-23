@@ -6,16 +6,24 @@ read, or KiCad would refuse, is an error here rather than something to skip.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kicad_terrarium.core.discover import file_version, footprint_words
+from kicad_terrarium.core.discover import (
+    cached_symbols,
+    file_version,
+    footprint_words,
+    parts_by_field,
+    placed_symbols,
+)
 from kicad_terrarium.core.extract import InheritanceError, extends_closure, symbol_definitions
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     board_models,
     embedded_files,
+    is_embedded_model_path,
     model_words,
     read_board,
     read_footprint,
@@ -40,8 +48,18 @@ from kicad_terrarium.core.models import (
     SymbolId,
     by_library,
 )
-from kicad_terrarium.core.portable import PathError, ProjectFiles, path_in_project
-from kicad_terrarium.core.project import placed_ids, read_sheet_tree, root_to_check
+from kicad_terrarium.core.portable import (
+    PROJECT_PREFIXES,
+    PathError,
+    ProjectFiles,
+    path_in_project,
+)
+from kicad_terrarium.core.project import (
+    drawing_sheets,
+    placed_ids,
+    read_sheet_tree,
+    root_to_check,
+)
 from kicad_terrarium.core.sexpr import Node, parse
 from kicad_terrarium.core.sources import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.stock import stock_libraries, stock_name
@@ -51,6 +69,8 @@ from kicad_terrarium.core.tables import (
     parse_library_entries,
     validate_library_nickname,
 )
+
+_KICADS_FOLDER = re.compile(r"\$[{(]KICAD\d*_(?:SYMBOL|TEMPLATE)_DIR[})]/")
 
 
 @dataclass
@@ -100,15 +120,21 @@ class _Verifier:
         tree = read_sheet_tree(self.root)
         self.report.diagnostics += tree.problems
         sheets = [sheet for sheet in tree.sheets if self._is_readable_format(sheet)]
-        symbols = self._valid_ids(placed_ids(sheets), SymbolId.parse, "invalid-symbol-id")
+        texts = {sheet: read_utf8(sheet) for sheet in sheets}
+        symbols = self._valid_ids(placed_ids(sheets), SymbolId.parse, "invalid-symbol-id", {})
         self._check_symbols(symbols)
-        words = [word.text for sheet in sheets for word in footprint_words(read_utf8(sheet))]
+        self._check_copies(texts)
+        self._check_other_files(texts)
+        words = [word.text for text in texts.values() for word in footprint_words(text)]
         board = self._board()
         placed: list[tuple[Node, dict[str, bool]]] = []
         if board is not None:
             words += board_footprint_ids(board)
             placed = list(board_models(read_board(board)))
-        self._check_footprints(self._valid_ids(words, FootprintId.parse, "invalid-footprint-id"))
+        owners = parts_by_field(texts.values(), "footprint")
+        self._check_footprints(
+            self._valid_ids(words, FootprintId.parse, "invalid-footprint-id", owners)
+        )
         self._check_board_models(placed)
         self.report.diagnostics += self.models.notes(self.root.with_suffix(".kicad_pro"))
         self.report.model_files = len(self.models.found)
@@ -126,6 +152,7 @@ class _Verifier:
         values: Iterable[str],
         read: Callable[[str], SymbolId | FootprintId],
         code: str,
+        owners: Mapping[str, list[str]],
     ) -> dict[str, set[str]]:
         """The well-formed ones among some library links, by library."""
         found: list[str] = []
@@ -133,15 +160,74 @@ class _Verifier:
             try:
                 validate_library_nickname(read(value).library)
             except ValueError as error:
-                self.note(code, str(error), self.root)
+                parts = ", ".join(owners.get(value, []))
+                self.note(code, f"{parts}: {error}" if parts else str(error), self.root)
             else:
                 found.append(value)
         return by_library(found)
 
+    def _check_copies(self, texts: Mapping[Path, str]) -> None:
+        """KiCad draws and connects a part by the copy of its symbol in the same sheet."""
+        for sheet, text in texts.items():
+            copies = {name for name, _symbol in cached_symbols(text)}
+            lost: dict[str, set[str]] = {}
+            try:
+                for item in placed_symbols(text):
+                    if item.definition not in copies:
+                        lost.setdefault(item.definition, set()).add(item.reference)
+            except ValueError:
+                continue
+            for name, parts in sorted(lost.items()):
+                self.note(
+                    "missing-cache-symbol",
+                    f"{sheet.name} has no copy of the symbol {name}, so KiCad can't draw or "
+                    f"connect {', '.join(sorted(parts))}",
+                    sheet,
+                )
+
+    def _travels(self, written: str) -> bool:
+        """Whether a file that KiCad looks up from the project folder is there for others."""
+        if is_embedded_model_path(written) or _KICADS_FOLDER.match(written):
+            return True
+        try:
+            inside = written.startswith(PROJECT_PREFIXES)
+            self.files.find(path_in_project(written) if inside else written)
+        except PathError:
+            return False
+        return True
+
+    def _check_other_files(self, texts: Mapping[Path, str]) -> None:
+        """Files that kt doesn't copy, but that others will miss."""
+        for written, parts in parts_by_field(texts.values(), "sim.library").items():
+            if not self._travels(written):
+                self.note(
+                    "external-simulation-model",
+                    f"the simulation model of {', '.join(parts)} isn't in the project: {written}",
+                    self.root,
+                    "warning",
+                )
+        project_file = self.root.with_suffix(".kicad_pro")
+        for written in drawing_sheets(project_file):
+            if not self._travels(written):
+                self.note(
+                    "external-drawing-sheet",
+                    f"the drawing sheet isn't in the project: {written}",
+                    project_file,
+                    "warning",
+                )
+
     def _board(self) -> str | None:
         """The board's text, or None when the project has none or it can't be used."""
         board = self.root.with_suffix(".kicad_pcb")
-        if board.name not in self.files.names(board.parent):
+        names = self.files.names(board.parent)
+        if board.name not in names:
+            twin = next((name for name in names if name.casefold() == board.name.casefold()), None)
+            if twin is not None:
+                self.note(
+                    "wrong-spelling",
+                    f"{twin} has to be spelled {board.name}, like the schematic; it wasn't checked",
+                    board.with_name(twin),
+                )
             return None
         try:
             text = read_utf8(self.files.find(board.name))
@@ -260,10 +346,14 @@ class _Verifier:
         if not found:
             self.note("external-library", f"{name}: used but not registered in the project", table)
             return None
-        if len({row.entry.uri for row in found if row.entry.enabled}) > 1:
+        places = {row.entry.uri: row.table for row in found if row.entry.enabled}
+        if len(places) > 1:
+            listed = (
+                f"{uri} in {table.relative_to(self.files.folder)}" for uri, table in places.items()
+            )
             self.note(
                 "duplicate-registration",
-                f"{name}: registered more than once, with different paths",
+                f"{name}: registered more than once, with different paths: {', '.join(listed)}",
                 table,
             )
             return None

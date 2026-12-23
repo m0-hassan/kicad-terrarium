@@ -104,8 +104,12 @@ def _undefined(names: list[str]) -> str:
     return f"the path variable {listed} isn't defined on this computer"
 
 
-def _resolve(setup: KicadSetup, table_name: str, *, include_project: bool) -> ResolutionResult:
-    """What each nickname leads to. The last row wins, and the project's beat the user's.
+def resolve_library_details(
+    setup: KicadSetup, *, table_name: str = "sym-lib-table"
+) -> ResolutionResult:
+    """Every library the project can use, with a reason for each unusable one.
+
+    The last row of a nickname wins, and the project's rows beat the user's.
 
     A project row counts even when it is switched off or broken: KiCad doesn't
     look in the global table then, and neither may kt.
@@ -117,8 +121,7 @@ def _resolve(setup: KicadSetup, table_name: str, *, include_project: bool) -> Re
     tables: list[tuple[Path, TableScope]] = []
     if setup.settings is not None:
         tables.append((setup.settings / table_name, "global"))
-    if include_project:
-        tables.append((setup.project_dir / table_name, "project"))
+    tables.append((setup.project_dir / table_name, "project"))
     for table, scope in tables:
         if not table.is_file():
             reader.inputs[table.absolute()] = None
@@ -131,17 +134,3 @@ def _resolve(setup: KicadSetup, table_name: str, *, include_project: bool) -> Re
     return ResolutionResult(
         libraries, [*reader.diagnostics, *problems.values()], reader.inputs, problems, rows
     )
-
-
-def resolve_library_details(
-    setup: KicadSetup, *, table_name: str = "sym-lib-table"
-) -> ResolutionResult:
-    """Every library the project can use, with a reason for each unusable one."""
-    return _resolve(setup, table_name, include_project=True)
-
-
-def resolve_global_library_details(
-    setup: KicadSetup, *, table_name: str = "sym-lib-table"
-) -> ResolutionResult:
-    """Only the user's own libraries, ignoring rows of the project that hide them."""
-    return _resolve(setup, table_name, include_project=False)

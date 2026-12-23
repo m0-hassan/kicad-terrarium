@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.discover import footprint_words
+from kicad_terrarium.core.discover import footprint_words, parts_by_field
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     is_embedded_model_path,
@@ -23,6 +23,8 @@ from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
 from kicad_terrarium.core.model_files import StockModel, StockModels
 from kicad_terrarium.core.models import FootprintId, by_library
 from kicad_terrarium.core.portable import PathError, ProjectFiles, content_problem
+from kicad_terrarium.core.repoint import RuleError, repoint_rules
+from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
     FOOTPRINTS,
     SealedLibrary,
@@ -189,7 +191,8 @@ def _used_footprints(sheets: dict[Path, str], board_text: str | None) -> dict[st
         try:
             validate_library_nickname(FootprintId.parse(value).library)
         except ValueError as error:
-            raise WorkflowError(str(error)) from error
+            parts = parts_by_field(sheets.values(), "footprint").get(value, [])
+            raise WorkflowError(f"{', '.join(parts) or 'the board'} has an {error}") from error
     return by_library(ids)
 
 
@@ -199,7 +202,10 @@ def _portable_module(module: Path, group: str, vendor: _ModelVendor, plan: Opera
     def portable(model: str) -> str:
         return vendor.portable_uri(model, base_dir=module.parent, group=group)
 
-    return rewrite_model_paths(plan.read_text(module), portable)
+    try:
+        return rewrite_model_paths(plan.read_text(module), portable)
+    except SExprError as error:
+        raise WorkflowError(f"cannot read the footprint {module}: {error}") from error
 
 
 def _seal_owned_footprints(
@@ -335,10 +341,26 @@ def _build_footprint_library(
         changed or bool(removed),
         group.sources,
         origins=group.origins,
+        dropped=group.dropped,
         edited=tuple(group.edited),
         removed=tuple(removed),
         replaced=tuple(replaced),
     )
+
+
+def _repoint_rules(
+    rules: Path, wanted: Mapping[str, set[str]], renamed: Mapping[str, str], plan: OperationPlan
+) -> None:
+    """Custom design rules can name footprints, which seal may have given a new library."""
+    plan.guard(rules)
+    if not renamed or not rules.is_file():
+        return
+    used = [f"{library}:{name}" for library, names in wanted.items() for name in sorted(names)]
+    try:
+        output = repoint_rules(plan.read_text(rules), renamed, used)
+    except RuleError as error:
+        raise WorkflowError(f"{rules.name}: {error}") from error
+    plan.write(rules, output, "point custom design rules at sealed footprints")
 
 
 def extend_seal_plan(
@@ -356,7 +378,10 @@ def extend_seal_plan(
     board = root.with_suffix(".kicad_pcb")
     plan.guard(board)
     board_text = plan.read_text(board) if board.is_file() else None
-    wanted = _used_footprints(sheets, board_text)
+    try:
+        wanted = _used_footprints(sheets, board_text)
+    except SExprError as error:
+        raise WorkflowError(f"cannot read {board.name}: {error}") from error
     tables = SourceTables(FOOTPRINTS, setup, plan)
     boards = [board_text] if board_text is not None else []
     sources = plan_sources(tables, wanted, stock, boards, plan.read_text)
@@ -392,6 +417,7 @@ def extend_seal_plan(
 
         board_output = rewrite_board_assets(board_text, sources.renamed, board_model)
         plan.write(board, board_output, "point board at sealed footprints and models")
+    _repoint_rules(root.with_suffix(".kicad_dru"), wanted, sources.renamed, plan)
 
     table = project_dir / FOOTPRINTS.table_name
     updated_table = sources.table.apply(plan.read_text(table) if table.is_file() else None)

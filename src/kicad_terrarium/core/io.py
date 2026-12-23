@@ -50,9 +50,16 @@ def read_bytes_if_exists(path: Path) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
 
 
+def _decoded(data: bytes, path: Path) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise UnicodeError(f"{path} isn't UTF-8 text; open it once in KiCad and save it") from error
+
+
 def read_utf8(path: Path) -> str:
     """Decode UTF-8 without universal-newline normalization."""
-    return path.read_bytes().decode("utf-8")
+    return _decoded(path.read_bytes(), path)
 
 
 def linked_part(path: Path, root: Path) -> Path | None:
@@ -324,7 +331,7 @@ class OperationPlan:
 
     def read_text(self, path: Path) -> str:
         """Like ``read_utf8``, and depend on the file's contents."""
-        return self.read_bytes(path).decode("utf-8")
+        return _decoded(self.read_bytes(path), path)
 
     def list_folder(self, folder: Path, pattern: str) -> list[Path]:
         """List a folder's matching entries and depend on that list."""

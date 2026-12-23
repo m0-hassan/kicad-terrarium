@@ -29,10 +29,15 @@ your computer. If the copy of your `Sensors` library were called `Sensors` too, 
 the few parts in it that this project uses.
 
 So the copy is called `Terrarium__Sensors`, and `Sensors:SHT41_DFN-4` becomes
-`Terrarium__Sensors:SHT41_DFN-4` in the schematics and on the board. Your complete `Sensors`
-library stays in KiCad's list. There is at most one such library of symbols and one of footprints
-for each of yours. [Why sealed libraries get their own names](namespaced-vendoring.md) has the
-details.
+`Terrarium__Sensors:SHT41_DFN-4` in the schematics and on the board. Custom design rules that name
+the library follow it. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same
+footprints. There is at most one such library of symbols and one of footprints for each of yours.
+[Why sealed libraries get their own names](namespaced-vendoring.md) has the details.
+
+Everybody who opens the project finds `Terrarium__Sensors` in KiCad's chooser and can place more of
+its parts. Your complete `Sensors` library stays in your own list. If only the project's table
+listed it, that row goes, because its path works on your computer alone. The preview says so. To
+keep using the rest of it, add it in KiCad to your global libraries.
 
 A library that is already inside the project keeps its name and its place.
 
@@ -49,6 +54,8 @@ all others:
   bad file makes KiCad drop the whole library;
 - no file is empty or a Git LFS placeholder;
 - every used symbol is there, and so are the symbols it is derived from;
+- each sheet has its own copy of every symbol placed on it, without which KiCad can't draw or
+  connect the part;
 - an unpacked symbol library doesn't define the same symbol twice in different ways;
 - every used footprint has its `.kicad_mod` file in the project, also one that only a design
   variant or one use of a sheet needs;
@@ -56,7 +63,11 @@ all others:
 - every 3D model that isn't KiCad's own is embedded with its data, or is a file in the project
   with a `${KIPRJMOD}` path.
 
-KiCad's own 3D models are a normal part of its installation, so kt leaves them there.
+KiCad's own 3D models are a normal part of its installation, so kt leaves them there. They are on
+the list too, so a model of yours in KiCad's folder isn't taken for one of them.
+
+`seal` doesn't copy SPICE models and drawing sheets. If one lies outside the project, `verify`
+warns, but still passes.
 
 `audit` asks another question: does the design fit together? It looks for symbols without a
 footprint, footprints and models that can't be found, sheets that the project doesn't use, and

@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import Any
 
 from kicad_terrarium.core.discover import find_lib_ids, sheet_files
 from kicad_terrarium.core.io import read_utf8
@@ -69,19 +70,33 @@ def locate_root(root: Path) -> Path:
     return sheet
 
 
-def _top_level_sheets(project_file: Path) -> tuple[list[Path], list[str]]:
-    """Every root sheet KiCad opens for a project, each once, and remarks about the list.
-
-    Older project files have no list and use ``<project>.kicad_sch``. KiCad also
-    uses that file in place of a listed sheet that doesn't exist.
-    """
+def _settings(project_file: Path) -> dict[str, Any]:
     try:
         settings = json.loads(read_utf8(project_file).removeprefix("\ufeff"))
     except ValueError as error:
         raise ProjectError(f"cannot read {project_file.name}: {error}") from error
     if not isinstance(settings, dict):
         raise ProjectError(f"cannot read {project_file.name}: it isn't a KiCad project file")
-    schematic = settings.get("schematic")
+    return settings
+
+
+def drawing_sheets(project_file: Path) -> list[str]:
+    """The files that a project's schematic and board take their frame and title block from."""
+    if not project_file.is_file():
+        return []
+    settings = _settings(project_file)
+    editors = (settings.get(editor) for editor in ("schematic", "pcbnew"))
+    named = (item.get("page_layout_descr_file") for item in editors if isinstance(item, dict))
+    return sorted({file for file in named if isinstance(file, str) and file})
+
+
+def _top_level_sheets(project_file: Path) -> tuple[list[Path], list[str]]:
+    """Every root sheet KiCad opens for a project, each once, and remarks about the list.
+
+    Older project files have no list and use ``<project>.kicad_sch``. KiCad also
+    uses that file in place of a listed sheet that doesn't exist.
+    """
+    schematic = _settings(project_file).get("schematic")
     entries = schematic.get("top_level_sheets") if isinstance(schematic, dict) else None
 
     default = project_file.with_suffix(".kicad_sch")
@@ -152,15 +167,21 @@ def find_root(path: Path) -> Path:
 
 
 def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:
-    """The sheet a read-only check starts from, and why it may not be the whole project."""
+    """The sheet a read-only check starts from, and why it may not be the whole project.
+
+    A sheet that is called like the project, but isn't the one that KiCad opens, is a
+    leftover. Its result would be taken for the project's.
+    """
     sheet = locate_root(root)
     if not any(sheet.parent.glob("*.kicad_pro")):
         return sheet, []
+    project_file = sheet.with_suffix(".kicad_pro")
     try:
         notes = require_own_root(sheet).notes
     except NotRootError as error:
+        if project_file.is_file():
+            raise ProjectError(f"{error}; kt can't check such a project yet") from error
         notes = (f"only this part of the project was checked: {error}",)
-    project_file = sheet.with_suffix(".kicad_pro")
     return sheet, [Diagnostic("warning", note, project_file, "project-root") for note in notes]
 
 
