@@ -31,9 +31,24 @@ jobs:
           cache: pip
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
-      - run: ruff check src tests
-      - run: ruff format --check src tests
+      - run: ruff check src tests tools
+      - run: ruff format --check src tests tools
       - run: mypy src
       - run: pytest --cov --cov-report=term-missing --cov-fail-under=75
       - if: matrix.python-version == '3.14'
         run: python -m build && twine check dist/*
+
+  kicad:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: kicad/kicad:10.0.9@sha256:a76312572fee46b01e877c387935de542c5715d5c538ae7a6b3557663e92cc10
+      options: --user root
+    env:
+      KT_TEST_KICAD: 10.0.9
+    steps:
+      - uses: actions/checkout@v7
+      - run: apt-get update && apt-get install -y --no-install-recommends python3-venv
+      - run: python3 -m venv /tmp/venv
+      - run: /tmp/venv/bin/pip install -e ".[dev]"
+      - run: /tmp/venv/bin/pytest tests/test_kicad_cli.py tests/test_kicad_footprints.py
