@@ -1,5 +1,106 @@
 # Changelog
 
+## 0.3.0 — 2026-12-23
+
+This release is about trust. When kt can't be sure that a write is right, it refuses, says
+why, and leaves every file as it was. When `verify` passes, the project really does open on
+another computer. kt now also compares your parts with their datasheets, and an AI assistant
+can use it.
+
+### Different from 0.2.0
+
+- **KiCad's own parts stay with KiCad.** `seal` copies only what others don't have, and
+  `verify` and `audit` accept the rest outside the project. kt knows KiCad's parts from lists
+  that come with it, so it doesn't need KiCad for that. `--level sealed` brings the full copy
+  back, for all three commands.
+- **Exit codes.** `kt` exits with 2 whenever it can't go on, also when a symbol or library
+  isn't found. 1 only means that a check found a problem.
+- **`fit` is stricter.** It reads values exactly and only fills plain R and C parts from
+  KiCad's `Device` library. `10;2W`, `100nF 50V` and `DNP` are left alone. Every part it leaves
+  alone is listed with the reason. `sizing.libraries` adds other libraries.
+- **`seal` checks its own work.** It lists every part it will remove or replace, checks the
+  project again at the end, and exits with 1 if something is left that it can't fix. A 3D
+  model that can't be found is one of these; it no longer stops the rest.
+- **Backups** are called `<file>.bak`, `<file>.1.bak`, and so on, so one ignore rule for `*.bak`
+  covers them all.
+- **`init`** saves full paths, refuses a vault that kt couldn't use later, and leaves it to
+  the first `sprout` to create a vault file.
+
+### New
+
+- `kt audit` compares parts with their datasheets. Copy the pin table and the package into
+  `datasheets/<part>.json`, or let an assistant do it, and kt reports swapped and missing pins,
+  other pin names, and pads that are in the wrong place. `docs/datasheets.md` has the details.
+- Without a datasheet, `audit` finds pads that no pin uses, diodes that would be fitted
+  backwards, and chips whose pads are numbered the wrong way round.
+- `kt mcp` lets AI assistants use the checks and previews over the Model Context Protocol.
+  None of its tools writes a file. It needs Python 3.11 and `kicad-terrarium[mcp]`.
+- `--json` works on every command except `init`, `browse` and `mcp`. `docs/json.md` describes
+  the fields and the problem codes.
+- Projects saved by KiCad 11 can be sealed and checked. This was tested with 11.0.0-rc1.
+- `docs/ci.md` has a GitHub Actions workflow that checks a project on every push, and
+  `docs/jlc2kicad.md` shows how to use parts from JLC2KiCad.
+- `examples/borrowed-parts` is a small project to try kt on.
+- `list` and `browse` leave out backup folders and what matches the new `project_ignore`
+  setting. `list --all` shows them.
+- Large boards are checked in seconds.
+
+### `verify` and `audit` now catch
+
+- library tables and libraries that KiCad drops: one unreadable file in a library folder, a
+  missing or unknown format version, a wrong library type, a row that is switched off;
+- paths that only work on this computer: relative and absolute ones, links that leave the
+  project, other path variables, and names whose upper and lower case differ from the file;
+- files without their content: empty files, Git LFS placeholders, and embedded 3D models
+  whose data isn't there;
+- footprints that only one sheet instance or design variant uses;
+- parts that somebody changed inside KiCad's own library. Nobody else has that version, so
+  `seal` copies it and `audit` reports it as `edited-kicad-part`;
+- a sealed symbol that would lose its footprint when it is placed again.
+
+### kt now refuses
+
+- to change a project from anything but its only root sheet. Sealing a sub-sheet used to
+  remove every part that only the rest of the project used;
+- two libraries that define a used part differently. Before, the first one won without a word;
+- to combine symbols from different file formats if one of them would change its meaning;
+- KiCad 11 pin maps, because renaming a library under one can connect pins to other pads;
+- to write through links, or to a library that it didn't create or that is registered under
+  a second name;
+- a 3D-model path that matches two different files, and footprints whose names differ only in
+  upper and lower case;
+- to change a project or vault while another kt does. Before, two `kt seal` runs could undo
+  half of each other's work and delete the backups.
+
+### Finding libraries
+
+- kt uses one KiCad version for settings, libraries and path variables: the one that last
+  saved the project. `KICAD_TERRARIUM_KICAD=10.0` overrides that.
+- Variables are looked up in KiCad's order, `KICAD_CONFIG_HOME` works, and libraries from
+  KiCad's Plugin and Content Manager are found.
+- `seal` shows where each part is copied from. If one is missing, it says whether its library
+  isn't registered, can't be found, or doesn't contain it.
+- A library file in the project that no table lists is registered by `seal`.
+- `browse`, `list` and `sprout` also offer a project's libraries outside its `library/` folder.
+
+### Fixed
+
+- One broken library in a vault no longer stops `list`, `browse`, `pluck` or `sprout`.
+- Ctrl-C during a write puts everything back. Undoing a write never overwrites a newer edit.
+- A `seal` that a power cut or `kill -9` stopped halfway is finished by the next one.
+- A plan is dropped if any file it was based on has changed, not only the files it writes.
+- A second `seal` has nothing to do, also after KiCad saved a sealed library again.
+- Changing a row of a library table keeps its options, description and place.
+- Links, properties and model paths written without quotes, and sub-sheets saved by KiCad 6,
+  are read. They used to be skipped without a word.
+- Boards saved by KiCad 9 with teardrop settings, and symbols in libraries rescued by KiCad 5,
+  can be read.
+- A `.kicad_pro` file that starts with a byte order mark can be read.
+- Mistakes in the settings file name the file and the field. A project path that doesn't exist
+  is no longer called "not a .kicad_sch file".
+- Output to a file or another program is no longer wrapped, and a character such as `Ω` no
+  longer stops kt on Windows.
+
 ## 0.2.0 — 2026-08-27
 
 First release-candidate beta after the repository-wide product and engineering
