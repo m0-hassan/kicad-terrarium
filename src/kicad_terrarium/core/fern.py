@@ -258,15 +258,27 @@ def _poses(canvas: Canvas, room: Room) -> Iterator[tuple[Pose, float]]:
         radius += math.sqrt(2 * (beside - _APART) * (above - _APART))
         radius = min(radius, 0.8 * (ground - height), 0.8 * x)
         straight = ground - height - radius
-        length = straight + math.pi / 2 * radius + x - radius - 0.06 * canvas.width
-        for sway in (1, 0.7, 0.45, 0.25):
-            yield Pose(0, min(length, 1.1 * full), straight, radius, sway), 0.4
+        level = x - radius - 0.06 * canvas.width
+        for share in (1, 0.85, 0.7, 0.55):
+            length = straight + math.pi / 2 * radius + share * level
+            for sway in (1, 0.7, 0.45, 0.25):
+                yield Pose(0, min(length, 1.8 * full), straight, radius, sway), 0.4
     for height in (0.9, 0.7):
         length = height * canvas.height
         for sway in (0.6, 0.3):
             yield Pose(0, length, 0.4 * length, -1.4 * length, sway), 0.35
     for size in (0.6, 0.5, 0.42, 0.35, 0.28, 0.22):
         yield Pose(1, size * full, full, full, 1), 0.6
+
+
+def _stem_is_free(canvas: Canvas, room: Room, pose: Pose) -> bool:
+    """Whether the stem stays in the room, which is quicker to tell than for all leaves."""
+    return all(
+        _is_free(canvas, room, x, y)
+        for push in _WINDS
+        for joint in _joints(canvas, _TALL, pose, _steady(push), 0.0)
+        for x, y, _tone in joint.stem[::3]
+    )
 
 
 @lru_cache(maxsize=64)
@@ -278,13 +290,14 @@ def stand(columns: int, rows: int, room: Room) -> Pose:
     canvas = Canvas(columns, rows)
     scale = _scale(canvas)
     for pose, full in _poses(canvas, room):
+        if not _stem_is_free(canvas, room, pose):
+            continue
         reaches = _reaches(columns, rows, room, _TALL, pose)
         joints = [*_joints(canvas, _TALL, pose, _steady(0.0), 0.0)]
         young = min(1.0, pose.length / (_TALL.length * scale)) if pose.free else 1.0
         wanted = sum(_leaf_length(_TALL, joint.along, scale, young) for joint in joints)
-        if len(reaches) == len(joints) > 0:
-            if sum(map(sum, reaches)) >= full * 2 * wanted:
-                return pose
+        if len(reaches) == len(joints) > 0 and sum(map(sum, reaches)) >= full * 2 * wanted:
+            return pose
     return Pose(1, 0, 1, 1, 1)
 
 

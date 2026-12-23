@@ -8,8 +8,12 @@ own libraries are left out, so results don't depend on what is installed.
 
 import atexit
 import os
+import select
 import shutil
+import sys
 import tempfile
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -97,6 +101,61 @@ class Workspace:
             for path in sorted(self.project.rglob("*"))
             if path.is_file()
         }
+
+
+class Terminal:
+    """kt in a real terminal, for what only shows there."""
+
+    def __init__(
+        self, command: list[str], folder: Path, environment: Mapping[str, str], columns: int = 80
+    ) -> None:
+        import fcntl
+        import pty
+        import struct
+        import termios
+
+        self.shown, self._limit = b"", time.monotonic() + 20
+        self._child, self._screen = pty.fork()
+        if self._child == 0:
+            os.chdir(folder)
+            os.execve(command[0], command, {**os.environ, "TERM": "xterm-256color", **environment})
+        size = struct.pack("HHHH", 24, columns, 0, 0)
+        fcntl.ioctl(self._screen, termios.TIOCSWINSZ, size)
+
+    def _read(self) -> bool:
+        """Take what the terminal shows next. False when the program has ended."""
+        assert time.monotonic() < self._limit, self.shown[-500:]
+        if not select.select([self._screen], [], [], 0.2)[0]:
+            return True
+        try:
+            piece = os.read(self._screen, 65536)
+        except OSError:
+            return False
+        self.shown += piece
+        return bool(piece)
+
+    def wait_for(self, text: bytes) -> None:
+        while text not in self.shown and self._read():
+            pass
+        assert text in self.shown
+
+    def type(self, keys: bytes) -> None:
+        os.write(self._screen, keys)
+
+    def finish(self) -> int:
+        """The exit code. On macOS a program only ends once everything it wrote was read."""
+        while self._read():
+            pass
+        _child, status = os.waitpid(self._child, 0)
+        os.close(self._screen)
+        return os.waitstatus_to_exitcode(status)
+
+
+@pytest.fixture
+def terminal() -> Callable[..., Terminal]:
+    if sys.platform == "win32":
+        pytest.skip("Windows has no pseudo-terminals")
+    return Terminal
 
 
 @pytest.fixture

@@ -1,15 +1,9 @@
 import json
-import os
-import select
 import sys
-import time
 
 import pytest
 
 from kicad_terrarium.commands.view import (
-    LEAF,
-    STRONG,
-    Page,
     View,
     _paint,
     _press,
@@ -19,6 +13,7 @@ from kicad_terrarium.commands.view import (
 from kicad_terrarium.core.browse import Browser, Item, Screen
 from kicad_terrarium.core.fern import Breeze
 from kicad_terrarium.core.library import LibrarySource, SymbolSource
+from kicad_terrarium.core.page import LEAF, STRONG, Page
 
 CHIP = """(symbol "SHT41"
     (property "Footprint" "Sensors:DFN-4")
@@ -259,52 +254,17 @@ def test_the_lower_frond_makes_room_for_a_part_and_comes_back(browser, view):
     assert view.low == 1
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no pseudo-terminals")
 @pytest.mark.parametrize("extra", [{}, {"NO_COLOR": "1"}, {"TERM": "xterm"}, {"TERM": "vt100"}])
-def test_browsing_in_a_real_terminal_copies_the_part(workspace, tmp_path, extra):
-    import fcntl
-    import pty
-    import struct
-    import termios
-
+def test_browsing_in_a_real_terminal_copies_the_part(workspace, tmp_path, terminal, extra):
     vault = workspace.library(tmp_path / "vault/sensors.kicad_sym", CHIP)
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"vault": str(vault.parent)}))
-    child, terminal = pty.fork()
-    if child == 0:
-        os.chdir(workspace.project)
-        environment = {**os.environ, "TERM": "xterm-256color", **extra}
-        environment["KICAD_TERRARIUM_CONFIG"] = str(config)
-        run = "from kicad_terrarium.cli import app; app(prog_name='kt')"
-        os.execve(sys.executable, [sys.executable, "-c", run, "browse"], environment)
-    fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
-    shown, limit = b"", time.monotonic() + 20
-
-    def read() -> bool:
-        """Take what the terminal shows next. False when the program has ended."""
-        nonlocal shown
-        assert time.monotonic() < limit, shown[-500:]
-        if not select.select([terminal], [], [], 0.2)[0]:
-            return True
-        try:
-            piece = os.read(terminal, 65536)
-        except OSError:
-            return False
-        shown += piece
-        return bool(piece)
-
-    def wait_for(text):
-        while text not in shown and read():
-            pass
-        assert text in shown
-
-    wait_for(b"Vault")
+    run = "from kicad_terrarium.cli import app; app(prog_name='kt')"
+    command = [sys.executable, "-c", run, "browse"]
+    kt = terminal(command, workspace.project, {**extra, "KICAD_TERRARIUM_CONFIG": str(config)})
+    kt.wait_for(b"Vault")
     for text, keys in ((b"/ ", b"/"), (b"DFN-4", b"sht"), (b"copy", b"\r"), (b"done", b"\r")):
-        os.write(terminal, keys)
-        wait_for(text)
-    while read():
-        pass
-    _child, status = os.waitpid(child, 0)
-    os.close(terminal)
-    assert os.waitstatus_to_exitcode(status) == 0
+        kt.type(keys)
+        kt.wait_for(text)
+    assert kt.finish() == 0
     assert '"SHT41"' in (workspace.project / "library/terrarium/sensors.kicad_sym").read_text()

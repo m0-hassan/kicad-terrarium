@@ -9,9 +9,10 @@ import typer
 from kicad_terrarium import __version__
 from kicad_terrarium.commands import browser, inspect, serve, setup, transfer
 from kicad_terrarium.commands.common import configure, console
-from kicad_terrarium.core.config import ConfigError, Theme, load_config
+from kicad_terrarium.commands.welcome import SENTENCE, welcome
+from kicad_terrarium.core.config import Config, ConfigError, Theme, load_config
 from kicad_terrarium.core.sexpr import forget_parsed
-from kicad_terrarium.presentation import ColorMode, render_banner
+from kicad_terrarium.presentation import ColorMode
 
 app = typer.Typer(
     name="kicad-terrarium",
@@ -28,11 +29,12 @@ app = typer.Typer(
 )
 
 
-def _saved_theme() -> Theme:
+def _saved_settings() -> Config:
+    """The user's settings. The welcome works without them."""
     try:
-        return load_config().theme
+        return load_config()
     except ConfigError:
-        return Theme.AUTO
+        return Config()
 
 
 @app.callback(invoke_without_command=True)
@@ -52,7 +54,7 @@ def main(
     theme: Theme | None = typer.Option(
         None,
         "--theme",
-        help="Colors of the banner, for a dark or a light terminal: auto, dark, or light.",
+        help="Colors for a dark or a light terminal: auto, dark, or light.",
     ),
 ) -> None:
     """Configure output once, before dispatching a command."""
@@ -63,12 +65,10 @@ def main(
     ctx.call_on_close(forget_parsed)
     if ctx.invoked_subcommand is None:
         if sys.stdout.isatty():
-            console().print(render_banner(theme or _saved_theme()))
-        console().print(
-            f"kicad-terrarium {__version__}  "
-            "[dim]your KiCad project, complete on any computer[/dim]"
-        )
-        console().print("kt --help lists the commands")
+            settings = _saved_settings()
+            welcome(console(), theme or settings.theme, fern=settings.fern)
+        else:
+            typer.echo(f"kicad-terrarium {__version__}  {SENTENCE}\nkt --help lists the commands")
 
 
 inspect.register(app)

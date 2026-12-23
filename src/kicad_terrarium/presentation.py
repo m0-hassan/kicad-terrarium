@@ -1,4 +1,4 @@
-"""Terminal identity, restrained status language, and color policy."""
+"""Restrained status language and color policy."""
 
 from __future__ import annotations
 
@@ -12,16 +12,11 @@ from rich.text import Text
 
 from kicad_terrarium.core.config import Theme
 
-DARK_COLORS = ("#b7d88a", "#98ca83", "#79bc7c", "#5dad74", "#469e6b", "#2f8f62")
-LIGHT_COLORS = ("#183d2b", "#204b35", "#295940", "#346446", "#436b49", "#51734b")
-BANNER_LINES = (
-    "   __                            _               ",
-    "  / /____  ______________ ______(_)_  ______ ___ ",
-    " / __/ _ \\/ ___/ ___/ __ `/ ___/ / / / / __ `__ \\",
-    "/ /_/  __/ /  / /  / /_/ / /  / / /_/ / / / / / /",
-    "\\__/\\___/_/  /_/   \\__,_/_/  /_/\\__,_/_/ /_/ /_/ ",
-    "                                                 ",
-)
+GREENS = {
+    Theme.DARK: (22, 65, 65, 71, 107, 114, 150, 193),
+    Theme.LIGHT: (151, 108, 71, 65, 65, 64, 28, 22),
+}
+GOLD = {Theme.DARK: 179, Theme.LIGHT: 136}
 
 
 class ColorMode(str, Enum):
@@ -56,15 +51,6 @@ def make_console(mode: ColorMode, *, stderr: bool = False) -> Console:
         stderr=stderr,
         soft_wrap=not stream.isatty(),
     )
-
-
-def render_banner(theme: Theme = Theme.AUTO) -> Text:
-    """Terrarium's name in a botanical gradient, darker on a light background."""
-    colors = LIGHT_COLORS if detect_theme(theme) is Theme.LIGHT else DARK_COLORS
-    rendered = Text()
-    for line, color in zip(BANNER_LINES, colors, strict=True):
-        rendered.append(line + "\n", style=color)
-    return rendered
 
 
 @dataclass(frozen=True)

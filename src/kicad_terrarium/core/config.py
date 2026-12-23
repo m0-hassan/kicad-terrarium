@@ -35,7 +35,7 @@ class ConfigError(ValueError):
 
 
 class Theme(str, Enum):
-    """The background that the banner's colors are for."""
+    """The background that the colors are for."""
 
     AUTO = "auto"
     DARK = "dark"

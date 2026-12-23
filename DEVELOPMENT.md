@@ -21,7 +21,7 @@ size proves electrical suitability is not.
 ```text
 src/kicad_terrarium/
   cli.py                  Typer assembly and global terminal options only
-  presentation.py         botanical palette, NO_COLOR, restrained statuses
+  presentation.py         palettes, NO_COLOR, restrained statuses
   server.py               MCP tools: the same checks and previews, never a write
   commands/
     common.py              output/config/project/error boundaries
@@ -30,6 +30,7 @@ src/kicad_terrarium/
     setup.py               init and fit
     browser.py             what browse offers; no transfer logic
     view.py                what browse looks like, and its curses loop
+    welcome.py             what kt shows without a command
     serve.py               starts the optional MCP server
   core/
     models.py              precise shared domain records
@@ -62,9 +63,10 @@ src/kicad_terrarium/
     io.py                  atomic plans, backups, locks, rollback
     workflows.py           complete preflighted mutation plans
     browse.py              pure navigation/search state
+    page.py                a page of styled characters as plain data
     strokes.py             thin lines drawn with ordinary characters
     sketch.py              a symbol as such a drawing, for the preview
-    fern.py                the fern beside the list, and its wind
+    fern.py                the fern around a part or the name, and its wind
     repoint.py             targeted library-reference edits
 ```
 
@@ -511,6 +513,10 @@ it, and the root of the fern to the right of both. The stage with two columns an
 it is the clear space of the part. No leaf enters it. `stand` in `core/fern.py` picks the largest
 pose that fits beside it, and every leaf gets the length that stays inside the room in any wind.
 So the fern is never cut off: it bends over the part, stands beside it, or stays small.
+
+`commands/welcome.py` uses the same page and fern for what `kt` shows without a command. The words
+are there from the first moment, and the fern takes less than two seconds. A key ends it at once.
+kt only notices the key and doesn't read it, so what somebody types meanwhile reaches their shell.
 
 ## Quality gate
 

@@ -84,7 +84,7 @@ doesn't know, a limit that is wrong or there twice (`1uF` and `1000nF` are the s
 a last entry for everything else, and a footprint name that isn't `Library:Name` are errors. kt
 doesn't quietly use something else instead.
 
-`"fern": false` takes the fern out of `browse`.
+`"fern": false` takes the fern out of `browse` and of what `kt` shows without a command.
 
 `list` and `browse` leave out projects in folders with "backup" in their name and anything that
 matches `project_ignore`. `list` says how many it left out.
@@ -107,8 +107,8 @@ Neither package has been tested yet.
 
 ## Colours
 
-Only the short labels such as `error` and `done` have a colour. There is a palette for dark and one
-for light backgrounds:
+In results only the short labels such as `error` and `done` have a colour. There is a palette for
+dark and one for light backgrounds:
 
 ```bash
 kt --theme light          # beige, papyrus, or another light background
