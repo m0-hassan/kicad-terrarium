@@ -312,8 +312,9 @@ def _label_pin(canvas: Canvas, scale: _Scale, pin: SketchPin, sketch: Sketch) ->
         return
     if pin.inverted:
         canvas.text(inner, inner_row + (1 if pin.angle == 90 else -1), "o", PIN, PIN)
-    if sketch.numbers and pin.length:
-        canvas.text(column + 1, row, pin.number, NUMBER, LINE)
+    room = [(column + 1 + offset, row) for offset in range(len(pin.number))]
+    if sketch.numbers and pin.length and not any(cell in canvas.cells for cell in room):
+        canvas.text(column + 1, row, pin.number, NUMBER, NUMBER)
     if sketch.names and pin.name:
         inside = inner_row + (-1 if pin.angle == 90 else 1)
         _write(canvas, inner - (len(pin.name) - 1) // 2, inside, pin.name)

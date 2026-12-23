@@ -113,6 +113,12 @@ def test_marks_inside_a_part_with_many_pins_are_left_out():
     assert drawn(sketch(symbol("Chip", units={"0_1": BOX + icon, "1_1": PINS}))) == plain
 
 
+def test_a_number_is_left_out_where_it_would_cover_the_next_pin():
+    pins = "".join(pin(x, 10.16, 270, "", number) for x, number in ((0, 13), (2.54, 14)))
+    found = sketch(symbol("Chip", units={"0_1": BOX, "1_1": pins}))
+    assert drawn(found, rows=7).splitlines()[0].strip() == "| |14"
+
+
 def test_an_amplifier_has_a_tip_where_its_output_starts():
     body = "(polyline (pts (xy 5.08 0) (xy -5.08 5.08) (xy -5.08 -5.08) (xy 5.08 0)))"
     pins = pin(-10.16, 2.54, 0, "+", 3) + pin(-10.16, -2.54, 0, "-", 2) + pin(10.16, 0, 180, "~", 1)

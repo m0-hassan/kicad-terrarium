@@ -6,7 +6,16 @@ import time
 
 import pytest
 
-from kicad_terrarium.commands.view import LEAF, View, _press, compose
+from kicad_terrarium.commands.view import (
+    LEAF,
+    STRONG,
+    Page,
+    View,
+    _paint,
+    _press,
+    _read_key,
+    compose,
+)
 from kicad_terrarium.core.browse import Browser, Item, Screen
 from kicad_terrarium.core.fern import Breeze
 from kicad_terrarium.core.library import LibrarySource, SymbolSource
@@ -124,6 +133,54 @@ def test_long_names_and_long_ways_are_shortened(view):
     lines = compose(browser, view, 80, 24).text().splitlines()
     assert lines[2].startswith("  .. / a-library-with")
     assert "xx.." in lines[4]
+
+
+def test_wide_letters_take_two_columns_and_accents_none():
+    page = Page(12, 2)
+    assert page.put(0, 0, "电阻R", STRONG) == 5
+    assert page.put(5, 0, "e\u0301|") == 7
+    assert list(page.runs(0)) == [(0, "电阻R", STRONG), (5, "e\u0301|", 0)]
+    assert page.put(0, 1, "电阻电阻", end=7) == 6
+    assert list(page.runs(1)) == [(0, "电阻..", 0)]
+
+
+@pytest.mark.parametrize("room", range(7))
+def test_a_text_never_leaves_its_room(room):
+    for text in ("a long name", "电阻电阻电阻", "a  b  c  d  e", "tab\tnew\nline"):
+        page = Page(20, 1)
+        assert page.put(3, 0, text, end=3 + room) <= 3 + room
+        assert all(3 <= column < 3 + room for column, _row in page.cells)
+
+
+class Window:
+    """What the painting code needs from a curses window."""
+
+    encoding = "latin-1"
+
+    def __init__(self, *keys):
+        self.keys, self.shown = list(keys), []
+
+    def erase(self):
+        self.shown = []
+
+    def addstr(self, row, column, text, style):
+        self.shown.append((row, column, text, style))
+
+    def getch(self):
+        return self.keys.pop(0) if self.keys else -1
+
+
+def test_a_terminal_with_few_letters_shows_question_marks():
+    page, window = Page(10, 1), Window()
+    page.put(1, 0, "10µ 电", STRONG)
+    _paint(window, page, [0, 7])
+    assert window.shown == [(0, 1, "10µ ?", 7)]
+
+
+def test_keys_come_through_without_wide_curses():
+    pytest.importorskip("curses")
+    window = Window(ord("q"), 259)
+    assert [_read_key(window) for _ in range(3)] == ["q", 259, None]
 
 
 def test_typing_searches_and_enter_goes_to_the_list_first(browser, view):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import textwrap
 import time
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -39,8 +40,24 @@ def leaf(tone: float) -> int:
     return LEAF + min(SHADES - 1, max(0, int(tone * SHADES)))
 
 
+def _glyphs(text: str) -> list[tuple[str, int]]:
+    """The characters of a text and how many columns each takes, accents with their letter."""
+    glyphs: list[tuple[str, int]] = []
+    for char in text:
+        if unicodedata.combining(char) and glyphs:
+            glyphs[-1] = glyphs[-1][0] + char, glyphs[-1][1]
+        elif char.isprintable():
+            glyphs.append((char, 2 if unicodedata.east_asian_width(char) in "WF" else 1))
+        else:
+            glyphs.append(("?", 1))
+    return glyphs
+
+
 class Page:
-    """One screenful. What is put later covers what was there."""
+    """One screenful. What is put later covers what was there.
+
+    A character that is two columns wide leaves an empty text in its second one.
+    """
 
     def __init__(self, columns: int, rows: int) -> None:
         self.columns = columns
@@ -52,12 +69,18 @@ class Page:
     ) -> int:
         """Write a text, cut off with dots before ``end``. Returns the column after it."""
         room = (self.columns if end is None else min(end, self.columns)) - column
-        if len(text) > room:
-            text = text[: max(0, room - 2)].rstrip() + ".." if room > 2 else text[: max(0, room)]
-        if 0 <= row < self.rows:
-            for offset, char in enumerate(text):
-                self.cells[column + offset, row] = (char if char.isprintable() else "?"), style
-        return column + len(text)
+        glyphs = _glyphs(text)
+        if sum(width for _char, width in glyphs) > room:
+            while glyphs and (glyphs[-1][0] == " " or sum(w for _c, w in glyphs) > room - 2):
+                glyphs.pop()
+            glyphs += [(".", 1)] * min(2, max(0, room))
+        for char, width in glyphs:
+            if 0 <= row < self.rows:
+                self.cells[column, row] = char, style
+                if width == 2:
+                    self.cells[column + 1, row] = "", style
+            column += width
+        return column
 
     def clear(self, left: int, right: int, row: int) -> None:
         for column in range(left, right):
@@ -71,8 +94,8 @@ class Page:
         """The row as pieces of one style each, without its blank parts."""
         start, text, style = 0, "", PLAIN
         for column in range(self.columns):
-            char, found = self.cells.get((column, row), ("", PLAIN))
-            if text and (not char or found != style):
+            char, found = self.cells.get((column, row), (None, PLAIN))
+            if text and (char is None or found != style):
                 yield start, text, style
                 text = ""
             if char:
@@ -113,13 +136,22 @@ class View:
         self.breeze.plan(now)
 
 
+_definitions = lru_cache(maxsize=4)(source_definitions)
+
+
 @lru_cache(maxsize=64)
 def _sketch(part: SymbolSource) -> Sketch | None:
     """What the part looks like. A part that can't be drawn just has no picture."""
     try:
-        return read_sketch(part.symbol, source_definitions(part.library))
+        return read_sketch(part.symbol, _definitions(part.library))
     except (OSError, ValueError, KeyError, ArithmeticError):
         return None
+
+
+@lru_cache(maxsize=8)
+def _picture(part: SymbolSource, columns: int, rows: int) -> Canvas | None:
+    sketch = _sketch(part)
+    return None if sketch is None else draw_sketch(sketch, columns, rows)
 
 
 def _draw_header(page: Page, browser: Browser, view: View) -> None:
@@ -157,7 +189,7 @@ def _draw_list(page: Page, screen: Screen, end: int, bottom: int) -> None:
     height = max(1, bottom - first)
     start = max(0, min(screen.cursor - height // 2, len(screen.items) - height))
     if not screen.items:
-        nothing = "Nothing found." if screen.query else "Type a name, a value or a place."
+        nothing = "Nothing found." if screen.query else "Type part of a name."
         page.put(4, first, nothing, QUIET, end)
     for row, item in enumerate(screen.items[start : start + height], first):
         chosen = start + row - first == screen.cursor
@@ -218,7 +250,7 @@ def _draw_part(page: Page, part: SymbolSource, left: int, top: int, bottom: int)
         return
     bottom = _draw_words(page, part, sketch, left, bottom)
     width = page.columns - 2 - left
-    canvas = draw_sketch(sketch, width, bottom - top)
+    canvas = _picture(part, width, bottom - top)
     if canvas is None or not canvas.cells:
         return
     columns = [column for column, _row in canvas.cells]
@@ -315,6 +347,29 @@ def _press(browser: Browser, view: View, key: int | str, curses: Any) -> tuple[b
     return False, None
 
 
+def _read_key(window: Any) -> int | str | None:
+    """The next key, or None if there was none in time. Some builds of curses know only bytes."""
+    import curses
+
+    if not hasattr(window, "get_wch"):
+        key: int = window.getch()
+        return None if key < 0 else chr(key) if key < 256 else key
+    try:
+        typed: int | str = window.get_wch()
+    except curses.error:
+        return None
+    return typed
+
+
+def _paint(window: Any, page: Page, styles: list[int]) -> None:
+    """Put a page on the terminal, with question marks for what its encoding doesn't have."""
+    window.erase()
+    for row in range(page.rows):
+        for column, text, style in page.runs(row):
+            shown = text.encode(window.encoding, "replace").decode(window.encoding)
+            window.addstr(row, column, shown, styles[style])
+
+
 def run_browser(
     root: Screen, target: str, *, theme: Theme, colors: bool, fern: bool
 ) -> Action | None:
@@ -332,17 +387,12 @@ def run_browser(
         while True:
             now = time.monotonic()
             view.pass_time(now - began, browser)
-            window.erase()
             rows, columns = window.getmaxyx()
-            page = compose(browser, view, columns - 1, rows)
-            for row in range(rows):
-                for column, text, style in page.runs(row):
-                    window.addstr(row, column, text, styles[style])
+            _paint(window, compose(browser, view, columns - 1, rows), styles)
             moving = fern and columns > TWO_SIDES and now - touched < _PAUSE_AFTER
             window.timeout(_FRAME if moving else -1)
-            try:
-                key = window.get_wch()
-            except curses.error:
+            key = _read_key(window)
+            if key is None:
                 continue
             touched = time.monotonic()
             view.breeze.gust(view.time, 0.18, 0.9)

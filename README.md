@@ -112,6 +112,10 @@ kt pluck SHT41
 kt browse
 ```
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/browse.webp" width="697" alt="A walk through kt browse. Folders of a vault on the left, a drawing of the selected part with its pins on the right, and a fern around it that moves in the wind. A search for opa finds an amplifier, and Enter copies it into the project.">
+</p>
+
 **3. Place the part in KiCad.** `pluck` adds a library to the project; it doesn't
 draw anything. Open the schematic, place the symbol under the name `pluck` printed
 (here `Terrarium__sensors:SHT41`), finish the design, save, and close the editors.
