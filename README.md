@@ -47,6 +47,12 @@ kt verify
 `verify` only reads, so this can't change anything. What it finds, [`kt seal`](#seal-a-project)
 brings into the project.
 
+`kt` alone shows the first commands, and `kt browse` walks through your parts:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/browse.webp" width="697" alt="kt shows its first commands while a fern grows over its name. Then a walk through kt browse. Folders of a vault on the left, a drawing of the selected part with its pins on the right, and a fern around it that moves in the wind. A search for opa finds an amplifier, and Enter copies it into the project.">
+</p>
+
 ## Try it on a sample
 
 The sample is a small board that borrows a resistor symbol and its footprint from a folder
@@ -154,7 +160,8 @@ kt then compares the pin numbers, the pin names, and the position and size of ev
 
 ```text
   swapped pins
-    U3 and U4: the symbol OPA320 has the wrong pins: pin 3 (-IN) is +IN and pin 4 (+IN) is -IN in datasheets/OPA320.json
+    U3 and U4: the symbol OPA320 has the wrong pins: pin 3 (-IN) is +IN and
+      pin 4 (+IN) is -IN in datasheets/OPA320.json
 ```
 
 An assistant can write the file from the datasheet, and kt checks the result.
@@ -172,13 +179,8 @@ cd ~/Documents/electronics/my-board
 kt pluck SHT41
 ```
 
-`kt browse` does the same with a few keys, and shows each part before you take it:
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/browse.webp" width="697" alt="kt shows its first commands while a fern grows over its name. Then a walk through kt browse. Folders of a vault on the left, a drawing of the selected part with its pins on the right, and a fern around it that moves in the wind. A search for opa finds an amplifier, and Enter copies it into the project.">
-</p>
-
-The part is now in a library of the project. In KiCad, place it under the name that kt printed,
+`kt browse` does the same with a few keys, and shows each part before you take it. Either way,
+the part is then in a library of the project. In KiCad, place it under the name that kt printed,
 here `Terrarium__sensors:SHT41`.
 
 ## Check every push
