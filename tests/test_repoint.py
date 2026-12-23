@@ -48,6 +48,17 @@ def test_repoint_leaves_design_block_groups_and_text_alone():
     assert '(lib_id "new:C")' in output
 
 
+def test_repoint_never_changes_descriptions_or_values():
+    text = """(kicad_sch
+      (lib_symbols (symbol "old:A" (property "Description" "old:do not edit")))
+      (symbol (lib_id "old:A") (property "Value" "old:A")))"""
+    output = repoint_libraries(text, {"old": "new"})
+    assert '(symbol "new:A"' in output
+    assert '(lib_id "new:A")' in output
+    assert '"old:do not edit"' in output
+    assert '(property "Value" "old:A")' in output
+
+
 def test_repoint_keeps_one_copy_when_two_cached_symbols_become_the_same():
     text = _sheet(_cached("old:C") + _cached("new:C"), _placed("old:C") + _placed("new:C"))
     output = repoint_libraries(text, {"old": "new"})

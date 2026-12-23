@@ -1,17 +1,19 @@
-"""A fern that moves in the wind, for the empty side of the browser."""
+"""A fern that moves in the wind, beside the browser's list and the name of kt."""
 
 from __future__ import annotations
 
 import math
 import random
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import astuple, dataclass, replace
 from functools import lru_cache
+from itertools import accumulate, takewhile
 
 from kicad_terrarium.core.strokes import ACROSS, DOWN, Canvas
 
 Wind = Callable[[float], float]
-Path = list[tuple[float, float, float]]
+Dot = tuple[float, float, float]
+Stroke = list[Dot]
 Room = tuple[int, ...]
 
 GROWING = 2.6
@@ -75,10 +77,10 @@ _TALL = _Frond(0, 0.10, 152, -2.62, 21, 5.8, 0.50, 0.13, 0.02, 10)
 _MOSS = "._,-~'\"~-.,"
 
 
-def _leaflet(x: float, y: float, angle: float, length: float, bend: float, tone: float) -> Path:
+def _leaflet(x: float, y: float, angle: float, length: float, bend: float, tone: float) -> Stroke:
     count = max(2, int(length / 0.7))
     step = length / count
-    points: Path = []
+    points: Stroke = []
     for number in range(count):
         part = (number + 0.5) / count
         points.append((x, y, tone + 0.16 * part))
@@ -117,7 +119,7 @@ class _Joint:
     angle: float
     push: float
     along: float
-    stem: Path
+    stem: Stroke
 
 
 def _scale(canvas: Canvas) -> float:
@@ -140,7 +142,7 @@ def _joints(canvas: Canvas, frond: _Frond, pose: Pose, wind: Wind, time: float) 
     curl = frond.curl * (1 + 1.6 * max(0.0, 1 - pose.length / (frond.length * scale)))
     arc = math.pi / 2 * abs(pose.radius)
     for joint in range(joints):
-        stem: Path = []
+        stem: Stroke = []
         for step in range(fine):
             part = (joint * fine + step + 0.5) / (joints * fine)
             push = wind(time - 0.55 * part - frond.delay)
@@ -159,15 +161,23 @@ def _steady(push: float) -> Wind:
     return lambda _time: push
 
 
-def _leaf_length(frond: _Frond, along: float, scale: float, young: float) -> float:
-    """How long the leaflets are that far up the leafy part of a stem."""
-    if along < 0:
-        return 0.0
-    shape = math.sin(math.pi * (0.16 + 0.84 * along) ** 0.8) * 0.9 + 0.1
-    return shape * frond.width * scale * young * (1 - 0.25 * along)
+def _leaf_lengths(frond: _Frond, pose: Pose, joints: Iterable[_Joint], scale: float) -> list[float]:
+    """How long the leaflets at these joints are when nothing is in their way.
+
+    A frond that isn't fully grown yet has smaller ones, unless it had to bend.
+    """
+    young = min(1.0, pose.length / (frond.length * scale)) if pose.free > 0.5 else 1.0
+
+    def length(along: float) -> float:
+        if along < 0:
+            return 0.0
+        shape = math.sin(math.pi * (0.16 + 0.84 * along) ** 0.8) * 0.9 + 0.1
+        return shape * frond.width * scale * young * (1 - 0.25 * along)
+
+    return [length(joint.along) for joint in joints]
 
 
-def _leaf(joint: _Joint, frond: _Frond, hand: int, length: float, flutter: float) -> Path:
+def _leaf(joint: _Joint, frond: _Frond, hand: int, length: float, flutter: float) -> Stroke:
     """The leaflet on the left (-1) or the right (1) of a joint."""
     above, push = hand > 0, joint.push
     angle = joint.angle + hand * (1.08 - 0.50 * joint.along) + flutter
@@ -177,9 +187,21 @@ def _leaf(joint: _Joint, frond: _Frond, hand: int, length: float, flutter: float
     return _leaflet(x, y, angle, length, bend, tone)
 
 
-def _is_free(canvas: Canvas, room: Room, x: float, y: float) -> bool:
-    column, row = math.floor(x / ACROSS), math.floor(y / DOWN)
+def _is_free(canvas: Canvas, room: Room, point: Dot) -> bool:
+    column, row = math.floor(point[0] / ACROSS), math.floor(point[1] / DOWN)
     return 0 <= row < canvas.rows and room[row] <= column < canvas.columns
+
+
+def _points_inside(canvas: Canvas, room: Room, stroke: Stroke) -> int:
+    """How many points a stroke has before the first one that isn't in the room."""
+    return sum(1 for _ in takewhile(lambda point: _is_free(canvas, room, point), stroke))
+
+
+def _evened(lengths: list[float], step: float) -> list[float]:
+    """The lengths with none of them longer than a neighbour by more than a step."""
+    for _way in ("up", "down"):
+        lengths = [*accumulate(lengths, lambda last, own: min(own, last + step))][::-1]
+    return lengths
 
 
 @lru_cache(maxsize=128)
@@ -193,35 +215,26 @@ def _reaches(
     """
     canvas = Canvas(columns, rows)
     scale = _scale(canvas)
-    young = min(1.0, pose.length / (frond.length * scale)) if pose.free > 0.5 else 1.0
-    found: list[list[float]] = []
-    for number, push in enumerate(_WINDS):
-        steady = [*_joints(canvas, frond, pose, _steady(push), 0.0)]
-        for index, joint in enumerate(steady):
-            if number == 0:
-                found.append([_leaf_length(frond, joint.along, scale, young)] * 2)
-            if not all(_is_free(canvas, room, x, y) for x, y, _tone in joint.stem):
-                del found[index:]
-            if index >= len(found):
-                break
-            for side, hand in enumerate((-1, 1)):
-                length = found[index][side]
-                if length < 1:
-                    continue
-                path = _leaf(joint, frond, hand, length, 0.0)
-                inside = 0
-                for x, y, _tone in path:
-                    if not _is_free(canvas, room, x, y):
-                        break
-                    inside += 1
-                found[index][side] = length * inside / len(path)
-    for side in (0, 1):
-        order = range(len(found))
-        for way in (order, order[::-1]):
-            last = math.inf
-            for index in way:
-                last = found[index][side] = min(found[index][side], last + _TAPER * scale)
-    return tuple((left, right) for left, right in found)
+
+    def stays(joint: _Joint) -> bool:
+        return _points_inside(canvas, room, joint.stem) == len(joint.stem)
+
+    def reach(joint_in_winds: tuple[_Joint, ...], hand: int, length: float) -> float:
+        for joint in joint_in_winds:
+            if length >= 1:
+                leaf = _leaf(joint, frond, hand, length, 0.0)
+                length = length * _points_inside(canvas, room, leaf) / len(leaf)
+        return length
+
+    winds = (_joints(canvas, frond, pose, _steady(push), 0.0) for push in _WINDS)
+    joints = [*takewhile(lambda joint: all(map(stays, joint)), zip(*winds, strict=True))]
+    wanted = _leaf_lengths(frond, pose, [joint[0] for joint in joints], scale)
+    left, right = (
+        [reach(joint, hand, length) for joint, length in zip(joints, wanted, strict=True)]
+        for hand in (-1, 1)
+    )
+    step = _TAPER * scale
+    return tuple(zip(_evened(left, step), _evened(right, step), strict=True))
 
 
 def _draw_frond(
@@ -229,7 +242,7 @@ def _draw_frond(
 ) -> None:
     """A stem with a leaflet on both sides at every joint."""
     reaches = _reaches(canvas.columns, canvas.rows, room, frond, pose)
-    stem: Path = []
+    stem: Stroke = []
     joints = _joints(canvas, frond, pose, wind, time)
     for number, (joint, lengths) in enumerate(zip(joints, reaches, strict=False)):
         stem += joint.stem
@@ -237,9 +250,9 @@ def _draw_frond(
         for hand, length in zip((-1, 1), lengths, strict=True):
             if length > 1.2:
                 leaflet = _leaf(joint, frond, hand, length, flutter)
-                inside = [point for point in leaflet if _is_free(canvas, room, *point[:2])]
+                inside = [point for point in leaflet if _is_free(canvas, room, point)]
                 canvas.line(inside, frond.rank + (hand > 0))
-    canvas.line([p for p in stem if _is_free(canvas, room, *p[:2])], frond.rank + 2)
+    canvas.line([point for point in stem if _is_free(canvas, room, point)], frond.rank + 2)
 
 
 def _poses(canvas: Canvas, room: Room) -> Iterator[tuple[Pose, float]]:
@@ -274,10 +287,10 @@ def _poses(canvas: Canvas, room: Room) -> Iterator[tuple[Pose, float]]:
 def _stem_is_free(canvas: Canvas, room: Room, pose: Pose) -> bool:
     """Whether the stem stays in the room, which is quicker to tell than for all leaves."""
     return all(
-        _is_free(canvas, room, x, y)
+        _is_free(canvas, room, point)
         for push in _WINDS
         for joint in _joints(canvas, _TALL, pose, _steady(push), 0.0)
-        for x, y, _tone in joint.stem[::3]
+        for point in joint.stem[::3]
     )
 
 
@@ -294,8 +307,7 @@ def stand(columns: int, rows: int, room: Room) -> Pose:
             continue
         reaches = _reaches(columns, rows, room, _TALL, pose)
         joints = [*_joints(canvas, _TALL, pose, _steady(0.0), 0.0)]
-        young = min(1.0, pose.length / (_TALL.length * scale)) if pose.free else 1.0
-        wanted = sum(_leaf_length(_TALL, joint.along, scale, young) for joint in joints)
+        wanted = sum(_leaf_lengths(_TALL, pose, joints, scale))
         if len(reaches) == len(joints) > 0 and sum(map(sum, reaches)) >= full * 2 * wanted:
             return pose
     return Pose(1, 0, 1, 1, 1)

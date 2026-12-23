@@ -40,6 +40,7 @@ src/kicad_terrarium/
   core/
     models.py              precise shared domain records
     sexpr.py               read-only tree that knows every value's source span
+    measures.py            the numbers in a form
     discover.py            placed symbols, sheets, exact footprint edits
     footprints.py          board links and exact model/footprint URI edits
     project.py             a project's root sheet and its sub-sheets
@@ -64,18 +65,26 @@ src/kicad_terrarium/
     fingerprints.py        whether a part still has the pins or pads that KiCad released
     report.py              every result as plain data, for --json and MCP
     managed.py             shared Terrarium namespaces and provenance
+    kinds.py               what differs between symbol and footprint libraries
+    installed.py           KiCad's own libraries here, and the parts changed in them
     sources.py             which libraries seal keeps, copies, rebuilds, or refuses
-    physical.py            footprint/model half of the seal plan
+    seal_symbols.py        symbol half of a seal: libraries, table, links in the sheets
+    seal_footprints.py     footprint half of a seal: libraries, table, board, design rules
+    seal_models.py         3D models that seal copies, and the paths to them
     recover.py             parts that only the project's own sheets and board still have
     placement.py           turning a footprint on a board back into a library's part
     sizing.py              validated named R/C assignment policy
     config.py              the settings file, with mistakes named by field
     io.py                  atomic plans, backups, locks, rollback
-    workflows.py           complete preflighted mutation plans
+    workflows.py           every change kt can make, as a complete plan
     browse.py              pure navigation/search state
     page.py                a page of styled characters as plain data
     strokes.py             thin lines drawn with ordinary characters
-    sketch.py              a symbol as such a drawing, for the preview
+    sketch.py              a symbol as such a drawing, for the preview, and its rules
+    sketch_symbol.py       what a drawing has to know about a symbol
+    sketch_chip.py         a box with pins around it, laid out anew
+    sketch_shape.py        every other symbol, in the shape that it has in KiCad
+    sketch_pieces.py       what all these drawings share: grid, tones, outlines, pins
     fern.py                the fern around a part or the name, and its wind
     repoint.py             targeted library-reference edits
 ```

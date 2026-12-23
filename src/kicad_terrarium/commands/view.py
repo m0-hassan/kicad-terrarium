@@ -5,10 +5,12 @@ from __future__ import annotations
 import math
 import textwrap
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
+from kicad_terrarium.core import sketch_pieces as tones
 from kicad_terrarium.core.browse import Action, Browser, Screen
 from kicad_terrarium.core.config import Theme
 from kicad_terrarium.core.fern import Breeze, Pose, Room, draw_fern, root_column, stand
@@ -20,10 +22,12 @@ from kicad_terrarium.presentation import GOLD, GREENS, counted, detect_theme
 
 SMALLEST = (38, 8)
 TWO_SIDES = 64
-_STAGE = 31, 13
+_STAGE_COLUMNS, _STAGE_ROWS = 31, 13
 _CAPTION = 5
+_UNCUT = 200
 _PAUSE_AFTER = 90.0
 _FRAME = 100
+_STYLES = {tones.LINE: QUIET, tones.PIN: PIN, tones.NUMBER: QUIET, tones.NAME: PLAIN}
 
 
 class TerminalError(RuntimeError):
@@ -74,14 +78,14 @@ def _picture(part: SymbolSource, columns: int, rows: int) -> Canvas | None:
     return None if sketch is None else draw_sketch(sketch, columns, rows)
 
 
-def _draw_header(page: Page, browser: Browser, view: View) -> None:
-    name = "kicad-terrarium"
+def _draw_header(page: Page, target: str) -> None:
+    """The name of kt in the greens of the fern, and where a part is copied to if there is room."""
+    name, into = "kicad-terrarium", "into "
     for offset, char in enumerate(name):
         page.put(2 + offset, 0, char, leaf(0.45 + 0.5 * offset / len(name)))
-    into = f"into {view.target}"
-    if len(into) + len(name) + 8 < page.columns:
-        page.put(page.columns - len(into) - 2, 0, "into ", QUIET)
-        page.put(page.columns - len(view.target) - 2, 0, view.target)
+    start = page.columns - len(into) - len(target) - 2
+    if start > len(name) + 6:
+        page.put(page.put(start, 0, into, QUIET), 0, target)
 
 
 def _draw_place(page: Page, browser: Browser, view: View, end: int) -> None:
@@ -188,48 +192,54 @@ def _words(part: SymbolSource, sketch: Sketch, wide: int, high: int) -> list[tup
     return [*lines, *((line, QUIET) for line in about[:most])][:high]
 
 
+def _stage(side: _Side) -> tuple[int, int]:
+    """The first row of the stage for a picture, and the blank row between it and the caption.
+
+    The stage leaves the rows above it to the fern if there are enough of them.
+    """
+    floor = side.rows - _CAPTION - 1
+    top = floor - max(_STAGE_ROWS, floor // 2)
+    return (top if top > 4 else 1), floor
+
+
 @lru_cache(maxsize=32)
 def _arrange(part: SymbolSource, side: _Side, fern: bool) -> _Shown | None:
     """Give every part the same place, so that neither the words nor the fern jump about.
 
     The picture stands in the middle of a stage, with the caption under it and the root of
-    the fern to the right of both. Only a part that is larger than the stage gets more room.
+    the fern to the right of both. Only a part that is larger than the stage gets more room,
+    first above it and then two rows of the caption.
     """
     sketch = _sketch(part)
     if sketch is None:
         return None
-    root = root_column(side.columns, side.rows) if fern else side.columns + 5
-    wide, high = root - 5, _CAPTION
-    floor = side.rows - high - 1
-    stage = max(_STAGE[1], floor // 2)
-    top = floor - stage if floor - stage > 4 else 1
-    picture = _picture(part, side.columns - 1, 200)
+    top, floor = _stage(side)
+    picture = _picture(part, side.columns - 1, _UNCUT)
     if picture is None or picture.rows > floor - 1:
-        high, floor = high - 2, floor + 2
+        floor += 2
         picture = _picture(part, side.columns - 1, floor - 1)
-    lines = _words(part, sketch, root - 7, high)
-    room = [0] * (floor + 1) + [root - 6] * high
+    root = root_column(side.columns, side.rows) if fern else side.columns + 5
+    caption = side.rows - floor - 1
+    lines = _words(part, sketch, root - 7, caption)
+    room = [0] * (floor + 1) + [root - 6] * caption
     if picture is None or not picture.cells:
         return _Shown(None, 0, 0, floor + 1, lines, tuple(room))
-    first, last = (pick(column for column, _row in picture.cells) for pick in (min, max))
-    width = last - first + 1
-    if picture.rows > floor - top:
-        top = max(1, floor - picture.rows)
-    place = max(0, (wide - width) // 2), top + (floor - top - picture.rows) // 2
-    edge = place[0] + width
+    top = min(top, max(1, floor - picture.rows))
+    drawn = [column for column, _row in picture.cells]
+    width, wide = max(drawn) - min(drawn) + 1, root - 5
+    left = max(0, (wide - width) // 2)
+    right = left + width
     if width <= wide:
-        edge = max(edge, (wide + _STAGE[0]) // 2)
-    room[top - 1 : floor + 1] = [edge + 2] * (floor + 2 - top)
-    return _Shown(picture, place[0] - first, place[1], floor + 1, lines, tuple(room))
+        right = max(right, (wide + _STAGE_COLUMNS) // 2)
+    room[top - 1 : floor + 1] = [right + 2] * (floor + 2 - top)
+    row = top + (floor - top - picture.rows) // 2
+    return _Shown(picture, left - min(drawn), row, floor + 1, lines, tuple(room))
 
 
 def _shown(browser: Browser, side: _Side, fern: bool) -> _Shown | None:
     """What there is to see of the selected part."""
     item = browser.selected
     return _arrange(item.part, side, fern) if item is not None and item.part else None
-
-
-_STYLES = (QUIET, PIN, QUIET, PLAIN)
 
 
 def _draw_side(page: Page, browser: Browser, view: View, side: _Side) -> None:
@@ -260,7 +270,7 @@ def compose(browser: Browser, view: View, columns: int, rows: int) -> Page:
     end = side.left - 2 if side else columns - 2
     if side:
         _draw_side(page, browser, view, side)
-    _draw_header(page, browser, view)
+    _draw_header(page, view.target)
     _draw_place(page, browser, view, end)
     _draw_list(page, browser.screen, end, rows - 2)
     _draw_keys(page, browser, view)
@@ -356,10 +366,8 @@ def run_browser(
     import curses
 
     def loop(window: Any) -> Action | None:
-        try:
+        with suppress(curses.error):
             curses.curs_set(0)
-        except curses.error:
-            pass
         styles = _styles(curses, theme, colors)
         browser, view = Browser(root), View(target, fern=fern)
         began = touched = time.monotonic()

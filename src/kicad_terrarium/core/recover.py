@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -36,22 +36,24 @@ from kicad_terrarium.core.footprints import (
 )
 from kicad_terrarium.core.formats import BOARD_VERSIONS, library_version_for
 from kicad_terrarium.core.matching import number_order, shortened
+from kicad_terrarium.core.measures import NUMBER
 from kicad_terrarium.core.placement import (
+    IDENTIFIERS,
     LIBRARY_FIELDS,
+    OF_ONE_PART,
     OF_THE_PLACEMENT,
     BoardFacts,
     PlacedFootprint,
     PlacementError,
     board_facts,
+    one_level_out,
 )
 from kicad_terrarium.core.sexpr import Node, apply_replacements, parse, simple_forms
 
 _FORMAT_OF_KICAD_6 = 20211014
-_ONE_LEVEL = re.compile(r"^(?:\t|  )", re.MULTILINE)
-_NUMBER = re.compile(r"-?(?:\d+\.?\d*|\.\d+)")
-_IDENTIFIERS = frozenset({"id", "members", "tstamp", "uuid"})
-_OF_ONE_PART = re.compile(simple_forms("net", "pinfunction", "pintype", "tstamp", "uuid"))
-_PLACE = re.compile(simple_forms("at"))
+_WITH_IDENTIFIERS = IDENTIFIERS | {"id", "members"}
+_SIMPLE_FORMS_OF_ONE_PART = re.compile(simple_forms(*sorted(OF_ONE_PART | IDENTIFIERS)))
+_PLACE = re.compile(r"\(at\s+[^\s()]+\s+[^\s()]+\s*(?P<angle>[^()]*)\)")
 _EXPORT = (
     "In KiCad, save the footprints of the board with File > Export > Footprints... to a new "
     "library that has the missing name, and seal again"
@@ -147,7 +149,7 @@ class SymbolCopies:
             for form in root.walk():
                 if form.head in {"name", "number", "property"}:
                     edits += [word.replaced_by("") for word in form.words if word.text == "~"]
-        block = _ONE_LEVEL.sub("", apply_replacements(block, edits))
+        block = one_level_out(apply_replacements(block, edits))
         return SymbolDefinition(block, str(library_version_for(version)), copy.sheet)
 
 
@@ -157,22 +159,37 @@ def _plain(form: Node, *, upright: bool = False) -> str:
     KiCad turns a text around to keep it readable, which ``upright`` ignores.
     """
     words = [
-        repr(round(float(word.text), 4) + 0.0) if _NUMBER.fullmatch(word.text) else word.text
+        repr(round(float(word.text), 4) + 0.0) if NUMBER.fullmatch(word.text) else word.text
         for word in form.words
     ]
     if form.head == "layers":
         words.sort()
-    if upright and form.head == "at" and len(words) > 2 and _NUMBER.fullmatch(words[2]):
+    if upright and form.head == "at" and len(words) > 2 and NUMBER.fullmatch(words[2]):
         words[2] = repr(float(words[2]) % 180)
-    kept = (child for child in form.children if child.head not in _IDENTIFIERS)
+    kept = (child for child in form.children if child.head not in _WITH_IDENTIFIERS)
     return f"({' '.join([form.head, *words, *(_plain(item, upright=upright) for item in kept)])})"
 
 
-class _BoardCopy:
-    """A library part made from one placement, which stands for all that look like it.
+@dataclass(frozen=True)
+class _Twins:
+    """Placements that look the same, and the one of them that kt turns into a library part.
 
     ``shares`` says how many placements have its pads, its drawing, and its texts.
     """
+
+    placed: PlacedFootprint
+    reference: str
+    shares: tuple[int, int, int]
+
+    @property
+    def effort(self) -> tuple[bool, bool, bool, object]:
+        """How much there is to undo. The less, the closer is the result to the original."""
+        turned = self.placed.turned % 360
+        return self.placed.flipped, turned != 0, turned % 90 != 0, number_order(self.reference)
+
+
+class _BoardCopy:
+    """The library part made from one placement, with the ``shares`` of its twins."""
 
     def __init__(self, text: str, shares: tuple[int, int, int]) -> None:
         self.text = text
@@ -240,29 +257,46 @@ class FootprintCopies:
         The footprint's own angle has to be the same too, because those of its pads include it.
         Its place is the first one in the text, and isn't in this tree.
         """
+        attributes: list[str] = []
         drawn: list[str] = []
         texts: list[str] = []
         start = footprint.words[0].end
         for form in footprint.children:
-            if form.head in {"fp_text", "property"}:
-                name, value = form.text() or "", form.word(1)
-                if name.casefold() in LIBRARY_FIELDS and value is not None:
-                    texts.append(f"{name}{self.board[value.end : form.end]}")
-                elif form.head == "fp_text":
-                    texts.append(self.board[form.start : form.end])
-            elif form.head == "attr":
-                drawn.append(" ".join(word.text for word in form.words if word.text != "dnp"))
+            if form.head == "attr":
+                attributes += [word.text for word in form.words if word.text != "dnp"]
+            elif form.head in {"fp_text", "property"}:
+                texts.append(self._without_value(form))
             elif form.head not in OF_THE_PLACEMENT:
                 continue
             drawn.append(self.board[start : form.start])
             start = form.end
         drawn.append(self.board[start : footprint.end])
-        look = _OF_ONE_PART.sub("", "".join(drawn))
-        place = _PLACE.search(look)
-        if place is not None:
-            turned = " ".join(place[0].split()[3:])
-            look = f"{turned}{look[: place.start()]}{look[place.end() :]}"
-        return look, _OF_ONE_PART.sub("", "".join(texts))
+        look = _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(drawn))
+        look = " ".join([*attributes, _PLACE.sub(r"\g<angle>", look, count=1)])
+        return look, _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(texts))
+
+    def _without_value(self, item: Node) -> str:
+        """A text, or a field without what this part has in it. The user's own fields are out."""
+        name, value = item.text() or "", item.word(1)
+        if name.casefold() in LIBRARY_FIELDS and value is not None:
+            return name + self.board[value.end : item.end]
+        return self.board[item.start : item.end] if item.head == "fp_text" else ""
+
+    def _twins(self, name: str, placements: Iterable[Node]) -> Iterator[_Twins]:
+        """The placements in groups that look alike, whatever texts they have."""
+        alike: dict[str, dict[str, list[Node]]] = {}
+        for node in placements:
+            look, texts = self._look(node)
+            alike.setdefault(look, {}).setdefault(texts, []).append(node)
+        for by_texts in alike.values():
+            usual = max(by_texts.values(), key=len)
+            node = min(usual, key=lambda item: number_order(placed_reference(item)))
+            count = sum(map(len, by_texts.values()))
+            yield _Twins(
+                PlacedFootprint(self.board[node.start : node.end], name, self._facts),
+                placed_reference(node),
+                (count, count, len(usual)),
+            )
 
     def library_part(self, name: str, footprints: Collection[str]) -> str | None:
         """The file that a library would have for a footprint, or None if it isn't on the board.
@@ -271,26 +305,12 @@ class FootprintCopies:
         the front and isn't turned is the closest to the original.
         """
         placements = [node for item in sorted(footprints) for node in self._placed.get(item, [])]
-        alike: dict[str, dict[str, list[Node]]] = {}
-        for node in linked_copies(placements):
-            look, texts = self._look(node)
-            alike.setdefault(look, {}).setdefault(texts, []).append(node)
-        found: list[tuple[tuple[bool, bool, bool, object], PlacedFootprint, tuple[int, int, int]]]
-        found = []
-        for group in alike.values():
-            usual = max(group.values(), key=len)
-            node = min(usual, key=lambda item: number_order(placed_reference(item)))
-            placed = PlacedFootprint(self.board[node.start : node.end], name, self._facts)
-            turned = placed.turned % 360
-            order = number_order(placed_reference(node))
-            effort = placed.flipped, turned != 0, turned % 90 != 0, order
-            count = sum(map(len, group.values()))
-            found.append((effort, placed, (count, count, len(usual))))
+        twins = self._twins(name, linked_copies(placements))
         copies: list[_BoardCopy] = []
         problems: list[PlacementError] = []
-        for _effort, placed, shares in sorted(found, key=lambda item: item[0]):
+        for group in sorted(twins, key=lambda group: group.effort):
             try:
-                copies.append(_BoardCopy(placed.library_part(), shares))
+                copies.append(_BoardCopy(group.placed.library_part(), group.shares))
             except PlacementError as error:
                 problems.append(error)
         if problems and not copies:

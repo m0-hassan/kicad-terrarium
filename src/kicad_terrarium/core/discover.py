@@ -43,6 +43,18 @@ def symbol_name(written: str) -> str:
     return written.replace("{slash}", "/")
 
 
+def is_hidden(item: Node) -> bool:
+    """Whether a symbol doesn't show a pin, or the names or numbers of all its pins.
+
+    KiCad writes ``(hide yes)``; before version 9 it was the bare word ``hide``. In a symbol,
+    KiCad 10 can load nothing else but ``(hide no)``.
+    """
+    form = item.first("hide")
+    if form is not None:
+        return form.text() != "no"
+    return any(word.text == "hide" and not word.quoted for word in item.words)
+
+
 def _field(node: Node) -> tuple[str, Word]:
     """A ``(property ...)`` form's name in lower case, and its value."""
     words = node.words
