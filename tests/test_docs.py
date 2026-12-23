@@ -1,4 +1,4 @@
-"""The workflow in the docs, run the way GitHub Actions would run it."""
+"""The links in the documents, and the workflow, run the way GitHub Actions would run it."""
 
 import os
 import re
@@ -14,6 +14,42 @@ import pytest
 from kicad_terrarium.core.audit import audit_project
 
 REPO = Path(__file__).parents[1]
+DOCUMENTS = [REPO / "README.md", REPO / "DEVELOPMENT.md", *sorted((REPO / "docs").glob("*.md"))]
+ON_GITHUB = (
+    "https://github.com/m0-hassan/kicad-terrarium/blob/main/",
+    "https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/",
+)
+
+
+def _text(document):
+    """A document without its code blocks."""
+    text = document.read_text(encoding="utf-8")
+    return re.sub(r"^ *```.*?^ *```", "", text, flags=re.DOTALL | re.MULTILINE)
+
+
+def _anchors(document):
+    """The names GitHub gives to the headings."""
+    titles = re.findall(r"^#+ (.+)$", _text(document), re.MULTILINE)
+    return {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in titles}
+
+
+@pytest.mark.parametrize("document", DOCUMENTS, ids=lambda document: document.name)
+def test_every_link_into_this_repository_leads_somewhere(document):
+    """The source package comes without the pictures, so there only the text is checked."""
+    text = _text(document)
+    links = re.findall(r"\]\(([^)\s]+)\)", text)
+    if any((REPO / "docs").glob("*.webp")):
+        links += re.findall(r'src(?:set)?="([^"]+)"', text)
+    for link in links:
+        base = next((base for base in ON_GITHUB if link.startswith(base)), None)
+        if base is None and link.startswith("http"):
+            continue
+        path, _hash, anchor = link.removeprefix(base or "").partition("#")
+        target = (REPO if base else document.parent) / path if path else document
+        assert target.is_file(), link
+        assert not anchor or anchor in _anchors(target), link
+        only_here = base is None and path != ""
+        assert not (only_here and document.name == "README.md"), f"PyPI can't follow {link}"
 
 
 def _scripts():
