@@ -7,7 +7,7 @@ import sys
 import typer
 
 from kicad_terrarium import __version__
-from kicad_terrarium.commands import browser, inspect, setup, transfer
+from kicad_terrarium.commands import browser, inspect, serve, setup, transfer
 from kicad_terrarium.commands.common import configure, console
 from kicad_terrarium.core.config import ConfigError, Theme, load_config
 from kicad_terrarium.core.sexpr import forget_parsed
@@ -75,3 +75,4 @@ inspect.register(app)
 transfer.register(app)
 setup.register(app)
 browser.register(app)
+serve.register(app)
