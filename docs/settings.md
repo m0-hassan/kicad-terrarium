@@ -58,7 +58,8 @@ reason.
 
 ## The settings file
 
-`kt init` writes `~/.config/kicad-terrarium/config.json`. Your own rules for `fit` go there as well:
+`kt init` writes `~/.config/kicad-terrarium/config.json`, or the file that the variable
+`KICAD_TERRARIUM_CONFIG` names. Your own rules for `fit` go there as well:
 
 ```json
 {
@@ -92,7 +93,9 @@ matches `project_ignore`. `list` says how many it left out.
 ## Which KiCad is used
 
 kt reads the settings and libraries of the KiCad version that last saved the project, or of the
-newest one installed. These variables change that:
+newest one installed. KiCad creates its library tables on its first start, so start it once before
+you seal a project. With only a KiCad 9 setup kt still runs, and says that this version isn't
+supported. These variables choose another KiCad:
 
 | Variable | Meaning |
 |---|---|
