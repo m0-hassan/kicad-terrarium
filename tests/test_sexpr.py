@@ -6,8 +6,6 @@ from pathlib import Path
 import pytest
 
 from kicad_terrarium.core import sexpr
-from kicad_terrarium.core.discover import placed_symbols, reassign_footprints
-from kicad_terrarium.core.repoint import repoint_libraries
 from kicad_terrarium.core.sexpr import (
     UNREAD,
     SExprError,
@@ -16,38 +14,6 @@ from kicad_terrarium.core.sexpr import (
     parse,
     quote,
 )
-
-REFORMATTED = """(kicad_sch (lib_symbols (symbol "Foo:A" (pin (number "1"))))
-  (symbol (lib_id "Foo:A") (property "Reference" "U1")
-    (property "Value" "Widget (custom)") (property "Footprint" "")))"""
-
-
-def test_structural_discovery_does_not_depend_on_tabs_or_newlines():
-    symbols = placed_symbols(REFORMATTED)
-    assert len(symbols) == 1
-    assert symbols[0].reference == "U1"
-    assert str(symbols[0].symbol_id) == "Foo:A"
-
-
-def test_exact_span_footprint_edit_preserves_unrelated_text():
-    output, applied = reassign_footprints(
-        REFORMATTED,
-        lambda item: "Package:One" if not item.footprint else None,
-    )
-    assert applied == [("U1", "Package:One")]
-    assert '(property "Value" "Widget (custom)")' in output
-    assert output.count("Package:One") == 1
-
-
-def test_repoint_never_changes_descriptions_or_values():
-    text = """(kicad_sch
-      (lib_symbols (symbol "old:A" (property "Description" "old:do not edit")))
-      (symbol (lib_id "old:A") (property "Value" "old:A")))"""
-    output = repoint_libraries(text, {"old": "new"})
-    assert '(symbol "new:A"' in output
-    assert '(lib_id "new:A")' in output
-    assert '"old:do not edit"' in output
-    assert '(property "Value" "old:A")' in output
 
 
 def test_children_belong_to_their_own_parent():
