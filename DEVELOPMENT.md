@@ -544,6 +544,9 @@ Before merging:
 .venv/bin/twine check dist/*
 ```
 
+If you use [pre-commit](https://pre-commit.com), `pre-commit install` runs both ruff steps
+before every commit.
+
 Mypy runs in strict mode. CI covers Python 3.10, 3.12, and 3.14 on Linux, adds a
 macOS 3.12 gate, and builds the distribution on the newest Linux interpreter.
 
