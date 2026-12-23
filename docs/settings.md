@@ -1,0 +1,115 @@
+# Vaults, `fit` and settings
+
+## Vaults and sub-libraries
+
+A vault is the place for parts you want to use again. All of these work:
+
+```text
+custom_symbols.kicad_sym             one library file
+
+terrarium-vault/                     a folder with several libraries
+  passives.kicad_sym
+  sensors/
+    environmental.kicad_sym
+    magnetic.kicad_sym
+
+Device.kicad_symdir/                 one of KiCad's unpacked libraries
+  R.kicad_sym
+  C.kicad_sym
+```
+
+Each file in an ordinary folder is a library of its own, named after its path, such as
+`sensors/environmental`. A `.kicad_symdir` folder is one library. If several libraries have a
+symbol with the same name, kt doesn't guess, and you choose:
+
+```bash
+kt pluck SharedPart --from-library sensors/environmental
+```
+
+A part from `sensors/environmental` always arrives in the project's library
+`Terrarium__sensors__environmental`, so it can't hide a library of yours or KiCad's.
+
+To put a part into a library inside the vault:
+
+```bash
+kt sprout MySensor --library sensors/environmental
+```
+
+kt can read an unpacked `.kicad_symdir` library but can't add to one, so use a file or an ordinary
+folder as the vault you `sprout` into. A library file that doesn't exist yet is created.
+
+The project side of `browse` shows the libraries that are inside a project. Run `seal` first when
+an older project still uses only libraries outside.
+
+## `fit` follows rules, it doesn't choose parts
+
+`fit` fills in empty footprints of resistors and of capacitors without polarity. It never
+overwrites one. It leaves inductors alone, because their size depends on the current, and polarized
+capacitors, because the value doesn't tell the type or the package.
+
+The built-in profile `hand-solder` uses 0603 for resistors, 0603 for capacitors up to 1 µF, and
+0805 above. That is convenient to solder by hand. It says **nothing** about voltage, dielectric,
+DC bias, power, tolerance, or whether you can buy the part. Every run prints which rules it used.
+
+`fit` only trusts a plain value: `4k7`, `3,3K`, `100nF`, `1µF`. A part whose value says more, such
+as `10;2W`, says less, such as `0.1` on a capacitor, or says `DNP` is left alone. So are R and C
+symbols from libraries other than KiCad's `Device`. Every part it leaves alone is listed with the
+reason.
+
+## The settings file
+
+`kt init` writes `~/.config/kicad-terrarium/config.json`. Your own rules for `fit` go there as well:
+
+```json
+{
+  "vault": "~/Documents/KiCad/terrarium-vault",
+  "project_roots": ["~/Documents/electronics"],
+  "project_ignore": ["*-recovery-*", "archive"],
+  "fit_profile": "custom",
+  "sizing": {
+    "resistor": "Resistor_SMD:R_0805_2012Metric",
+    "capacitor": [
+      {"max": "100nF", "footprint": "Capacitor_SMD:C_0603_1608Metric"},
+      {"max": "4.7uF", "footprint": "Capacitor_SMD:C_0805_2012Metric"},
+      {"footprint": "Capacitor_SMD:C_1206_3216Metric"}
+    ],
+    "libraries": ["Device", "MyPassives"]
+  },
+  "theme": "auto"
+}
+```
+
+`sizing.libraries` names the libraries whose plain R and C symbols the rules cover. A field that kt
+doesn't know, a limit that is wrong or there twice (`1uF` and `1000nF` are the same), a list without
+a last entry for everything else, and a footprint name that isn't `Library:Name` are errors. kt
+doesn't quietly use something else instead.
+
+`list` and `browse` leave out projects in folders with "backup" in their name and anything that
+matches `project_ignore`. `list` says how many it left out.
+
+## Which KiCad is used
+
+kt reads the settings and libraries of the KiCad version that last saved the project, or of the
+newest one installed. These variables change that:
+
+| Variable | Meaning |
+|---|---|
+| `KICAD_TERRARIUM_KICAD` | the KiCad version to use, such as `10.0` |
+| `KICAD_TERRARIUM_SHARE` | the folder that holds KiCad's own `symbols` and `footprints` |
+| `KICAD_CONFIG_HOME` | KiCad's settings folder, as for KiCad itself |
+
+Path variables such as `KICAD10_SYMBOL_DIR` work too, but what they lead to doesn't count as
+KiCad's own library, because kt can't tell whether it was changed. For a Flatpak or Snap of KiCad,
+kt looks for the settings in the usual places, but you have to set `KICAD_TERRARIUM_SHARE` yourself.
+Neither package has been tested yet.
+
+## Colours
+
+Only the short labels such as `error` and `done` have a colour. There is a palette for dark and one
+for light backgrounds:
+
+```bash
+kt --theme light          # beige, papyrus, or another light background
+kt --theme dark
+NO_COLOR=1 kt audit       # no colours, as in other programs
+```

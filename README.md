@@ -11,8 +11,8 @@ manufacturer, or everybody on GitHub.
 ![kt verify finds two borrowed libraries, kt seal copies them in, kt verify passes](https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/first-run.svg)
 
 - **`kt verify`** says what others would miss. It doesn't need KiCad, so it can run on every push.
-- **`kt seal`** copies those parts into the project. It shows a preview first, keeps backups,
-  and puts everything back if a step fails.
+- **`kt seal`** copies those parts into the project. `--dry-run` shows the changes first. kt keeps
+  backups, and puts everything back if a step fails.
 - **`kt audit`** compares every symbol with its footprint, and both with the datasheet's pin
   table if you add it. It finds swapped pins, missing pads, and wrong packages.
 - **`kt browse`** puts one of your own parts into a project with a few keys.
@@ -25,7 +25,8 @@ Everything happens on your computer, and nothing is uploaded.
 
 ## Install
 
-You need macOS or Linux, Python 3.10 or newer, and [pipx](https://pipx.pypa.io).
+You need macOS or Linux, Python 3.10 or newer, and [pipx](https://pipx.pypa.io). Windows isn't
+supported yet.
 
 ```bash
 pipx install kicad-terrarium
@@ -68,6 +69,20 @@ done      portable; 1 symbol from 1 library, 1 footprint from 1 library, 0 custo
 The project now carries its own copies in `library/terrarium/`. Delete the
 `../parts` folder, and KiCad still finds every part.
 
+## Doesn't KiCad do this already?
+
+Partly, and by hand. A schematic keeps a copy of every symbol in it, and a board keeps its
+footprints, so both open on any computer. The libraries behind them stay on yours. Nobody else
+can place your part a second time, update it, or see where it came from, and your own 3D models
+are missing. KiCad can export the used parts to a new library and embed the models, one editor
+at a time.
+
+kt does all of it in one step and leaves KiCad's own parts out. Then it checks the result, also
+on a server without KiCad. That check is what the menus don't have: KiCad warns about a missing
+library only on the computer where it is missing.
+
+The name is the idea: a finished project should be a terrarium, complete inside its glass.
+
 ## Everyday use
 
 **1. Fill a vault.** A vault is a folder with the parts you want to reuse. It starts
@@ -94,7 +109,7 @@ draw anything. Open the schematic, place the symbol under the name `pluck` print
 **4. Seal before a handoff.**
 
 ```bash
-kt fit --dry-run          # optional: fill empty R and C footprints by a stated policy
+kt fit --dry-run          # optional: fill in empty R and C footprints by fixed rules
 kt seal --dry-run         # what will change, and where each part comes from
 kt seal
 kt verify                 # every used part is in the project or comes with KiCad
@@ -102,7 +117,7 @@ kt audit                  # pins and pads that don't match, lost footprints, she
 ```
 
 Then copy, archive, or commit the complete project folder, including `library/` and
-both library tables, with the tool you already use for handoffs.
+both library tables, the way you always do.
 
 KiCad's own parts stay where they are, because everybody who has KiCad has them too. To put
 them into the project as well, add `--level sealed` to `seal`, `verify`, and `audit`;
@@ -112,80 +127,15 @@ If a source no longer exists, `seal` changes nothing and says what is missing, f
 example `cannot seal missing definition(s): SHT41`. Point KiCad's library table at a
 copy of that library, or pick another part, and run it again.
 
-## Why this exists
-
-The name is the idea: a finished project should be a terrarium, complete inside its glass
-and alive without one engineer's computer.
-
-KiCad's library managers are capable but expensive to traverse while a project
-is taking shape. The common high-friction moment is small: you already made a
-good custom part, you know roughly where it lives, and you want it in the new
-project now. `pluck`, `list`, and `browse` turn that into a local search and a
-couple of keys.
-
-The second problem appears at handoff. Since KiCad 6, schematics embed resolved
-symbol copies, which is excellent for opening and rendering a design. That is
-not the same as shipping the editable source libraries and project table needed
-to select more symbols, inspect provenance, or maintain the project normally.
-Terrarium makes that source layer travel too.
-
-This is useful for:
-
-- engineers who repeatedly reuse custom parts across new projects;
-- teams reviewing or extending a design on another workstation;
-- client, manufacturing, classroom, or open-source handoffs;
-- archival handoffs where external library drift is unacceptable.
-
-It is intentionally not a component downloader, electrical-rule oracle, or
-replacement for KiCad.
-
-## Commands
-
-| Command | Purpose |
-|---|---|
-| `init` | Configure a file/folder vault and project search roots |
-| `browse` | Full-screen search/navigation across vault and project symbols |
-| `list` | List projects, libraries, or symbols without opening KiCad; `--all` adds backup copies |
-| `pluck` | Copy one symbol and inherited parents into a project |
-| `sprout` | Promote one project symbol into the reusable vault |
-| `scan` | Show the libraries and exact symbols used by reachable sheets |
-| `fit` | Fill empty resistor/non-polar-C footprints using a named policy |
-| `audit` | Check that symbols, footprints and datasheets match, and find lost sheets and models |
-| `seal` | Copy used symbols, footprints, and 3D models that others don't have into the project |
-| `verify` | Prove that every used symbol, footprint, and 3D model travels or comes with KiCad |
-| `mcp` | Let an AI assistant run the checks and previews; it can't write |
-
-Every direct write command supports `--dry-run`. The interactive browser applies
-the selected `pluck` or `sprout` action immediately. Global terminal options go
-before the command:
-
-```bash
-kt --color never audit
-kt --theme light browse
-kt --version
-```
-
-Every command except `init`, `browse`, and `mcp` takes `--json` and then prints one JSON object.
-[docs/json.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/json.md) lists the fields and the problem codes.
-
-Exit codes are the same for every command, so scripts and CI can rely on them:
-
-| Code | Meaning |
-|---|---|
-| 0 | done; there may be warnings |
-| 1 | `verify` or `audit` found a problem, or `seal` finished but left one it can't fix |
-| 2 | kt couldn't go on, for example because of a wrong path, a bad setting, or an unsafe change |
-| 130 | stopped with Ctrl-C; a change that wasn't finished is undone |
-
-Project traversal visits each reachable schematic file once. Scan/audit counts
-are therefore source placements, not expanded counts for a sheet instantiated
-multiple times in a hierarchical design.
-
 ## Check symbols, footprints and datasheets
 
 `kt audit` compares every symbol with its footprint. It reports pins without a pad, pads that
 no pin uses, diodes that would be fitted backwards, and chips whose pads run the wrong way
 round. It treats every part alike, whether you, a converter or an AI assistant made it.
+
+![A symbol with five pins on a footprint with six pads. The supply goes to pad 5, the chip takes it on pad 6, and kt audit reports that pad 6 has no pin.](https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/audit.svg)
+
+KiCad's own checks report nothing here, because every pin has a pad.
 
 A symbol and a footprint can also be wrong together. To catch that, copy the pin table from
 the datasheet into `datasheets/<part>.json`:
@@ -251,127 +201,47 @@ projects that another tool or assistant has edited.
 The answers contain names and paths from your projects, and your assistant sends them to
 the company that runs its model.
 
-## Vaults and sub-libraries
+## Commands
 
-All of these are valid vault shapes:
+| Command | Purpose |
+|---|---|
+| `init` | Choose your vault and the folders with your projects |
+| `browse` | Search the vault and your projects on a full screen, and copy parts with a few keys |
+| `list` | List projects, libraries, or symbols without opening KiCad; `--all` adds backup copies |
+| `pluck` | Copy a symbol, and those it is derived from, into a project |
+| `sprout` | Copy a project's symbol into the vault |
+| `scan` | Show the libraries and symbols that a project uses |
+| `fit` | Fill in empty footprints of resistors and capacitors by fixed rules |
+| `audit` | Check that symbols, footprints and datasheets match, and find lost sheets and models |
+| `seal` | Copy used symbols, footprints, and 3D models that others don't have into the project |
+| `verify` | Check that every used symbol, footprint, and 3D model is in the project or comes with KiCad |
+| `mcp` | Let an AI assistant run the checks and previews; it can't write |
 
-```text
-custom_symbols.kicad_sym             one packed library
-
-terrarium-vault/                     a folder of sub-libraries
-  passives.kicad_sym
-  sensors/
-    environmental.kicad_sym
-    magnetic.kicad_sym
-
-Device.kicad_symdir/                 one KiCad unpacked library
-  R.kicad_sym
-  C.kicad_sym
-```
-
-An ordinary folder is treated as a hierarchy of logical libraries. A
-`.kicad_symdir` is treated as one unpacked logical library. If the same symbol
-name exists in several sub-libraries, Terrarium refuses to guess:
+Every command that writes has `--dry-run`. In `browse`, Enter copies the part at once. Options for
+colours go before the command:
 
 ```bash
-kt pluck SharedPart --from-library sensors/environmental
+kt --color never audit
+kt --theme light browse
+kt --version
 ```
 
-A plucked source such as `sensors/environmental` is always registered under the
-project nickname `Terrarium__sensors__environmental`. This deterministic mapping
-avoids masking a global library with the same name while keeping nested source
-identities distinct.
+Every command except `init`, `browse`, and `mcp` takes `--json` and then prints one JSON object.
+[docs/json.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/json.md) lists the fields and the problem codes.
 
-kt can read an unpacked `.kicad_symdir` library but can't add to one, so use a
-file or an ordinary folder as the vault you `sprout` into. A vault file that
-doesn't exist yet is created by the first `sprout`.
+Exit codes are the same for every command, so scripts and CI can rely on them:
 
-Parts from an LCSC converter fit in as well. [docs/jlc2kicad.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/jlc2kicad.md) shows
-the way from a part number to a sealed project, including the footprint and STEP file.
+| Code | Meaning |
+|---|---|
+| 0 | done; there may be warnings |
+| 1 | `verify` or `audit` found a problem, or `seal` finished but left one it can't fix |
+| 2 | kt couldn't go on, for example because of a wrong path, a bad setting, or an unsafe change |
+| 130 | stopped with Ctrl-C; a change that wasn't finished is undone |
 
-To sprout into a nested vault library:
+`scan` and `audit` count a part once for each schematic file, also when the design uses the
+same sheet several times.
 
-```bash
-kt sprout MySensor --library sensors/environmental
-```
-
-The project side of `browse` indexes project-local source libraries. Run
-`seal` first when an older project still resolves all of its sources globally.
-
-## What `seal` guarantees
-
-`seal` reads every reachable schematic and the matching board, resolves KiCad's
-project and global symbol/footprint tables, follows nested table entries, and
-expands standard and user-defined KiCad path variables. From every library that
-doesn't come with KiCad it copies each used symbol definition plus its transitive
-`extends` parents and each used footprint source file.
-
-The copies receive deterministic project-local identities such as
-`Terrarium__Sensors` and live under `library/terrarium/`. Terrarium rewrites
-only the corresponding schematic source identifiers in the same atomic plan.
-Your complete `Sensors` library therefore remains searchable in KiCad while
-existing project symbols stay pinned to their local editable definitions.
-Generated dependency libraries can remain loaded but hidden from the symbol
-chooser; actively plucked workbench libraries remain visible.
-
-A valid user-owned project library already organized inside the project is
-preserved without renaming. Older same-nickname libraries explicitly marked as
-Terrarium-managed are migrated automatically. Their registrations and exact
-schematic references are replaced together, and the retired files plus every
-changed schematic/table receive adjacent `.bak`, `.1.bak`, … recovery copies.
-
-Footprints use the same collision-free rule. For example, `Sensors:SHT41_DFN-4`
-becomes `Terrarium__Sensors:SHT41_DFN-4`, backed by a pruned project library under
-`library/terrarium/footprints/`. Terrarium updates both schematic Footprint
-properties and matching board library links, while your complete `Sensors`
-library remains searchable.
-
-Non-stock 3D files outside the project are copied under
-`library/terrarium/models/` and their exact model URI tokens become portable
-`${KIPRJMOD}` paths. Existing project-contained and `kicad-embed://` models stay
-in place. Standard `${KICAD*_3DMODEL_DIR}` and `${KISYS3DMOD}` references remain
-normal KiCad installation dependencies; mirroring the complete official model
-catalog would add substantial redundant bulk without removing a personal-machine
-dependency.
-
-The preview names the KiCad version and the file each part is copied from. A
-library that lies in the project without being in a library table is registered
-where it is. A 3D model that can't be found is listed and left alone.
-
-`verify` does not stop at “the nickname appears in a library table.” A library that
-the project doesn't bring along has to be one of KiCad's own, and every part you use
-from it has to be on the official list. For all others it checks:
-
-- KiCad accepts the library table, and the entry is enabled, unique, and a
-  supported source;
-- its path starts at `${KIPRJMOD}`, stays inside the project, and is spelled
-  exactly like the file, so it also works on Linux;
-- every file of a used library can be read by the KiCad version the schematic
-  needs, because one bad file makes KiCad drop the whole library;
-- no file is empty or a Git LFS placeholder;
-- every used symbol definition is present;
-- every required inheritance parent is present;
-- unpacked symbol libraries contain no conflicting definitions;
-- every used footprint has a project-contained `.kicad_mod` source;
-- schematic assignments and board links resolve through portable project entries;
-- footprints that only one design variant or sheet instance uses are included;
-- every non-stock model is embedded, with its data, or exists at a contained
-  `${KIPRJMOD}` path.
-
-`verify` proves source containment. `audit` asks a different question: whether
-the physical design is coherent. It checks missing assignments, footprint
-availability and provenance, model paths, sheet reachability, and whether symbols,
-footprints and [datasheets](#check-symbols-footprints-and-datasheets) agree. It also
-warns when a sealed symbol still asks for a footprint from an
-unsealed library, which matters only if you place that symbol again. If any original
-symbol or footprint source is gone, `seal` fails
-before writing rather than presenting embedded display/board caches as
-provenance-equivalent editable sources.
-
-Audit errors return a failing exit status. Advisory findings such as an orphaned
-alternate sheet remain visible warnings but do not fail automation by themselves.
-
-### Portable or sealed
+## Portable or sealed
 
 `seal`, `verify`, and `audit` take `--level`. Use the same one for all three.
 
@@ -398,25 +268,7 @@ if a file there was saved after KiCad was installed, `seal` and `audit` compare 
 pads of the parts you use with KiCad's. `audit` reports a part that differs, and `seal` copies
 it. `verify` can't notice this, because it only reads the project.
 
-### When `seal` refuses
-
-A refusal changes nothing, exits with code 2, and says what to do next. `seal`
-stops when:
-
-- the sheet isn't the project's only root sheet, or two projects share a folder;
-- two libraries define a used part differently and the project uses both;
-- symbols in different file formats would change meaning in one library;
-- a symbol uses a KiCad 11 pin map, which kt doesn't support yet;
-- a file it would change is a link, wasn't created by kt, or is registered under
-  a second name;
-- a definition or footprint is missing. The message says whether its library
-  isn't registered, can't be found, or doesn't contain it.
-
-The preview and the real run both list every part that is removed from, or
-replaced in, the project's own copies. After a real run `seal` verifies the
-project. If something is left that it can't fix, it lists it and exits with 1.
-
-### Supported KiCad versions
+## Supported KiCad versions
 
 kt is for KiCad 10 and 11. Sealed projects are checked with KiCad itself: same nets,
 and no missing library in its reports. For KiCad 11 this was done with its first release
@@ -427,143 +279,36 @@ footprint's library name, which sealing changes, so pins would connect to other 
 
 With only a KiCad 9 setup kt still runs, and says that this version isn't supported.
 
-### Which KiCad is used
+## Is it safe?
 
-kt reads the settings and libraries of the KiCad version that last saved the
-project, or of the newest one installed. These variables change that:
+`verify`, `audit`, `scan` and `list` only read. For the commands that write:
 
-| Variable | Meaning |
-|---|---|
-| `KICAD_TERRARIUM_KICAD` | the KiCad version to use, such as `10.0` |
-| `KICAD_TERRARIUM_SHARE` | the folder that holds KiCad's own `symbols` and `footprints` |
-| `KICAD_CONFIG_HOME` | KiCad's settings folder, as for KiCad itself |
+- `--dry-run` shows every change first.
+- All changes are planned before the first one is written. If one fails, or if you press Ctrl-C,
+  every file is as it was before.
+- The old version of each changed file stays beside it, as `board.kicad_sch.bak`.
+- kt stops when it isn't sure: when KiCad has the project open, when a file has changed
+  meanwhile, when two libraries define a part differently, or when a part is missing.
 
-Path variables such as `KICAD10_SYMBOL_DIR` work too, but what they lead to doesn't count
-as KiCad's own library, because kt can't tell whether it was changed. For a Flatpak or Snap
-of KiCad, kt looks for the settings in the usual places, but you have to set
-`KICAD_TERRARIUM_SHARE` yourself. Neither package has been tested yet.
+[docs/seal.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md) describes what `seal` copies and renames, what `verify` checks, and
+when `seal` refuses.
 
-### Why the namespace is worth having
+## What kt doesn't do
 
-KiCad maps one nickname to one underlying library and gives project entries
-precedence over globals. A pruned project library named `Connector` would hide
-every global connector that was not copied. Namespacing avoids that false
-choice: current-design sources are portable and pinned, while the complete
-installed catalog remains available for continued design work.
+- It has no account, no cloud, no background process, and it sends nothing anywhere.
+- It doesn't choose or download parts.
+- It doesn't replace KiCad's ERC and DRC, or an engineer who looks at the design.
+- It can't take parts out of database or HTTP libraries. It stops and says so.
 
-Terrarium creates at most one managed symbol library and one managed `.pretty`
-directory per logical source, never one library per part or invocation. It copies
-only used definitions rather than mirroring complete KiCad libraries. The vault
-and global catalogs remain reusable sources; project copies are deliberate pinned
-dependencies.
+## More
 
-### Migrating an older Terrarium project
-
-Close KiCad, make a normal version-control commit or copy the project folder,
-then preview the exact migration:
-
-```bash
-kt seal /path/to/board.kicad_sch --dry-run
-```
-
-Only entries whose description identifies them as Terrarium-managed are
-automatically migrated; deliberate project-local libraries are preserved. Apply
-and verify:
-
-```bash
-kt seal /path/to/board.kicad_sch
-kt verify /path/to/board.kicad_sch
-```
-
-The first command keeps adjacent backups of every changed schematic/table and
-each retired legacy library. Open the project and confirm both its existing
-symbols and a search in a formerly shadowed global library before treating the
-migration as accepted.
-
-## Safe mutation model
-
-Terrarium plans the complete operation before writing anything. A plan:
-
-- rejects paths outside its project/vault boundary;
-- rejects ambiguous symbols and conflicting same-name definitions;
-- refuses external sub-sheet mutation;
-- checks known KiCad lock files for every project asset it will change;
-- keeps a second kt out of the project or vault until it is done;
-- remembers every file it read or will change, and stops if one has changed;
-- never writes or deletes through a link inside the project;
-- stages and fsyncs writes beside their destination;
-- replaces files atomically and puts everything back on an error or Ctrl-C;
-- works in an order that lets you run `kt seal` again if a power cut stopped it halfway;
-- keeps a recovery copy beside every file it changes: `board.kicad_sch.bak`, then
-  `board.kicad_sch.1.bak`, and so on.
-
-An ignore rule for `*.bak` keeps these copies out of Git. Delete them once you are
-happy with the result; kt never reads them.
-
-Do not intentionally run a write command while KiCad has the project open.
-Terrarium checks known lock names, but no external lock protocol is infallible.
-
-## `fit` is a policy, not an oracle
-
-`fit` only fills empty resistor and generic non-polar capacitor footprints. It
-never overwrites an assignment. It leaves inductors alone because package choice
-needs saturation-current data, and leaves polarized capacitors alone because
-technology and package cannot be inferred safely from capacitance.
-
-The bundled `hand-solder` profile uses 0603 resistors, 0603 generic capacitors
-through 1 µF, and 0805 above. That is an assembly-convenience baseline — it does
-**not** validate voltage rating, dielectric, DC-bias derating, power, tolerance,
-or availability. The selected policy is printed every time.
-
-`fit` only trusts a plain value: `4k7`, `3,3K`, `100nF`, `1µF`. A part whose value
-says more, such as `10;2W`, says less, such as `0.1` on a capacitor, or says `DNP` is
-left alone. So are R and C symbols from libraries other than KiCad's `Device`. Every
-part it leaves alone is listed with the reason.
-
-Custom rules live in the config:
-
-```json
-{
-  "vault": "~/Documents/KiCad/terrarium-vault",
-  "project_roots": ["~/Documents/electronics"],
-  "project_ignore": ["*-recovery-*", "archive"],
-  "fit_profile": "custom",
-  "sizing": {
-    "resistor": "Resistor_SMD:R_0805_2012Metric",
-    "capacitor": [
-      {"max": "100nF", "footprint": "Capacitor_SMD:C_0603_1608Metric"},
-      {"max": "4.7uF", "footprint": "Capacitor_SMD:C_0805_2012Metric"},
-      {"footprint": "Capacitor_SMD:C_1206_3216Metric"}
-    ],
-    "libraries": ["Device", "MyPassives"]
-  },
-  "theme": "auto"
-}
-```
-
-`sizing.libraries` names the libraries whose plain R and C symbols the rules cover.
-Unknown fields, malformed or equal thresholds (`1uF` and `1000nF` are the same), a
-missing catch-all, and malformed footprint IDs are errors rather than silent
-fallbacks.
-
-`list` and `browse` leave out projects in folders with "backup" in their name and
-anything that matches `project_ignore`. `list` says how many it left out.
-
-## Terminal design
-
-Terrarium uses a restrained botanical identity rather than generic rainbow
-status output. Only compact status labels carry semantic color; the useful text
-stays neutral. The banner has separate dark- and light-background forest
-palettes:
-
-```bash
-kt --theme light          # beige, papyrus, or other light terminal background
-kt --theme dark
-NO_COLOR=1 kt audit       # standard no-color convention
-```
-
-The full-screen browser needs `curses` and an interactive input/output terminal.
-Search with `/`; all underlying actions remain ordinary scriptable commands.
+- [How `seal` and `verify` work](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md)
+- [Vaults, `fit` and settings](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md)
+- [Check a part against its datasheet](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/datasheets.md)
+- [Check every push with GitHub Actions](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/ci.md)
+- [From an LCSC part number to a sealed project](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/jlc2kicad.md)
+- [The JSON output](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/json.md)
+- [Why sealed libraries get their own names](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/namespaced-vendoring.md)
 
 ## Develop
 
@@ -585,22 +330,6 @@ Quality gate:
 .venv/bin/twine check dist/*
 ```
 
-See [DEVELOPMENT.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/DEVELOPMENT.md) for the architecture and invariants, and
-[the namespaced-vendoring rationale](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/namespaced-vendoring.md) for the
-central KiCad design decision.
+[DEVELOPMENT.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/DEVELOPMENT.md) describes the architecture and the rules.
 
-## Explicit non-goals for now
-
-- no cloud account, daemon, telemetry, or proprietary catalog;
-- no automatic electrical part selection;
-- no inductor sizing from value alone;
-- no schematic-wide consolidation as the default;
-- no database/HTTP/foreign-library extraction masquerading as supported;
-- no mirroring of complete official KiCad libraries or standard 3D-model catalogs;
-- no promise that `audit` can replace KiCad ERC, DRC, or engineering review;
-- no verdict that a part is right, only that its files agree with each other and with what
-  you copied from the datasheet.
-
-## License
-
-MIT
+MIT license.

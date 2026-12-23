@@ -1,0 +1,117 @@
+# How `kt seal` and `kt verify` work
+
+## What `seal` copies
+
+`seal` reads every schematic file that the project uses, and the board. It looks up each part in
+KiCad's library tables, those of the project and those of your computer, including tables that a
+table points to. Path variables work as in KiCad.
+
+From every library that doesn't come with KiCad it copies:
+
+- each symbol you use, and the symbols it is derived from;
+- each footprint you use;
+- each 3D model that a used footprint needs, if the model isn't KiCad's own and isn't in the
+  project or embedded already.
+
+It copies only the parts you use, never a complete library. Everything goes into
+`library/terrarium/`: symbols beside each other, footprints in `footprints/`, models in `models/`.
+
+The preview names the KiCad version and the file each part comes from. A library that lies in the
+project but isn't in a library table is registered where it is. A 3D model that can't be found is
+listed and left alone. If the source of a symbol or a footprint is gone, `seal` stops before it
+writes. It doesn't use the copy that KiCad keeps in the schematic or the board, because that isn't
+the library you worked with.
+
+## New names for the copies
+
+KiCad knows a library by its nickname, and a project's library hides one with the same nickname on
+your computer. If the copy of your `Sensors` library were called `Sensors` too, you would only see
+the few parts in it that this project uses.
+
+So the copy is called `Terrarium__Sensors`, and `Sensors:SHT41_DFN-4` becomes
+`Terrarium__Sensors:SHT41_DFN-4` in the schematics and on the board. Your complete `Sensors`
+library stays in KiCad's list. There is at most one such library of symbols and one of footprints
+for each of yours. [Why sealed libraries get their own names](namespaced-vendoring.md) has the
+details.
+
+A library that is already inside the project keeps its name and its place.
+
+## What `verify` checks
+
+That a nickname is in a library table isn't enough. A library that the project doesn't bring along
+has to be one of KiCad's own, and every part you use from it has to be on the official list. For
+all others:
+
+- KiCad accepts the library table, and the entry is enabled, unique, and of a kind kt can read;
+- its path starts at `${KIPRJMOD}`, stays inside the project, and is spelled exactly like the
+  file, so it also works on Linux;
+- the KiCad version that the schematic needs can read every file of a used library, because one
+  bad file makes KiCad drop the whole library;
+- no file is empty or a Git LFS placeholder;
+- every used symbol is there, and so are the symbols it is derived from;
+- an unpacked symbol library doesn't define the same symbol twice in different ways;
+- every used footprint has its `.kicad_mod` file in the project, also one that only a design
+  variant or one use of a sheet needs;
+- the footprints in the schematics and on the board lead to entries of the project's table;
+- every 3D model that isn't KiCad's own is embedded with its data, or is a file in the project
+  with a `${KIPRJMOD}` path.
+
+KiCad's own 3D models are a normal part of its installation, so kt leaves them there.
+
+`audit` asks another question: does the design fit together? It looks for symbols without a
+footprint, footprints and models that can't be found, sheets that the project doesn't use, and
+[symbols, footprints and datasheets](datasheets.md) that don't match. In a sealed project it also
+warns when a symbol still names a footprint from a library that isn't sealed. That matters only
+when you place this symbol again. Only errors make `audit` fail; warnings don't.
+
+## When `seal` refuses
+
+A refusal changes nothing, exits with code 2, and says what to do next. `seal` stops when:
+
+- the sheet isn't the project's only root sheet, or two projects share a folder;
+- two libraries define a used part differently and the project uses both;
+- symbols in different file formats would change meaning in one library;
+- a symbol uses a KiCad 11 pin map, which kt doesn't support yet;
+- a file it would change is a link, wasn't created by kt, or is registered under a second name;
+- a definition or footprint is missing. The message says whether its library isn't registered,
+  can't be found, or doesn't contain it.
+
+The preview and the real run both list every part that is removed from, or replaced in, the
+project's own copies. After a real run `seal` verifies the project. If something is left that it
+can't fix, it lists it and exits with 1.
+
+## How kt changes files
+
+Every command that writes plans the complete change first. A plan
+
+- stays inside the project or the vault, and never writes or deletes through a link;
+- refuses a part name that could mean two different parts, and sheets outside the project;
+- looks for KiCad's lock files beside everything it will change;
+- keeps a second kt out of the project or vault until it is done;
+- remembers every file it read or will change, and stops if one has changed meanwhile;
+- writes each new file completely and to the disk before it takes the place of the old one;
+- puts everything back after an error or Ctrl-C;
+- works in an order that lets you run `kt seal` again if a power cut stopped it halfway;
+- keeps the old version beside every file it changes: `board.kicad_sch.bak`, then
+  `board.kicad_sch.1.bak`, and so on.
+
+An ignore rule for `*.bak` keeps these copies out of Git. Delete them once you are happy with the
+result; kt never reads them.
+
+Close the project in KiCad before you run a command that writes. kt looks for the lock files it
+knows, but they can't catch every case.
+
+## Projects sealed by an older version
+
+Close KiCad, commit or copy the project folder, and look at the change first:
+
+```bash
+kt seal /path/to/board.kicad_sch --dry-run
+kt seal /path/to/board.kicad_sch
+kt verify /path/to/board.kicad_sch
+```
+
+Older versions gave a copy the name of its original. Only entries whose description says that
+Terrarium manages them are renamed, together with every place that uses them. The old files stay
+as `.bak`. Then open the project, and look whether its symbols are all there and whether you can
+find a part again in a library of yours that was hidden before.
