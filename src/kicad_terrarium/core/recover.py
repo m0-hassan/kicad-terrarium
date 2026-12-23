@@ -159,7 +159,9 @@ def _plain(form: Node, *, upright: bool = False) -> str:
     KiCad turns a text around to keep it readable, which ``upright`` ignores.
     """
     words = [
-        repr(round(float(word.text), 4) + 0.0) if NUMBER.fullmatch(word.text) else word.text
+        repr(round(float(word.text), 4) + 0.0)
+        if NUMBER.fullmatch(word.text) and not word.quoted
+        else word.text
         for word in form.words
     ]
     if form.head == "layers":

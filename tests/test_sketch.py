@@ -49,6 +49,12 @@ def drawn(found, columns=40, rows=20):
     return "\n".join(lines).strip("\n")
 
 
+def test_a_box_without_a_width_is_no_chip():
+    line = "(rectangle (start 0 2.54) (end 0 -2.54) (stroke (width 0.25)) (fill (type none)))"
+    around = pin(-5.08, 0, 0, "A", 1) + pin(0, 7.62, 270, "B", 2)
+    assert "1 ----" in drawn(sketch(symbol("Chip", units={"0_1": line, "1_1": around})))
+
+
 def test_a_chip_is_drawn_with_the_names_and_numbers_of_its_pins():
     expected = """\
               |5

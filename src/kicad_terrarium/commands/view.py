@@ -216,8 +216,8 @@ def _arrange(part: SymbolSource, side: _Side, fern: bool) -> _Shown | None:
     top, floor = _stage(side)
     picture = _picture(part, side.columns - 1, _UNCUT)
     if picture is None or picture.rows > floor - 1:
-        floor += 2
-        picture = _picture(part, side.columns - 1, floor - 1)
+        picture = _picture(part, side.columns - 1, floor + 1)
+        floor += 2 if picture is not None else 0
     root = root_column(side.columns, side.rows) if fern else side.columns + 5
     caption = side.rows - floor - 1
     lines = _words(part, sketch, root - 7, caption)

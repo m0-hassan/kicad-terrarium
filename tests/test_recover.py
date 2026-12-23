@@ -158,6 +158,12 @@ def test_the_version_that_most_placements_have_is_taken():
     assert FootprintCopies(None).library_part("Pad", ["Old:Pad"]) is None
 
 
+def test_a_pad_called_01_is_another_pad_than_1():
+    other = PAD.format(0, 1).replace('"1"', '"01"')
+    parts = [_placed("U1", PAD.format(0, 1)), _placed("U2", other), _placed("U3", other)]
+    assert '(pad "01"' in FootprintCopies(_board(*parts)).library_part("Pad", ["Old:Pad"])
+
+
 def test_a_loose_copy_does_not_count_beside_a_part_of_the_design():
     loose = [_placed("R3", ""), _placed("R3", "")]
     linked = _placed("R3", '(path "/1") ' + PAD.format(0, 1))

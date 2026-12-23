@@ -112,6 +112,19 @@ def test_a_part_without_a_drawing_still_has_its_words(browser, view):
     assert "> Plain" in text and "0 pins  no footprint" in text
 
 
+def test_a_part_too_wide_for_a_picture_keeps_its_whole_caption(browser, view, workspace, tmp_path):
+    pin = '(pin input line (at {} 7.62 270) (length 2.54) (name "P{}") (number "{}"))'
+    row = "".join(pin.format(index * 2.54, index, index) for index in range(90))
+    box = "(rectangle (start -2.54 5.08) (end 228.6 -5.08))"
+    wide = f"""(symbol "Wide" (property "Description" "A long row of pins that no window can show")
+        (symbol "Wide_0_1" {box}) (symbol "Wide_1_1" {row}))"""
+    library = workspace.library(tmp_path / "wide.kicad_sym", wide)
+    press(browser, view, "enter", "enter")
+    browser.selected.part = SymbolSource("Wide", LibrarySource("wide", (library,)))
+    text = compose(browser, view, 80, 24).text()
+    assert "90 pins" in text and "can show" in text
+
+
 def test_a_part_that_cant_be_read_is_only_a_row(browser, view, tmp_path):
     press(browser, view, "enter", "enter")
     broken = SymbolSource("SHT41", LibrarySource("gone", (tmp_path / "gone.kicad_sym",)))

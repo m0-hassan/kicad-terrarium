@@ -39,6 +39,8 @@ def chip_body(sketch: Sketch) -> tuple[float, float] | None:
     if not sketch.boxes or not any(pin.is_beside for pin in sketch.pins):
         return None
     left, right, bottom, top = limits(point for box in sketch.boxes for point in box)
+    if left == right:
+        return None
     outline: dict[Side, float] = {"left": left, "right": right, "above": top, "below": bottom}
     shapes = [point for curve in sketch.curves for point in curve]
     whole = any(limits(box) == (left, right, bottom, top) for box in sketch.boxes)
