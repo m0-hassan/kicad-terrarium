@@ -45,25 +45,61 @@ def _parse_roots(value: str) -> list[Path]:
     return [_full_path(item.strip()) for item in value.split(",") if item.strip()]
 
 
-def _ask(existing: Config) -> tuple[Path | None, list[Path]]:
-    """The vault and the project folders that the user types, or else the saved ones."""
-    suggestion = existing.vault or Path.home() / "Documents/KiCad/libraries"
-    qualifier = "keep current" if existing.vault else "skip"
+def _ask(saved: Config) -> Config:
+    """The settings with the vault and the project folders that the user types."""
+    suggestion = saved.vault or Path.home() / "Documents/KiCad/libraries"
+    qualifier = "keep current" if saved.vault else "skip"
     vault = typer.prompt(
         f"Vault file/folder (suggested: {suggestion}; Enter to {qualifier})",
         default="",
         show_default=False,
     ).strip()
-    current = ", ".join(str(path) for path in existing.project_roots) or "none"
+    current = ", ".join(str(path) for path in saved.project_roots) or "none"
     roots = typer.prompt(
         f"Project folders, comma-separated (current: {current}; Enter to keep)",
         default="",
         show_default=False,
     ).strip()
-    return (
-        _full_path(vault) if vault else existing.vault,
-        _parse_roots(roots) if roots else existing.project_roots,
+    return replace(
+        saved,
+        vault=_full_path(vault) if vault else saved.vault,
+        project_roots=_parse_roots(roots) if roots else saved.project_roots,
     )
+
+
+def _chosen(saved: Config, vault: Path | None, projects: str | None) -> Config:
+    """The settings with what the options say, or the user's answers if there are none."""
+    if vault is None and projects is None:
+        if not sys.stdin.isatty():
+            fail("init needs --vault and/or --projects when stdin is not interactive")
+        return _ask(saved)
+    return replace(
+        saved,
+        vault=_full_path(vault) if vault is not None else saved.vault,
+        project_roots=_parse_roots(projects) if projects is not None else saved.project_roots,
+    )
+
+
+def _plan(config: Config, saved_vault: Path | None) -> OperationPlan:
+    """Write the settings, and create a vault that is a new folder. A file comes later."""
+    config_file, vault = CONFIG_PATH.resolve(), config.vault
+    plan = OperationPlan(config_file.parent, *([vault.parent] if vault is not None else []))
+    if vault is not None and not vault.is_dir():
+        if vault != saved_vault:
+            check_vault(vault)
+        if vault.suffix != ".kicad_sym":
+            plan.mkdir(vault, "create vault folder")
+    plan.write(config_file, dump_config(config), "write Terrarium configuration")
+    return plan
+
+
+def _hint(vault: Path) -> str | None:
+    """How to go on with a vault that has no parts yet."""
+    if vault.suffix == ".kicad_sym" and not vault.exists():
+        return f"the first 'kt sprout' will create {short_path(vault)}"
+    if not discover_libraries(vault, []):
+        return "the vault is empty; add a part with 'kt sprout SYMBOL --from FILE.kicad_sym'"
+    return None
 
 
 def init(
@@ -80,36 +116,16 @@ def init(
     dry_run: bool = DRY_RUN_OPTION,
 ) -> None:
     """Choose your vault and the folders with your projects."""
-    existing = load_user_config(allow_relative=True)
-    if vault is not None or projects is not None:
-        selected_vault = _full_path(vault) if vault is not None else existing.vault
-        selected_roots = _parse_roots(projects) if projects is not None else existing.project_roots
-    elif sys.stdin.isatty():
-        selected_vault, selected_roots = _ask(existing)
-    else:
-        fail("init needs --vault and/or --projects when stdin is not interactive")
-
-    config = replace(existing, vault=selected_vault, project_roots=selected_roots)
+    saved = load_user_config(allow_relative=True)
+    config = _chosen(saved, vault, projects)
     if relative := relative_paths(config):
         fail(
             f"the saved {', '.join(map(str, relative))} depends on the current folder; "
             "give the full path with --vault or --projects",
         )
-    config_file = CONFIG_PATH.resolve()
-    created_later = False
     with fail_on_error():
-        plan = OperationPlan(
-            config_file.parent, *([selected_vault.parent] if selected_vault is not None else [])
-        )
-        if selected_vault is not None and not selected_vault.is_dir():
-            if selected_vault != existing.vault:
-                check_vault(selected_vault)
-            if selected_vault.suffix == ".kicad_sym":
-                created_later = not selected_vault.exists()
-            else:
-                plan.mkdir(selected_vault, "create vault folder")
-        plan.write(config_file, dump_config(config), "write Terrarium configuration")
-    for folder in selected_roots:
+        plan = _plan(config, saved.vault)
+    for folder in config.project_roots:
         if not folder.is_dir():
             say(WARNING, f"{short_path(folder)} isn't a folder yet")
 
@@ -118,15 +134,8 @@ def init(
         say(DONE if plan.changes else UNCHANGED, short_path(CONFIG_PATH))
     elif not plan.changes:
         say(UNCHANGED, "configuration already matches")
-    if created_later and selected_vault is not None:
-        console().print(
-            f"[dim]the first 'kt sprout' will create {escape(short_path(selected_vault))}[/dim]"
-        )
-    elif selected_vault is not None and not discover_libraries(selected_vault, []):
-        console().print(
-            "[dim]the vault is empty; add a part with "
-            "'kt sprout SYMBOL --from FILE.kicad_sym'[/dim]"
-        )
+    if config.vault is not None and (hint := _hint(config.vault)) is not None:
+        console().print(f"[dim]{escape(hint)}[/dim]")
 
 
 def fit(
