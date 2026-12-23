@@ -63,18 +63,52 @@ def test_the_first_page_names_the_project_and_the_keys(browser, view):
     assert "kicad-terrarium" in lines[0] and lines[0].endswith("into my-board")
     assert lines[2].startswith("  > Vault  2")
     assert lines[-1] == "  enter open   / search   q quit"
-    assert sum(style >= LEAF for _char, style in page.cells.values()) > 200
+    assert sum(style >= LEAF for _char, style in page.cells.values()) > 150
 
 
 def test_a_part_is_shown_with_its_picture_and_what_the_library_says(browser, view):
-    browser.enter()
-    browser.enter()
+    press(browser, view, "enter", "enter")
     text = compose(browser, view, 80, 24).text()
     assert "Vault / sensors" in text
-    assert "SDA" in text and "SCL" in text
-    assert "Humidity and temperature sensor" in text
+    assert "1 ----| SDA" in text and "SCL |---- 2" in text
     assert "2 pins  DFN-4" in text
+    assert "Humidity and temperature" in text
     assert "enter copy to my-board" in text
+
+
+def places(page, *styles):
+    return {
+        place for place, (char, style) in page.cells.items() if char.strip() and style in styles
+    }
+
+
+@pytest.mark.parametrize("size", [(79, 24), (99, 30), (139, 45), (64, 16)])
+def test_the_fern_keeps_its_distance_from_the_part_and_its_words(browser, view, size):
+    press(browser, view, "enter", "enter")
+    for step in range(40):
+        view.pass_time(9 + step / 4, browser, *size)
+        page = compose(browser, view, *size)
+        leaves = {(c, r) for c, r in places(page, *range(LEAF, LEAF + 9)) if r > 0}
+        left = max(32, size[0] * 2 // 5) + 2
+        shown = {(c, r) for c, r in places(page, 0, 1, 2, 4) if c >= left and 0 < r < size[1] - 1}
+        assert leaves and shown
+        near = {(c + across, r) for c, r in shown for across in (-1, 0, 1)}
+        assert not near & leaves
+
+
+def test_every_part_has_its_place_so_that_nothing_jumps(browser, view, workspace, tmp_path):
+    press(browser, view, "enter", "enter")
+    small = CHIP.replace("SHT41", "Small").replace("7.62", "2.54").replace("10.16", "5.08")
+    library = workspace.library(tmp_path / "more.kicad_sym", small)
+    part = SymbolSource("Small", LibrarySource("more", (library,)))
+    found = []
+    for item in (browser.selected, Item("Small", action=nothing, part=part)):
+        browser.screen.items[0] = item
+        view.pass_time(view.time + 20, browser, 99, 30)
+        page = compose(browser, view, 99, 30)
+        words = min(r for c, r in places(page, STRONG) if c > 41 and 0 < r < 29)
+        found.append((view.pose, words, places(page, 4)))
+    assert found[0] == found[1]
 
 
 def test_a_part_without_a_drawing_still_has_its_words(browser, view):
@@ -214,14 +248,14 @@ def test_the_right_key_never_copies(browser, view):
 
 
 def test_the_lower_frond_makes_room_for_a_part_and_comes_back(browser, view):
-    view.pass_time(9.1, browser)
+    view.pass_time(9.1, browser, 99, 30)
     assert view.low == 1
     press(browser, view, "enter", "enter")
     for step in range(10):
-        view.pass_time(9.2 + step / 10, browser)
+        view.pass_time(9.2 + step / 10, browser, 99, 30)
     assert view.low == 0
     press(browser, view, "esc")
-    view.pass_time(12, browser)
+    view.pass_time(12, browser, 99, 30)
     assert view.low == 1
 
 

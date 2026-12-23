@@ -1,32 +1,48 @@
 """A symbol as a small drawing in characters, for looking at a part before taking it.
 
-KiCad draws symbols on a grid that suits a terminal: pins are 2.54 mm apart, which becomes
-one row, and a letter of a pin name is about 1.27 mm wide, which becomes one column.
+Every drawing follows the same rules, so that all parts look like one family:
+
+- A pin beside the body is 4 characters long and one above or below it 2 rows. Its number is
+  outside with a blank before it, and its name is inside with a blank after the outline.
+- A box with pins around it is laid out anew: one row for each pin, one blank row between
+  groups, and a body that is as wide as the names need. Parts with few pins get a blank row
+  between all pins, so that small and medium parts end up about the same size.
+- Every other symbol keeps its shape. It is enlarged by a whole number until it is as large as
+  a small box, so that its pins still meet the rows.
+- Outlines use the characters that ``Canvas.trace`` picks. A sharp corner that points sideways
+  is ``<`` or ``>``, and an arrow that is smaller than a character becomes one.
+- Texts never touch each other or a line. What doesn't fit is left out, not squeezed.
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from kicad_terrarium.core.discover import symbol_name
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.sexpr import Node, parse
-from kicad_terrarium.core.strokes import ACROSS, DOWN, Canvas
+from kicad_terrarium.core.strokes import Canvas, Point
 
-Point = tuple[float, float]
+Box = tuple[Point, Point]
 
 COLUMN = 1.27
 ROW = 2.54
 LINE, PIN, NUMBER, NAME = range(4)
+_BEHIND, _MARK = -1, 0.5
+LEAD = 4
+DROP = 2
+TALLEST_SPACED = 11
+WIDEST_SHAPE, TALLEST_SHAPE, LARGEST_SHAPE = 23, 9, 4
+NARROWEST, NARROWEST_NAMED = 9, 17
 _UNIT = re.compile(r".*_(\d+)_(\d+)")
 _OVERLINED = re.compile(r"~\{([^}]*)\}")
-_LARGEST = 3.0
+_RAISED = re.compile(r"[_^]\{([^}]*)\}")
 _DEEPEST = 20
-_MANY = 3
 _STRAIGHT = 8
+_FEW = 10
 
 
 @dataclass(frozen=True)
@@ -122,7 +138,7 @@ def _pin(node: Node) -> SketchPin:
     place = node.first("at")
     x, y = _point(node, "at")
     angle = round(_number(place, 2)) % 360 if place is not None else 0
-    name = _OVERLINED.sub(r"/\1", node.value_of("name") or "")
+    name = _RAISED.sub(r"\1", _OVERLINED.sub(r"/\1", node.value_of("name") or ""))
     return SketchPin(
         x,
         y,
@@ -132,25 +148,6 @@ def _pin(node: Node) -> SketchPin:
         node.value_of("number") or "",
         "inverted" in (node.text(1) or ""),
     )
-
-
-def _drop_decoration(sketch: Sketch) -> None:
-    """Leave out marks inside the body of a part with several pins, such as a plug icon.
-
-    They are too fine for characters, and they would be in the way of the pin names.
-    """
-    if len(sketch.pins) <= _MANY or not sketch.boxes:
-        return
-    sizes = {box: abs((box[1][0] - box[0][0]) * (box[1][1] - box[0][1])) for box in sketch.boxes}
-    body = max(sketch.boxes, key=lambda box: sizes[box])
-    left, right = sorted((body[0][0], body[1][0]))
-    bottom, top = sorted((body[0][1], body[1][1]))
-
-    def inside(points: list[Point]) -> bool:
-        return all(left <= x <= right and bottom <= y <= top for x, y in points)
-
-    sketch.boxes = [box for box in sketch.boxes if box == body or not inside(list(box))]
-    sketch.curves = [curve for curve in sketch.curves if not inside(curve)]
 
 
 def read_sketch(name: str, definitions: Mapping[str, SymbolDefinition]) -> Sketch:
@@ -178,176 +175,530 @@ def read_sketch(name: str, definitions: Mapping[str, SymbolDefinition]) -> Sketc
         if unit <= 1:
             _add_shapes(sketch, part)
             sketch.pins += [_pin(pin) for pin in part.all("pin") if not _hidden(pin)]
-    _drop_decoration(sketch)
     sketch.units = max(1, len(units - {0}))
     sketch.description = fields.get("Description") or fields.get("ki_description") or ""
     sketch.footprint = fields.get("Footprint", "")
     return sketch
 
 
+def _limits(points: Iterable[Point]) -> tuple[float, float, float, float]:
+    """Left, right, bottom and top of some points."""
+    across, up = zip(*points, strict=True)
+    return min(across), max(across), min(up), max(up)
+
+
+def _side(sketch: Sketch, angle: int) -> list[SketchPin]:
+    """The pins of one side, from the top or from the left."""
+    pins = [pin for pin in sketch.pins if pin.angle == angle]
+    return sorted(pins, key=lambda pin: -pin.y if angle in {0, 180} else pin.x)
+
+
+def _body(sketch: Sketch) -> tuple[float, float] | None:
+    """Left and right of a box that holds the whole part and has its pins around it."""
+    if not sketch.boxes or not any(pin.angle in {0, 180} for pin in sketch.pins):
+        return None
+    left, right, bottom, top = _limits(point for box in sketch.boxes for point in box)
+    outline = {0: left, 180: right, 90: bottom, 270: top}
+    shapes = [point for curve in sketch.curves for point in curve]
+    whole = any(_limits(box) == (left, right, bottom, top) for box in sketch.boxes)
+    inside = all(left - ROW < x < right + ROW and bottom - ROW < y < top + ROW for x, y in shapes)
+    named = sketch.names and any(pin.name for pin in sketch.pins)
+    if sketch.curves and not named and len(sketch.pins) <= _FEW:
+        return None
+    ends = (
+        abs(pin.end[0 if pin.angle in {0, 180} else 1] - outline[pin.angle]) < COLUMN
+        for pin in sketch.pins
+    )
+    return (left, right) if whole and inside and all(ends) else None
+
+
+@dataclass
+class _Chip:
+    """The rows and columns of a box with pins, before it is drawn."""
+
+    rows: dict[float, int]
+    columns: dict[float, int]
+    width: int
+    height: int
+    named: bool
+    numbered: bool
+    counted: bool
+    longest: int
+
+
+def _pin_rows(sketch: Sketch, first: int, pitch: int, gap: int) -> dict[float, int]:
+    """A row for every height at which there is a pin, with ``gap`` more rows between groups."""
+    heights = sorted({pin.y for pin in sketch.pins if pin.angle in {0, 180}}, reverse=True)
+    rows: dict[float, int] = {}
+    row = first
+    for number, y in enumerate(heights):
+        if number:
+            row += pitch + gap * (heights[number - 1] - y > 1.5 * ROW)
+        rows[y] = row
+    return rows
+
+
+def _pin_columns(
+    body: tuple[float, float], width: int, texts: dict[float, tuple[int, int]]
+) -> dict[float, int]:
+    """A column for every vertical pin, near its real place but with room for its text."""
+    left, right = body
+    places = sorted(texts)
+    columns: dict[float, int] = {}
+    free = 2
+    for x in places:
+        wanted = round((x - left) / (right - left) * (width - 1))
+        columns[x] = max(wanted, free + texts[x][0])
+        free = columns[x] + texts[x][1] + 2
+    free = width - 3
+    for x in reversed(places):
+        columns[x] = min(columns[x], free - texts[x][1])
+        free = columns[x] - texts[x][0] - 2
+    return columns
+
+
+def _texts_of_columns(
+    sketch: Sketch, *, named: bool, numbered: bool
+) -> dict[float, tuple[int, int]]:
+    """How many columns the texts of the pins above and below need on each side of the pin."""
+    texts: dict[float, tuple[int, int]] = {}
+    for pin in sketch.pins:
+        if pin.angle in {90, 270}:
+            left, right = texts.get(pin.x, (0, 0))
+            name = len(pin.name) if named else 0
+            number = len(pin.number) if numbered else 0
+            texts[pin.x] = max(left, (name - 1) // 2), max(right, name // 2, number)
+    return texts
+
+
+def _short(name: str, longest: int) -> str:
+    return name if len(name) <= longest else name[: longest - 2] + ".."
+
+
+def _lay_out(
+    sketch: Sketch, body: tuple[float, float], columns: int, pitch: int, gap: int
+) -> _Chip | None:
+    """The smallest body in which every text has its place. Only very long names are cut."""
+    names = sketch.names
+    longest = max((len(pin.name) for pin in sketch.pins), default=0)
+    sides = {angle: _side(sketch, angle) for angle in (0, 180, 90, 270)}
+    beside: dict[float, list[int]] = {}
+    for angle in (0, 180):
+        for pin in sides[angle]:
+            beside.setdefault(pin.y, [0, 0])[angle // 180] = len(pin.name) if names else 0
+    pairs = [(west, east, 3 if west and east else 0) for west, east in beside.values()]
+    widest = max(map(sum, pairs), default=0)
+    if widest + 5 > columns:
+        both = any(space for _west, _east, space in pairs)
+        longest = (columns - 8) // 2 if both else columns - 5
+        if longest < 5:
+            return None
+        widest = max(sum((min(w, longest), min(e, longest), space)) for w, e, space in pairs)
+    least = NARROWEST_NAMED if widest else NARROWEST
+    for named, numbered in ((names, sketch.numbers), (False, sketch.numbers), (False, False)):
+        texts = _texts_of_columns(sketch, named=named, numbered=numbered)
+        upright = sum(left + right + 2 for left, right in texts.values()) + 3
+        width = max(least, widest + 4, upright) | 1
+        if width <= columns:
+            break
+    counted = width > columns
+    if counted:
+        texts, width = {}, min(columns, max(least, widest + 4) | 1)
+    top, bottom = (
+        bool(sides[angle]) and (counted or (named and any(pin.name for pin in sides[angle])))
+        for angle in (270, 90)
+    )
+    rows = _pin_rows(sketch, pitch + top, pitch, gap)
+    height = max(rows.values()) + pitch - 1 + bottom + 2
+    spots = _pin_columns(body, width, texts)
+    return _Chip(rows, spots, width, height, named, numbered, counted, longest)
+
+
+def _numbers_beside(sketch: Sketch, angle: int) -> int:
+    """How many columns the pins of one side and their numbers take."""
+    pins = _side(sketch, angle)
+    if not pins:
+        return 0
+    return LEAD + (max(len(pin.number) for pin in pins) + 1 if sketch.numbers else 0)
+
+
+def _draw_outline(canvas: Canvas, left: int, top: int, width: int, height: int) -> None:
+    edge = "-" * (width - 2)
+    canvas.text(left, top, f".{edge}.", LINE, LINE)
+    canvas.text(left, top + height - 1, f"'{edge}'", LINE, LINE)
+    for row in range(top + 1, top + height - 1):
+        canvas.text(left, row, "|", LINE, LINE)
+        canvas.text(left + width - 1, row, "|", LINE, LINE)
+
+
+def _draw_side_pin(
+    canvas: Canvas, pin: SketchPin, row: int, inner: int, outer: int, sketch: Sketch
+) -> None:
+    """A pin from its number to the body. ``inner`` is the last column before the outline."""
+    first, last = sorted((inner, outer))
+    canvas.text(first, row, "-" * (last - first + 1), PIN, _BEHIND)
+    if pin.inverted:
+        canvas.text(inner, row, "o", PIN, PIN)
+    if sketch.numbers:
+        start = outer - 1 - len(pin.number) if outer <= inner else outer + 2
+        canvas.text(start, row, pin.number, NUMBER, NUMBER)
+
+
+def _draw_chip(sketch: Sketch, body: tuple[float, float], columns: int, rows: int) -> Canvas | None:
+    before, after = _numbers_beside(sketch, 0), _numbers_beside(sketch, 180)
+    room = columns - before - after
+    ends = [bool(_side(sketch, angle)) for angle in (270, 90)]
+    chip, whole, length = None, 0, DROP
+    for pitch, gap, length in ((2, 1, DROP), (1, 1, DROP), (1, 1, 1), (1, 0, 1)):
+        chip = _lay_out(sketch, body, room, pitch, gap)
+        if chip is not None and chip.counted:
+            length = 0
+        whole = chip.height + length * sum(ends) if chip is not None else 0
+        if whole <= rows and (pitch == 1 or whole - length * sum(ends) <= TALLEST_SPACED):
+            break
+    if chip is None:
+        return None
+    top, below = (length * end for end in ends)
+    left = before
+    canvas = Canvas(before + chip.width + after, whole)
+    _draw_outline(canvas, left, top, chip.width, chip.height)
+    right = left + chip.width - 1
+    for pin in sketch.pins:
+        if pin.angle in {0, 180}:
+            row, west = top + chip.rows[pin.y], pin.angle == 0
+            inner = left - 1 if west else right + 1
+            outer = inner - LEAD + 1 if west else inner + LEAD - 1
+            _draw_side_pin(canvas, pin, row, inner, outer, sketch)
+            if sketch.names:
+                name = _short(pin.name, chip.longest)
+                canvas.text(left + 2 if west else right - 1 - len(name), row, name, NAME, NAME)
+            continue
+        if chip.counted:
+            continue
+        column, above = left + chip.columns[pin.x], pin.angle == 270
+        leads = range(0, top) if above else range(top + chip.height, top + chip.height + below)
+        for row in leads:
+            canvas.text(column, row, "|", PIN, PIN)
+        if pin.inverted:
+            canvas.text(column, leads[-1] if above else leads[0], "o", PIN, PIN)
+        if chip.numbered:
+            canvas.text(column + 1, leads[0] if above else leads[-1], pin.number, NUMBER, NUMBER)
+        if chip.named:
+            row = top + 1 if above else top + chip.height - 2
+            canvas.text(column - (len(pin.name) - 1) // 2, row, pin.name, NAME, NAME)
+    if chip.counted:
+        for angle, row, place in ((270, top + 1, "above"), (90, top + chip.height - 2, "below")):
+            words = f"{len(_side(sketch, angle))} {place}"
+            if _side(sketch, angle):
+                canvas.text(left + (chip.width - len(words)) // 2, row, words, NUMBER, NUMBER)
+    if whole > rows:
+        side = [top + chip.rows[pin.y] for pin in sketch.pins if pin.angle in {0, 180}]
+        more = sum(row >= rows - 1 for row in side) + len(_side(sketch, 90))
+        _cut_off(canvas, rows, left + chip.width // 2, more)
+    return canvas
+
+
+def _cut_off(canvas: Canvas, rows: int, middle: int, more: int) -> None:
+    """End a drawing that is too tall, and say how many pins are missing."""
+    canvas.rows = rows
+    for column, row in list(canvas.cells):
+        if row >= rows - 1:
+            del canvas.cells[column, row]
+    words = f"... {more} more"
+    start = max(0, middle - len(words) // 2)
+    canvas.columns = max(canvas.columns, start + len(words))
+    canvas.text(start, rows - 1, words, NUMBER, NUMBER)
+
+
 @dataclass(frozen=True)
 class _Scale:
-    """Millimetres to dots. A grid line lands in the middle of its row."""
+    """Millimetres to columns and rows. A point of the pin grid lands in the middle of a cell."""
 
-    left: float
-    top: float
-    across: float
-    down: float
-    shift: int
+    size: float
+    x0: float
+    y0: float
+    left: int
+    top: int
 
-    def x(self, value: float) -> float:
-        return (value - self.left) / COLUMN * ACROSS * self.across + 0.5 + self.shift * ACROSS
+    def at(self, point: Point) -> Point:
+        x = (point[0] - self.x0) / COLUMN * self.size + 0.5 + self.left
+        y = (self.y0 - point[1]) / ROW * self.size + 0.5 + self.top
+        return x, y
 
-    def y(self, value: float) -> float:
-        return (self.top - value) / ROW * DOWN * self.down + 1.5
-
-    def column(self, value: float) -> int:
-        return math.floor(self.x(value)) // ACROSS
-
-    def row(self, value: float) -> int:
-        return math.floor(self.y(value)) // DOWN
+    def cell(self, point: Point) -> tuple[int, int]:
+        x, y = self.at(point)
+        return math.floor(x + 1e-6), math.floor(y + 1e-6)
 
 
-def _margin(sketch: Sketch, angle: int) -> int:
-    """Room for the pin numbers on one side."""
-    numbers = [pin.number for pin in sketch.pins if pin.angle == angle]
-    return max(map(len, numbers), default=-2) + 2 if sketch.numbers else 0
+def _arrow(across: float, down: float) -> str:
+    """The character for a small arrowhead that points this way."""
+    if abs(across) > 2.5 * abs(down):
+        return ">" if across > 0 else "<"
+    return "v" if down > 0 else "^"
 
 
-def _fit(sketch: Sketch, columns: int, rows: int) -> tuple[_Scale, int] | None:
-    """The largest scale at which the drawing fits, and the rows it takes there."""
-    points = [point for curve in sketch.curves for point in curve]
-    points += [point for box in sketch.boxes for point in box]
-    points += [point for pin in sketch.pins for point in ((pin.x, pin.y), pin.end)]
-    if not points:
-        return None
-    left, right = min(x for x, _y in points), max(x for x, _y in points)
-    bottom, top = min(y for _x, y in points), max(y for _x, y in points)
-    margin = _margin(sketch, 0)
-    room = columns - margin - _margin(sketch, 180) - 1
-    wide, high = (right - left) / COLUMN, (top - bottom) / ROW
-    most = _LARGEST if len(sketch.pins) <= _MANY else 2.0
-    if sketch.boxes and len(sketch.pins) > 2 * _MANY:
-        most = 1.0
-    size = next(
-        (
-            step / 4
-            for step in range(round(most * 4), 3, -1)
-            if wide * step / 4 <= room and high * step / 4 <= rows - 1
-        ),
-        1.0,
+def _tip(corners: list[Point]) -> str:
+    """The way of a small triangle: its tip is where two sides of the same length meet."""
+    x, y = (sum(point[i] for point in corners) / len(corners) for i in (0, 1))
+
+    def difference(tip: Point) -> float:
+        sides = [math.hypot(tip[0] - x, 2 * (tip[1] - y)) for x, y in corners if (x, y) != tip]
+        return max(sides) - min(sides)
+
+    tip = min(corners, key=lambda corner: round(difference(corner), 3))
+    return _arrow(tip[0] - x, tip[1] - y)
+
+
+def _half_circle(one: list[Point], two: list[Point]) -> list[Point] | None:
+    """Both as one curve, if the second goes on where the first ends and comes back below it."""
+    for first, second in ((one, two), (two, one), (one[::-1], two), (one, two[::-1])):
+        start, middle, end = first[0], first[-1], second[-1]
+        if math.dist(middle, second[0]) < 0.1 and abs(start[0] - end[0]) < 0.1:
+            return [*first, *second[1:]] if abs(middle[0] - start[0]) > 0.1 else None
+    return None
+
+
+def _join_quarters(curves: list[list[Point]]) -> list[list[Point]]:
+    """Coils are often drawn as quarters of a circle. This makes halves of them."""
+    joined: list[list[Point]] = []
+    for curve in curves:
+        for number, other in enumerate(joined):
+            half = _half_circle(other, curve) if min(len(curve), len(other)) > _STRAIGHT else None
+            if half:
+                joined[number] = half
+                break
+        else:
+            joined.append(curve)
+    return joined
+
+
+def _without_barbs(points: list[Point]) -> tuple[list[Point], Point | None]:
+    """An arrow is drawn there and back at its tip. Only the shaft is kept, and where the tip is."""
+    for number, point in enumerate(points[:-2], 1):
+        if number > 1 and points[number + 1 : number + 2] == [point]:
+            return points[:number], point
+    return points, None
+
+
+def _draw_plus_signs(canvas: Canvas, curves: list[list[Point]]) -> list[list[Point]]:
+    """Two short lines that cross in their middle are a plus sign. Returns the other lines."""
+    signs: dict[tuple[float, float], list[int]] = {}
+    for number, curve in enumerate(curves):
+        left, right, top, bottom = _limits(curve)
+        if len(curve) == 2 and right - left < 3.8 and bottom - top < 1.9:
+            if min(right - left, bottom - top) < 0.05:
+                middle = round((left + right) / 2, 1), round((top + bottom) / 2, 1)
+                signs.setdefault(middle, []).append(number)
+    crossed = {place: pair for place, pair in signs.items() if len(pair) == 2}
+    for x, y in crossed:
+        canvas.text(math.floor(x), math.floor(y), "+", LINE, _MARK)
+    used = {number for pair in crossed.values() for number in pair}
+    return [curve for number, curve in enumerate(curves) if number not in used]
+
+
+def _draw_winding(canvas: Canvas, points: list[Point]) -> bool:
+    """A small half circle, as in a coil: brackets when it stands, a bow when it lies."""
+    left, right, top, bottom = _limits(points)
+    (first_x, first_y), (x, y), (last_x, last_y) = points[0], points[len(points) // 2], points[-1]
+    bulge = x - (first_x + last_x) / 2
+    if right - left < 3 and bottom - top < 3 and abs(bulge) > 0.9:
+        start = math.ceil(top - 0.6)
+        for row in range(start, max(start, math.floor(bottom - 0.4)) + 1):
+            side = ")" if bulge > 0 else "("
+            canvas.text(math.floor((left + right) / 2), row, side, LINE, LINE)
+        return True
+    if abs(first_y - last_y) < 0.1 and bottom - top < 1.5 < right - left < 5:
+        end = "." if y < first_y else "'"
+        bow = end + "-" * (max(2, round(right - left)) - 2) + end
+        canvas.text(math.floor(left + 0.5), math.floor(y), bow, LINE, LINE)
+        return True
+    return False
+
+
+def _draw_curve(canvas: Canvas, points: list[Point]) -> None:
+    """An outline in columns and rows, with one character for what is smaller than that."""
+    left, right, top, bottom = _limits(points)
+    if points[0] == points[-1] and right - left < 3.8 and bottom - top < 1.9:
+        if right - left > 0.9:
+            mark = "o" if len(points) > _STRAIGHT else _tip(points[:-1])
+            middle = math.floor((left + right) / 2), math.floor((top + bottom) / 2)
+            canvas.text(*middle, mark, LINE, _MARK)
+        return
+    if len(points) > _STRAIGHT and _draw_winding(canvas, points):
+        return
+    points, tip = _without_barbs(points)
+    canvas.trace(points, LINE, LINE)
+    if tip is not None:
+        mark = _arrow(tip[0] - points[0][0], tip[1] - points[0][1])
+        canvas.text(math.floor(tip[0]), math.floor(tip[1]), mark, LINE, _MARK)
+    elif len(points) <= _STRAIGHT:
+        _draw_corners(canvas, points)
+
+
+def _draw_corners(canvas: Canvas, points: list[Point]) -> None:
+    """A sharp corner that points sideways, such as the output of an amplifier."""
+    for number in range(0 if points[0] == points[-1] else 1, len(points) - 1):
+        x, y = points[number]
+        ends = points[number - 1 if number else -2], points[number + 1]
+        sides = [end[0] - x for end in ends]
+        lean = [abs(end[1] - y) > 0.05 for end in ends]
+        if min(map(abs, sides)) > 2.5 and sides[0] * sides[1] > 0 and any(lean):
+            column, row = math.floor(x), math.floor(y)
+            for step in (1, 2):
+                canvas.cells.pop((column + (step if sides[0] > 0 else -step), row), None)
+            canvas.text(column, row, "<" if sides[0] > 0 else ">", LINE, _MARK)
+
+
+@dataclass
+class _Shape:
+    """Where the outline and the pins of a free shape end up, before it is drawn."""
+
+    scale: _Scale
+    first: tuple[int, int]
+    last: tuple[int, int]
+    steps: dict[SketchPin, int]
+    right: int
+    top: int
+    bottom: int
+
+
+def _label(pin: SketchPin, sketch: Sketch) -> tuple[str, str]:
+    """The number and the name that stand beside the end of a pin above or below a shape."""
+    return pin.number if sketch.numbers else "", pin.name if sketch.names else ""
+
+
+def _stairs(sketch: Sketch, scale: _Scale, angle: int) -> dict[SketchPin, int]:
+    """How many rows each pin of one side is longer, so that no pin crosses a label.
+
+    Every label stands to the right of its pin. Where the next pin is in the way, the
+    label steps outward until that one has ended.
+    """
+    steps: dict[SketchPin, int] = {}
+    placed: list[tuple[int, int]] = []
+    for pin in reversed(_side(sketch, angle)):
+        column = scale.cell(pin.end)[0]
+        end = column + len(" ".join(filter(None, _label(pin, sketch))))
+        steps[pin] = max((step + 1 for other, step in placed if column < other <= end), default=0)
+        placed.append((column, steps[pin]))
+    return steps
+
+
+def _plan_shape(sketch: Sketch, limits: tuple[float, float, float, float], size: float) -> _Shape:
+    left, right, bottom, top = limits
+    y0 = next((pin.y for pin in (*_side(sketch, 0), *_side(sketch, 180))), 0.0)
+    x0 = next((pin.x for pin in (*_side(sketch, 270), *_side(sketch, 90))), 0.0)
+    flat = _Scale(size, x0, y0, 0, 0)
+    first, last = flat.cell((left, top)), flat.cell((right, bottom))
+    above, below = _stairs(sketch, flat, 270), _stairs(sketch, flat, 90)
+    before, after = _numbers_beside(sketch, 0), _numbers_beside(sketch, 180)
+    head = DROP + max(above.values()) if above else 0
+    foot = DROP + max(below.values()) if below else 0
+    scale = _Scale(size, x0, y0, before - first[0], head - first[1])
+    width, height = last[0] - first[0], last[1] - first[1]
+    steps = {**above, **below}
+    labels = (
+        scale.cell(pin.end)[0] + len(" ".join(filter(None, _label(pin, sketch)))) + 1
+        for pin in steps
     )
-    across = min(size, room / wide) if wide else size
-    if across < 0.5:
+    return _Shape(
+        scale,
+        (before, head),
+        (before + width, head + height),
+        steps,
+        max((before + width + 1 + after, *labels)),
+        head,
+        head + height + 1 + foot,
+    )
+
+
+def _choose_shape(
+    sketch: Sketch, limits: tuple[float, float, float, float], columns: int, rows: int
+) -> _Shape | None:
+    """The largest whole enlargement that keeps the shape as small as its family.
+
+    A shape that is too tall for the page is cut off. One that is too wide is halved,
+    unless two of its pins would meet.
+    """
+    wide, high = (limits[1] - limits[0]) / COLUMN, (limits[3] - limits[2]) / ROW
+    for size in range(LARGEST_SHAPE, 0, -1):
+        if size > 1 and (wide * size >= WIDEST_SHAPE or high * size >= TALLEST_SHAPE):
+            continue
+        shape = _plan_shape(sketch, limits, size)
+        if shape.right <= columns and (size == 1 or shape.bottom <= rows):
+            return shape
+    shape = _plan_shape(sketch, limits, 0.5)
+    cells = {(pin.angle, shape.scale.cell(pin.end)) for pin in sketch.pins}
+    apart = len(cells) == len({(pin.angle, pin.end) for pin in sketch.pins})
+    return shape if apart and shape.right <= columns else None
+
+
+def _draw_shape(sketch: Sketch, columns: int, rows: int) -> Canvas | None:
+    points = [point for item in (*sketch.curves, *sketch.boxes) for point in item]
+    points = points or [pin.end for pin in sketch.pins]
+    shape = _choose_shape(sketch, _limits(points), columns, rows) if points else None
+    if shape is None:
         return None
-    return _Scale(left, top, across, size, margin), math.floor(high * size) + 1
-
-
-def _path(scale: _Scale, points: list[Point]) -> list[tuple[float, float, float]]:
-    """A curve as dots that lie close together."""
-    path: list[tuple[float, float, float]] = []
-    dots = [(scale.x(x), scale.y(y)) for x, y in points]
-    for (ax, ay), (bx, by) in zip(dots, dots[1:], strict=False):
-        steps = max(1, math.ceil(max(abs(bx - ax), abs(by - ay)) * 1.5))
-        path += (
-            (ax + (bx - ax) * i / steps, ay + (by - ay) * i / steps, 0.0) for i in range(steps + 1)
-        )
-    return path
-
-
-def _draw_box(canvas: Canvas, scale: _Scale, box: tuple[Point, Point]) -> None:
-    (ax, ay), (bx, by) = box
-    left, right = sorted((scale.column(ax), scale.column(bx)))
-    top, bottom = sorted((scale.row(ay), scale.row(by)))
-    if top == bottom or left == right:
-        canvas.line(_path(scale, [(ax, ay), (bx, by)]), LINE)
-        return
-    canvas.text(left, top, "." + "-" * (right - left - 1) + ".", LINE, LINE)
-    canvas.text(left, bottom, "'" + "-" * (right - left - 1) + "'", LINE, LINE)
-    for row in range(top + 1, bottom):
-        canvas.text(left, row, "|", LINE, LINE)
-        canvas.text(right, row, "|", LINE, LINE)
-
-
-def _draw_curve(canvas: Canvas, scale: _Scale, curve: list[Point]) -> None:
-    """A line, with an arrowhead for a corner such as the tip of an amplifier."""
-    straight = len(curve) <= _STRAIGHT
-    for piece in zip(curve, curve[1:], strict=False) if straight else [curve]:
-        canvas.line(_path(scale, list(piece)), LINE)
-    closed = curve[0] == curve[-1]
-    for number, (x, y) in enumerate(curve[1:] if closed else curve[1:-1], 1):
-        before, after = curve[number - 1], curve[1 if number == len(curve) - 1 else number + 1]
-        sides = [scale.x(point[0]) - scale.x(x) for point in (before, after)]
-        if all(abs(side) > 3 * ACROSS for side in sides) and sides[0] * sides[1] > 0:
-            canvas.text(scale.column(x), scale.row(y), ">" if sides[0] < 0 else "<", LINE, LINE)
-
-
-def _draw_lead(canvas: Canvas, scale: _Scale, pin: SketchPin) -> None:
-    """The line of a pin, up to the outline that is drawn over its end."""
-    ex, ey = pin.end
-    columns = sorted((scale.column(pin.x), scale.column(ex)))
-    rows = sorted((scale.row(pin.y), scale.row(ey)))
-    if pin.angle in {0, 180}:
-        canvas.text(columns[0], rows[0], "-" * (columns[1] - columns[0] + 1), PIN, LINE)
-    else:
-        for row in range(rows[0], rows[1] + 1):
-            canvas.text(columns[0], row, "|", PIN, LINE)
-
-
-def _label_pin(canvas: Canvas, scale: _Scale, pin: SketchPin, sketch: Sketch) -> None:
-    """Number outside, name inside, and a small circle for an inverted pin."""
-    ex, ey = pin.end
-    column, row = scale.column(pin.x), scale.row(pin.y)
-    inner, inner_row = scale.column(ex), scale.row(ey)
-    if pin.angle in {0, 180}:
-        away = -1 if pin.angle == 0 else 1
-        if sketch.numbers:
-            start = column - len(pin.number) - 1 if away < 0 else column + 2
-            canvas.text(start, row, pin.number, NUMBER, NUMBER)
-        if pin.inverted:
-            canvas.text(inner + away, row, "o", PIN, PIN)
-        if sketch.names and pin.name:
-            start = inner + 2 if away < 0 else inner - 1 - len(pin.name)
+    canvas = Canvas(shape.right, shape.bottom)
+    scale, first, last = shape.scale, shape.first, shape.last
+    for pin in sketch.pins:
+        column, row = scale.cell(pin.end)
+        if pin.angle in {0, 180}:
+            west = pin.angle == 0
+            inner = min(column, last[0]) if west else max(column, first[0])
+            outer = first[0] - LEAD if west else last[0] + LEAD
+            _draw_side_pin(canvas, pin, row, inner, outer, sketch)
+            continue
+        step = DROP + shape.steps[pin]
+        end = first[1] - step if pin.angle == 270 else last[1] + step
+        for lead in range(min(row, end), max(row, end) + 1):
+            canvas.text(column, lead, "|", PIN, _BEHIND)
+        number, name = _label(pin, sketch)
+        canvas.text(column + 1, end, number, NUMBER, NUMBER)
+        canvas.text(column + 1 + (len(number) + 1 if number else 0), end, name, NAME, NAME)
+    for box in sketch.boxes:
+        _draw_box(canvas, scale, box)
+    curves = [[scale.at(point) for point in curve] for curve in sketch.curves if len(curve) > 1]
+    for curve in _draw_plus_signs(canvas, _join_quarters(curves)):
+        _draw_curve(canvas, curve)
+    for pin in sketch.pins:
+        if sketch.names and pin.angle in {0, 180}:
+            column, row = scale.cell(pin.end)
+            start = column + 2 if pin.angle == 0 else column - 1 - len(pin.name)
             _write(canvas, start, row, pin.name)
-        return
-    if pin.inverted:
-        canvas.text(inner, inner_row + (1 if pin.angle == 90 else -1), "o", PIN, PIN)
-    room = [(column + 1 + offset, row) for offset in range(len(pin.number))]
-    if sketch.numbers and pin.length and not any(cell in canvas.cells for cell in room):
-        canvas.text(column + 1, row, pin.number, NUMBER, NUMBER)
-    if sketch.names and pin.name:
-        inside = inner_row + (-1 if pin.angle == 90 else 1)
-        _write(canvas, inner - (len(pin.name) - 1) // 2, inside, pin.name)
+    if canvas.rows > rows:
+        side = [scale.cell(pin.end)[1] for pin in sketch.pins if pin.angle in {0, 180}]
+        more = sum(row >= rows - 1 for row in side) + len(_side(sketch, 90))
+        _cut_off(canvas, rows, (first[0] + last[0]) // 2, more)
+    return canvas
 
 
-def _write(canvas: Canvas, column: int, row: int, name: str) -> None:
-    """A pin name, unless it would run into another one or over the outline."""
-    cells = [(column + offset, row) for offset in range(-1, len(name) + 1)]
-    if all(cell not in canvas.cells for cell in cells):
-        canvas.text(column, row, name, NAME, NAME)
+def _draw_box(canvas: Canvas, scale: _Scale, box: Box) -> None:
+    """A box, or a line if it is thinner than a row or a column."""
+    (ax, ay), (bx, by) = box
+    left, top = scale.cell((min(ax, bx), max(ay, by)))
+    right, bottom = scale.cell((max(ax, bx), min(ay, by)))
+    if abs(ay - by) / ROW * scale.size < 1.2:
+        canvas.text(left, (top + bottom) // 2, "-" * (right - left + 1), LINE, LINE)
+    elif right - left < 2:
+        for row in range(top, bottom + 1):
+            canvas.text(left, row, "|", LINE, LINE)
+    else:
+        _draw_outline(canvas, left, top, right - left + 1, bottom - top + 1)
+
+
+def _write(canvas: Canvas, column: int, row: int, text: str) -> None:
+    """Write a name inside a shape if it stays clear of everything."""
+    around = range(column - 1, column + len(text) + 1)
+    if column >= 0 and not any((place, row) in canvas.cells for place in around):
+        canvas.text(column, row, text, NAME, NAME)
 
 
 def draw_sketch(sketch: Sketch, columns: int, rows: int) -> Canvas | None:
     """The drawing with its tones as ``LINE``, ``PIN``, ``NUMBER`` or ``NAME``.
 
-    A symbol that is too tall ends with dots, and None means that it is too wide.
+    A part with too many rows ends with dots, and None means that it is too wide.
     """
-    found = _fit(sketch, columns, rows)
-    if found is None:
-        return None
-    scale, high = found
-    canvas = Canvas(columns, min(rows, high))
-    for pin in sketch.pins:
-        _draw_lead(canvas, scale, pin)
-    for curve in sketch.curves:
-        _draw_curve(canvas, scale, curve)
-    for box in sketch.boxes:
-        _draw_box(canvas, scale, box)
-    for pin in sketch.pins:
-        _label_pin(canvas, scale, pin, sketch)
-    if high > rows:
-        used = [column for column, _row in canvas.cells]
-        for column in range(columns):
-            canvas.cells.pop((column, rows - 1), None)
-        canvas.text((min(used) + max(used)) // 2, rows - 1, "...", NUMBER, NAME)
-    return canvas
+    body = _body(sketch)
+    if body is not None:
+        return _draw_chip(sketch, body, columns, rows)
+    return _draw_shape(sketch, columns, rows)

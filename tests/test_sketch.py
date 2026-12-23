@@ -50,16 +50,43 @@ def drawn(found, columns=40, rows=20):
 
 def test_a_chip_is_drawn_with_the_names_and_numbers_of_its_pins():
     expected = """\
-             |5
-             |
-       .-----------.
- 1 ----| SDA   OUT |---- 10
- 2 ----| SCL       |
-       |    /ALERT |o--- 4
-       '-----------'
-             |
-             |3"""
-    assert drawn(sketch(symbol("Chip")), rows=9) == expected
+              |5
+              |
+      .---------------.
+      |      VDD      |
+      |               |
+1 ----| SDA       OUT |---- 10
+      |               |
+2 ----| SCL           |
+      |               |
+      |        /ALERT |o--- 4
+      |               |
+      |      GND      |
+      '---------------'
+              |
+              |3"""
+    assert drawn(sketch(symbol("Chip"))) == expected
+
+
+def body(text):
+    """How wide and how high the box of a chip is."""
+    lines = text.splitlines()
+    edges = [number for number, line in enumerate(lines) if "--." in line or "--'" in line]
+    return len(lines[edges[0]].strip()), edges[-1] - edges[0] + 1
+
+
+@pytest.mark.parametrize("size", [2.54, 7.62, 25.4])
+def test_chips_have_the_same_measures_however_large_their_symbol_is(size):
+    box = f"(rectangle (start {-size} 5.08) (end {size} -5.08))"
+    pins = pin(-size - 5.08, 2.54, 0, "IN", 1) + pin(size + 5.08, 2.54, 180, "OUT", 2)
+    text = drawn(sketch(symbol("Chip", units={"0_1": box, "1_1": pins})))
+    assert body(text) == (17, 5)
+    assert "1 ----| IN        OUT |---- 2" in text
+
+
+def test_a_chip_without_names_is_smaller():
+    pins = pin(-12.7, 2.54, 0, "", 1) + pin(12.7, 2.54, 180, "", 2)
+    assert body(drawn(sketch(symbol("Chip", units={"0_1": BOX, "1_1": pins})))) == (9, 5)
 
 
 def test_every_part_of_the_drawing_has_its_own_tone():
@@ -113,10 +140,66 @@ def test_marks_inside_a_part_with_many_pins_are_left_out():
     assert drawn(sketch(symbol("Chip", units={"0_1": BOX + icon, "1_1": PINS}))) == plain
 
 
-def test_a_number_is_left_out_where_it_would_cover_the_next_pin():
+def test_numbers_of_close_pins_step_aside_like_stairs():
     pins = "".join(pin(x, 10.16, 270, "", number) for x, number in ((0, 13), (2.54, 14)))
     found = sketch(symbol("Chip", units={"0_1": BOX, "1_1": pins}))
-    assert drawn(found, rows=7).splitlines()[0].strip() == "| |14"
+    assert [line.strip() for line in drawn(found).splitlines()[:3]] == ["|13", "| |14", "| |"]
+
+
+def test_supply_pins_that_dont_fit_are_counted():
+    pins = "".join(pin(2.54 * n - 25.4, 10.16, 270, f"VDD_{n}", 100 + n) for n in range(20))
+    text = drawn(sketch(symbol("Chip", units={"0_1": BOX, "1_1": pins + pin(-12.7, 0, 0, "A", 1)})))
+    assert "20 above" in text and "1 ----| A" in text
+
+
+def triangle(*corners):
+    points = " ".join(f"(xy {x} {y})" for x, y in (*corners, corners[0]))
+    return f"(polyline (pts {points}))(polyline (pts (xy -5 5) (xy 5 5)))"
+
+
+@pytest.mark.parametrize(
+    ("corners", "sign"),
+    [
+        (((0, 0.5), (-0.4, -0.2), (0.4, -0.2)), "^"),
+        (((0, -0.5), (-0.4, 0.2), (0.4, 0.2)), "v"),
+        (((1, 0), (0, 0.4), (0, -0.4)), ">"),
+        (((-1, 0), (0, 0.4), (0, -0.4)), "<"),
+    ],
+)
+def test_a_small_triangle_is_one_arrowhead_that_points_the_same_way(corners, sign):
+    text = drawn(sketch(symbol("Chip", units={"0_1": triangle(*corners)})))
+    assert text.splitlines()[-1].strip() == sign
+
+
+@pytest.mark.parametrize("quarters", [True, False])
+def test_a_coil_is_a_column_of_brackets(quarters):
+    halves = []
+    for y in (5.08, 2.54, 0, -2.54):
+        if quarters:
+            halves.append(f"(arc (start 0 {y}) (mid 0.9 {y - 0.37}) (end 1.27 {y - 1.27}))")
+            halves.append(f"(arc (start 0 {y - 2.54}) (mid 0.9 {y - 2.17}) (end 1.27 {y - 1.27}))")
+        else:
+            halves.append(f"(arc (start 0 {y}) (mid 1.27 {y - 1.27}) (end 0 {y - 2.54}))")
+    text = drawn(sketch(symbol("Chip", units={"0_1": "".join(halves)})))
+    assert {line.strip() for line in text.splitlines()} == {")"}
+    assert len(text.splitlines()) == 9
+
+
+@pytest.mark.parametrize(("way", "bow"), [(1, ".--..--."), (-1, "'--''--'")])
+def test_a_lying_coil_is_a_row_of_bows(way, bow):
+    halves = "".join(
+        f"(arc (start {x} 0) (mid {x + 1.27} {1.27 * way}) (end {x + 2.54} 0))" for x in (0, 2.54)
+    )
+    lines = halves + "(polyline (pts (xy -5 5) (xy 5 5)))"
+    assert bow in drawn(sketch(symbol("Chip", units={"0_1": lines})))
+
+
+def test_two_short_lines_that_cross_are_a_plus_sign():
+    lines = "(polyline (pts (xy -1 0) (xy 1 0)))(polyline (pts (xy 0 -1) (xy 0 1)))"
+    text = drawn(
+        sketch(symbol("Chip", units={"0_1": f"{lines}(polyline (pts (xy -5 5) (xy 5 5)))"}))
+    )
+    assert text.count("+") == 1 and "|" not in text
 
 
 def test_an_amplifier_has_a_tip_where_its_output_starts():
@@ -150,7 +233,7 @@ def test_an_arc_without_a_bend_is_a_line():
 def test_a_part_that_is_too_tall_ends_with_dots():
     text = drawn(sketch(symbol("Chip")), rows=6)
     assert len(text.splitlines()) == 6
-    assert text.splitlines()[-1].strip() == "..."
+    assert text.splitlines()[-1].strip() == "... 2 more"
 
 
 def test_a_part_that_is_too_wide_or_empty_has_no_drawing():

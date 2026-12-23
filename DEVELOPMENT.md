@@ -483,8 +483,34 @@ a terminal. The curses loop only paints pages and passes keys on.
   uses no processor time at all.
 - Only Enter copies. The right arrow opens folders, and Enter while typing a search goes to the
   list first, so nobody copies a part that they haven't seen selected.
-- A drawing uses the grid of KiCad's symbols: one row for 2.54 mm and one column for 1.27 mm.
-  A symbol that can't be drawn leaves out the picture and never stops the browser.
+- A symbol that can't be drawn leaves out the picture and never stops the browser.
+
+Drawings of parts follow one set of rules, so that all parts look like one family. They are the
+same for every symbol, and `tests/test_sketch.py` and `tests/test_strokes.py` hold them:
+
+| What | Rule |
+|---|---|
+| Grid | one row for 2.54 mm and one column for 1.27 mm, like the grid of KiCad's symbols |
+| Pin | 4 characters beside the body, 2 rows above or below it; `o` where it is inverted |
+| Number | outside, one blank from the pin, quiet |
+| Name | inside, one blank from the outline, in the text colour |
+| Level line | `-` in every column |
+| Flat slope | one character in every column, by its height in the row: `'` `-` `.` `_` |
+| Steep slope | one character in every row, by its lean: `/` `\|` `\` |
+| Tip | `<` or `>` where a sharp corner points sideways |
+| Arrowhead | `^` `v` `<` `>`, one character |
+| Plus and minus | one character |
+| Coil | `)` or `(` in every row, `.--.` or `'--'` when it lies |
+| Box with pins | one row for each pin, blank rows between groups, at least 17 columns wide |
+| Other shapes | enlarged by a whole number, at most 4 times, up to about 23 columns and 9 rows |
+| Close labels | step outward like stairs, so none touches another or a line |
+| No room | the text is left out and pins are counted (`... 6 more`), nothing is squeezed |
+
+Beside the list, everything has a fixed place: a stage for the part, a caption of five rows under
+it, and the root of the fern to the right of both. The stage with two columns and one row around
+it is the clear space of the part. No leaf enters it. `stand` in `core/fern.py` picks the largest
+pose that fits beside it, and every leaf gets the length that stays inside the room in any wind.
+So the fern is never cut off: it bends over the part, stands beside it, or stays small.
 
 ## Quality gate
 

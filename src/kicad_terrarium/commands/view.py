@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import textwrap
 import time
 import unicodedata
@@ -12,7 +13,7 @@ from typing import Any
 
 from kicad_terrarium.core.browse import Action, Browser, Screen
 from kicad_terrarium.core.config import Theme
-from kicad_terrarium.core.fern import Breeze, draw_fern
+from kicad_terrarium.core.fern import Breeze, Pose, Room, draw_fern, root_column, stand
 from kicad_terrarium.core.library import SymbolSource, source_definitions
 from kicad_terrarium.core.sketch import Sketch, draw_sketch, read_sketch
 from kicad_terrarium.core.strokes import Canvas
@@ -27,6 +28,8 @@ _GREENS = {
     Theme.LIGHT: (151, 108, 71, 65, 65, 64, 28, 22),
 }
 _GOLD = {Theme.DARK: 179, Theme.LIGHT: 136}
+_STAGE = 31, 13
+_CAPTION = 5
 _PAUSE_AFTER = 90.0
 _FRAME = 100
 
@@ -82,10 +85,6 @@ class Page:
             column += width
         return column
 
-    def clear(self, left: int, right: int, row: int) -> None:
-        for column in range(left, right):
-            self.cells.pop((column, row), None)
-
     def lay(self, canvas: Canvas, left: int, top: int, style: Callable[[float], int]) -> None:
         for (column, row), cell in canvas.cells.items():
             self.put(left + column, top + row, cell.char, style(cell.tone))
@@ -126,14 +125,20 @@ class View:
     breeze: Breeze = field(default_factory=Breeze)
     time: float = 0.0
     low: float = 1.0
+    pose: Pose | None = None
 
-    def pass_time(self, now: float, browser: Browser) -> None:
-        """The lower frond makes room for the picture of a part and comes back after it."""
-        step = (now - self.time) / 0.5
-        showing = browser.selected is not None and browser.selected.part is not None
-        self.low = max(0.0, self.low - step) if showing else min(1.0, self.low + step)
-        self.time = now
+    def pass_time(self, now: float, browser: Browser, columns: int, rows: int) -> None:
+        """The fern makes room for the picture of a part and comes back after it."""
+        passed, self.time = now - self.time, now
         self.breeze.plan(now)
+        side = _side(columns, rows)
+        if side is None:
+            return
+        shown = _shown(browser, side, self.fern)
+        self.low = min(1.0, max(0.0, self.low + (-2 if shown else 2) * passed))
+        target = stand(side.columns, side.rows, shown.room if shown else (0,) * side.rows)
+        share = 1 - math.exp(-passed / 0.15)
+        self.pose = self.pose.toward(target, share) if self.pose else target
 
 
 _definitions = lru_cache(maxsize=4)(source_definitions)
@@ -221,47 +226,113 @@ def _draw_keys(page: Page, browser: Browser, view: View) -> None:
         column = page.put(column, page.rows - 1, words, QUIET) + 3
 
 
-def _draw_words(page: Page, part: SymbolSource, sketch: Sketch, left: int, bottom: int) -> int:
-    """Name, description, pins and footprint at the foot of the picture."""
-    right = page.columns - 2
-    about = textwrap.wrap(sketch.description, right - left)
-    if len(about) > 2:
-        about = [about[0], about[1][: right - left - 3].rstrip(" ,;") + " .."]
-    facts = [counted(sketch.pin_count, "pin")]
+@dataclass(frozen=True)
+class _Side:
+    """The part of the page beside the list."""
+
+    left: int
+    top: int
+    columns: int
+    rows: int
+
+
+def _side(columns: int, rows: int) -> _Side | None:
+    """The space beside the list, if the terminal is large enough for two sides."""
+    if columns < TWO_SIDES or rows < 16:
+        return None
+    left = max(32, columns * 2 // 5) + 2
+    return _Side(left, 1, columns - left - 1, rows - 3)
+
+
+@dataclass(frozen=True)
+class _Shown:
+    """The picture of a part, the words under it, and the room that both leave for the fern."""
+
+    picture: Canvas | None
+    column: int
+    row: int
+    caption: int
+    lines: list[tuple[str, int]]
+    room: Room
+
+
+def _words(part: SymbolSource, sketch: Sketch, wide: int, high: int) -> list[tuple[str, int]]:
+    """Name, pins, footprint and as much of the description as fits."""
+    facts = counted(sketch.pin_count, "pin")
     if sketch.units > 1:
-        facts.append(counted(sketch.units, "unit"))
-    facts.append(sketch.footprint.rpartition(":")[2] or "no footprint")
-    lines = [(part.symbol, STRONG), *((line, QUIET) for line in about), ("  ".join(facts), PLAIN)]
-    top = bottom - len(lines)
-    for row, (line, style) in enumerate(lines, top):
-        page.clear(left - 1, right + 2, row)
-        page.put(left, row, line, style, right)
-    page.clear(left - 1, right + 2, top - 1)
-    return top - 1
+        facts += "  " + counted(sketch.units, "unit")
+    footprint = sketch.footprint.rpartition(":")[2] or "no footprint"
+    ends = [f"{facts}  {footprint}"]
+    if len(ends[0]) > wide:
+        ends = [facts, footprint]
+    about = textwrap.wrap(sketch.description, wide)
+    most = max(0, high - 1 - len(ends))
+    if len(about) > most > 0:
+        about = [*about[: most - 1], about[most - 1][: wide - 3].rstrip(" ,;") + " .."]
+    lines = [(part.symbol, STRONG), *((line, PLAIN) for line in ends)]
+    return [*lines, *((line, QUIET) for line in about[:most])][:high]
+
+
+@lru_cache(maxsize=32)
+def _arrange(part: SymbolSource, side: _Side, fern: bool) -> _Shown | None:
+    """Give every part the same place, so that neither the words nor the fern jump about.
+
+    The picture stands in the middle of a stage, with the caption under it and the root of
+    the fern to the right of both. Only a part that is larger than the stage gets more room.
+    """
+    sketch = _sketch(part)
+    if sketch is None:
+        return None
+    root = root_column(side.columns, side.rows) if fern else side.columns + 5
+    wide, high = root - 5, _CAPTION
+    floor = side.rows - high - 1
+    stage = max(_STAGE[1], floor // 2)
+    top = floor - stage if floor - stage > 4 else 1
+    picture = _picture(part, side.columns - 1, 200)
+    if picture is None or picture.rows > floor - 1:
+        high, floor = high - 2, floor + 2
+        picture = _picture(part, side.columns - 1, floor - 1)
+    lines = _words(part, sketch, root - 7, high)
+    room = [0] * (floor + 1) + [root - 6] * high
+    if picture is None or not picture.cells:
+        return _Shown(None, 0, 0, floor + 1, lines, tuple(room))
+    first, last = (pick(column for column, _row in picture.cells) for pick in (min, max))
+    width = last - first + 1
+    if picture.rows > floor - top:
+        top = max(1, floor - picture.rows)
+    place = max(0, (wide - width) // 2), top + (floor - top - picture.rows) // 2
+    edge = place[0] + width
+    if width <= wide:
+        edge = max(edge, (wide + _STAGE[0]) // 2)
+    room[top - 1 : floor + 1] = [edge + 2] * (floor + 2 - top)
+    return _Shown(picture, place[0] - first, place[1], floor + 1, lines, tuple(room))
+
+
+def _shown(browser: Browser, side: _Side, fern: bool) -> _Shown | None:
+    """What there is to see of the selected part."""
+    item = browser.selected
+    return _arrange(item.part, side, fern) if item is not None and item.part else None
 
 
 _STYLES = (QUIET, PIN, QUIET, PLAIN)
 
 
-def _draw_part(page: Page, part: SymbolSource, left: int, top: int, bottom: int) -> None:
-    """A picture of the part and a few words about it."""
-    sketch = _sketch(part)
-    if sketch is None:
+def _draw_side(page: Page, browser: Browser, view: View, side: _Side) -> None:
+    """The fern, and in front of it the selected part."""
+    shown = _shown(browser, side, view.fern)
+    if view.fern:
+        canvas = Canvas(side.columns, side.rows)
+        room = shown.room if shown else None
+        draw_fern(canvas, view.breeze, view.time, pose=view.pose, room=room, low=view.low)
+        page.lay(canvas, side.left, side.top, leaf)
+    if shown is None:
         return
-    bottom = _draw_words(page, part, sketch, left, bottom)
-    width = page.columns - 2 - left
-    canvas = _picture(part, width, bottom - top)
-    if canvas is None or not canvas.cells:
-        return
-    columns = [column for column, _row in canvas.cells]
-    shift = max(0, (width - 14 - max(columns) - min(columns)) // 2)
-    under = max(top, bottom - canvas.rows - max(0, bottom - top - canvas.rows) // 4)
-    for row in range(canvas.rows):
-        inside = [column for column, found in canvas.cells if found == row]
-        if inside:
-            edges = left + shift + min(inside) - 2, left + shift + max(inside) + 3
-            page.clear(max(left, edges[0]), edges[1], under + row)
-    page.lay(canvas, left + shift, under, lambda tone: _STYLES[int(tone)])
+    if shown.picture is not None:
+        place = side.left + shown.column, side.top + shown.row
+        page.lay(shown.picture, *place, lambda tone: _STYLES[int(tone)])
+    end = side.left + (shown.room[-1] - 1 if view.fern else side.columns)
+    for row, (line, style) in enumerate(shown.lines, side.top + shown.caption):
+        page.put(side.left, row, line, style, end)
 
 
 def compose(browser: Browser, view: View, columns: int, rows: int) -> Page:
@@ -270,17 +341,10 @@ def compose(browser: Browser, view: View, columns: int, rows: int) -> Page:
     if columns < SMALLEST[0] or rows < SMALLEST[1]:
         page.put(0, 0, "Make this window larger. q quits.")
         return page
-    two_sides = columns >= TWO_SIDES and rows >= 16
-    end = max(32, columns * 2 // 5) if two_sides else columns - 2
-    if two_sides:
-        top, left = 1, end + 2
-        if view.fern:
-            canvas = Canvas(columns - left - 1, rows - top - 2)
-            draw_fern(canvas, view.breeze, view.time, view.low)
-            page.lay(canvas, left, top, leaf)
-        item = browser.selected
-        if item is not None and item.part is not None:
-            _draw_part(page, item.part, left, top + 1, rows - 2)
+    side = _side(columns, rows)
+    end = side.left - 2 if side else columns - 2
+    if side:
+        _draw_side(page, browser, view, side)
     _draw_header(page, browser, view)
     _draw_place(page, browser, view, end)
     _draw_list(page, browser.screen, end, rows - 2)
@@ -386,8 +450,8 @@ def run_browser(
         began = touched = time.monotonic()
         while True:
             now = time.monotonic()
-            view.pass_time(now - began, browser)
             rows, columns = window.getmaxyx()
+            view.pass_time(now - began, browser, columns - 1, rows)
             _paint(window, compose(browser, view, columns - 1, rows), styles)
             moving = fern and columns > TWO_SIDES and now - touched < _PAUSE_AFTER
             window.timeout(_FRAME if moving else -1)

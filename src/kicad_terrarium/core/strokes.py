@@ -1,17 +1,25 @@
 """Thin lines drawn with ordinary characters, as with a pen.
 
-A cell of the canvas is two dots wide and four dots high, which is close to square dots in
-a terminal. Each cell belongs to one line, so that two lines never melt into an odd letter.
+There are two kinds. ``Canvas.trace`` draws outlines by fixed rules: a flat piece gets one
+character in every column, by the height at which it crosses it, and a steep piece gets one
+in every row, by the way it leans. ``Canvas.line`` follows living shapes such as leaves more
+closely. For that, a cell is two dots wide and four dots high, which makes the dots nearly
+square. Each cell belongs to one line, so that two lines never melt into an odd letter.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+
+Point = tuple[float, float]
 
 ACROSS = 2
 DOWN = 4
+_FLAT = 1.3
+_UPRIGHT = 0.35
+_LEVEL = 0.12
 
 
 @dataclass(frozen=True)
@@ -20,7 +28,7 @@ class Cell:
 
     char: str
     tone: float
-    rank: int
+    rank: float
 
 
 def _character(dots: int) -> str:
@@ -54,6 +62,48 @@ def _character(dots: int) -> str:
 _CHARACTERS = tuple(_character(dots) for dots in range(1 << ACROSS * DOWN))
 
 
+def _height_character(depth: float, slope: float) -> str:
+    """The character for a flat line that crosses a column at this depth of its row, 0 to 1."""
+    if abs(slope) < _LEVEL and 0.2 < depth < 0.9:
+        return "-"
+    return "'" if depth <= 0.37 else "-" if depth <= 0.62 else "." if depth <= 0.87 else "_"
+
+
+def _way(start: Point, end: Point) -> tuple[bool, bool]:
+    """Whether a piece is flat, and whether it runs to the right, or down if it is steep."""
+    across, down = end[0] - start[0], end[1] - start[1]
+    flat = abs(across) >= _FLAT * abs(down)
+    return flat, (across if flat else down) >= 0
+
+
+def _pieces(points: Sequence[Point]) -> list[tuple[bool, list[Point]]]:
+    """Split a path where it turns from flat to steep or goes back."""
+    pieces: list[tuple[bool, list[Point]]] = []
+    last = None
+    for start, end in zip(points, points[1:], strict=False):
+        way = _way(start, end)
+        if way != last:
+            pieces.append((way[0], [start]))
+            last = way
+        pieces[-1][1].append(end)
+    return pieces
+
+
+def _at(points: Sequence[Point], place: float) -> tuple[float, float]:
+    """The second coordinate and its slope where the first one is ``place``."""
+    for (a, b), (c, d) in zip(points, points[1:], strict=False):
+        if c > a and place <= c:
+            slope = (d - b) / (c - a)
+            return b + slope * (max(place, a) - a), slope
+    return points[-1][1], 0.0
+
+
+def _middles(start: float, end: float) -> range:
+    """The cells whose middle lies on the way, or the one cell that has all of it."""
+    first, last = math.ceil(start - 0.5 - 1e-6), math.floor(end - 0.5 + 1e-6)
+    return range(first, last + 1) if last >= first else range(math.floor((start + end) / 2), 0)
+
+
 class Canvas:
     """A page of characters. A line or a text with a higher rank covers a lower one."""
 
@@ -76,7 +126,25 @@ class Canvas:
             if there is None or cell.rank >= there.rank:
                 self.cells[column, row] = cell
 
-    def line(self, points: Iterable[tuple[float, float, float]], rank: int = 0) -> None:
+    def trace(self, points: Sequence[Point], tone: float = 0.0, rank: float = 0) -> None:
+        """Draw an outline through points in columns and rows. Steep pieces keep the corners."""
+        for flat, piece in sorted(_pieces(points), key=lambda item: not item[0]):
+            run = piece if flat else [(y, x) for x, y in piece]
+            run = run if run[-1][0] >= run[0][0] else run[::-1]
+            level = max(b for _a, b in run) - min(b for _a, b in run) < 0.05
+            cells = _middles(run[0][0], run[-1][0])
+            for place in cells or range(cells.start, cells.start + 1):
+                other, slope = _at(run, place + 0.5)
+                if not flat:
+                    lean = "|" if abs(slope) < _UPRIGHT else "/" if slope < 0 else "\\"
+                    self._set(math.floor(other + 1e-6), place, Cell(lean, tone, rank))
+                elif level:
+                    self._set(place, math.floor(other + 1e-6), Cell("-", tone, rank))
+                else:
+                    row = math.ceil(other - 1e-6) - 1
+                    self._set(place, row, Cell(_height_character(other - row, slope), tone, rank))
+
+    def line(self, points: Iterable[tuple[float, float, float]], rank: float = 0) -> None:
         """Draw through points of x, y and tone that lie at most one dot apart.
 
         A cell in which the line leaves a single dot on its way is skipped, because
@@ -93,6 +161,6 @@ class Canvas:
             if dots & (dots - 1) or number in {0, len(touched) - 1}:
                 self._set(column, row, Cell(_CHARACTERS[dots], tone, rank))
 
-    def text(self, column: int, row: int, words: str, tone: float, rank: int) -> None:
+    def text(self, column: int, row: int, words: str, tone: float, rank: float) -> None:
         for offset, char in enumerate(words):
             self._set(column + offset, row, Cell(char, tone, rank))
