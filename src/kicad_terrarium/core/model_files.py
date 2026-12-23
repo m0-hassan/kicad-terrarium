@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from kicad_terrarium.core.footprints import (
     EMBEDDED_PREFIX,
@@ -21,6 +21,8 @@ from kicad_terrarium.core.portable import (
     path_in_project,
 )
 from kicad_terrarium.core.stock import stock_libraries
+
+MODELS = "3D models"
 
 
 class StockModel(Enum):
@@ -112,7 +114,8 @@ class ModelChecker:
         if problem is None:
             return None
         code, message = problem
-        return Diagnostic("error", f"{owner.name}: {message}", owner, code)
+        name = PurePosixPath(written.replace("\\", "/")).stem
+        return Diagnostic("error", f"{owner.name}: {message}", owner, code, MODELS, name)
 
     def notes(self, project_file: Path) -> list[Diagnostic]:
         """One line for all the models that kt couldn't judge."""

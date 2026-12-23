@@ -1,7 +1,6 @@
 """A part that no library here has comes from the project's own sheets and board."""
 
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -377,11 +376,12 @@ def test_a_library_of_single_files_and_one_that_others_use_are_not_changed(lost)
     _refused(lost, "Second")
 
 
-def test_seal_says_in_one_sentence_what_it_took(lost):
+def test_seal_says_what_it_took_from_the_project_itself(lost):
     run = CliRunner()
-    sentence = (
-        "2 parts are in no library here, so they come from the project's own sheets and board: "
-        "Old:Sensor, Old:Pad"
+    told = (
+        "in no library here, so taken from the project's own sheets and board\n"
+        "    symbols      Old:Sensor\n"
+        "    footprints   Old:Pad\n"
     )
     preview = run.invoke(app, ["seal", str(lost.root), "--dry-run", "--json"])
     assert json.loads(preview.stdout)["recovered"] == [
@@ -390,21 +390,14 @@ def test_seal_says_in_one_sentence_what_it_took(lost):
     ]
     for options in (["--dry-run"], []):
         answer = run.invoke(app, ["seal", str(lost.root), *options])
-        assert answer.exit_code == 0
-        assert sentence in " ".join(answer.stdout.split())
+        assert answer.exit_code == 0 and told in answer.stdout
     assert "no library here" not in run.invoke(app, ["seal", str(lost.root)]).stdout
     done = run.invoke(app, ["seal", str(lost.root), "--json"])
     assert json.loads(done.stdout)["recovered"] == []
 
 
 def test_a_long_list_of_parts_is_cut_short(workspace):
-    names = [f"Old:P{index}" for index in range(12)]
-    workspace.sheet(*names)
+    workspace.sheet(*(f"Old:P{index}" for index in range(16)))
     answer = CliRunner().invoke(app, ["seal", str(workspace.root)])
-    shown = " ".join(answer.stdout.split())
-    assert re.search(r"12 parts are .* own sheets: Old:P0, Old:P1, .*, and 4 more", shown)
-    workspace.sheet("New:One")
-    answer = CliRunner().invoke(app, ["seal", str(workspace.root)])
-    assert "1 part is in no library here, so it comes from the project's own sheets: New:One" in (
-        " ".join(answer.stdout.split())
-    )
+    assert "from the project's own sheets\n    symbols      Old:P0, Old:P1, " in answer.stdout
+    assert "Old:P11 and 4 more\n" in answer.stdout

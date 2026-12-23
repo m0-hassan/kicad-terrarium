@@ -7,15 +7,17 @@ import sys
 import typer
 
 from kicad_terrarium import __version__
-from kicad_terrarium.commands import browser, inspect, serve, setup, transfer
-from kicad_terrarium.commands.common import configure, console
-from kicad_terrarium.commands.welcome import SENTENCE, welcome
-from kicad_terrarium.core.config import Config, ConfigError, Theme, load_config
+from kicad_terrarium.commands import browser, inspect, seal, serve, setup, transfer
+from kicad_terrarium.commands.common import configure, console, saved_settings
+from kicad_terrarium.commands.overview import SENTENCE, Overview
+from kicad_terrarium.commands.welcome import welcome
+from kicad_terrarium.core.config import Theme
 from kicad_terrarium.core.sexpr import forget_parsed
 from kicad_terrarium.presentation import ColorMode
 
 app = typer.Typer(
     name="kicad-terrarium",
+    cls=Overview,
     help=(
         "Your KiCad project, complete on any computer. kt finds the parts that others don't "
         "have, copies them into the project, and checks that pins, pads and datasheets match."
@@ -27,14 +29,6 @@ app = typer.Typer(
     no_args_is_help=False,
     pretty_exceptions_show_locals=False,
 )
-
-
-def _saved_settings() -> Config:
-    """The user's settings. The welcome works without them."""
-    try:
-        return load_config()
-    except ConfigError:
-        return Config()
 
 
 @app.callback(invoke_without_command=True)
@@ -50,11 +44,13 @@ def main(
         ColorMode.AUTO,
         "--color",
         help="When to use colors: auto, always, or never. NO_COLOR works too.",
+        is_eager=True,
     ),
     theme: Theme | None = typer.Option(
         None,
         "--theme",
         help="Colors for a dark or a light terminal: auto, dark, or light.",
+        is_eager=True,
     ),
 ) -> None:
     """Configure output once, before dispatching a command."""
@@ -65,13 +61,14 @@ def main(
     ctx.call_on_close(forget_parsed)
     if ctx.invoked_subcommand is None:
         if sys.stdout.isatty():
-            settings = _saved_settings()
+            settings = saved_settings()
             welcome(console(), theme or settings.theme, fern=settings.fern)
         else:
             typer.echo(f"kicad-terrarium {__version__}  {SENTENCE}\nkt --help lists the commands")
 
 
 inspect.register(app)
+seal.register(app)
 transfer.register(app)
 setup.register(app)
 browser.register(app)

@@ -2,25 +2,18 @@
 
 from __future__ import annotations
 
-import os
-import select
-import sys
-import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-
 from rich.console import Console
-from rich.live import Live
 from rich.text import Text
 
 from kicad_terrarium import __version__
+from kicad_terrarium.commands.garden import can_move, play
+from kicad_terrarium.commands.overview import COMMANDS, SENTENCE
 from kicad_terrarium.core.config import Theme
 from kicad_terrarium.core.fern import GROWING, Breeze, Wind, draw_fern, root_column, stand
 from kicad_terrarium.core.page import QUIET, STRONG, Page, leaf
 from kicad_terrarium.core.strokes import Canvas
 from kicad_terrarium.presentation import GOLD, GREENS, detect_theme
 
-SENTENCE = "your KiCad project, complete on any computer"
 WORD = (
     "   __                            _",
     "  / /____  ______________ ______(_)_  ______ ___",
@@ -28,15 +21,13 @@ WORD = (
     "/ /_/  __/ /  / /  / /_/ / /  / / /_/ / / / / / /",
     "\\__/\\___/_/  /_/   \\__,_/_/  /_/\\__,_/_/ /_/ /_/",
 )
+_WORDS = {name: words for group in COMMANDS.values() for name, words in group.items()}
 STEPS = (
-    ("verify", "find the parts that others don't have"),
-    ("seal", "copy them into the project"),
-    ("audit", "compare symbols, footprints and datasheets"),
-    ("browse", "walk through your parts"),
+    *((name, _WORDS[name]) for name in ("verify", "seal", "audit", "browse")),
     ("--help", "all commands"),
 )
 COLUMNS, SKY, LEFT = 78, 7, 2
-LASTS, FRAMES = 1.8, 20
+LASTS = 1.8
 _WIDE = max(map(len, WORD))
 
 
@@ -88,32 +79,6 @@ def render(page: Page, theme: Theme) -> Text:
     return text
 
 
-@contextmanager
-def _keys() -> Iterator[Callable[[float], bool]]:
-    """Wait for a key without taking it, so that what somebody types meanwhile reaches the shell."""
-    try:
-        import termios
-    except ImportError:
-        yield lambda _seconds: True
-        return
-    try:
-        source = sys.stdin.fileno()
-        before = termios.tcgetattr(source)
-        ours = os.tcgetpgrp(source) == os.getpgrp()
-    except (OSError, ValueError, termios.error):
-        ours = False
-    if not ours:
-        yield lambda _seconds: True
-        return
-    quiet = [*before]
-    quiet[3] &= ~(termios.ICANON | termios.ECHO)
-    termios.tcsetattr(source, termios.TCSANOW, quiet)
-    try:
-        yield lambda seconds: bool(select.select([source], [], [], max(0.0, seconds))[0])
-    finally:
-        termios.tcsetattr(source, termios.TCSANOW, before)
-
-
 def welcome(console: Console, theme: Theme, *, fern: bool) -> None:
     """Greet somebody at a terminal. Any key ends the movement at once."""
     shown = detect_theme(theme)
@@ -121,18 +86,10 @@ def welcome(console: Console, theme: Theme, *, fern: bool) -> None:
     page = compose(columns, _calm, fern=fern and columns == COLUMNS)
     if fern and console.height < page.rows + 2:
         page, fern = compose(columns, _calm, fern=False), False
-    still = render(page, shown)
-    if fern and columns == COLUMNS and console.is_terminal and not console.is_dumb_terminal:
+    if fern and columns == COLUMNS and can_move(console):
         breeze = Breeze(2)
         breeze.gust(1.4, 0.7, 1.2)
-        with _keys() as pressed, Live(console=console, auto_refresh=False) as live:
-            began = time.monotonic()
-            for frame in range(1, int(LASTS * FRAMES) + 1):
-                age = time.monotonic() - began
-                live.update(render(compose(columns, breeze, age), shown), refresh=True)
-                if pressed(began + frame / FRAMES - time.monotonic()):
-                    break
-            live.update(still, refresh=True)
+        play(console, lambda age: render(compose(columns, breeze, age), shown), LASTS)
     else:
-        console.print(still)
+        console.print(render(page, shown))
     console.print()

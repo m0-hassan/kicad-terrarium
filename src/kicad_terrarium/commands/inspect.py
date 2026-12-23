@@ -1,35 +1,39 @@
-"""Read-only scan, audit, and deep verification commands."""
+"""The commands that only read a project: scan, audit, and verify."""
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 import typer
-from rich.markup import escape
 
 from kicad_terrarium.commands.common import (
     JSON_OPTION,
     PROJECT_ARGUMENT,
-    SHORT_LIST,
     console,
     emit,
     fail_on_error,
+    project_name,
     resolve_root,
-    say,
 )
+from kicad_terrarium.commands.findings import ELSEWHERE, NOWHERE, show_findings, title_of
+from kicad_terrarium.commands.layout import Layout
+from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.model_files import MODELS
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
 from kicad_terrarium.core.scan import scan_project
 from kicad_terrarium.core.verify import VerificationReport, verify_project
-from kicad_terrarium.presentation import DONE, ERROR, WARNING, counted
+from kicad_terrarium.presentation import ATTENTION, GOOD, counted
 
 LEVEL_OPTION = typer.Option(
     DEFAULT_LEVEL,
     "--level",
     help="portable: KiCad's own libraries may stay out. sealed: every source is in the project.",
 )
+PRECISE_OPTION = typer.Option(False, "--precise", help="Show every finding in full.")
+_BAR = 48
 
 
 def scan(
@@ -45,23 +49,26 @@ def scan(
     root = resolve_root(path)
     with fail_on_error("scan project"):
         result = scan_project(root)
-    console().print(
-        f"[bold]{escape(root.name)}[/bold]  {counted(len(result.sheets), 'sheet')}, "
-        f"{counted(result.placements, 'symbol placement')}"
-    )
-    for problem in result.problems:
-        say(WARNING, problem.message)
+    page = Layout(console())
+    sheets, symbols = counted(len(result.sheets), "sheet"), counted(result.placements, "symbol")
+    page.headline(project_name(root), f" {sheets}, {symbols}", "dim")
+    show_findings(page, result.problems)
+    page.gap()
+    most = max((used.placements for used in result.libraries.values()), default=1)
+    widest = max(map(len, result.libraries), default=0)
+    stroke = "-" if page.console.options.ascii_only else "─"
     for library, used in result.libraries.items():
-        console().print(f"  [bold]{escape(library)}[/bold]  {used.placements}")
+        bar = stroke * max(1, round(_BAR * used.placements / most))
+        page.bar(library, used.placements, bar, widest)
         if precise:
-            for symbol in sorted(used.names):
-                console().print(f"    {escape(symbol)}")
+            page.text(", ".join(sorted(used.names)), "dim", 2)
+    page.show()
     emit(report.scan_data(result))
 
 
 def audit(
     root: Path | None = PROJECT_ARGUMENT,
-    precise: bool = typer.Option(False, "--precise", help="Show every finding."),
+    precise: bool = PRECISE_OPTION,
     level: Level = LEVEL_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
@@ -69,65 +76,88 @@ def audit(
     project = resolve_root(root)
     with fail_on_error("audit project"):
         result = audit_project(project, level)
-    grouped: dict[str, list[Diagnostic]] = defaultdict(list)
-    for finding in result.findings:
-        grouped[finding.code or "finding"].append(finding)
-    for code, rows in grouped.items():
-        status = ERROR if any(row.level == "error" for row in rows) else WARNING
-        say(status, f"{code.replace('-', ' ')} ({len(rows)})")
-        shown = rows if precise else rows[:SHORT_LIST]
-        for row in shown:
-            console().print(f"  {escape(row.message)}")
-        if len(rows) > len(shown):
-            console().print(f"  [dim]{len(rows) - len(shown)} more; use --precise[/dim]")
-    errors = sum(finding.level == "error" for finding in result.findings)
+    failed = any(finding.level == "error" for finding in result.findings)
+    verdict = "fix" if failed else "check"
+    page = Layout(console())
     if result.findings:
-        counts = ((errors, "error"), (len(result.findings) - errors, "warning"))
-        summary = ", ".join(counted(number, noun) for number, noun in counts if number)
-        say(ERROR if errors else WARNING, summary)
+        page.headline(project_name(project), f"has something to {verdict}", ATTENTION)
     else:
-        checked = f"{counted(result.symbols, 'placed part')} checked"
-        if result.datasheet_parts:
-            checked += f", {result.datasheet_parts} against a datasheet"
-        say(DONE, f"audit clean; {checked}")
-    emit(report.audit_data(project, result, level), ok=not errors)
-    if errors:
+        page.headline(project_name(project), "has nothing to fix", GOOD)
+    cut = show_findings(page, result.findings, precise=precise)
+    page.gap()
+    checked = f"{counted(result.symbols, 'part')} checked"
+    if result.datasheet_parts:
+        checked += f", {result.datasheet_parts} of them against a datasheet"
+    page.text(f"{checked}.", "dim")
+    _show_steps(page, result.findings, "audit", level, cut)
+    page.show()
+    emit(report.audit_data(project, result, level), ok=not failed)
+    if failed:
         raise typer.Exit(code=1)
 
 
 def verify(
     root: Path | None = PROJECT_ARGUMENT,
+    precise: bool = PRECISE_OPTION,
     level: Level = LEVEL_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Check that every used part is in the project or comes with KiCad."""
     project = resolve_root(root)
     result = verify_project(project, level)
-    for diagnostic in result.diagnostics:
-        say(ERROR if diagnostic.level == "error" else WARNING, diagnostic.message)
-    if result.ok:
-        say(DONE, _verified(result))
+    page = Layout(console())
+    if result.stopped is not None:
+        page.headline(project_name(project), "can't be checked", ATTENTION)
+    elif result.ok:
+        page.headline(project_name(project), "is complete", GOOD)
+        show_counts(page, result)
+    else:
+        page.headline(project_name(project), "isn't complete", ATTENTION)
+    cut = show_findings(page, result.diagnostics, precise=precise, parts_first=False)
+    _show_steps(page, result.diagnostics, "verify", level, cut)
+    page.show()
     emit(report.verify_data(project, result), ok=result.ok)
     if not result.ok:
         raise typer.Exit(code=1 if result.stopped is None else 2)
 
 
-def _verified(result: VerificationReport) -> str:
-    summary = (
-        f"{counted(result.symbols, 'symbol')} from {counted(result.libraries, 'library')}, "
-        f"{counted(result.footprints, 'footprint')} from "
-        f"{counted(result.footprint_libraries, 'library')}, "
-        f"{counted(result.model_files, 'custom 3D model')}"
-    )
-    if result.level is Level.SEALED:
-        return f"source-complete; {summary}"
-    if result.stock_release is None:
-        return f"portable; {summary}"
-    stock = counted(result.stock_libraries, "library")
-    return f"portable; {summary}; {stock} from KiCad {result.stock_release} itself"
+def show_counts(page: Layout, result: VerificationReport) -> None:
+    """What a complete project is made of."""
+    rows = {"symbols": str(result.symbols), "footprints": str(result.footprints)}
+    if result.model_files:
+        rows[MODELS] = f"{result.model_files}, besides KiCad's own"
+    page.rows(rows, label="dim")
+    page.gap()
+    libraries = result.libraries + result.footprint_libraries
+    if result.level is Level.SEALED and libraries:
+        page.text("Every library is in the project.", "dim")
+    elif result.stock_release is not None:
+        stock = f"{result.stock_libraries} of the {counted(libraries, 'library')}"
+        page.text(f"{stock} come with KiCad {result.stock_release}.", "dim")
+
+
+def _show_steps(
+    page: Layout, findings: Iterable[Diagnostic], command: str, level: Level, cut: bool
+) -> None:
+    """The commands that help with what was found."""
+    option = "" if level is DEFAULT_LEVEL else f" --level {level.value}"
+    titles = {title_of(finding) for finding in findings}
+    codes = {finding.code for finding in findings if finding.level == "error"}
+    steps = {}
+    if ELSEWHERE in titles:
+        others = "what you have" if NOWHERE in titles else "what is missing"
+        what = "them" if len(titles) == 1 else others
+        steps[f"kt seal{option}"] = f"copies {what} into the project"
+    elif codes & {"missing-library", "missing-symbol", "missing-footprint"}:
+        steps[f"kt seal{option}"] = "looks for lost parts in the project's own sheets and board"
+    if any(item.code == "unassigned-footprint" and item.name[:1] in "RC" for item in findings):
+        steps["kt fit"] = "gives resistors and capacitors a footprint"
+    if cut:
+        steps[f"kt {command} --precise"] = "shows everything"
+    page.steps(steps)
 
 
 def register(app: typer.Typer) -> None:
-    app.command()(scan)
-    app.command()(audit)
-    app.command()(verify)
+    app.command(cls=Explained)(scan)
+    app.command(cls=Explained)(audit)
+    app.command(cls=Explained)(verify)

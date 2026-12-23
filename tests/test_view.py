@@ -263,7 +263,7 @@ def test_browsing_in_a_real_terminal_copies_the_part(workspace, tmp_path, termin
     command = [sys.executable, "-c", run, "browse"]
     kt = terminal(command, workspace.project, {**extra, "KICAD_TERRARIUM_CONFIG": str(config)})
     kt.wait_for(b"Vault")
-    for text, keys in ((b"/ ", b"/"), (b"DFN-4", b"sht"), (b"copy", b"\r"), (b"done", b"\r")):
+    for text, keys in ((b"/ ", b"/"), (b"DFN-4", b"sht"), (b"copy", b"\r"), (b" now", b"\r")):
         kt.type(keys)
         kt.wait_for(text)
     assert kt.finish() == 0

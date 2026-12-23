@@ -1,13 +1,5 @@
 from kicad_terrarium.core.config import Theme
-from kicad_terrarium.presentation import (
-    DONE,
-    PLAN,
-    UNCHANGED,
-    counted,
-    detect_theme,
-    outcome,
-    status_line,
-)
+from kicad_terrarium.presentation import counted, detect_theme
 
 
 def test_theme_detection_honors_explicit_and_colorfgbg(monkeypatch):
@@ -17,13 +9,6 @@ def test_theme_detection_honors_explicit_and_colorfgbg(monkeypatch):
     monkeypatch.setenv("COLORFGBG", "not-a-number")
     assert detect_theme(Theme.LIGHT) is Theme.LIGHT
     assert detect_theme(Theme.AUTO) is Theme.DARK
-
-
-def test_a_status_says_what_happened():
-    assert status_line(DONE, "finished").plain == "done      finished"
-    assert outcome(["a.kicad_sym"], dry_run=False) is DONE
-    assert outcome(["a.kicad_sym"], dry_run=True) is PLAN
-    assert outcome([], dry_run=False) is outcome([], dry_run=True) is UNCHANGED
 
 
 def test_counts_read_naturally():

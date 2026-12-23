@@ -166,8 +166,17 @@ class _Auditor:
         self.board_text = ""
         self.placed: dict[tuple[str, str], list[Node]] = {}
 
-    def note(self, code: str, message: str, path: Path, level: DiagnosticLevel = "error") -> None:
-        self.report.findings.append(Diagnostic(level, message, path, code))
+    def note(
+        self,
+        code: str,
+        message: str,
+        path: Path,
+        level: DiagnosticLevel = "error",
+        *,
+        row: str = "",
+        name: str = "",
+    ) -> None:
+        self.report.findings.append(Diagnostic(level, message, path, code, row, name))
 
     def run(self) -> AuditReport:
         kept = {sheet: read_definitions(read_utf8(sheet)) for sheet in self.tree.sheets}
@@ -266,11 +275,13 @@ class _Auditor:
                 contained = False
             if not contained:
                 self.outside.add(name)
+                other = self._namesake(name, library)
                 self.note(
                     "external-footprint-library",
-                    f"footprint library {name!r} is not contained in the project"
-                    + self._namesake(name, library),
+                    f"footprint library {name!r} is not contained in the project{other}",
                     library.path,
+                    row="" if other else FOOTPRINTS.stock,
+                    name="" if other else name,
                 )
 
     def _namesake(self, name: str, library: ResolvedLibrary) -> str:
@@ -427,6 +438,8 @@ class _Auditor:
                 "unassigned-footprint",
                 f"{reference} ({symbol}) has no footprint [{sheet.name}]",
                 sheet,
+                row=sheet.name,
+                name=reference,
             )
             return None
         try:
@@ -450,9 +463,8 @@ class _Auditor:
             shipped and self._kicad_has(FOOTPRINTS, shipped, link.name)
         ):
             self.missing.add(link)
-            self.note(
-                "missing-footprint", f"{reference}: {footprint} has no .kicad_mod file", module
-            )
+            message = f"{reference}: the library {link.library} has no footprint {link.name}"
+            self.note("missing-footprint", message, module, row=footprint, name=reference)
             return None
         return module
 
@@ -547,6 +559,8 @@ class _Auditor:
                 f"{shortened(sorted(references, key=number_order))}: footprint library {name!r} is "
                 "unavailable" + (f": {reason.message}" if reason is not None else ""),
                 placements[0].sheet,
+                row=FOOTPRINTS.stock,
+                name=name,
             )
 
     def _report_not_here(self) -> None:
@@ -599,17 +613,10 @@ class _Auditor:
                 if sheet.is_file():
                     reached.update(read_sheet_tree(sheet).sheets)
             orphans = [entry for entry in orphans if entry.resolve() not in reached]
-        if not orphans:
-            return
-        several = len(orphans) > 1
-        names = listed([entry.relative_to(folder).as_posix() for entry in orphans])
-        self.note(
-            "orphaned-sheet",
-            f"{f'{len(orphans)} sheets are' if several else 'sheet is'} not reachable from "
-            f"{self.root.name}: {names}",
-            self.root if several else orphans[0],
-            "warning",
-        )
+        for entry in orphans:
+            name = entry.relative_to(folder).as_posix()
+            message = f"sheet is not reachable from {self.root.name}: {name}"
+            self.note("orphaned-sheet", message, entry, "warning", name=name)
 
 
 def audit_project(root: Path, level: Level = DEFAULT_LEVEL) -> AuditReport:

@@ -60,8 +60,13 @@ kt verify
 ```
 
 ```text
-error     Parts: registered symbol library: ../parts/Parts.kicad_sym leaves the project folder
-error     Parts: registered footprint library: ../parts/Parts.pretty leaves the project folder
+  board isn't complete
+
+  missing on other computers
+    symbols      Parts
+    footprints   Parts
+
+  kt seal        copies them into the project
 ```
 
 Preview the fix, apply it, and check again:
@@ -73,7 +78,10 @@ kt verify
 ```
 
 ```text
-done      portable; 1 symbol from 1 library, 1 footprint from 1 library, 0 custom 3D models
+  board is complete
+
+  symbols        1
+  footprints     1
 ```
 
 The project now carries its own copies in `library/terrarium/`. Delete the `../parts` folder, and
@@ -145,8 +153,8 @@ the datasheet into `datasheets/<part>.json`:
 kt then compares the pin numbers, the pin names, and the position and size of every pad:
 
 ```text
-error     swapped pins (1)
-  U3 and U4: the symbol OPA320 has the wrong pins: pin 3 (-IN) is +IN and pin 4 (+IN) is -IN in datasheets/OPA320.json
+  swapped pins
+    U3 and U4: the symbol OPA320 has the wrong pins: pin 3 (-IN) is +IN and pin 4 (+IN) is -IN in datasheets/OPA320.json
 ```
 
 An assistant can write the file from the datasheet, and kt checks the result.

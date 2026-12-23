@@ -8,31 +8,35 @@ from dataclasses import replace
 from pathlib import Path
 
 import typer
-from rich.markup import escape
 
 from kicad_terrarium.commands.common import (
     DRY_RUN_OPTION,
     JSON_OPTION,
     PROJECT_ARGUMENT,
     SHORT_LIST,
-    apply_plan,
+    carry_out,
     console,
     emit,
     fail,
     fail_on_error,
     full_home,
     load_user_config,
+    project_name,
     resolve_root,
     say,
     short_path,
+    show_backups,
+    show_plan,
 )
+from kicad_terrarium.commands.layout import Layout
+from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
 from kicad_terrarium.core.config import CONFIG_PATH, Config, dump_config, relative_paths
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.library import check_vault, discover_libraries
 from kicad_terrarium.core.sizing import chosen_rules
 from kicad_terrarium.core.workflows import plan_fit
-from kicad_terrarium.presentation import DONE, UNCHANGED, WARNING, counted, outcome
+from kicad_terrarium.presentation import ATTENTION, GOOD, WARNING, counted
 
 
 def _full_path(value: str | Path) -> Path:
@@ -96,9 +100,9 @@ def _plan(config: Config, saved_vault: Path | None) -> OperationPlan:
 def _hint(vault: Path) -> str | None:
     """How to go on with a vault that has no parts yet."""
     if vault.suffix == ".kicad_sym" and not vault.exists():
-        return f"the first 'kt sprout' will create {short_path(vault)}"
+        return f"The first 'kt sprout' will create {short_path(vault)}."
     if not discover_libraries(vault, []):
-        return "the vault is empty; add a part with 'kt sprout SYMBOL --from FILE.kicad_sym'"
+        return "The vault is empty. 'kt sprout SYMBOL --from FILE.kicad_sym' adds a part."
     return None
 
 
@@ -129,13 +133,26 @@ def init(
         if not folder.is_dir():
             say(WARNING, f"{short_path(folder)} isn't a folder yet")
 
-    apply_plan(plan, dry_run=dry_run)
-    if not dry_run:
-        say(DONE if plan.changes else UNCHANGED, short_path(CONFIG_PATH))
-    elif not plan.changes:
-        say(UNCHANGED, "configuration already matches")
-    if config.vault is not None and (hint := _hint(config.vault)) is not None:
-        console().print(f"[dim]{escape(hint)}[/dim]")
+    page = Layout(console())
+    if not plan.changes:
+        page.headline("kt", "is set up already", GOOD)
+    elif dry_run:
+        page.headline("kt", "would be set up", ATTENTION)
+    else:
+        carry_out(plan)
+        page.headline("kt", "is set up", GOOD)
+    page.rows(
+        {
+            "vault": short_path(config.vault) if config.vault is not None else "none",
+            "projects": ", ".join(map(short_path, config.project_roots)) or "none",
+        }
+    )
+    page.gap()
+    if dry_run:
+        show_plan(page, plan.changes, CONFIG_PATH.parent)
+    elif config.vault is not None and (hint := _hint(config.vault)) is not None:
+        page.text(hint, "dim")
+    page.show()
 
 
 def fit(
@@ -155,25 +172,37 @@ def fit(
     with fail_on_error():
         rules = chosen_rules(profile or config.fit_profile, config.sizing)
         result = plan_fit(project, rules)
-    apply_plan(result.plan, dry_run=dry_run)
-    console().print(f"[dim]policy: {escape(rules.description)}[/dim]")
+    page = Layout(console())
+    footprints = counted(len(result.applied), "footprint")
+    if not result.applied:
+        page.headline(project_name(project), "has no part to fit")
+    elif dry_run:
+        page.headline(project_name(project), f"would get {footprints}", ATTENTION)
+    else:
+        carry_out(result.plan)
+        page.headline(project_name(project), f"has {footprints} more", GOOD)
     if precise:
-        for reference, footprint in sorted(result.applied):
-            console().print(f"  {escape(reference)}  {escape(footprint)}")
+        page.rows(sorted(result.applied))
     else:
         used = Counter(footprint for _reference, footprint in result.applied)
         for footprint, count in sorted(used.items()):
-            console().print(f"  {count:>3}  {escape(footprint)}")
-    assigned = counted(len(result.applied), "empty footprint")
-    say(outcome(result.applied, dry_run=dry_run), f"{assigned} assigned")
-    for reason, parts in sorted(result.skipped.items()):
-        shown = parts if precise else parts[:SHORT_LIST]
-        names = ", ".join(f"{part.reference} {part.value}".strip() for part in shown)
-        more = f" and {len(parts) - len(shown)} more" if len(parts) > len(shown) else ""
-        console().print(f"[dim]left unassigned: {escape(names)}{more}; {escape(reason)}[/dim]")
+            page.text(f"{count:>3}  {footprint}")
+    if result.skipped:
+        page.title("left as they are")
+        for reason, parts in sorted(result.skipped.items()):
+            shown = parts if precise else parts[:SHORT_LIST]
+            names = ", ".join(f"{part.reference} {part.value}".strip() for part in shown)
+            more = f" and {len(parts) - len(shown)} more" if len(parts) > len(shown) else ""
+            page.text(f"{names}{more}: {reason}")
+    page.gap()
+    page.text(f"The rules: {rules.description}", "dim")
+    if dry_run and result.applied:
+        page.text("Nothing is written yet.", "dim")
+    show_backups(page, () if dry_run else result.plan.changes)
+    page.show()
     emit(report.fit_data(project, rules, result, dry_run=dry_run))
 
 
 def register(app: typer.Typer) -> None:
-    app.command()(init)
-    app.command()(fit)
+    app.command(cls=Explained)(init)
+    app.command(cls=Explained)(fit)

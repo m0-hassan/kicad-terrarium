@@ -226,13 +226,14 @@ def test_the_list_of_the_installed_kicad_counts_too(kicad, monkeypatch):
     assert _is_left_alone(kicad)
 
 
-def test_seal_says_in_one_line_why_it_copies_the_library(kicad):
+def test_seal_says_why_it_copies_the_library(kicad):
     kicad.library(kicad.symbols, CHANGED)
     kicad.footprint(kicad.footprints, FOOTPRINT, CHANGED_PADS)
     _draw(kicad, CHANGED)
     command = ["seal", str(kicad.root), "--dry-run"]
     text = CliRunner().invoke(app, command).stdout
-    assert "\n  changed there, so others have different pins: R\n" in text
-    assert f"\n  changed there, so others have different pads: {FOOTPRINT}\n" in text
+    title = "changed in KiCad's own library here, so others have different ones"
+    told = text.partition(f"{title}\n")[2].splitlines()
+    assert told[0].split() == ["Device", "R"] and told[1].endswith(f" {FOOTPRINT}")
     data = json.loads(CliRunner().invoke(app, [*command, "--json"]).stdout)
     assert [item["edited"] for item in data["libraries"]] == [["R"], [FOOTPRINT]]

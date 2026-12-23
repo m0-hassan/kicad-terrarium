@@ -6,7 +6,7 @@ import io
 import json
 import os
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,19 +15,25 @@ from typing import NoReturn
 import typer
 from rich.console import Console
 
+from kicad_terrarium.commands.layout import Layout
 from kicad_terrarium.core import report
-from kicad_terrarium.core.config import CONFIG_PATH, Config, Theme, load_config, relative_paths
-from kicad_terrarium.core.io import MutationError, OperationPlan, home_path
-from kicad_terrarium.core.project import ProjectError, find_root, locate_root, require_own_root
-from kicad_terrarium.presentation import (
-    ERROR,
-    PLAN,
-    ColorMode,
-    Status,
-    counted,
-    make_console,
-    status_line,
+from kicad_terrarium.core.config import (
+    CONFIG_PATH,
+    Config,
+    ConfigError,
+    Theme,
+    load_config,
+    relative_paths,
 )
+from kicad_terrarium.core.io import MutationError, OperationPlan, PlannedChange, home_path
+from kicad_terrarium.core.project import (
+    ProjectError,
+    find_root,
+    locate_root,
+    project_file_of,
+    require_own_root,
+)
+from kicad_terrarium.presentation import ERROR, ColorMode, Status, make_console
 
 SHORT_LIST = 8
 
@@ -51,7 +57,9 @@ def _start_json(ctx: typer.Context, value: bool) -> bool:
 
 
 PROJECT_ARGUMENT = typer.Argument(
-    None, help="The project's folder or its top .kicad_sch; defaults to the project here."
+    None,
+    metavar="PROJECT",
+    help="The project's folder or its top .kicad_sch; defaults to the project here.",
 )
 DRY_RUN_OPTION = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing.")
 JSON_OPTION = typer.Option(
@@ -63,6 +71,14 @@ JSON_OPTION = typer.Option(
 )
 
 
+def saved_settings() -> Config:
+    """The user's settings for how things look. A mistake in them is no reason to stop here."""
+    try:
+        return load_config()
+    except ConfigError:
+        return Config()
+
+
 def configure(color: ColorMode, theme: Theme | None = None) -> None:
     """Set up the output. Piped text on Windows can't hold every character, such as an ohm sign."""
     for stream in (sys.stdout, sys.stderr):
@@ -71,31 +87,35 @@ def configure(color: ColorMode, theme: Theme | None = None) -> None:
     runtime.json_command = None
     runtime.color = color
     runtime.theme = theme
-    runtime.console = make_console(color)
-    runtime.error_console = make_console(color, stderr=True)
+    runtime.console = runtime.error_console = None
 
 
 def console(*, stderr: bool = False) -> Console:
     """Where text for people goes. With ``--json`` it goes nowhere."""
     if runtime.json_command is not None:
         return Console(file=io.StringIO())
+    ready = runtime.error_console if stderr else runtime.console
+    if ready is not None:
+        return ready
+    theme = runtime.theme or saved_settings().theme
+    ready = make_console(runtime.color, theme, stderr=stderr)
     if stderr:
-        if runtime.error_console is None:
-            runtime.error_console = make_console(runtime.color, stderr=True)
-        return runtime.error_console
-    if runtime.console is None:
-        runtime.console = make_console(runtime.color)
-    return runtime.console
+        runtime.error_console = ready
+    else:
+        runtime.console = ready
+    return ready
 
 
-def say(status: Status, message: str, *, stderr: bool = False) -> None:
+def say(status: Status, message: str, *, stderr: bool = False, framed: bool = False) -> None:
     """Print one line that starts with a status."""
-    console(stderr=stderr).print(status_line(status, message))
+    page = Layout(console(stderr=stderr))
+    page.rows({status.label: message}, label=status.style)
+    page.show(framed=framed)
 
 
 def fail(message: str, *, code: int = 2) -> NoReturn:
     """Stop because the command can't go on. A failed check exits with 1 instead."""
-    say(ERROR, message, stderr=True)
+    say(ERROR, message, stderr=True, framed=True)
     emit({"error": message}, ok=False)
     raise typer.Exit(code=code)
 
@@ -169,17 +189,41 @@ def short_path(path: Path) -> str:
     return str(path)
 
 
-def apply_plan(plan: OperationPlan, *, dry_run: bool) -> None:
-    """Carry a plan out, or only show it."""
-    if dry_run:
-        for change in plan.changes:
-            say(PLAN, f"{change.description}  {short_path(change.path)}")
-        return
-    saved = sum(change.expected_digest is not None for change in plan.changes)
+def project_name(root: Path) -> str:
+    """What people call the project that a root sheet belongs to."""
+    return project_file_of(root).stem
+
+
+def path_from(folder: Path, path: Path) -> str:
+    """A path as short as it gets: from the project's folder if it lies in there."""
+    return path.relative_to(folder).as_posix() if path.is_relative_to(folder) else short_path(path)
+
+
+def carry_out(plan: OperationPlan) -> None:
+    """Write what was planned, or leave every file as it was."""
     try:
         with fail_on_error():
             plan.apply()
     except KeyboardInterrupt:
         fail("stopped; every file is back the way it was", code=130)
-    if saved:
-        console().print(f"[dim]kept {counted(saved, 'backup')} (*.bak) beside what changed[/dim]")
+
+
+def show_plan(page: Layout, changes: Iterable[PlannedChange], folder: Path) -> None:
+    """The files that would be new, changed or removed."""
+    paths: dict[str, list[str]] = {"new": [], "changed": [], "removed": []}
+    for change in changes:
+        kept = "new" if change.expected_digest is None else "changed"
+        kind = "removed" if change.kind == "delete" else kept
+        paths[kind].append(path_from(folder, change.path))
+    page.rows({kind: ", ".join(found) for kind, found in paths.items() if found})
+    page.gap()
+    page.text("Nothing is written yet.", "dim")
+
+
+def show_backups(page: Layout, changes: Iterable[PlannedChange]) -> None:
+    """Where the old versions are."""
+    saved = sum(change.expected_digest is not None for change in changes)
+    if saved == 1:
+        page.text("The file that changed has a .bak beside it.", "dim")
+    elif saved:
+        page.text(f"The {saved} files that changed have a .bak beside them.", "dim")

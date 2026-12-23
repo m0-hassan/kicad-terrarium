@@ -20,6 +20,7 @@ from kicad_terrarium.commands.common import (
     runtime,
     short_path,
 )
+from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.commands.transfer import execute_pluck, execute_sprout, show_skipped
 from kicad_terrarium.commands.view import TerminalError, run_browser
 from kicad_terrarium.core.browse import Item, Screen
@@ -182,4 +183,4 @@ def browse(
 
 
 def register(app: typer.Typer) -> None:
-    app.command()(browse)
+    app.command(cls=Explained)(browse)

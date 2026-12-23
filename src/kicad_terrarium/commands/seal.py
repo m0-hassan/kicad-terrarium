@@ -1,0 +1,280 @@
+"""The command that brings every used part into the project."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
+
+import typer
+
+from kicad_terrarium.commands.common import (
+    DRY_RUN_OPTION,
+    JSON_OPTION,
+    PROJECT_ARGUMENT,
+    carry_out,
+    console,
+    emit,
+    fail_on_error,
+    path_from,
+    project_name,
+    resolve_root,
+    runtime,
+    saved_settings,
+    short_path,
+    show_backups,
+)
+from kicad_terrarium.commands.findings import by_name, in_a_row, show_findings
+from kicad_terrarium.commands.garden import can_move, play, with_fern
+from kicad_terrarium.commands.inspect import show_counts
+from kicad_terrarium.commands.layout import INDENT, Layout
+from kicad_terrarium.commands.overview import Explained
+from kicad_terrarium.core import report
+from kicad_terrarium.core.extract import symbol_definitions
+from kicad_terrarium.core.io import PlannedChange
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.model_files import MODELS
+from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
+from kicad_terrarium.core.sources import SealedLibrary
+from kicad_terrarium.core.verify import VerificationReport, verify_project
+from kicad_terrarium.core.workflows import SealResult, plan_seal
+from kicad_terrarium.presentation import ATTENTION, GOOD, counted, detect_theme
+
+_COPIES = TERRARIUM_LIBRARY_DIRECTORY.as_posix()
+_GROWS, _BESIDE = 1.4, 24
+
+
+def _plain(nickname: str) -> str:
+    """The library's name without what kt puts in front of its own copies."""
+    return nickname.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+
+
+def _joined(
+    libraries: Iterable[SealedLibrary],
+    row: Callable[[SealedLibrary], str],
+    names: Callable[[SealedLibrary], Iterable[str]],
+) -> dict[str, str]:
+    """Some names of every library, for all libraries with the same row together."""
+    found: dict[str, list[str]] = {}
+    for library in libraries:
+        found.setdefault(row(library), []).extend(names(library))
+    return {name: in_a_row(all_names) for name, all_names in found.items() if all_names}
+
+
+def _show_details(page: Layout, libraries: Sequence[SealedLibrary]) -> None:
+    """What somebody wouldn't expect from a plain copy."""
+
+    def kind(library: SealedLibrary) -> str:
+        return library.kind.stock
+
+    def name(library: SealedLibrary) -> str:
+        return _plain(library.nickname)
+
+    homes = dict.fromkeys(item.kind.home for item in libraries if item.recovered)
+    for words, rows in (
+        (
+            f"in no library here, so taken from the project's own {' and '.join(homes)}",
+            _joined(libraries, kind, lambda item: item.recovered),
+        ),
+        (
+            "changed in KiCad's own library here, so others have different ones",
+            _joined(libraries, name, lambda item: item.edited),
+        ),
+        ("no longer used, so removed", _joined(libraries, name, lambda item: item.removed)),
+        (
+            "replaced by what the library has now",
+            _joined(libraries, name, lambda item: item.replaced),
+        ),
+        (
+            "in no library table until now",
+            {name(item): short_path(item.registered) for item in libraries if item.registered},
+        ),
+    ):
+        if rows:
+            page.title(words)
+            page.rows(rows, indent=INDENT)
+
+
+def _contents(changes: Sequence[PlannedChange]) -> str:
+    """How many parts some new files bring."""
+    suffix = changes[0].path.suffix
+    if suffix == ".kicad_sym":
+        texts = ((change.content or b"").decode() for change in changes)
+        return counted(sum(len(symbol_definitions(text)) for text in texts), "symbol")
+    if suffix == ".kicad_mod":
+        return counted(len(changes), "footprint")
+    return counted(len(changes), "3D model")
+
+
+def _show_new_files(page: Layout, changes: Iterable[PlannedChange], folder: Path) -> None:
+    """The new files as a short tree, with one line for all footprints or models of a library."""
+    copies = folder / _COPIES
+    inside: dict[tuple[bool, str], list[PlannedChange]] = {}
+    beside: list[str] = []
+    for change in changes:
+        if change.path.is_relative_to(copies):
+            path = change.path.relative_to(copies)
+            together = path.suffix != ".kicad_sym"
+            name = f"{path.parent.as_posix()}/" if together else path.as_posix()
+            inside.setdefault((together, name), []).append(change)
+        else:
+            beside.append(path_from(folder, change.path))
+    if inside:
+        page.title(f"{_COPIES}/")
+        ordered = sorted(inside, key=lambda key: (key[0], by_name(key[1])))
+        rows = {key[1]: _contents(inside[key]) for key in ordered}
+        page.rows(rows, value="dim", indent=INDENT)
+    if beside:
+        page.title("new in the project's folder")
+        page.text(in_a_row(beside, None), indent=INDENT)
+
+
+def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
+    """What would change, and where everything comes from."""
+    changes, folder = result.plan.changes, project.parent
+    new = [change for change in changes if change.expected_digest is None]
+    if new:
+        page.headline(
+            project_name(project), f"would get {counted(len(new), 'new file')}", ATTENTION
+        )
+    else:
+        page.headline(project_name(project), "would change" if changes else "stays as it is")
+    _show_new_files(page, new, folder)
+    for words, kind in (
+        ("changed, with a .bak beside each", "write"),
+        ("removed, with a .bak in their place", "delete"),
+    ):
+        old = [change for change in changes if change not in new and change.kind == kind]
+        if old:
+            page.title(words)
+            page.text(
+                in_a_row((path_from(folder, change.path) for change in old), None), indent=INDENT
+            )
+    origins = {
+        _plain(item.nickname): ", ".join(short_path(path.parent) for path in item.origins)
+        for item in sorted(result.libraries, key=lambda item: by_name(_plain(item.nickname)))
+        if item.origins
+    }
+    if origins:
+        settings = result.setup.settings
+        where = f" in {short_path(settings)}" if settings is not None else ""
+        page.title("copied from")
+        page.rows(origins, value="dim", indent=INDENT)
+        page.text(f"kt read the settings of KiCad {result.setup.version}{where}.", "dim", INDENT)
+    dropped = [name for library in result.libraries for name in library.dropped]
+    if dropped:
+        page.title("no longer in the library table")
+        page.text(in_a_row(dropped), indent=INDENT)
+        page.text("They lead out of the project.", "dim", INDENT)
+    if result.missing_models:
+        page.title("3D models that can't be found, so their paths stay", "warning")
+        for model in result.missing_models:
+            page.text(model, indent=INDENT)
+
+
+def _show_copied(page: Layout, result: SealResult) -> None:
+    """How many parts were copied, and from which libraries."""
+    counts: Counter[str] = Counter()
+    sources: dict[str, list[str]] = {}
+    for library in result.libraries:
+        if library.changed:
+            counts[library.kind.stock] += library.used
+            sources.setdefault(library.kind.stock, []).extend(map(_plain, library.sources))
+    rows = {kind: f"{counts[kind]:<4}from {in_a_row(names)}" for kind, names in sources.items()}
+    if result.changed_model_files:
+        rows[MODELS] = str(result.changed_model_files)
+    page.rows(rows)
+
+
+def _show_outcome(
+    page: Layout,
+    project: Path,
+    result: SealResult,
+    found: VerificationReport,
+    left: Sequence[Diagnostic],
+) -> None:
+    """What was copied, or what is still missing because kt can't help there."""
+    changes = result.plan.changes
+    if left:
+        page.headline(project_name(project), "isn't complete yet", ATTENTION)
+        show_findings(page, left, parts_first=False)
+        page.gap()
+        page.text("kt seal can't fix this.", "dim")
+        if changes:
+            page.title("copied into the project")
+    else:
+        page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)
+    if changes:
+        _show_copied(page, result)
+    elif not left:
+        show_counts(page, found)
+        return
+    _show_details(page, result.libraries)
+    page.gap()
+    if any(change.path.is_relative_to(project.parent / _COPIES) for change in changes):
+        page.text(f"The copies are in {_COPIES}.", "dim")
+    show_backups(page, changes)
+    names = {name for found in result.left_out.values() for name in found}
+    if names and changes:
+        page.text(f"{counted(len(names), 'more library')} come with KiCad.", "dim")
+
+
+def _celebrate(page: Layout) -> None:
+    """The result with a fern that grows beside it, because the project is complete now."""
+    settings, console = saved_settings(), page.console
+    theme = detect_theme(runtime.theme or settings.theme)
+    if not settings.fern or not can_move(console):
+        page.show()
+        return
+    lines = page.framed()
+    columns = max(line.cell_len for line in lines) + _BESIDE
+    picture = with_fern(lines, min(columns, console.width - 1), theme, 1 / _GROWS)
+    if picture is None:
+        page.show()
+    else:
+        play(console, picture, _GROWS)
+
+
+def seal(
+    root: Path | None = PROJECT_ARGUMENT,
+    level: Level = typer.Option(
+        DEFAULT_LEVEL,
+        "--level",
+        help="portable: copy what KiCad itself doesn't ship. sealed: copy every used part.",
+    ),
+    dry_run: bool = DRY_RUN_OPTION,
+    as_json: bool = JSON_OPTION,
+) -> None:
+    """Copy used symbols, footprints, and 3D models that others don't have into the project."""
+    project = resolve_root(root)
+    with fail_on_error():
+        result = plan_seal(project, level)
+    page, left = Layout(console()), []
+    if dry_run:
+        _show_preview(page, project, result)
+        _show_details(page, result.libraries)
+    else:
+        carry_out(result.plan)
+        found = verify_project(project, level)
+        left = [item for item in found.diagnostics if item.level == "error"]
+        _show_outcome(page, project, result, found, left)
+    if result.setup.notes and any(item.origins for item in result.libraries):
+        page.title("about KiCad on this computer", "warning")
+        for note in result.setup.notes:
+            page.text(note)
+    if dry_run:
+        page.gap()
+        page.text("Nothing is written yet.", "dim")
+        option = "" if level is DEFAULT_LEVEL else f" --level {level.value}"
+        page.steps({f"kt seal{option}": "writes it"} if result.plan.changes else {})
+    if result.plan.changes and not dry_run and not left:
+        _celebrate(page)
+    else:
+        page.show()
+    emit(report.seal_data(project, result, left, dry_run=dry_run), ok=not left)
+    if left:
+        raise typer.Exit(code=1)
+
+
+def register(app: typer.Typer) -> None:
+    app.command(cls=Explained)(seal)

@@ -106,7 +106,7 @@ def test_a_command_that_stops_still_prints_one_object(sample):
 
 def test_text_comes_back_after_a_json_command(sample):
     _json("verify", sample, code=1)
-    assert runner.invoke(app, ["verify", str(sample)]).stdout.startswith("error")
+    assert "isn't complete" in runner.invoke(app, ["verify", str(sample)]).stdout
 
 
 @pytest.mark.parametrize(("charset", "shown"), [("utf-8", "10k\u03a9"), ("cp1252", r"10k\u03a9")])

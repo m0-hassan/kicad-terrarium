@@ -111,12 +111,18 @@ DEFAULT_LEVEL = Level.PORTABLE
 
 @dataclass(frozen=True)
 class Diagnostic:
-    """A user-facing fact that carries stable severity and optional context."""
+    """A user-facing fact that carries stable severity and optional context.
+
+    ``row`` and ``name`` let a list say things once: findings with the same code and row, such
+    as ``symbols``, share a line with all of their names.
+    """
 
     level: DiagnosticLevel
     message: str
     path: Path | None = None
     code: str | None = None
+    row: str = ""
+    name: str = ""
 
 
 @dataclass

@@ -118,9 +118,16 @@ class _Verifier:
         self.kicad = OLDEST_SUPPORTED
 
     def note(
-        self, code: str, message: str, path: Path | None, level: DiagnosticLevel = "error"
+        self,
+        code: str,
+        message: str,
+        path: Path | None,
+        level: DiagnosticLevel = "error",
+        *,
+        row: str = "",
+        name: str = "",
     ) -> None:
-        found = Diagnostic(level, message, path, code)
+        found = Diagnostic(level, message, path, code, row, name)
         if found not in self.report.diagnostics:
             self.report.diagnostics.append(found)
 
@@ -263,7 +270,7 @@ class _Verifier:
                 if entry.library_type != TABLE_TYPE:
                     rows.setdefault(entry.nickname, []).append(_Row(entry, table))
                 elif entry.enabled:
-                    nested = self._registered_path(_Row(entry, table), "nested table")
+                    nested = self._registered_path(_Row(entry, table), "nested table", kind)
                     if nested is not None:
                         load(nested)
             return True
@@ -280,20 +287,17 @@ class _Verifier:
             return None
         return rows if load(found) else None
 
-    def _registered_path(self, row: _Row, noun: str) -> Path | None:
+    def _registered_path(self, row: _Row, noun: str, kind: LibraryKind) -> Path | None:
         """Where a row leads on another computer, or None after reporting why not."""
         name = row.entry.nickname
         try:
             return self.files.find(path_in_project(row.entry.uri))
         except PathError as error:
-            if error.code == "missing-path":
-                self.note(
-                    "missing-library",
-                    f"{name}: registered {noun} does not exist: {row.entry.uri}",
-                    row.table,
-                )
-            else:
-                self.note(error.code, f"{name}: registered {noun}: {error}", row.table)
+            code, message = error.code, f"{name}: registered {noun}: {error}"
+            if code == "missing-path":
+                code = "missing-library"
+                message = f"{name}: registered {noun} does not exist: {row.entry.uri}"
+            self.note(code, message, row.table, row=kind.stock, name=name)
         return None
 
     def _stock_name(self, rows: dict[str, list[_Row]], name: str) -> str | None:
@@ -320,6 +324,8 @@ class _Verifier:
                 "external-library",
                 f"{library}: not in the project, and not one of KiCad's own libraries",
                 table,
+                row=kind.stock,
+                name=library,
             )
             return
         self.report.stock_libraries += 1
@@ -328,7 +334,8 @@ class _Verifier:
         for name in sorted(wanted):
             span = stock.releases_with(kind.stock, library, name)
             if span is None:
-                self.note(code, f"{library}: KiCad's own library has no {name}", table)
+                message = f"{library}: KiCad's own library has no {name}"
+                self.note(code, message, table, row=library, name=name)
             elif span[1] != stock.newest:
                 self.note(
                     code,
@@ -348,7 +355,8 @@ class _Verifier:
         table = self.files.folder / kind.table_name
         found = rows.get(name, [])
         if not found:
-            self.note("external-library", f"{name}: used but not registered in the project", table)
+            message = f"{name}: used but not registered in the project"
+            self.note("external-library", message, table, row=kind.stock, name=name)
             return None
         places = {row.entry.uri: row.table for row in found if row.entry.enabled}
         if len(places) > 1:
@@ -372,7 +380,7 @@ class _Verifier:
                 row.table,
             )
             return None
-        path = self._registered_path(row, kind.noun)
+        path = self._registered_path(row, kind.noun, kind)
         if path is None:
             return None
         if kind.is_folder and not path.is_dir():
@@ -458,12 +466,9 @@ class _Verifier:
             except InheritanceError as error:
                 self.note("inheritance-cycle", f"{name}: {error}", path)
                 continue
-            if missing:
-                self.note(
-                    "missing-symbol",
-                    f"{name}: missing symbol definitions or parents: {', '.join(sorted(missing))}",
-                    path,
-                )
+            for symbol in sorted(missing):
+                message = f"{name}: the library has no symbol {symbol}"
+                self.note("missing-symbol", message, path, row=name, name=symbol)
 
     def _read_module(self, path: Path) -> Node | None:
         """A footprint file. KiCad drops the whole library when it can't read one."""
@@ -500,12 +505,12 @@ class _Verifier:
                 try:
                     self.files.find(f"{missing}.kicad_mod", folder)
                 except PathError as error:
-                    detail = (
-                        f"missing footprint definition {missing}.kicad_mod"
-                        if error.code == "missing-path"
-                        else str(error)
+                    detail = f"the library has no footprint {missing}"
+                    if error.code != "missing-path":
+                        detail = str(error)
+                    self.note(
+                        "missing-footprint", f"{name}: {detail}", folder, row=name, name=missing
                     )
-                    self.note("missing-footprint", f"{name}: {detail}", folder)
 
     def _check_models(self, footprint: Node, owner: Path, embedded: dict[str, bool]) -> None:
         for word in model_words(footprint):

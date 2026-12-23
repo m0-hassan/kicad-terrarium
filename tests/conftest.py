@@ -151,6 +151,14 @@ class Terminal:
         return os.waitstatus_to_exitcode(status)
 
 
+@pytest.fixture(autouse=True)
+def new_run() -> None:
+    """Every test starts like a new run of kt, whatever the test before it printed."""
+    from kicad_terrarium.commands.common import runtime
+
+    runtime.json_command = runtime.console = runtime.error_console = None
+
+
 @pytest.fixture
 def terminal() -> Callable[..., Terminal]:
     if sys.platform == "win32":

@@ -1,0 +1,163 @@
+"""What a check found, as titled lists that name each thing once."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+
+from kicad_terrarium.commands.layout import INDENT, Layout
+from kicad_terrarium.core.matching import number_order
+from kicad_terrarium.core.model_files import MODELS
+from kicad_terrarium.core.models import Diagnostic
+from kicad_terrarium.core.sources import FOOTPRINTS, SYMBOLS
+
+MOST_LINES, MOST_NAMES = 8, 12
+ELSEWHERE, NOWHERE = "missing on other computers", "missing on this computer too"
+_KINDS = (SYMBOLS.stock, FOOTPRINTS.stock, MODELS)
+_NOWHERE = {"missing-library", "missing-model", "unknown-footprint-library"}
+_UNREADABLE = "files that can't be read"
+_ONLY_HERE = "paths that only work here"
+_BAD_NAMES = "names that KiCad can't use"
+TITLES = {
+    "absolute-path": _ONLY_HERE,
+    "backslash-path": "paths that only work on Windows",
+    "cache-conflict": "symbols that differ between sheets",
+    "datasheet-pin-mismatch": "pin numbers that differ from the datasheet",
+    "disabled-library": "libraries that are switched off",
+    "duplicate-registration": "libraries with two paths",
+    "duplicate-symbol": "symbols that are defined twice",
+    "edited-kicad-part": "KiCad's own parts, changed on this computer",
+    "external-board": "board outside the project",
+    "external-drawing-sheet": "drawing sheet outside the project",
+    "external-footprint-library": "libraries that are different for others",
+    "external-library": ELSEWHERE,
+    "external-model": ELSEWHERE,
+    "external-path": "paths that leave the project",
+    "external-project-table": "library table outside the project",
+    "external-simulation-model": "simulation models outside the project",
+    "footprint-changed": "footprints that an update would change",
+    "inheritance-cycle": "symbols that extend each other",
+    "invalid-board": _UNREADABLE,
+    "invalid-datasheet-file": "datasheet files that kt can't use",
+    "invalid-footprint": _UNREADABLE,
+    "invalid-footprint-id": _BAD_NAMES,
+    "invalid-library": _UNREADABLE,
+    "invalid-project": "what went wrong",
+    "invalid-schematic": _UNREADABLE,
+    "invalid-symbol-id": _BAD_NAMES,
+    "invalid-table": _UNREADABLE,
+    "lost-default-footprint": "default footprints that others don't have",
+    "mirrored-footprint": "pads that run the wrong way round",
+    "missing-cache-symbol": "parts that KiCad can't draw",
+    "missing-footprint": "footprints that aren't in their library",
+    "missing-library": NOWHERE,
+    "missing-model": NOWHERE,
+    "missing-path": "files that don't exist",
+    "missing-project-table": "no library table in the project",
+    "missing-symbol": "symbols that aren't in their library",
+    "newer-library": "libraries for a newer KiCad",
+    "newer-stock-part": "parts that need a newer KiCad",
+    "nonportable-model": ELSEWHERE,
+    "nonportable-path": _ONLY_HERE,
+    "orphaned-sheet": "sheets that nothing links to",
+    "package-differs": "pads that differ from the datasheet's package",
+    "package-mismatch": "another package than in the datasheet",
+    "package-not-compared": "packages that weren't compared",
+    "pad-without-pin": "pads without a pin",
+    "pin-map-not-checked": "pin maps that weren't checked",
+    "pin-name-differs": "pin names that differ from the datasheet",
+    "pin-pad-mismatch": "pins without a pad",
+    "project-root": "not the whole project",
+    "reversed-diode": "diodes the wrong way round",
+    "skipped-library": "libraries that were left out",
+    "swapped-pins": "swapped pins",
+    "table-cycle": "library tables that include each other",
+    "unassigned-footprint": "parts without a footprint",
+    "unchecked-footprints": "footprints that weren't compared",
+    "unchecked-models": "3D models that weren't checked",
+    "unknown-footprint-library": NOWHERE,
+    "unknown-format": "files that this version of kt can't check",
+    "unknown-stock-library": "libraries that this version of kt doesn't know",
+    "unsupported-library-format": "libraries that KiCad can't read",
+    "unsupported-library-type": "libraries that aren't files",
+    "unused-datasheet-file": "datasheet files without a part",
+    "wrong-spelling": "wrong spelling",
+}
+
+
+def title_of(finding: Diagnostic) -> str:
+    """The list that a finding belongs to."""
+    if finding.row in _KINDS:
+        return NOWHERE if finding.code in _NOWHERE else ELSEWHERE
+    code = finding.code or "other"
+    return TITLES.get(code, code.replace("-", " "))
+
+
+def by_name(name: str) -> list[tuple[bool, int, str]]:
+    """A sorting key for the order in which people look something up."""
+    return number_order(name.casefold())
+
+
+def in_a_row(names: Iterable[str], most: int | None = MOST_NAMES) -> str:
+    """Names in the order people count, each once, and how many more there are."""
+    ordered = sorted(dict.fromkeys(names), key=by_name)
+    more = len(ordered) - most if most is not None else 0
+    if more <= 1:
+        return ", ".join(ordered)
+    return f"{', '.join(ordered[:most])} and {more} more"
+
+
+def _is_warning(findings: Iterable[Diagnostic]) -> bool:
+    return all(finding.level == "warning" for finding in findings)
+
+
+def _show_names(page: Layout, findings: Iterable[Diagnostic]) -> bool:
+    """One line for each row with all its names. True if some were left out."""
+    rows: dict[str, list[str]] = {}
+    for finding in findings:
+        rows.setdefault(finding.row, []).append(finding.name)
+    order = [*_KINDS, *rows]
+    if "" in rows:
+        page.text(in_a_row(rows[""]), indent=INDENT)
+    named = {row: in_a_row(rows[row]) for row in sorted(rows, key=order.index) if row}
+    page.rows(named, indent=INDENT)
+    return any(len(set(names)) > MOST_NAMES + 1 for names in rows.values())
+
+
+def _show_messages(page: Layout, messages: Sequence[str], *, precise: bool) -> bool:
+    """The messages, or the first ones. True if some were left out."""
+    cut = not precise and len(messages) > MOST_LINES + 1
+    for message in messages[:MOST_LINES] if cut else messages:
+        page.entry(message)
+    if cut:
+        page.text(f"and {len(messages) - MOST_LINES} more", "dim", INDENT)
+    return cut
+
+
+def show_findings(
+    page: Layout, findings: Iterable[Diagnostic], *, precise: bool = False, parts_first: bool = True
+) -> bool:
+    """One list for each kind of finding, warnings last. True if something was left out.
+
+    ``precise`` shows every message instead of names. ``parts_first`` puts what is wrong with
+    a part before what is missing.
+    """
+    lists: dict[str, list[Diagnostic]] = {}
+    for finding in findings:
+        lists.setdefault(title_of(finding), []).append(finding)
+    missing = [ELSEWHERE, NOWHERE]
+
+    def rank(title: str) -> tuple[bool, bool, int]:
+        is_missing = title in missing
+        place = missing.index(title) if is_missing else 0
+        return _is_warning(lists[title]), is_missing is parts_first, place
+
+    cut = False
+    for title in sorted(lists, key=rank):
+        found = lists[title]
+        page.title(title, "warning" if _is_warning(found) else "")
+        named = [] if precise else [finding for finding in found if finding.name]
+        if named:
+            cut |= _show_names(page, named)
+        messages = dict.fromkeys(item.message for item in found if precise or not item.name)
+        cut |= _show_messages(page, list(messages), precise=precise)
+    return cut

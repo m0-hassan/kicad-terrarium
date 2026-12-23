@@ -5,6 +5,7 @@ from __future__ import annotations
 import typer
 
 from kicad_terrarium.commands.common import fail
+from kicad_terrarium.commands.overview import Explained
 
 
 def mcp() -> None:
@@ -22,4 +23,4 @@ def mcp() -> None:
 
 
 def register(app: typer.Typer) -> None:
-    app.command()(mcp)
+    app.command(cls=Explained)(mcp)

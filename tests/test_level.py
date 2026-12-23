@@ -360,7 +360,8 @@ def test_the_command_says_what_it_left_out(kicad):
     ]
     text = runner.invoke(app, command)
     assert text.exit_code == 0
-    assert "left out 2 libraries of KiCad itself\n  Device, Resistor_SMD\n" in text.stdout
-    assert text.stdout.endswith("project sources are portable\n")
+    assert "is complete" in text.stdout and "symbols        1   from Mine\n" in text.stdout
+    assert "2 more libraries come with KiCad." in text.stdout
     again = runner.invoke(app, command)
-    assert "unchanged project sources are portable" in again.stdout
+    assert "is complete already" in again.stdout
+    assert "2 of the 3 libraries come with KiCad 10" in again.stdout

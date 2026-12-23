@@ -501,7 +501,8 @@ def test_a_clean_audit_says_how_much_was_compared_with_a_datasheet(five):
     assert five.codes() == []
     result = CliRunner().invoke(app, ["audit", str(five.workspace.root)])
     assert result.exit_code == 0
-    assert "audit clean; 3 placed parts checked, 2 against a datasheet" in result.stdout
+    assert "has nothing to fix" in result.stdout
+    assert "3 parts checked, 2 of them against a datasheet." in result.stdout
 
 
 def test_numbers_in_a_row_are_written_as_a_range(board):

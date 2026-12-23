@@ -93,11 +93,8 @@ def test_a_sheet_that_nothing_opens_may_have_been_forgotten(workspace):
 
     (workspace.project / "gold").mkdir()
     (workspace.project / "gold/broken.kicad_sch").write_text("(kicad_sch")
-    [finding] = audit_project(workspace.root).findings
-    assert finding.path == workspace.root
-    assert finding.message == (
-        "2 sheets are not reachable from board.kicad_sch: stray.kicad_sch and gold/broken.kicad_sch"
-    )
+    names = [finding.name for finding in audit_project(workspace.root).findings]
+    assert names == ["stray.kicad_sch", "gold/broken.kicad_sch"]
 
 
 @pytest.mark.parametrize(
