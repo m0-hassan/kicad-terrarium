@@ -6,7 +6,6 @@ that each pair is judged once, and checks everything around them.
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import suppress
@@ -14,12 +13,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from kicad_terrarium.core.datasheets import Datasheet, file_name, read_datasheets
-from kicad_terrarium.core.discover import (
-    cached_symbols,
-    find_lib_ids,
-    footprint_words,
-    placed_symbols,
-)
+from kicad_terrarium.core.definitions import Definition, read_definitions
+from kicad_terrarium.core.discover import find_lib_ids, footprint_words, placed_symbols
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     board_models,
@@ -53,80 +48,7 @@ from kicad_terrarium.core.sexpr import Node, SExprError
 from kicad_terrarium.core.sources import FOOTPRINTS, SYMBOLS, LibraryKind, edited_parts, kicads_own
 from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 
-_STACKED = re.compile(r"\[(.+)\]")
-_RANGE = re.compile(r"(\D*)(\d+)-(\D*)(\d+)")
-_LONGEST_RANGE = 1000
 _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
-
-
-def pin_numbers(written: str) -> set[str]:
-    """The pads one pin stands for. KiCad 10 writes stacked pins as ``[1,3-5]``."""
-    stacked = _STACKED.fullmatch(written)
-    if stacked is None:
-        return {written} if written else set()
-    numbers: set[str] = set()
-    for part in stacked[1].split(","):
-        item = part.strip()
-        span = _RANGE.fullmatch(item)
-        if span is None or span[1] != (span[3] or span[1]):
-            numbers.add(item)
-            continue
-        first, last = int(span[2]), int(span[4])
-        if not 0 <= last - first <= _LONGEST_RANGE:
-            numbers.add(item)
-            continue
-        numbers |= {f"{span[1]}{number}" for number in range(first, last + 1)}
-    return numbers
-
-
-def _pins(symbol: Node) -> dict[str, str]:
-    """A symbol's pins and their names. A pin drawn twice can have several, joined by a slash."""
-    names: dict[str, dict[str, None]] = {}
-    for pin in symbol.walk():
-        if pin.head == "pin":
-            name = pin.value_of("name") or ""
-            for number in pin_numbers(pin.value_of("number") or ""):
-                known = names.setdefault(number, {})
-                if name not in {"", "~"}:
-                    known[name] = None
-    return {number: "/".join(known) for number, known in names.items()}
-
-
-def cache_symbol_pins(sheet_text: str) -> dict[str, dict[str, str]]:
-    """The pins of each definition stored in a schematic, by its name there."""
-    return {name: _pins(symbol) for name, symbol in cached_symbols(sheet_text)}
-
-
-def unconnected_pins(sheet_text: str) -> dict[str, frozenset[str]]:
-    """The pins of each stored definition that KiCad shows as unconnected inside the part."""
-    found: dict[str, frozenset[str]] = {}
-    for name, symbol in cached_symbols(sheet_text):
-        types: dict[str, set[str | None]] = {}
-        for pin in symbol.walk():
-            if pin.head == "pin":
-                for number in pin_numbers(pin.value_of("number") or ""):
-                    types.setdefault(number, set()).add(pin.text())
-        found[name] = frozenset(
-            number for number, kinds in types.items() if kinds == {"no_connect"}
-        )
-    return found
-
-
-def mapped_symbols(sheet_text: str) -> set[str]:
-    """Definitions stored in a schematic that carry KiCad 11 pin maps, by name."""
-    return {
-        name for name, symbol in cached_symbols(sheet_text) if symbol.first("pin_maps") is not None
-    }
-
-
-def default_footprints(sheet_text: str) -> dict[str, str]:
-    """The footprint each stored definition brings along when it is placed again."""
-    return {
-        name: item.text(1) or ""
-        for name, symbol in cached_symbols(sheet_text)
-        for item in symbol.all("property")
-        if item.text() == "Footprint"
-    }
 
 
 def _sealed(footprint: FootprintId) -> FootprintId:
@@ -145,9 +67,7 @@ class AuditReport:
 class _Placement:
     sheet: Path
     item: PlacedSymbol
-    pins: dict[str, str] | None
-    unconnected: frozenset[str]
-    mapped: bool
+    definition: Definition | None
 
 
 @dataclass
@@ -187,9 +107,12 @@ class _Auditor:
         kicad = kicad_for_sheets(read_utf8(sheet) for sheet in tree.sheets)
         self.stock = stock_libraries(kicad)
         self.models = ModelChecker(self.files, self.setup, kicad)
-        self._check_copies(tree.sheets)
+        kept = {sheet: read_definitions(read_utf8(sheet)) for sheet in tree.sheets}
+        self._check_copies(kept)
         self._read_datasheets()
-        placements = [item for sheet in tree.sheets for item in self._placements(sheet)]
+        placements = [
+            item for sheet, known in kept.items() for item in self._placements(sheet, known)
+        ]
         self.report.symbols = len(placements)
         self.report.datasheet_parts = sum(
             self._datasheet(placement.item) is not None for placement in placements
@@ -211,12 +134,12 @@ class _Auditor:
         self._check_orphans({sheet.resolve() for sheet in tree.sheets})
         return self.report
 
-    def _check_copies(self, sheets: list[Path]) -> None:
+    def _check_copies(self, kept: dict[Path, dict[str, Definition]]) -> None:
         """Sheets that hold different versions of one library symbol."""
         known: dict[str, set[str]] = {}
-        for sheet in sheets:
-            for name, drawn in cache_symbol_pins(read_utf8(sheet)).items():
-                pins = set(drawn)
+        for sheet, definitions in kept.items():
+            for name, definition in definitions.items():
+                pins = set(definition.pins)
                 if ":" in name and known.setdefault(name, pins) != pins:
                     self.note(
                         "cache-conflict",
@@ -252,25 +175,16 @@ class _Auditor:
         names = file_name(item.value), file_name(item.symbol_id.name)
         return next((self.datasheets[name] for name in names if name in self.datasheets), None)
 
-    def _placements(self, sheet: Path) -> Iterator[_Placement]:
+    def _placements(self, sheet: Path, known: dict[str, Definition]) -> Iterator[_Placement]:
         """Parts that end up on the board, with one entry for all units of a part."""
-        text = read_utf8(sheet)
-        pins, unconnected = cache_symbol_pins(text), unconnected_pins(text)
-        mapped = mapped_symbols(text)
         seen: set[tuple[str, str, str]] = set()
-        for item in placed_symbols(text):
+        for item in placed_symbols(read_utf8(sheet)):
             self.named |= {file_name(item.value), file_name(item.symbol_id.name)}
             key = (item.reference, item.definition, item.footprint)
             if not item.on_board or item.dnp or item.reference.startswith("#") or key in seen:
                 continue
             seen.add(key)
-            yield _Placement(
-                sheet,
-                item,
-                pins.get(item.definition),
-                unconnected.get(item.definition, frozenset()),
-                item.remapped or item.definition in mapped,
-            )
+            yield _Placement(sheet, item, known.get(item.definition))
 
     def _check_containment(self, placements: list[_Placement], libraries: ResolutionResult) -> None:
         used = {item.item.footprint.partition(":")[0] for item in placements}
@@ -381,15 +295,10 @@ class _Auditor:
     def _defaults(placements: list[_Placement]) -> dict[tuple[str, str], Path]:
         """Each used symbol with the footprint it asks for, and the first sheet that has it."""
         found: dict[tuple[str, str], Path] = {}
-        for sheet in dict.fromkeys(item.sheet for item in placements):
-            parts = {
-                item.item.definition: str(item.item.symbol_id)
-                for item in placements
-                if item.sheet == sheet
-            }
-            for definition, value in default_footprints(read_utf8(sheet)).items():
-                if definition in parts:
-                    found.setdefault((parts[definition], value), sheet)
+        for placement in placements:
+            if placement.definition is not None and placement.definition.footprint is not None:
+                part = str(placement.item.symbol_id), placement.definition.footprint
+                found.setdefault(part, placement.sheet)
         return found
 
     def _kicad_has(self, library: str, name: str) -> bool:
@@ -472,7 +381,8 @@ class _Auditor:
             self.not_here[item.footprint] += 1
         if module is None and placed is None:
             return
-        if placement.pins is None:
+        definition = placement.definition
+        if definition is None:
             self.note(
                 "missing-cache-symbol",
                 f"{item.reference}: its sheet has no copy of the symbol {item.definition}, so "
@@ -480,7 +390,7 @@ class _Auditor:
                 placement.sheet,
             )
             return
-        if placement.mapped:
+        if item.remapped or definition.mapped:
             self.note(
                 "pin-map-not-checked",
                 f"{item.reference}: uses a KiCad 11 pin map, so its pins weren't compared "
@@ -491,9 +401,10 @@ class _Auditor:
             return
         datasheet = self._datasheet(item)
         footprint, name = FootprintId.parse(item.footprint), item.symbol_id.name
-        pair = Pair(name, placement.pins, footprint, text, datasheet, placement.unconnected, placed)
-        pins = frozenset(placement.pins.items())
-        same = (name, pins, placement.unconnected, footprint, datasheet and datasheet.path, placed)
+        pins, unconnected = definition.pins, definition.unconnected
+        pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed)
+        drawn = frozenset(pins.items()), unconnected
+        same = (name, drawn, footprint, datasheet and datasheet.path, placed)
         file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
 

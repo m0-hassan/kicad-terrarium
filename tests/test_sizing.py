@@ -1,16 +1,18 @@
 from decimal import Decimal
 
 import pytest
+from typer.testing import CliRunner
 
-from kicad_terrarium.core.discover import reassign_footprints
+from kicad_terrarium.cli import app
+from kicad_terrarium.core.config import Config
 from kicad_terrarium.core.models import SymbolId
 from kicad_terrarium.core.sizing import (
     SizingConfigError,
     choose_footprint,
+    chosen_rules,
     default_rules,
     parse_capacitance,
     parse_resistance,
-    rules_from_config,
 )
 from kicad_terrarium.core.workflows import plan_fit
 
@@ -145,20 +147,26 @@ def test_other_parts_are_not_the_business_of_fit():
 
 
 def test_custom_rules_override_footprints_thresholds_and_libraries():
-    rules = rules_from_config(
+    rules = chosen_rules(
+        "custom",
         {
             "resistor": "Resistor_SMD:R_0402_1005Metric",
-            "capacitor": [{"max": "100nF", "footprint": "small"}, {"footprint": "big"}],
+            "capacitor": [{"footprint": "Mine:Big"}, {"max": "100nF", "footprint": "Mine:Small"}],
             "libraries": ["Device", "MyParts"],
-        }
+        },
     )
     assert rules.resistor == "Resistor_SMD:R_0402_1005Metric"
-    assert _fit("Device:C", "10nF", rules) == "small"
-    assert _fit("MyParts:C", "1uF", rules) == "big"
+    assert _fit("Device:C", "10nF", rules) == "Mine:Small"
+    assert _fit("MyParts:C", "1uF", rules) == "Mine:Big"
 
 
-def test_rules_from_config_empty_falls_back_to_defaults():
-    assert rules_from_config({}) == default_rules()
+def test_custom_rules_take_what_they_leave_out_from_the_bundled_ones():
+    rules = chosen_rules("custom", {"resistor": "Mine:R"})
+    assert rules.resistor == "Mine:R"
+    assert rules.capacitor == default_rules().capacitor
+    assert rules.libraries == default_rules().libraries
+    with pytest.raises(SizingConfigError, match="no sizing rules"):
+        chosen_rules("custom", {})
 
 
 @pytest.mark.parametrize(
@@ -167,6 +175,10 @@ def test_rules_from_config_empty_falls_back_to_defaults():
         ({"resitor": "Special:Part"}, "unknown field.*resitor"),
         ({"capacitor": [{"mx": "1uF", "footprint": "A:B"}, {"footprint": "A:C"}]}, "unknown.*mx"),
         ({"capacitor": [{"max": "bad", "footprint": "A:B"}, {"footprint": "A:C"}]}, "not a valid"),
+        ({"capacitor": [{"max": 5, "footprint": "A:B"}, {"footprint": "A:C"}]}, "not a valid"),
+        ({"capacitor": [{"max": "0F", "footprint": "A:B"}, {"footprint": "A:C"}]}, "positive"),
+        ({"capacitor": {}}, "non-empty list"),
+        ({"capacitor": ["A:B"]}, "must be an object"),
         ({"capacitor": [{"max": "1uF", "footprint": "A:B"}]}, "catch-all"),
         (
             {
@@ -186,7 +198,7 @@ def test_rules_from_config_empty_falls_back_to_defaults():
 )
 def test_mistakes_in_custom_rules_are_errors(sizing, message):
     with pytest.raises(SizingConfigError, match=message):
-        rules_from_config(sizing, strict_footprints=True)
+        chosen_rules("custom", sizing)
 
 
 def _part(reference, value, *, footprint="", symbol="Device:R", extra=""):
@@ -216,34 +228,11 @@ def test_every_placement_counts_even_before_annotation(workspace):
     assert text.count("R_0603") == 2 and text.count('"Mine:R"') == 1
 
 
-SHEET = (
-    "(kicad_sch\n"
-    '\t(symbol\n\t\t(lib_id "Device:C_Small")\n'
-    '\t\t(property "Reference" "C1")\n\t\t(property "Value" "100nF")\n'
-    '\t\t(property "Footprint" "")\n\t)\n'
-    '\t(symbol\n\t\t(lib_id "Device:L")\n'
-    '\t\t(property "Reference" "L1")\n\t\t(property "Value" "15uH")\n'
-    '\t\t(property "Footprint" "")\n\t)\n)\n'
-)
-
-
-def test_reassign_footprints_fills_only_matched_and_reports():
-    rules = default_rules()
-
-    def decide(item):
-        return None if item.footprint else _fit(str(item.symbol_id), item.value, rules)
-
-    new_text, applied = reassign_footprints(SHEET, decide)
-    assert applied == [("C1", "Capacitor_SMD:C_0603_1608Metric")]
-    assert '(property "Footprint" "Capacitor_SMD:C_0603_1608Metric")' in new_text
-    assert '(lib_id "Device:L")' in new_text
-
-
-def test_reassign_footprints_leaves_assigned_alone():
-    filled = SHEET.replace('(property "Footprint" "")', '(property "Footprint" "keep")', 1)
-
-    def decide(item):
-        return None if item.footprint else "SHOULD_NOT_APPLY"
-
-    _, applied = reassign_footprints(filled, decide)
-    assert ("C1", "SHOULD_NOT_APPLY") not in applied
+def test_fit_shows_the_whole_name_of_a_footprint_with_brackets(workspace, monkeypatch):
+    rules = {"resistor": "Mine:R_0603[hand]"}
+    settings = Config(sizing=rules, fit_profile="custom")
+    monkeypatch.setattr("kicad_terrarium.commands.common.load_config", lambda: settings)
+    workspace.root.write_text(f"(kicad_sch (lib_symbols) {_part('R1', '10k')})")
+    result = CliRunner().invoke(app, ["fit", str(workspace.root), "--dry-run"])
+    assert result.exit_code == 0
+    assert "1  Mine:R_0603[hand]" in result.stdout

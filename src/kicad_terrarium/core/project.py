@@ -70,7 +70,8 @@ def locate_root(root: Path) -> Path:
     return sheet
 
 
-def _settings(project_file: Path) -> dict[str, Any]:
+def project_settings(project_file: Path) -> dict[str, Any]:
+    """What a ``.kicad_pro`` file says. Some editors put a byte order mark before it."""
     try:
         settings = json.loads(read_utf8(project_file).removeprefix("\ufeff"))
     except ValueError as error:
@@ -84,7 +85,7 @@ def drawing_sheets(project_file: Path) -> list[str]:
     """The files that a project's schematic and board take their frame and title block from."""
     if not project_file.is_file():
         return []
-    settings = _settings(project_file)
+    settings = project_settings(project_file)
     editors = (settings.get(editor) for editor in ("schematic", "pcbnew"))
     named = (item.get("page_layout_descr_file") for item in editors if isinstance(item, dict))
     return sorted({file for file in named if isinstance(file, str) and file})
@@ -92,7 +93,7 @@ def drawing_sheets(project_file: Path) -> list[str]:
 
 def component_class_rules(project_file: Path) -> list[tuple[str, str]]:
     """Each component class with a condition that can name a footprint, as KiCad's own rule."""
-    settings = _settings(project_file).get("component_class_settings")
+    settings = project_settings(project_file).get("component_class_settings")
     assignments = settings.get("assignments") if isinstance(settings, dict) else None
     rules: list[tuple[str, str]] = []
     for item in assignments if isinstance(assignments, list) else []:
@@ -112,7 +113,7 @@ def _top_level_sheets(project_file: Path) -> tuple[list[Path], list[str]]:
     Older project files have no list and use ``<project>.kicad_sch``. KiCad also
     uses that file in place of a listed sheet that doesn't exist.
     """
-    schematic = _settings(project_file).get("schematic")
+    schematic = project_settings(project_file).get("schematic")
     entries = schematic.get("top_level_sheets") if isinstance(schematic, dict) else None
 
     default = project_file.with_suffix(".kicad_sch")

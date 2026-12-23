@@ -13,12 +13,14 @@ import plistlib
 import re
 import sys
 from collections.abc import Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
 from kicad_terrarium.core.discover import read_schematic
 from kicad_terrarium.core.io import content_digest, home_path, read_utf8
+from kicad_terrarium.core.project import project_settings
 
 VERSION_VARIABLE = "KICAD_TERRARIUM_KICAD"
 SHARE_VARIABLE = "KICAD_TERRARIUM_SHARE"
@@ -206,10 +208,8 @@ def _saved_settings(homes: list[_Home]) -> list[_Saved]:
     )
 
 
-def _saved_by(root: Path | None) -> KicadVersion | None:
+def _saved_by(root: Path) -> KicadVersion | None:
     """The KiCad version that last saved a schematic."""
-    if root is None or not root.is_file():
-        return None
     try:
         written = read_schematic(read_utf8(root)).value_of("generator_version")
     except (OSError, ValueError):
@@ -217,7 +217,7 @@ def _saved_by(root: Path | None) -> KicadVersion | None:
     return KicadVersion.parse(written) if written else None
 
 
-def _choose_settings(root: Path | None, homes: list[_Home]) -> _Saved | None:
+def _choose_settings(root: Path, homes: list[_Home]) -> _Saved | None:
     """The version that was asked for, the project's own, or the newest release."""
     saved = _saved_settings(homes)
     asked = os.environ.get(VERSION_VARIABLE)
@@ -324,25 +324,21 @@ def _saved_variables(settings: Path, inputs: dict[Path, str | None]) -> dict[str
     return {key.strip(): value.strip() for key, value in values.items() if isinstance(value, str)}
 
 
-def _text_variables(root: Path | None) -> dict[str, str]:
+def _text_variables(root: Path) -> dict[str, str]:
     """The project's own text variables, which KiCad also accepts in paths."""
-    if root is None:
-        return {}
     project_file = root.with_suffix(".kicad_pro")
     if not project_file.is_file():
         return {}
     values: object = None
-    try:
-        values = json.loads(read_utf8(project_file)).get("text_variables")
-    except (OSError, ValueError, AttributeError):
-        pass
+    with suppress(OSError, ValueError):
+        values = project_settings(project_file).get("text_variables")
     found = {"PROJECTNAME": root.stem}
     if isinstance(values, dict):
         found.update({key: value for key, value in values.items() if isinstance(value, str)})
     return found
 
 
-def find_setup(root: Path | None, project_dir: Path | None = None) -> KicadSetup:
+def find_setup(root: Path) -> KicadSetup:
     """The KiCad setup for a project's root sheet.
 
     By default this is the version that last saved the project. The variables
@@ -374,7 +370,7 @@ def find_setup(root: Path | None, project_dir: Path | None = None) -> KicadSetup
     inputs: dict[Path, str | None] = {}
     if settings is not None:
         variables.update(_saved_variables(settings, inputs))
-    folder = project_dir or (root.parent if root is not None else Path.cwd())
+    text_variables = _text_variables(root)
     return KicadSetup(
-        folder, version, settings, share, variables, _text_variables(root), notes, inputs
+        root.parent, version, settings, share, variables, text_variables, notes, inputs
     )

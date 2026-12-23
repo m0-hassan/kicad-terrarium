@@ -1,10 +1,37 @@
-from kicad_terrarium.core.discover import find_lib_ids, sheet_files
+from kicad_terrarium.core.discover import (
+    find_lib_ids,
+    placed_symbols,
+    reassign_footprints,
+    sheet_files,
+)
 from kicad_terrarium.core.models import by_library
+
+SHEET = """(kicad_sch
+  (lib_symbols (symbol "Device:C" (property "Footprint" "") (pin (number "1"))))
+  (symbol (lib_id "Device:C")
+    (property "Reference" "C1") (property "Value" "100nF") (property "Footprint" ""))
+  (symbol (lib_id "Device:L")
+    (property "Reference" "L1") (property "Value" "15uH") (property "Footprint" "Mine:L")))
+"""
 
 
 def test_find_lib_ids_extracts_each_reference():
     text = '(kicad_sch (symbol (lib_id "Device:R")) (symbol (lib_id "Device:C")))'
     assert find_lib_ids(text) == ["Device:R", "Device:C"]
+
+
+def test_only_placements_count_as_parts_and_not_the_copies_of_their_symbols():
+    parts = [(str(part.symbol_id), part.reference, part.value) for part in placed_symbols(SHEET)]
+    assert parts == [("Device:C", "C1", "100nF"), ("Device:L", "L1", "15uH")]
+    assert [part.footprint for part in placed_symbols(SHEET)] == ["", "Mine:L"]
+
+
+def test_a_new_footprint_changes_that_placement_and_nothing_else():
+    chosen = {"C1": "Mine:C", "L1": "Mine:L"}
+    text, applied = reassign_footprints(SHEET, lambda part: chosen.get(part.reference))
+    assert applied == [("C1", "Mine:C")]
+    head, tail = SHEET.split('"100nF") (property "Footprint" "")')
+    assert text == f'{head}"100nF") (property "Footprint" "Mine:C"){tail}'
 
 
 def test_used_parts_are_grouped_by_their_library():
