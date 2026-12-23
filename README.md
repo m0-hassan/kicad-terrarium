@@ -1,6 +1,13 @@
-# kicad-terrarium
+<p align="center">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/logo.webp" width="300" alt="A circuit board on a round bed of moss">
+</p>
 
-**Send someone your KiCad project, and every part in it works on their computer too.**
+<h1 align="center">kicad-terrarium</h1>
+
+<p align="center">
+  <b>Your KiCad project, complete on any computer.</b><br>
+  A CLI and MCP server that verifies and seals your PCB design in one repository.
+</p>
 
 A KiCad project uses symbols, footprints and 3D models from libraries on *your* computer.
 `kt` finds the ones that other people don't have, copies them into the project, and checks
@@ -8,7 +15,10 @@ that nothing is missing. It also tells you when a symbol, its footprint and the 
 don't agree. It is for everyone who shares KiCad projects: with a team, a client, a
 manufacturer, or everybody on GitHub.
 
-![kt verify finds two borrowed libraries, kt seal copies them in, kt verify passes](https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/first-run.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/seal-dark.webp">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/seal-light.webp" alt="One board, two halves. On the left, kt verify marks the parts that come from the folder ../parts. On the right, after kt seal, the parts are in library/terrarium.">
+</picture>
 
 - **`kt verify`** says what others would miss. It doesn't need KiCad, so it can run on every push.
 - **`kt seal`** copies those parts into the project. `--dry-run` shows the changes first. kt keeps
@@ -106,7 +116,7 @@ kt browse
 draw anything. Open the schematic, place the symbol under the name `pluck` printed
 (here `Terrarium__sensors:SHT41`), finish the design, save, and close the editors.
 
-**4. Seal before a handoff.**
+**4. Seal the project and check it before a handoff.**
 
 ```bash
 kt fit --dry-run          # optional: fill in empty R and C footprints by fixed rules
@@ -133,9 +143,14 @@ copy of that library, or pick another part, and run it again.
 no pin uses, diodes that would be fitted backwards, and chips whose pads run the wrong way
 round. It treats every part alike, whether you, a converter or an AI assistant made it.
 
-![A symbol with five pins on a footprint with six pads. The supply goes to pad 5, the chip takes it on pad 6, and kt audit reports that pad 6 has no pin.](https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/audit.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/audit-dark.webp">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/audit-light.webp" alt="The symbol of an OPA320 above a SOT-23-6 footprint. Five pins lead to five pads. Nothing leads to pad 6.">
+</picture>
 
-KiCad's own checks report nothing here, because every pin has a pad.
+This symbol is for a chip with five pins, and the footprint for one with six. KiCad's own checks
+don't report it, because every pin has a pad, and it costs a new board if nobody notices. kt
+checks every part, every time. For a board with 127 parts that takes about half a second.
 
 A symbol and a footprint can also be wrong together. To catch that, copy the pin table from
 the datasheet into `datasheets/<part>.json`:
@@ -173,7 +188,12 @@ call tools. It needs Python 3.11 or newer and one more package:
 pipx install --force "kicad-terrarium[mcp]"
 ```
 
-Add it to Claude Code or Codex with one command:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/assistant-dark.webp">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/assistant-light.webp" alt="Check the board before I order it. The assistant runs audit and verify and answers: Don't order it yet, U303 and U304 have the wrong footprint. Lines lead from the two names to the parts on the board.">
+</picture>
+
+This is a real session, shortened. Add the server to Claude Code or Codex with one command:
 
 ```bash
 claude mcp add --scope user kicad-terrarium -- kt mcp
@@ -222,7 +242,7 @@ colours go before the command:
 
 ```bash
 kt --color never audit
-kt --theme light browse
+kt --theme light
 kt --version
 ```
 

@@ -16,8 +16,8 @@ from kicad_terrarium.presentation import ColorMode, render_banner
 app = typer.Typer(
     name="kicad-terrarium",
     help=(
-        "A fast, local-first KiCad library workflow: find custom symbols in a few "
-        "keystrokes, then seal and audit a self-contained professional handoff."
+        "Your KiCad project, complete on any computer. kt finds the parts that others don't "
+        "have, copies them into the project, and checks that pins, pads and datasheets match."
     ),
     epilog=(
         "Exit codes: 0 done, or only warnings; 1 a check found a problem, or seal left one; "
@@ -47,12 +47,12 @@ def main(
     color: ColorMode = typer.Option(
         ColorMode.AUTO,
         "--color",
-        help="Color policy: auto, always, or never (NO_COLOR is respected).",
+        help="When to use colors: auto, always, or never. NO_COLOR works too.",
     ),
     theme: Theme | None = typer.Option(
         None,
         "--theme",
-        help="Background-aware botanical palette: auto, dark, or light.",
+        help="Colors of the banner, for a dark or a light terminal: auto, dark, or light.",
     ),
 ) -> None:
     """Configure output once, before dispatching a command."""
@@ -66,7 +66,7 @@ def main(
             console().print(render_banner(theme or _saved_theme()))
         console().print(
             f"kicad-terrarium {__version__}  "
-            "[dim]custom symbols in; self-contained projects out[/dim]"
+            "[dim]your KiCad project, complete on any computer[/dim]"
         )
         console().print("kt --help lists the commands")
 

@@ -52,14 +52,14 @@ def _choose_source(source: Path, symbol: str, library: str | None) -> SymbolSour
 def list_(
     target: Path | None = typer.Argument(
         None,
-        help="Library/vault/project to inspect; omit to list configured projects.",
+        help="A library, vault, or project to look into. Without it, kt lists your projects.",
     ),
     everything: bool = typer.Option(
         False, "--all", help="Include projects in backup folders and ignored folders."
     ),
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """List configured projects or symbols in packed, unpacked, or nested libraries."""
+    """List projects, libraries, or symbols without opening KiCad."""
     if target is None:
         config = load_user_config()
         missing = [folder for folder in config.project_roots if not folder.is_dir()]
@@ -97,26 +97,26 @@ def list_(
 
 
 def pluck(
-    symbol: str = typer.Argument(..., help="Symbol name to copy into the project."),
+    symbol: str = typer.Argument(..., help="The symbol's name."),
     from_: Path | None = typer.Option(
         None,
         "--from",
-        help="Source file, unpacked library, vault folder, or project; defaults to your vault.",
+        help="Where it is: a library, a vault, or a project; defaults to your vault.",
     ),
     from_library: str | None = typer.Option(
         None,
         "--from-library",
-        help="Resolve a duplicate by nickname or nested path (sensors/environmental).",
+        help="Which library, if several have it, for example sensors/environmental.",
     ),
     into: Path | None = typer.Option(
         None,
         "--into",
-        help="Destination project; defaults to the project here.",
+        help="The project to copy it into; defaults to the project here.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Bring one reusable symbol into a project in a few keystrokes."""
+    """Copy a symbol, and those it is derived from, into a project."""
     config = load_user_config()
     source_path = from_ or config.vault
     if source_path is None:
@@ -143,26 +143,26 @@ def execute_pluck(source: SymbolSource, root: Path, *, dry_run: bool = False) ->
 
 
 def sprout(
-    symbol: str = typer.Argument(..., help="Symbol name to add to your vault."),
+    symbol: str = typer.Argument(..., help="The symbol's name."),
     from_: Path | None = typer.Option(
         None,
         "--from",
-        help="Source library/project; defaults to the project here.",
+        help="Where it is: a library or a project; defaults to the project here.",
     ),
     from_library: str | None = typer.Option(
         None,
         "--from-library",
-        help="Resolve a duplicate by nickname or nested path (sensors/environmental).",
+        help="Which library, if several have it, for example sensors/environmental.",
     ),
     library: str | None = typer.Option(
         None,
         "--library",
-        help="Vault sub-library, optionally nested (for example sensors/environmental).",
+        help="Which library of the vault gets it, for example sensors/environmental.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Promote a project symbol into your reusable vault."""
+    """Copy a project's symbol into your vault."""
     config = load_user_config()
     if config.vault is None:
         fail("no vault configured; run 'kt init'")
@@ -214,7 +214,7 @@ def _print_sealed_library(library: SealedLibrary, *, dry_run: bool) -> None:
 def seal(
     root: Path | None = typer.Argument(
         None,
-        help="Root .kicad_sch or project directory; defaults to the project here.",
+        help="The project's folder or its top .kicad_sch; defaults to the project here.",
     ),
     level: Level = typer.Option(
         DEFAULT_LEVEL,

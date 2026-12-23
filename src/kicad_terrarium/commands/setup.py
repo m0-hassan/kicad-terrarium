@@ -69,16 +69,16 @@ def init(
     vault: Path | None = typer.Option(
         None,
         "--vault",
-        help="Reusable .kicad_sym file or folder of nested sub-libraries.",
+        help="Your vault: a folder for your libraries, or one .kicad_sym file.",
     ),
     projects: str | None = typer.Option(
         None,
         "--projects",
-        help="Comma-separated folders containing KiCad projects.",
+        help="Folders with your KiCad projects, separated by commas.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
 ) -> None:
-    """Configure a file/folder vault and the roots searched by list/browse."""
+    """Choose your vault and the folders with your projects."""
     existing = load_user_config(allow_relative=True)
     if vault is not None or projects is not None:
         selected_vault = _full_path(vault) if vault is not None else existing.vault
@@ -129,17 +129,19 @@ def init(
 
 
 def fit(
-    root: Path | None = typer.Argument(None, help="Project; defaults to the project here."),
+    root: Path | None = typer.Argument(
+        None, help="The project's folder or its top .kicad_sch; defaults to the project here."
+    ),
     profile: str | None = typer.Option(
         None,
         "--profile",
-        help="hand-solder or custom; defaults to the configured profile.",
+        help="The rules to use: hand-solder or custom; defaults to the saved ones.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the exact plan; write nothing."),
     precise: bool = typer.Option(False, "--precise", help="List every component."),
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Fill empty resistor/non-polar-C footprints with a named policy."""
+    """Fill in empty footprints of resistors and capacitors by fixed rules."""
     project = resolve_root(root)
     config = load_user_config(allow_relative=True)
     with fail_on_error():

@@ -33,16 +33,16 @@ LEVEL_OPTION = typer.Option(
 def scan(
     path: Path | None = typer.Argument(
         None,
-        help="Root .kicad_sch or project directory; defaults to the project here.",
+        help="The project's folder or its top .kicad_sch; defaults to the project here.",
     ),
     precise: bool = typer.Option(
         False,
         "--precise",
-        help="List exact symbol names instead of only per-library counts.",
+        help="Name the symbols of each library too.",
     ),
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Show the symbol libraries used across every reachable sheet."""
+    """Show the libraries and symbols that a project uses."""
     root = resolve_root(path)
     with fail_on_error("scan project"):
         result = scan_project(root)
@@ -63,13 +63,13 @@ def scan(
 def audit(
     root: Path | None = typer.Argument(
         None,
-        help="Root .kicad_sch or project directory; defaults to the project here.",
+        help="The project's folder or its top .kicad_sch; defaults to the project here.",
     ),
     precise: bool = typer.Option(False, "--precise", help="Show every finding."),
     level: Level = LEVEL_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Expose physical handoff risks across footprints, pins/pads, sheets, and models."""
+    """Check that symbols, footprints and datasheets match, and find lost sheets and models."""
     project = resolve_root(root)
     with fail_on_error("audit project"):
         result = audit_project(project, level)
@@ -102,12 +102,12 @@ def audit(
 def verify(
     root: Path | None = typer.Argument(
         None,
-        help="Root .kicad_sch or project directory; defaults to the project here.",
+        help="The project's folder or its top .kicad_sch; defaults to the project here.",
     ),
     level: Level = LEVEL_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Prove that every used symbol, footprint, and 3D model travels or comes with KiCad."""
+    """Check that every used part is in the project or comes with KiCad."""
     project = resolve_root(root)
     result = verify_project(project, level)
     for diagnostic in result.diagnostics:

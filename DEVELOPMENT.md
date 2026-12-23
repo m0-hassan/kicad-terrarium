@@ -567,7 +567,9 @@ pad a mapped pin belongs to, so it says that it didn't compare them.
 - `docs/ci.md` is run by `tests/test_docs.py`, except for the download in its second script.
   Follow `docs/jlc2kicad.md` by hand with real converter output before a release, because the
   converter's format can change.
-- The README's pictures show real output. Record them again when that output changes.
+- The README's pictures show a real board, real folders and a real answer of an assistant. Draw
+  them again when a command or a folder gets another name. Each has a dark and a light version,
+  because GitHub can switch between them. PyPI only shows the light one.
 - PyPI shows the README without its folder, so its links and pictures need full addresses.
 - Do not commit `build/`, `dist/`, egg-info, caches, demo projects, lock files,
   or user configuration.

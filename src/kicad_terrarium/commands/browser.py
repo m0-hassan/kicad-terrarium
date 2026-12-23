@@ -216,10 +216,10 @@ def browse(
     into: Path | None = typer.Option(
         None,
         "--into",
-        help="Destination project; defaults to the project here.",
+        help="The project to copy into; defaults to the project here.",
     ),
 ) -> None:
-    """Search and browse vault/project symbols, then pluck or sprout one."""
+    """Search the vault and your projects on a full screen, and copy parts with a few keys."""
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         fail("browse needs an interactive input/output terminal; use list/pluck/sprout")
     root = resolve_root(into, writing=True)
