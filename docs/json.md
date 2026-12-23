@@ -83,7 +83,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `invalid-schematic` | a sheet that can't be read |
 | `invalid-symbol-id` | a symbol name that isn't `Library:Name` |
 | `invalid-table` | a library table that KiCad can't read |
-| `lost-default-footprint` | a part whose default footprint other people don't have; it matters when the part is placed again |
+| `lost-default-footprint` | symbols whose default footprint other people don't have; it matters when one of them is placed again |
 | `mirrored-footprint` | a chip's pads are numbered clockwise, as if drawn from below |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |
 | `missing-footprint` | a used footprint isn't in its library |
@@ -96,7 +96,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `newer-stock-part` | one of KiCad's own parts that older releases don't have yet |
 | `nonportable-model` | a 3D model that others don't have: its path only works here, or it is in KiCad's folder but doesn't come with KiCad |
 | `nonportable-path` | a table path that only works on this computer |
-| `orphaned-sheet` | a sheet file that the project never opens |
+| `orphaned-sheet` | sheet files that the project never opens |
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |
 | `package-mismatch` | the footprint isn't the package that the datasheet file names |
 | `package-not-compared` | this computer lacks KiCad's own footprint for that package, or its file is damaged |

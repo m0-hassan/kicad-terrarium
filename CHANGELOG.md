@@ -113,6 +113,8 @@ can use it.
 - If a project has a folder called `Library`, `seal` on a Mac writes paths that work on Linux too.
 - A note such as "N/A" in the footprint field of a part that isn't on the board no longer
   stops `seal`.
+- `audit` says once what several parts or sheets have in common, and doesn't look for lost sheets
+  in the folders that KiCad 10 makes when it restores an older version.
 - An error about a damaged file names the file.
 - Boards saved by KiCad 9 with teardrop settings, and symbols in libraries rescued by KiCad 5,
   can be read.
