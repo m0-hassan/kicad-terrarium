@@ -300,3 +300,47 @@ def test_seal_preserves_a_project_footprint_library_and_localizes_its_model(tmp_
     assert "${KIPRJMOD}/library/terrarium/models/ProjectParts/" in module.read_text()
     assert verify_project(root).ok
     assert plan_seal(root).plan.changes == []
+
+
+def test_seal_copies_a_custom_model_behind_a_stock_variable(workspace, monkeypatch):
+    share = workspace.machine / "share"
+    (share / "3dmodels").mkdir(parents=True)
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
+    monkeypatch.setenv("KICAD10_3DMODEL_DIR", str(workspace.machine))
+    (workspace.machine / "mine.step").write_text("mine")
+    parts = workspace.machine / "Parts.pretty"
+    model = '(model "${KICAD10_3DMODEL_DIR}/mine.step")'
+    workspace.footprint(parts, "Pad", model)
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    workspace.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" {model}))')
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).diagnostics == []
+    assert "KICAD10_3DMODEL_DIR" not in workspace.board.read_text()
+    [copy] = (workspace.project / "library").rglob("*.step")
+    assert copy.read_text() == "mine"
+
+
+@pytest.mark.parametrize("placed", [True, False])
+def test_seal_keeps_the_model_of_a_footprint_as_jlc2kicad_writes_it(workspace, placed):
+    parts = workspace.machine / "footprint"
+    (parts / "packages3d").mkdir(parents=True)
+    (parts / "packages3d/part.step").write_text("ISO-10303-21;")
+    (parts / "Pad.kicad_mod").write_text(
+        '(module "Pad" (layer F.Cu) (tedit 6B2A3C12)\n'
+        "  (model packages3d/part.step\n    (offset (xyz 0 0 -0.0)) (scale (xyz 1 1 1))\n  )\n)"
+    )
+    workspace.table(("footprint", parts, ""), kind="fp", where="global")
+    workspace.library(workspace.project / "library/Parts.kicad_sym", "R")
+    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.kicad_sym", ""))
+    workspace.sheet("Parts:R", footprint="footprint:Pad")
+    if placed:
+        workspace.board.write_text(
+            '(kicad_pcb (footprint "footprint:Pad" (model "packages3d/part.step")))'
+        )
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).diagnostics == []
+    [model] = (workspace.project / "library").rglob("*.step")
+    [module] = (workspace.project / "library").rglob("*.kicad_mod")
+    inside = "${KIPRJMOD}/" + model.relative_to(workspace.project).as_posix()
+    assert inside in module.read_text()
+    assert not placed or inside in workspace.board.read_text()

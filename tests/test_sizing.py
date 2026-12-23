@@ -5,7 +5,6 @@ from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
 from kicad_terrarium.core.config import Config
-from kicad_terrarium.core.discover import reassign_footprints
 from kicad_terrarium.core.models import SymbolId
 from kicad_terrarium.core.sizing import (
     SizingConfigError,
@@ -227,39 +226,6 @@ def test_every_placement_counts_even_before_annotation(workspace):
     result.plan.apply()
     text = workspace.root.read_text()
     assert text.count("R_0603") == 2 and text.count('"Mine:R"') == 1
-
-
-SHEET = (
-    "(kicad_sch\n"
-    '\t(symbol\n\t\t(lib_id "Device:C_Small")\n'
-    '\t\t(property "Reference" "C1")\n\t\t(property "Value" "100nF")\n'
-    '\t\t(property "Footprint" "")\n\t)\n'
-    '\t(symbol\n\t\t(lib_id "Device:L")\n'
-    '\t\t(property "Reference" "L1")\n\t\t(property "Value" "15uH")\n'
-    '\t\t(property "Footprint" "")\n\t)\n)\n'
-)
-
-
-def test_reassign_footprints_fills_only_matched_and_reports():
-    rules = default_rules()
-
-    def decide(item):
-        return None if item.footprint else _fit(str(item.symbol_id), item.value, rules)
-
-    new_text, applied = reassign_footprints(SHEET, decide)
-    assert applied == [("C1", "Capacitor_SMD:C_0603_1608Metric")]
-    assert '(property "Footprint" "Capacitor_SMD:C_0603_1608Metric")' in new_text
-    assert '(lib_id "Device:L")' in new_text
-
-
-def test_reassign_footprints_leaves_assigned_alone():
-    filled = SHEET.replace('(property "Footprint" "")', '(property "Footprint" "keep")', 1)
-
-    def decide(item):
-        return None if item.footprint else "SHOULD_NOT_APPLY"
-
-    _, applied = reassign_footprints(filled, decide)
-    assert ("C1", "SHOULD_NOT_APPLY") not in applied
 
 
 def test_fit_shows_the_whole_name_of_a_footprint_with_brackets(workspace, monkeypatch):

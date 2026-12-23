@@ -1,45 +1,6 @@
 import pytest
 
 from kicad_terrarium.core.audit import audit_project
-from kicad_terrarium.core.discover import placed_symbols
-from kicad_terrarium.core.footprints import (
-    is_embedded_model_path,
-    is_stock_model_path,
-)
-
-SHEET = """(kicad_sch
-\t(lib_symbols
-\t\t(symbol "Comparator:TLV1872"
-\t\t\t(symbol "TLV1872_1_1"
-\t\t\t\t(pin (number "1")) (pin (number "10"))
-\t\t\t)
-\t\t)
-\t)
-\t(symbol
-\t\t(lib_id "Comparator:TLV1872")
-\t\t(property "Reference" "U1")
-\t\t(property "Footprint" "Package_SO:SOIC-8")
-\t)
-)
-"""
-
-
-def test_placed_symbols_skips_cache_and_reads_properties():
-    [symbol] = placed_symbols(SHEET)
-    assert symbol.reference == "U1"
-    assert str(symbol.symbol_id) == "Comparator:TLV1872"
-    assert symbol.footprint == "Package_SO:SOIC-8"
-
-
-def test_only_models_below_kicads_own_folder_are_stock_models():
-    assert is_stock_model_path("${KICAD10_3DMODEL_DIR}/b.wrl")
-    for path in (
-        "${KIPRJMOD}/library/3dmodels/a.step",
-        "${KICAD_PERSONAL_MODELS}/custom.step",
-        "/Users/someone/Downloads/c.step",
-    ):
-        assert not is_stock_model_path(path)
-    assert is_embedded_model_path("kicad-embed://custom.step")
 
 
 def _part(workspace, *, cache, placed="Parts:R", extra="", body='(pad "1" smd) (pad "2" smd)'):
