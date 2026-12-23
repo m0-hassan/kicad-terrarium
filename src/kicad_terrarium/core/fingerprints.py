@@ -10,13 +10,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import math
 import re
 from collections.abc import Iterable, Iterator
 
 from kicad_terrarium.core.discover import cached_symbols, is_hidden, placed_symbols
 from kicad_terrarium.core.footprints import board_footprints, read_board, read_footprint
-from kicad_terrarium.core.sexpr import Node, SExprError, parse
+from kicad_terrarium.core.measures import numbers
+from kicad_terrarium.core.sexpr import Node, parse
 
 FINGERPRINT_LENGTH = 3
 _STEPS_IN_A_SYMBOL = 10_000
@@ -34,21 +34,9 @@ def _shortened(traits: Iterable[Trait]) -> str:
     return base64.b64encode(hashlib.sha256(text.encode()).digest())[:FINGERPRINT_LENGTH].decode()
 
 
-def _numbers(node: Node | None, count: int) -> list[float]:
-    """The first numbers in a form, with zeros for the ones that aren't there."""
-    words = node.words if node is not None else []
-    try:
-        values = [float(word.text) for word in words if word.text != "oval"][:count]
-    except ValueError:
-        values = [math.nan]
-    if node is not None and not all(map(math.isfinite, values)):
-        raise SExprError(f"({node.head} ...) has something other than numbers")
-    return values + [0.0] * (count - len(values))
-
-
 def _place(node: Node | None, steps: int, side: int = 1) -> list[int]:
     """A point or a size in whole steps, the resolution that KiCad works with."""
-    x, y = _numbers(node, 2)
+    x, y = numbers(node, 2)
     return [round(x * steps), side * round(y * steps)]
 
 
@@ -116,7 +104,7 @@ def _pads(footprint: Node, turned: float = 0.0, side: int = 1) -> Iterator[Trait
     for pad in footprint.all("pad"):
         at, drill = pad.first("at"), pad.first("drill")
         width, height = _place(drill, _STEPS_ON_A_BOARD)
-        angle = side * (_numbers(at, 3)[2] - turned)
+        angle = side * (numbers(at, 3)[2] - turned)
         yield [
             *(pad.text(index) for index in range(3)),
             *_place(at, _STEPS_ON_A_BOARD, side),
@@ -155,7 +143,7 @@ def fingerprints_on_board(text: str, part: str) -> set[str]:
     for footprint in board_footprints(read_board(text)):
         if footprint.text() == part:
             whole = parse(text[footprint.start : footprint.end], everything=True)
-            turned = _numbers(whole.first("at"), 3)[2]
+            turned = numbers(whole.first("at"), 3)[2]
             side = -1 if whole.value_of("layer") == "B.Cu" else 1
             found.add(_shortened(_pads(whole, turned, side)))
     return found

@@ -35,6 +35,7 @@ src/kicad_terrarium/
   core/
     models.py              precise shared domain records
     sexpr.py               read-only tree that knows every value's source span
+    measures.py            the numbers in a form
     discover.py            placed symbols, sheets, exact footprint edits
     footprints.py          board links and exact model/footprint URI edits
     project.py             a project's root sheet and its sub-sheets

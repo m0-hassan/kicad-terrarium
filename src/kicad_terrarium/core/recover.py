@@ -36,10 +36,10 @@ from kicad_terrarium.core.footprints import (
 )
 from kicad_terrarium.core.formats import BOARD_VERSIONS, library_version_for
 from kicad_terrarium.core.matching import number_order, shortened
+from kicad_terrarium.core.measures import NUMBER
 from kicad_terrarium.core.placement import (
     IDENTIFIERS,
     LIBRARY_FIELDS,
-    NUMBER,
     OF_ONE_PART,
     OF_THE_PLACEMENT,
     BoardFacts,

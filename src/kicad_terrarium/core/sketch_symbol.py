@@ -10,6 +10,7 @@ from typing import Literal
 
 from kicad_terrarium.core.discover import is_hidden, symbol_name
 from kicad_terrarium.core.extract import SymbolDefinition
+from kicad_terrarium.core.measures import numbers
 from kicad_terrarium.core.sexpr import Node, parse
 from kicad_terrarium.core.strokes import Point
 
@@ -70,13 +71,9 @@ class Sketch:
         return sorted(pins, key=lambda pin: -pin.y if pin.is_beside else pin.x)
 
 
-def _number(node: Node, index: int = 0) -> float:
-    return float(node.text(index) or 0)
-
-
-def _point(node: Node, head: str) -> Point:
-    found = node.first(head)
-    return (_number(found), _number(found, 1)) if found is not None else (0.0, 0.0)
+def _point(form: Node | None) -> Point:
+    x, y = numbers(form, 2)
+    return x, y
 
 
 def _arc(start: Point, middle: Point, end: Point) -> list[Point]:
@@ -106,29 +103,28 @@ def _circle(middle: Point, radius: float) -> list[Point]:
 def _add_shapes(sketch: Sketch, unit: Node) -> None:
     for item in unit.children:
         if item.head == "rectangle":
-            sketch.boxes.append((_point(item, "start"), _point(item, "end")))
+            sketch.boxes.append((_point(item.first("start")), _point(item.first("end"))))
         elif item.head in {"polyline", "bezier"}:
             points = item.first("pts")
             if points is not None:
-                sketch.curves.append([(_number(xy), _number(xy, 1)) for xy in points.all("xy")])
+                sketch.curves.append([_point(xy) for xy in points.all("xy")])
         elif item.head == "circle":
-            radius = float(item.value_of("radius") or 0)
-            sketch.curves.append(_circle(_point(item, "center"), radius))
+            [radius] = numbers(item.first("radius"), 1)
+            sketch.curves.append(_circle(_point(item.first("center")), radius))
         elif item.head == "arc":
-            ends = (_point(item, head) for head in ("start", "mid", "end"))
-            sketch.curves.append(_arc(*ends))
+            start, middle, end = (_point(item.first(head)) for head in ("start", "mid", "end"))
+            sketch.curves.append(_arc(start, middle, end))
 
 
 def _pin(node: Node) -> SketchPin:
-    place = node.first("at")
-    x, y = _point(node, "at")
-    angle = round(_number(place, 2)) % 360 if place is not None else 0
+    x, y, angle = numbers(node.first("at"), 3)
+    [length] = numbers(node.first("length"), 1)
     name = _RAISED.sub(r"\1", _OVERLINED.sub(r"/\1", node.value_of("name") or ""))
     return SketchPin(
         x,
         y,
-        _SIDES[angle // 90 * 90],
-        float(node.value_of("length") or 0),
+        _SIDES[round(angle) % 360 // 90 * 90],
+        length,
         "" if name == "~" else name,
         node.value_of("number") or "",
         "inverted" in (node.text(1) or ""),

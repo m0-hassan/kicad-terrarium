@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 from kicad_terrarium.core.discover import file_version
 from kicad_terrarium.core.footprints import read_board
+from kicad_terrarium.core.measures import NUMBER, numbers
 from kicad_terrarium.core.sexpr import (
     Node,
     Replacement,
@@ -29,7 +30,6 @@ from kicad_terrarium.core.sexpr import (
 )
 
 _NM = 1_000_000
-NUMBER = re.compile(r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 LIBRARY_FIELDS = ("reference", "value", "datasheet", "description")
 OF_THE_PLACEMENT = frozenset(
     "at autoplace_cost180 autoplace_cost90 component_classes locked path placed sheetfile "
@@ -106,13 +106,6 @@ def one_level_out(text: str) -> str:
     return _ONE_LEVEL.sub("", text)
 
 
-def _numbers(form: Node | None, count: int) -> list[float]:
-    """The numbers in a form, with zeros for those that aren't there."""
-    words = form.words if form is not None else []
-    values = [float(word.text) for word in words if NUMBER.fullmatch(word.text)][:count]
-    return values + [0.0] * (count - len(values))
-
-
 def _coordinates(point: Node) -> list[Word]:
     """The two numbers of a point, and the angle if it has one."""
     numbers = [word for word in point.words if NUMBER.fullmatch(word.text)]
@@ -154,7 +147,7 @@ class PlacedFootprint:
         self.name = name
         self.board = board
         self.root = parse(text, "footprint", everything=True)
-        self.x, self.y, self.turned = _numbers(self.root.first("at"), 3)
+        self.x, self.y, self.turned = numbers(self.root.first("at"), 3)
         self.flipped = self.root.value_of("layer") == "B.Cu"
         grouped = self.root.first("group") is not None
         self.unwanted = OF_ONE_PART if grouped else OF_ONE_PART | IDENTIFIERS
@@ -239,7 +232,7 @@ class PlacedFootprint:
         parts = self._kept(item)
         at = item.first("at")
         if at is not None:
-            angle = _numbers(at, 3)[2] - self.turned
+            angle = numbers(at, 3)[2] - self.turned
             if self.flipped:
                 angle = -angle if item.head == "pad" else 180 - angle
             self._set_angle(at, angle)
@@ -280,7 +273,7 @@ class PlacedFootprint:
         """
         layer, angle, effects = (item.first(head) for head in ("layer", "angle", "effects"))
         if item.head == "fp_text_box":
-            turned = _written((180 - _numbers(angle, 1)[0]) % 360)
+            turned = _written((180 - numbers(angle, 1)[0]) % 360)
             if angle is not None and angle.words:
                 self._write(angle.words[0], turned)
             else:
