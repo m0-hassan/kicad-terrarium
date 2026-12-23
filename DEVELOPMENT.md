@@ -47,6 +47,7 @@ src/kicad_terrarium/
     resolve.py             library tables and what each nickname leads to
     verify.py              deep source-completeness proof
     audit.py               parts, sheets and models before a handoff
+    definitions.py         pins and default footprint of the symbol copies in a sheet
     matching.py            whether a symbol, footprint and datasheet are one part
     pads.py                where pads are, and laying one footprint on another
     datasheets.py          the datasheet files of a project

@@ -1,10 +1,6 @@
 import pytest
 
-from kicad_terrarium.core.audit import (
-    audit_project,
-    cache_symbol_pins,
-    pin_numbers,
-)
+from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.discover import placed_symbols
 from kicad_terrarium.core.footprints import (
     is_embedded_model_path,
@@ -35,19 +31,6 @@ def test_placed_symbols_skips_cache_and_reads_properties():
     assert symbol.footprint == "Package_SO:SOIC-8"
 
 
-def test_cache_symbol_pins_collects_numbers_across_units():
-    assert cache_symbol_pins(SHEET) == {"Comparator:TLV1872": {"1": "", "10": ""}}
-
-
-def test_a_pin_that_two_units_name_differently_keeps_both_names():
-    pins = '(pin line (name "GND") (number "[1,2]")) (pin line (name "~") (number "3"))'
-    other = '(pin line (name "VSS") (number "2")) (pin line (name "GND") (number "1"))'
-    sheet = (
-        f'(kicad_sch (lib_symbols (symbol "L:X" (symbol "X_1_1" {pins}) (symbol "X_2_1" {other}))))'
-    )
-    assert cache_symbol_pins(sheet) == {"L:X": {"1": "GND", "2": "GND/VSS", "3": ""}}
-
-
 def test_only_models_below_kicads_own_folder_are_stock_models():
     assert is_stock_model_path("${KICAD10_3DMODEL_DIR}/b.wrl")
     for path in (
@@ -57,20 +40,6 @@ def test_only_models_below_kicads_own_folder_are_stock_models():
     ):
         assert not is_stock_model_path(path)
     assert is_embedded_model_path("kicad-embed://custom.step")
-
-
-@pytest.mark.parametrize(
-    ("written", "pads"),
-    [
-        ("7", {"7"}),
-        ("[1,3-5]", {"1", "3", "4", "5"}),
-        ("[A1-A3, B2]", {"A1", "A2", "A3", "B2"}),
-        ("[1-99999]", {"1-99999"}),
-        ("", set()),
-    ],
-)
-def test_a_stacked_pin_stands_for_all_its_pads(written, pads):
-    assert pin_numbers(written) == pads
 
 
 def _part(workspace, *, cache, placed="Parts:R", extra="", body='(pad "1" smd) (pad "2" smd)'):
