@@ -1,0 +1,262 @@
+"""The symbol half of ``kt seal``: libraries, their table, and the sheets' links to them."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+
+from kicad_terrarium.core.discover import find_lib_ids
+from kicad_terrarium.core.extract import (
+    SymbolConflictError,
+    SymbolDefinition,
+    assemble_library,
+    extends_closure,
+    merge_symbols,
+    pluck_symbols,
+)
+from kicad_terrarium.core.formats import unsupported_feature
+from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.kicad import KicadSetup
+from kicad_terrarium.core.kinds import SYMBOLS
+from kicad_terrarium.core.library import registered_library, source_definitions
+from kicad_terrarium.core.models import SymbolId, by_library
+from kicad_terrarium.core.recover import RecoveryError, SymbolCopies
+from kicad_terrarium.core.repoint import CacheConflictError, repoint_libraries
+from kicad_terrarium.core.sources import (
+    SealedLibrary,
+    SealGroup,
+    SourceCase,
+    SourceTables,
+    UsedLibrary,
+    WorkflowError,
+    plan_sources,
+    refuse_shared_change,
+)
+from kicad_terrarium.core.stock import StockLibraries
+from kicad_terrarium.core.tables import validate_library_nickname
+
+Definitions = Mapping[str, SymbolDefinition]
+
+
+def refuse_unsupported(definitions: Definitions, action: str) -> None:
+    for name, definition in definitions.items():
+        feature = unsupported_feature(definition.block)
+        if feature is not None:
+            raise WorkflowError(f"{name} uses {feature}, which kt can't {action} safely yet")
+
+
+def used_symbols(sheets: Mapping[Path, str]) -> dict[str, set[str]]:
+    """The placed symbols by library, once kt is sure that it understands each sheet."""
+    ids: list[str] = []
+    for sheet, text in sheets.items():
+        feature = unsupported_feature(text)
+        if feature is not None:
+            raise WorkflowError(f"{sheet.name} uses {feature}, which kt can't seal safely yet")
+        ids += find_lib_ids(text)
+    for value in ids:
+        try:
+            validate_library_nickname(SymbolId.parse(value).library)
+        except ValueError as error:
+            raise WorkflowError(str(error)) from error
+    return by_library(ids)
+
+
+class SymbolSeal:
+    """Everything about a project's symbols that ``kt seal`` changes, step by step.
+
+    ``wanted`` has the names of the used symbols by library. With ``stock``, the libraries
+    that KiCad itself ships stay outside.
+    """
+
+    def __init__(
+        self,
+        sheets: Mapping[Path, str],
+        wanted: Mapping[str, set[str]],
+        plan: OperationPlan,
+        setup: KicadSetup,
+        stock: StockLibraries | None,
+    ) -> None:
+        self.sheets = sheets
+        self.wanted = wanted
+        self.plan = plan
+        self.tables = SourceTables(SYMBOLS, setup, plan)
+        self.sources = plan_sources(self.tables, wanted, stock, sheets.values())
+        self.copies = SymbolCopies(sheets)
+
+    def write_libraries(self) -> list[SealedLibrary]:
+        """Plan every library that the project needs inside, the user's own ones first."""
+        libraries = [self._keep(used) for used in self.sources.owned]
+        return libraries + [self._build(group) for group in self.sources.groups.values()]
+
+    def _keep(self, used: UsedLibrary) -> SealedLibrary:
+        """Keep a user's library where it is, and only bring in the used symbols it lacks."""
+        assert used.path is not None
+        wanted = self.wanted[used.nickname]
+        definitions = self._read(used.nickname, used.path)
+        own = self._from_sheets(wanted, definitions, {used.nickname: wanted})
+        lost = {name: item for name, item in own.items() if name not in definitions}
+        needed, missing = pluck_symbols({**definitions, **lost}, wanted)
+        if missing:
+            raise WorkflowError(
+                f"{used.nickname}: {used.path} lacks {', '.join(sorted(missing))}, which used "
+                "symbols need; add it in KiCad's symbol editor, and seal again"
+            )
+        refuse_unsupported(needed, "seal")
+        if lost:
+            self._add(used.nickname, used.path, lost)
+        return SealedLibrary(
+            SYMBOLS,
+            used.nickname,
+            len(wanted),
+            len(definitions) + len(lost),
+            bool(lost) or used.nickname in self.sources.table.rows,
+            (used.nickname,),
+            recovered=tuple(f"{used.nickname}:{name}" for name in lost),
+            registered=used.path if used.case is SourceCase.UNREGISTERED else None,
+        )
+
+    def _add(self, nickname: str, library: Path, lost: Definitions) -> None:
+        """Give a library that the user keeps in the project the used symbols it lacks."""
+        if library.is_dir():
+            raise WorkflowError(
+                f"{nickname}: {library} lacks {', '.join(lost)}, and it is an unpacked library, "
+                "which kt can't add to. In KiCad, choose Edit with Symbol Editor on a part that "
+                "uses it, save the symbol to this library with File > Save Copy As..., and seal "
+                "again"
+            )
+        refuse_shared_change(library, self.tables.other_users(library, ignoring={nickname}))
+        text = merge_symbols(self.plan.read_text(library), lost, library)
+        self.plan.write(library, text, f"add what {nickname} lacks")
+
+    def _build(self, group: SealGroup) -> SealedLibrary:
+        """Build a library of kt's own with exactly the symbols that the project uses."""
+        exists = group.destination.exists()
+        current = self._read(group.nickname, group.destination) if exists else {}
+        pools = {
+            member.nickname: self._read(member.nickname, member.path) if member.path else {}
+            for member in group.members
+        }
+        chosen, recovered = self._choose(group, current, pools)
+        refuse_unsupported(chosen, "seal")
+        if recovered:
+            self.sources.offer(group.nickname)
+        rebuilt = current.keys() != chosen.keys() or any(
+            not current[name].same_as(definition) for name, definition in chosen.items()
+        )
+        if rebuilt:
+            group.refuse_change()
+            text = assemble_library(chosen)
+            self.plan.write(group.destination, text, f"seal {group.nickname}")
+        held = set(current)
+        retired = {path.resolve() for path in self.sources.retired}
+        for member in group.members:
+            if member.path is not None and member.path.resolve() in retired:
+                held |= set(pools[member.nickname])
+        renamed = any(self.sources.renamed.get(name) == group.nickname for name in group.sources)
+        replaced = (
+            name for name, item in chosen.items() if not current.get(name, item).same_as(item)
+        )
+        return SealedLibrary(
+            SYMBOLS,
+            group.nickname,
+            len(set().union(*(self.wanted[member.nickname] for member in group.members))),
+            len(chosen),
+            rebuilt or renamed,
+            group.sources,
+            origins=group.origins,
+            dropped=tuple(sorted(group.dropped)),
+            edited=tuple(group.edited),
+            recovered=tuple(recovered),
+            removed=tuple(sorted(held - set(chosen))),
+            replaced=tuple(sorted(replaced)),
+        )
+
+    def _choose(
+        self, group: SealGroup, current: Definitions, pools: Mapping[str, Definitions]
+    ) -> tuple[dict[str, SymbolDefinition], list[str]]:
+        """Take each used symbol from the library that was asked for it.
+
+        The other sources of the group only fill gaps, and the sheets' own copies only those
+        that are left then. Their IDs are the second result. When two libraries are both asked
+        for one name and define it differently, neither is right for every placement, so
+        nothing is chosen.
+        """
+        wanted = {member.nickname: self.wanted[member.nickname] for member in group.members}
+        chosen: dict[str, SymbolDefinition] = {}
+        recovered: list[str] = []
+        missing: set[str] = set()
+        clashes: set[str] = set()
+        for member in group.members:
+            names = wanted[member.nickname]
+            available = dict(pools[member.nickname])
+            for other in (current, *pools.values()):
+                available = {**other, **available}
+            own = {} if member.switched_off else self._from_sheets(names, available, wanted)
+            needed, absent = pluck_symbols({**available, **own}, names)
+            recovered += [f"{member.nickname}:{name}" for name in own]
+            missing |= absent
+            for name, definition in needed.items():
+                if not chosen.setdefault(name, definition).same_as(definition):
+                    clashes.add(name)
+        if missing:
+            raise WorkflowError(
+                f"{', '.join(group.sources)}: cannot seal missing definition(s): "
+                f"{', '.join(sorted(missing))}; {group.whereabouts}"
+            )
+        if clashes:
+            raise SymbolConflictError(
+                f"{' and '.join(group.sources)} define {', '.join(sorted(clashes))} differently, "
+                "and the project uses both. In KiCad, use Edit > Change Symbols... to move every "
+                "placement to one of them, save, and seal again"
+            )
+        everything = {name for names in wanted.values() for name in names}
+        ordered, _ = extends_closure(everything, {name: d.block for name, d in chosen.items()})
+        return {name: chosen[name] for name in ordered}, recovered
+
+    def _read(self, nickname: str, library: Path) -> dict[str, SymbolDefinition]:
+        """Every definition in a packed file or an unpacked library folder."""
+        if library.is_dir():
+            self.plan.list_folder(library, "*.kicad_sym")
+        return source_definitions(registered_library(nickname, library), self.plan.read_text)
+
+    def _from_sheets(
+        self, names: set[str], available: Definitions, wanted: Mapping[str, set[str]]
+    ) -> dict[str, SymbolDefinition]:
+        """The sheets' own copies of the symbols that no library here has, or not completely.
+
+        ``wanted`` has the names by the libraries that the project takes them from.
+        """
+        if not pluck_symbols(available, names)[1]:
+            return {}
+        found: dict[str, SymbolDefinition] = {}
+        for name in sorted(name for name in names if pluck_symbols(available, {name})[1]):
+            libraries = sorted(library for library, asked in wanted.items() if name in asked)
+            try:
+                copy = self.copies.library_part([f"{library}:{name}" for library in libraries])
+            except RecoveryError as error:
+                raise WorkflowError(
+                    f"{', '.join(libraries)}: cannot seal {name}. No library here has it, and "
+                    f"{error}"
+                ) from error
+            if copy is not None:
+                found[name] = copy
+        return found
+
+    def write_table(self) -> None:
+        """Register the copies, and drop those that an older version kept elsewhere."""
+        self.sources.table.write(self.plan, "register the copied symbol libraries")
+        for path in self.sources.retired:
+            self.plan.delete(path, "remove the copy that an older version made")
+
+    def repointed_sheets(self) -> dict[Path, str]:
+        """The sheets with the new names of the symbol libraries."""
+        texts: dict[Path, str] = {}
+        for sheet, text in self.sheets.items():
+            try:
+                texts[sheet] = repoint_libraries(text, self.sources.renamed)
+            except CacheConflictError as error:
+                raise WorkflowError(
+                    f"{sheet.name}: {error}. In KiCad, use Tools > Update Symbols from "
+                    "Library..., save, and seal again"
+                ) from error
+        return texts

@@ -1,7 +1,8 @@
 """Decide what sealing does with each library a project uses.
 
 Symbol and footprint libraries follow the same rules, so both halves of a seal
-plan share this module. It reads library tables and decides; it writes nothing.
+plan share this module. It reads the library tables and decides. The libraries
+themselves are up to ``core.seal_symbols`` and ``core.seal_footprints``.
 """
 
 from __future__ import annotations
@@ -169,7 +170,7 @@ class SealedLibrary:
 class TableEdit:
     """Rows to register and remove in one project library table."""
 
-    table_name: str
+    path: Path
     rows: dict[str, NewRow] = field(default_factory=dict)
     removed: set[str] = field(default_factory=set)
 
@@ -177,10 +178,16 @@ class TableEdit:
         """The edited table, or None when it can stay as it is."""
         edited = text
         if edited is not None and self.removed:
-            edited = remove_rows(edited, self.table_name, self.removed)
+            edited = remove_rows(edited, self.path.name, self.removed)
         if self.rows:
-            edited = set_rows(edited, self.table_name, dict(sorted(self.rows.items())))
+            edited = set_rows(edited, self.path.name, dict(sorted(self.rows.items())))
         return edited if edited != text else None
+
+    def write(self, plan: OperationPlan, description: str) -> None:
+        """Plan the edited table, unless it can stay as it is."""
+        edited = self.apply(plan.read_text(self.path) if self.path.is_file() else None)
+        if edited is not None:
+            plan.write(self.path, edited, description)
 
 
 @dataclass
@@ -523,7 +530,7 @@ def plan_sources(
     if wanted and table.is_file() and not table.resolve().is_relative_to(tables.project_dir):
         raise WorkflowError(f"project {table.name} resolves outside the project")
     edited = tables.installed.edited(wanted, stock, documents) if stock is not None else {}
-    result = SealSources(TableEdit(tables.kind.table_name), edited=edited)
+    result = SealSources(TableEdit(table), edited=edited)
     for nickname, names in wanted.items():
         validate_library_nickname(nickname)
         if (
