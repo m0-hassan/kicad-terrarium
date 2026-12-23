@@ -109,6 +109,13 @@ def test_a_part_on_a_panel_has_the_pads_that_every_copy_has():
     }
 
 
+def test_a_loose_copy_beside_the_part_does_not_count():
+    linked = '(footprint "Parts:R" (property "Reference" "R3") (path "/1") (pad "1" smd))'
+    loose = '(footprint "Parts:R" (property "Reference" "R3"))'
+    for copies, pads in ((loose + linked, {"1"}), (loose + loose, set())):
+        assert placed_pads(read_board(f"(kicad_pcb {copies})")) == {("R3", "Parts:R"): pads}
+
+
 def test_a_pad_that_no_pin_uses_is_pointed_out_once_for_all_parts(opamps):
     [finding] = opamps.audit().findings
     assert (finding.level, finding.code) == ("warning", "pad-without-pin")

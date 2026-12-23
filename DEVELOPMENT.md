@@ -384,12 +384,13 @@ however often a board uses the two together.
 
 **The board's copy counts.** KiCad copies a footprint into the board when a part is placed, and
 that copy is what gets made. The library can change afterwards. KiCad renamed the shield pads of
-its USB-C sockets from `S1` to `SH`, and four of 29 public projects still had `S1` on the board,
-connected as it should be. So kt compares the pins with the board's copy, found by reference and
-footprint, and with the library only as long as the part isn't placed. If just the library's
-version lacks a pad, that is the warning `footprint-changed`, because updating the footprint would
-disconnect the pin. Checks that need the positions of pads read the library's file, because the
-board's copy is moved, turned and sometimes flipped.
+its USB-C sockets from `S1` to `SH`, for example. For such reasons 11 of the 13 errors about
+missing pads in 73 public projects were false: the pad was on the board, connected as it should be.
+So kt compares the pins with the board's copy, found by reference and footprint, and with the
+library only as long as the part isn't placed. If just the library's version lacks a pad, that is
+the warning `footprint-changed`, because updating the footprint would disconnect the pin. Checks
+that need the positions of pads read the library's file, because the board's copy is moved, turned
+and sometimes flipped.
 
 **Without a datasheet file** nothing says which package was meant, so a check may only
 report what is wrong for nearly every part:
