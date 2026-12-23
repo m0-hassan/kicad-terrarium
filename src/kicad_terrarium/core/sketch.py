@@ -21,7 +21,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from kicad_terrarium.core.discover import symbol_name
+from kicad_terrarium.core.discover import is_hidden, symbol_name
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.sexpr import Node, parse
 from kicad_terrarium.core.strokes import Canvas, Point
@@ -127,13 +127,6 @@ def _add_shapes(sketch: Sketch, unit: Node) -> None:
             sketch.curves.append(_arc(*ends))
 
 
-def _hidden(node: Node) -> bool:
-    """KiCad writes ``(hide yes)``; before version 9 it was the bare word ``hide``."""
-    return node.value_of("hide") == "yes" or any(
-        word.text == "hide" and not word.quoted for word in node.words
-    )
-
-
 def _pin(node: Node) -> SketchPin:
     place = node.first("at")
     x, y = _point(node, "at")
@@ -163,7 +156,7 @@ def read_sketch(name: str, definitions: Mapping[str, SymbolDefinition]) -> Sketc
         name = symbol_name(parent)
     for head, shown in (("pin_names", "names"), ("pin_numbers", "numbers")):
         option = symbol.first(head)
-        setattr(sketch, shown, option is None or not _hidden(option))
+        setattr(sketch, shown, option is None or not is_hidden(option))
     units = set()
     for part in symbol.all("symbol"):
         found = _UNIT.fullmatch(part.text() or "")
@@ -174,7 +167,7 @@ def read_sketch(name: str, definitions: Mapping[str, SymbolDefinition]) -> Sketc
         sketch.pin_count += len(part.all("pin"))
         if unit <= 1:
             _add_shapes(sketch, part)
-            sketch.pins += [_pin(pin) for pin in part.all("pin") if not _hidden(pin)]
+            sketch.pins += [_pin(pin) for pin in part.all("pin") if not is_hidden(pin)]
     sketch.units = max(1, len(units - {0}))
     sketch.description = fields.get("Description") or fields.get("ki_description") or ""
     sketch.footprint = fields.get("Footprint", "")

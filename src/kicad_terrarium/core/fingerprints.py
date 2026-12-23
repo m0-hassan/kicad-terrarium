@@ -14,7 +14,7 @@ import math
 import re
 from collections.abc import Iterable, Iterator
 
-from kicad_terrarium.core.discover import cached_symbols, placed_symbols
+from kicad_terrarium.core.discover import cached_symbols, is_hidden, placed_symbols
 from kicad_terrarium.core.footprints import board_footprints, read_board, read_footprint
 from kicad_terrarium.core.sexpr import Node, SExprError, parse
 
@@ -52,11 +52,6 @@ def _place(node: Node | None, steps: int, side: int = 1) -> list[int]:
     return [round(x * steps), side * round(y * steps)]
 
 
-def _is_hidden(pin: Node) -> bool:
-    hide = pin.first("hide")
-    return hide.text() != "no" if hide is not None else "hide" in {w.text for w in pin.words[2:]}
-
-
 def _label(pin: Node, head: str) -> str:
     written = pin.value_of(head) or ""
     return "" if written == "~" else written
@@ -72,7 +67,7 @@ def _pins(symbol: Node) -> Iterator[Trait]:
                 _label(pin, "number"),
                 _label(pin, "name"),
                 pin.text(),
-                pin.text() == "power_in" and _is_hidden(pin),
+                pin.text() == "power_in" and is_hidden(pin),
                 *_place(pin.first("at"), _STEPS_IN_A_SYMBOL),
             ]
 

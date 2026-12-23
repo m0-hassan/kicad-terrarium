@@ -123,7 +123,7 @@ def test_a_part_with_several_units_shows_the_first_and_counts_them():
     assert "A" in text and "B" not in text and "C" not in text
 
 
-@pytest.mark.parametrize("hide", ["(hide yes)", "hide"])
+@pytest.mark.parametrize("hide", ["(hide yes)", "(hide)", "hide"])
 def test_hidden_pins_names_and_numbers_stay_hidden(hide):
     pins = pin(-12.7, 2.54, 0, "SDA", 1) + pin(-12.7, 0, 0, "NC", 7, extra=hide)
     found = sketch(symbol("Chip", units={"0_1": BOX, "1_1": pins}))
