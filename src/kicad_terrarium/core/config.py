@@ -52,6 +52,7 @@ class Config:
     sizing: dict[str, Any] = field(default_factory=dict)
     fit_profile: str = "hand-solder"
     theme: Theme = Theme.AUTO
+    fern: bool = True
 
 
 def relative_paths(config: Config) -> list[Path]:
@@ -87,6 +88,7 @@ def parse_config(text: str) -> Config:
         "sizing",
         "fit_profile",
         "theme",
+        "fern",
     }
     unknown = sorted(set(raw) - allowed)
     if unknown:
@@ -116,6 +118,9 @@ def parse_config(text: str) -> Config:
         theme = Theme(raw.get("theme", "auto"))
     except ValueError as error:
         raise ConfigError("theme must be auto, dark, or light") from error
+    fern = raw.get("fern", True)
+    if not isinstance(fern, bool):
+        raise ConfigError("fern must be true or false")
 
     return Config(
         vault=_path(vault_value, "vault"),
@@ -124,6 +129,7 @@ def parse_config(text: str) -> Config:
         sizing=sizing,
         fit_profile=fit_profile,
         theme=theme,
+        fern=fern,
     )
 
 
@@ -142,6 +148,8 @@ def dump_config(config: Config) -> str:
         data["fit_profile"] = config.fit_profile
     if config.theme is not Theme.AUTO:
         data["theme"] = config.theme.value
+    if not config.fern:
+        data["fern"] = False
     return json.dumps(data, indent=2) + "\n"
 
 

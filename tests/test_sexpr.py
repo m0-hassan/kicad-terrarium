@@ -154,7 +154,12 @@ def test_no_code_looks_for_a_form_that_is_passed_over():
         for path in source.rglob("*.py")
     }
     reads_everything = {path for path, text in texts.items() if "everything=True" in text}
-    assert reads_everything == {"core/sexpr.py", "core/pads.py", "core/fingerprints.py"}
+    assert reads_everything == {
+        "core/sexpr.py",
+        "core/pads.py",
+        "core/fingerprints.py",
+        "core/sketch.py",
+    }
     used = {
         (path, name)
         for path in texts.keys() - reads_everything

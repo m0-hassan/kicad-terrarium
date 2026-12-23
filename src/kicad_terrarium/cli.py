@@ -59,7 +59,7 @@ def main(
     if version:
         typer.echo(f"kicad-terrarium {__version__}")
         raise typer.Exit()
-    configure(color)
+    configure(color, theme)
     ctx.call_on_close(forget_parsed)
     if ctx.invoked_subcommand is None:
         if sys.stdout.isatty():

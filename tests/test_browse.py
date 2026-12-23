@@ -54,16 +54,72 @@ def test_search_flattens_matching_leaves_and_keeps_actions():
     assert matches[0].action is pluck
 
 
+def test_the_right_key_opens_a_folder_and_never_does_anything_else():
+    b = make_browser()
+    assert b.open() is True
+    assert b.trail == ["Vault"]
+    assert b.open() is False
+    assert Browser(Screen("empty", [])).open() is False
+
+
+def test_typing_a_query_stays_on_one_screen():
+    b = make_browser()
+    b.enter()
+    for query in ("c", "co", "coax"):
+        b.search(query)
+    assert [item.label for item in b.screen.items] == ["Conn_Coaxial_INVERT"]
+    assert (b.screen.query, len(b.stack)) == ("coax", 3)
+    b.search("nothing like it")
+    assert b.selected is None
+    b.back()
+    assert b.trail == ["Vault"]
+
+
+def test_a_search_puts_names_before_places_and_wants_every_word():
+    tree = [
+        Item(
+            "Vault",
+            children=[
+                Item("amplifiers", children=[Item("INA333", action=pluck)]),
+                Item("other", children=[Item("Amplifier", action=pluck)]),
+            ],
+        )
+    ]
+    found = [(item.label, item.note) for item in search_items(tree, "ampl")]
+    assert found == [("Amplifier", "other"), ("INA333", "amplifiers")]
+    assert [item.label for item in search_items(tree, "INA ampl")] == ["INA333"]
+    assert search_items(tree, "  ") == []
+
+
 def test_every_row_of_a_search_names_its_exact_source(workspace, tmp_path):
     for name in ("library/a/Parts", "library/b/Parts", "other/Parts"):
         workspace.library(workspace.project / f"{name}.kicad_sym", "R")
     workspace.table(("Parts", "${KIPRJMOD}/other/Parts.kicad_sym", ""))
     config = Config(tmp_path / "vault", [workspace.project])
     tree = _build_browse_tree(config, tmp_path / "Target/target.kicad_sch", [])
-    labels = [item.label for item in search_items(tree.items, "parts")]
-    assert len(labels) == len(set(labels)) == 6
-    assert any("Pluck into Target as Terrarium__a__Parts:R" in label for label in labels)
-    assert any("board" in label and "[b/Parts]" in label for label in labels)
+    found = search_items(tree.items, "parts")
+    assert sorted(item.note for item in found) == [
+        "board/a/Parts",
+        "board/b/Parts",
+        "board/other/Parts",
+    ]
+    assert {item.label for item in found} == {"R"}
+    into, back = found[0].children
+    assert (into.label, into.note) == ("Pluck into Target", "Terrarium__a__Parts")
+    assert (back.label, back.note) == ("Sprout into vault", "Parts")
+
+
+def test_projects_of_the_same_name_are_told_apart_by_their_folder(workspace, tmp_path):
+    for place in ("boards/one", "boards/two", "boards/sensor"):
+        folder = tmp_path / place
+        workspace.library(folder / "library/Parts.kicad_sym", "A", "B")
+        name = "sensor" if place.endswith("sensor") else "main"
+        (folder / f"{name}.kicad_pro").write_text("{}")
+    config = Config(project_roots=[tmp_path / "boards"])
+    [projects] = _build_browse_tree(config, workspace.root, []).items
+    notes = {(item.label, item.note) for item in projects.children}
+    assert ("sensor", "2") in notes
+    assert {note.split("/")[-1] for label, note in notes if label == "main"} == {"one", "two"}
 
 
 def test_the_project_being_worked_on_is_not_offered_as_a_source(workspace):

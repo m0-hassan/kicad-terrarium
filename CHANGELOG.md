@@ -45,6 +45,9 @@ can use it.
 - Projects saved by KiCad 11 can be sealed and checked. This was tested with 11.0.0-rc1.
 - `docs/ci.md` has a GitHub Actions workflow that checks a project on every push, and
   `docs/jlc2kicad.md` shows how to use parts from JLC2KiCad.
+- `kt browse` has a new look. It draws the selected part with its pin names and numbers, and
+  says what the library says about it. The search shows results while you type. A fern moves in
+  the wind beside the list; `"fern": false` in the settings takes it out.
 - `examples/borrowed-parts` is a small project to try kt on.
 - `sprout` adds to the vault's library of the same name, also when it is in a subfolder.
 - `list` and `browse` leave out backup folders and what matches the new `project_ignore`

@@ -1,0 +1,210 @@
+import json
+import os
+import select
+import sys
+import time
+
+import pytest
+
+from kicad_terrarium.commands.view import LEAF, View, _press, compose
+from kicad_terrarium.core.browse import Browser, Item, Screen
+from kicad_terrarium.core.fern import Breeze
+from kicad_terrarium.core.library import LibrarySource, SymbolSource
+
+CHIP = """(symbol "SHT41"
+    (property "Footprint" "Sensors:DFN-4")
+    (property "Description" "Humidity and temperature sensor with a long story about itself")
+    (symbol "SHT41_0_1" (rectangle (start -7.62 5.08) (end 7.62 -5.08)))
+    (symbol "SHT41_1_1"
+        (pin bidirectional line (at -10.16 0 0) (length 2.54) (name "SDA") (number "1"))
+        (pin input line (at 10.16 0 180) (length 2.54) (name "SCL") (number "2"))))"""
+
+
+def nothing():
+    """Stands for whatever happens when a row is picked."""
+
+
+@pytest.fixture
+def browser(workspace, tmp_path):
+    library = workspace.library(tmp_path / "sensors.kicad_sym", CHIP, "Plain")
+    source = LibrarySource("sensors", (library,))
+    parts = [
+        Item(name, action=nothing, part=SymbolSource(name, source)) for name in ("SHT41", "Plain")
+    ]
+    folders = [Item("sensors", children=parts, note="2"), Item("empty", children=[], note="0")]
+    return Browser(Screen("", [Item("Vault", children=folders, note="2")]))
+
+
+@pytest.fixture
+def view():
+    return View("my-board", breeze=Breeze(1), time=9.0)
+
+
+def press(browser, view, *keys):
+    curses = pytest.importorskip("curses")
+    names = {"up": curses.KEY_UP, "down": curses.KEY_DOWN, "right": curses.KEY_RIGHT}
+    names |= {"left": curses.KEY_LEFT, "enter": "\n", "esc": "\x1b", "delete": "\x7f"}
+    results = [_press(browser, view, names.get(key, key), curses) for key in keys]
+    return results[-1]
+
+
+def test_the_first_page_names_the_project_and_the_keys(browser, view):
+    page = compose(browser, view, 100, 30)
+    lines = page.text().splitlines()
+    assert "kicad-terrarium" in lines[0] and lines[0].endswith("into my-board")
+    assert lines[2].startswith("  > Vault  2")
+    assert lines[-1] == "  enter open   / search   q quit"
+    assert sum(style >= LEAF for _char, style in page.cells.values()) > 200
+
+
+def test_a_part_is_shown_with_its_picture_and_what_the_library_says(browser, view):
+    browser.enter()
+    browser.enter()
+    text = compose(browser, view, 80, 24).text()
+    assert "Vault / sensors" in text
+    assert "SDA" in text and "SCL" in text
+    assert "Humidity and temperature sensor" in text
+    assert "2 pins  DFN-4" in text
+    assert "enter copy to my-board" in text
+
+
+def test_a_part_without_a_drawing_still_has_its_words(browser, view):
+    press(browser, view, "enter", "enter", "down")
+    text = compose(browser, view, 80, 24).text()
+    assert "> Plain" in text and "0 pins  no footprint" in text
+
+
+def test_a_part_that_cant_be_read_is_only_a_row(browser, view, tmp_path):
+    press(browser, view, "enter", "enter")
+    broken = SymbolSource("SHT41", LibrarySource("gone", (tmp_path / "gone.kicad_sym",)))
+    browser.selected.part = broken
+    text = compose(browser, view, 80, 24).text()
+    assert "> SHT41" in text and "pins" not in text
+
+
+def test_the_fern_can_be_switched_off_and_leaves_with_little_room(browser, view):
+    def leaves(columns, rows):
+        page = compose(browser, view, columns, rows)
+        return sum(style >= LEAF for _char, style in page.cells.values()) - len("kicad-terrarium")
+
+    assert leaves(80, 24) > 100
+    assert leaves(60, 24) == leaves(100, 14) == 0
+    view.fern = False
+    assert leaves(80, 24) == 0
+
+
+@pytest.mark.parametrize("size", [(38, 8), (45, 9), (64, 16), (80, 24), (200, 70)])
+def test_every_size_keeps_the_rows_and_the_keys(browser, view, size):
+    press(browser, view, "enter", "enter")
+    page = compose(browser, view, *size)
+    text = page.text()
+    assert "> SHT41" in text and "enter copy" in text
+    assert all(0 <= c < size[0] and 0 <= r < size[1] for c, r in page.cells)
+
+
+def test_a_window_that_is_too_small_says_so(browser, view):
+    assert compose(browser, view, 37, 20).text().strip() == "Make this window larger. q quits."
+    assert compose(browser, view, 90, 7).text().strip() == "Make this window larger. q quits."
+
+
+def test_a_long_list_scrolls_with_the_selection(view):
+    browser = Browser(Screen("", [Item(f"part {number}") for number in range(100)]))
+    browser.move(60)
+    text = compose(browser, view, 60, 20).text()
+    assert "> part 60" in text and "part 0" not in text
+    browser.move(39)
+    assert "> part 99" in compose(browser, view, 60, 20).text()
+
+
+def test_long_names_and_long_ways_are_shortened(view):
+    deep = Item("a-library-with-a-very-long-name-indeed", children=[Item("x" * 60, note="1")])
+    browser = Browser(Screen("", [Item("Vault", children=[Item("analog", children=[deep])])]))
+    for _level in range(3):
+        browser.enter()
+    lines = compose(browser, view, 80, 24).text().splitlines()
+    assert lines[2].startswith("  .. / a-library-with")
+    assert "xx.." in lines[4]
+
+
+def test_typing_searches_and_enter_goes_to_the_list_first(browser, view):
+    press(browser, view, "/", "s", "h", "x", "delete")
+    text = compose(browser, view, 80, 24).text()
+    assert "/ sh_" in text and "> SHT41" in text and "enter to the list" in text
+    assert press(browser, view, "enter") == (False, None)
+    assert press(browser, view, "enter") == (True, nothing)
+
+
+def test_letters_are_part_of_a_query_and_not_commands(browser, view):
+    assert press(browser, view, "/", "q", "j", "k", "/") == (False, None)
+    assert browser.screen.query == "qjk/"
+    assert "Nothing found." in compose(browser, view, 80, 24).text()
+    press(browser, view, "esc")
+    assert (browser.trail, view.typing) == ([], False)
+
+
+def test_escape_goes_back_one_step_and_leaves_at_the_top(browser, view):
+    press(browser, view, "enter", "enter")
+    assert press(browser, view, "esc") == (False, None)
+    assert browser.trail == ["Vault"]
+    assert press(browser, view, "esc", "esc") == (True, None)
+
+
+def test_the_right_key_never_copies(browser, view):
+    assert press(browser, view, "right", "right", "right", "right") == (False, None)
+    assert browser.selected.label == "SHT41"
+    assert press(browser, view, "left") == (False, None)
+    assert press(browser, view, "q") == (True, None)
+
+
+def test_the_lower_frond_makes_room_for_a_part_and_comes_back(browser, view):
+    view.pass_time(9.1, browser)
+    assert view.low == 1
+    press(browser, view, "enter", "enter")
+    for step in range(10):
+        view.pass_time(9.2 + step / 10, browser)
+    assert view.low == 0
+    press(browser, view, "esc")
+    view.pass_time(12, browser)
+    assert view.low == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no pseudo-terminals")
+@pytest.mark.parametrize("extra", [{}, {"NO_COLOR": "1"}, {"TERM": "xterm"}, {"TERM": "vt100"}])
+def test_browsing_in_a_real_terminal_copies_the_part(workspace, tmp_path, extra):
+    import fcntl
+    import pty
+    import struct
+    import termios
+
+    vault = workspace.library(tmp_path / "vault/sensors.kicad_sym", CHIP)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"vault": str(vault.parent)}))
+    child, terminal = pty.fork()
+    if child == 0:
+        os.chdir(workspace.project)
+        environment = {**os.environ, "TERM": "xterm-256color", **extra}
+        environment["KICAD_TERRARIUM_CONFIG"] = str(config)
+        run = "from kicad_terrarium.cli import app; app(prog_name='kt')"
+        os.execve(sys.executable, [sys.executable, "-c", run, "browse"], environment)
+    fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    shown = b""
+
+    def wait_for(text):
+        nonlocal shown
+        limit = time.monotonic() + 10
+        while text not in shown and time.monotonic() < limit:
+            if select.select([terminal], [], [], 0.2)[0]:
+                try:
+                    shown += os.read(terminal, 65536)
+                except OSError:
+                    break
+        assert text in shown
+
+    wait_for(b"Vault")
+    for text, keys in ((b"/ ", b"/"), (b"DFN-4", b"sht"), (b"copy", b"\r"), (b"done", b"\r")):
+        os.write(terminal, keys)
+        wait_for(text)
+    os.close(terminal)
+    _child, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) in (0, -1)
+    assert '"SHT41"' in (workspace.project / "library/terrarium/sensors.kicad_sym").read_text()

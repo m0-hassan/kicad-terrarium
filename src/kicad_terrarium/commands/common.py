@@ -16,7 +16,7 @@ import typer
 from rich.console import Console
 
 from kicad_terrarium.core import report
-from kicad_terrarium.core.config import CONFIG_PATH, Config, load_config, relative_paths
+from kicad_terrarium.core.config import CONFIG_PATH, Config, Theme, load_config, relative_paths
 from kicad_terrarium.core.io import MutationError, OperationPlan, home_path
 from kicad_terrarium.core.project import ProjectError, find_root, locate_root, require_own_root
 from kicad_terrarium.presentation import (
@@ -33,6 +33,7 @@ from kicad_terrarium.presentation import (
 @dataclass
 class Runtime:
     color: ColorMode = ColorMode.AUTO
+    theme: Theme | None = None
     console: Console | None = None
     error_console: Console | None = None
     json_command: str | None = None
@@ -56,13 +57,14 @@ JSON_OPTION = typer.Option(
 )
 
 
-def configure(color: ColorMode) -> None:
+def configure(color: ColorMode, theme: Theme | None = None) -> None:
     """Set up the output. Piped text on Windows can't hold every character, such as an ohm sign."""
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="backslashreplace")
     runtime.json_command = None
     runtime.color = color
+    runtime.theme = theme
     runtime.console = make_console(color)
     runtime.error_console = make_console(color, stderr=True)
 

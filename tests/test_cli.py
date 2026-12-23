@@ -22,10 +22,11 @@ def test_browsing_offers_the_vault_and_the_other_projects(workspace, tmp_path):
     assert _labels(in_vault) == ["MyPart"]
     [amplifier] = in_projects.children
     [widget] = amplifier.children
-    assert _labels(widget) == [
-        "Pluck into project as Terrarium__extras:Widget",
-        "Sprout into vault as extras",
+    assert [(choice.label, choice.note) for choice in widget.children] == [
+        ("Pluck into project", "Terrarium__extras"),
+        ("Sprout into vault", "extras"),
     ]
+    assert (in_vault.note, in_projects.note, amplifier.note) == ("1", "1", "1")
 
     for choice in widget.children:
         choice.action()

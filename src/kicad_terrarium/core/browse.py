@@ -10,16 +10,23 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from kicad_terrarium.core.library import SymbolSource
+
 Action = Callable[[], None]
 
 
 @dataclass
 class Item:
-    """A menu row: a submenu (``children``) or a leaf that carries an action."""
+    """A menu row: a submenu (``children``) or a leaf that carries an action.
+
+    ``note`` is said quietly beside the label. ``part`` is the symbol the row is about.
+    """
 
     label: str
     children: list[Item] | None = None
     action: Action | None = None
+    note: str = ""
+    part: SymbolSource | None = None
 
 
 @dataclass
@@ -27,10 +34,11 @@ class Screen:
     title: str
     items: list[Item]
     cursor: int = 0
+    query: str | None = None
 
 
 class Browser:
-    """A stack of screens with cursor movement, drill-in, and back."""
+    """A stack of screens with cursor movement, drill-in, search, and back."""
 
     def __init__(self, root: Screen) -> None:
         self.stack: list[Screen] = [root]
@@ -38,6 +46,15 @@ class Browser:
     @property
     def screen(self) -> Screen:
         return self.stack[-1]
+
+    @property
+    def selected(self) -> Item | None:
+        return self.screen.items[self.screen.cursor] if self.screen.items else None
+
+    @property
+    def trail(self) -> list[str]:
+        """The way from the first screen to this one."""
+        return [screen.title for screen in self.stack[1:]]
 
     def move(self, delta: int) -> None:
         """Move the cursor, wrapping at both ends (empty screens no-op)."""
@@ -52,34 +69,49 @@ class Browser:
             return True
         return False
 
+    def open(self) -> bool:
+        """Open the selected submenu; False if the row is something to do instead."""
+        item = self.selected
+        if item is None or item.children is None:
+            return False
+        self.stack.append(Screen(item.label, item.children))
+        return True
+
     def enter(self) -> Action | None:
         """Open the selected submenu (returns None), or return a leaf's action."""
-        if not self.screen.items:
-            return None
-        item = self.screen.items[self.screen.cursor]
-        if item.children is not None:
-            self.stack.append(Screen(item.label, item.children))
-            return None
-        return item.action
+        item = self.selected
+        return None if item is None or self.open() else item.action
+
+    def search(self, query: str) -> None:
+        """Show what matches. A query that is still being typed stays on one screen."""
+        found = search_items(self.stack[0].items, query)
+        if self.screen.query is not None:
+            self.stack.pop()
+        self.stack.append(Screen("search", found, query=query))
 
 
 def search_items(items: list[Item], query: str) -> list[Item]:
-    """Flatten matching leaves while preserving their original actions."""
-    needle = query.casefold().strip()
-    if not needle:
+    """Every matching part with its place as the note, such as ``analog/amplifiers``.
+
+    A part is one row, whatever can be done with it. All words have to occur in its
+    name or its place, and parts with a match in the name come first.
+    """
+    words = query.casefold().split()
+    if not words:
         return []
-    matches: list[Item] = []
+    named: list[Item] = []
+    placed: list[Item] = []
 
     def visit(rows: list[Item], trail: tuple[str, ...]) -> None:
         for item in rows:
-            if item.children is not None:
+            if item.children is not None and item.part is None:
                 visit(item.children, (*trail, item.label))
-            elif needle in item.label.casefold() or any(
-                needle in segment.casefold() for segment in trail
-            ):
-                context = " / ".join(trail)
-                label = f"{item.label}  [{context}]" if context else item.label
-                matches.append(Item(label, action=item.action))
+                continue
+            place = "/".join([*trail[1:], *([item.note] if item.note else [])])
+            name = item.label.casefold()
+            if all(word in name or word in place.casefold() for word in words):
+                match = Item(item.label, item.children, item.action, place, item.part)
+                (named if any(word in name for word in words) else placed).append(match)
 
     visit(items, ())
-    return matches
+    return named + placed

@@ -104,8 +104,8 @@ kt sprout SHT41 --from ~/Downloads/SHT41.kicad_sym --library sensors
 kt list ~/Documents/KiCad/terrarium-vault
 ```
 
-**2. Bring a part into a project.** Run these inside a project folder. `browse` lets
-you search, and Enter on a part copies it right away:
+**2. Bring a part into a project.** Run these inside a project folder. `browse` shows
+each part before you take it, and Enter copies it right away:
 
 ```bash
 kt pluck SHT41
@@ -226,7 +226,7 @@ the company that runs its model.
 | Command | Purpose |
 |---|---|
 | `init` | Choose your vault and the folders with your projects |
-| `browse` | Search the vault and your projects on a full screen, and copy parts with a few keys |
+| `browse` | Walk through the vault and your projects, look at a part, and copy it with a few keys |
 | `list` | List projects, libraries, or symbols without opening KiCad; `--all` adds backup copies |
 | `pluck` | Copy a symbol, and those it is derived from, into a project |
 | `sprout` | Copy a project's symbol into the vault |

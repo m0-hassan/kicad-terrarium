@@ -28,7 +28,8 @@ src/kicad_terrarium/
     inspect.py             scan, audit, verify
     transfer.py            list, pluck, sprout, seal
     setup.py               init and fit
-    browser.py             curses view/search; no transfer logic
+    browser.py             what browse offers; no transfer logic
+    view.py                what browse looks like, and its curses loop
     serve.py               starts the optional MCP server
   core/
     models.py              precise shared domain records
@@ -61,6 +62,9 @@ src/kicad_terrarium/
     io.py                  atomic plans, backups, locks, rollback
     workflows.py           complete preflighted mutation plans
     browse.py              pure navigation/search state
+    strokes.py             thin lines drawn with ordinary characters
+    sketch.py              a symbol as such a drawing, for the preview
+    fern.py                the fern beside the list, and its wind
     repoint.py             targeted library-reference edits
 ```
 
@@ -469,6 +473,18 @@ behavior.
 
 The curses browser remains a thin view over the pure navigation state in
 `core/browse.py`; symbol transfer belongs in workflows rather than the UI loop.
+`compose` in `commands/view.py` makes a whole page as plain data, so tests can read it without
+a terminal. The curses loop only paints pages and passes keys on.
+
+- Text keeps the terminal's own colours, because kt can't always tell a dark background from a
+  light one. Only the fern, the marks and the pins of a drawing are coloured.
+- The list and the drawing of a part always cover the fern. It needs 64 columns and 16 rows, so a
+  small window shows only the list. It stands still after 90 seconds without a key, and then kt
+  uses no processor time at all.
+- Only Enter copies. The right arrow opens folders, and Enter while typing a search goes to the
+  list first, so nobody copies a part that they haven't seen selected.
+- A drawing uses the grid of KiCad's symbols: one row for 2.54 mm and one column for 1.27 mm.
+  A symbol that can't be drawn leaves out the picture and never stops the browser.
 
 ## Quality gate
 

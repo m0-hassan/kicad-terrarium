@@ -44,6 +44,7 @@ def test_dump_omits_unset_fields():
         ('{"fit_profile":"magic"}', "hand-solder or custom"),
         ('{"theme":"papyrus"}', "theme"),
         ('{"theme":[]}', "theme"),
+        ('{"fern":"no"}', "fern"),
         ('{"project_ignore":"old"}', "project_ignore"),
         ('{"project_ignore":[""]}', "project_ignore"),
         ('{"vault":"~nosuchuser/lib"}', "no home folder for ~nosuchuser/lib"),
@@ -80,7 +81,9 @@ def test_load_names_the_file_with_the_mistake(tmp_path):
 
 
 def test_nondefault_profile_and_theme_round_trip():
-    config = Config(fit_profile="custom", theme=Theme.LIGHT, project_ignore=["*-recovery-*"])
+    config = Config(
+        fit_profile="custom", theme=Theme.LIGHT, project_ignore=["*-recovery-*"], fern=False
+    )
     assert parse_config(dump_config(config)) == config
 
 
