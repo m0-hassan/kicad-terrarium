@@ -316,14 +316,19 @@ def test_a_board_that_is_spelled_differently_is_reported(complete):
 
 
 @pytest.mark.parametrize("written", ["old:", "N/A", ":R_0603"])
-def test_a_power_symbol_needs_no_footprint_whatever_its_field_says(complete, written):
-    field = f'(property "Footprint" "{written}")'
-    placed = '(symbol (lib_id "Parts:R") (property "Reference" "{}")' + field + ")"
-    sheet = f'(kicad_sch (lib_symbols (symbol "Parts:R")) {placed})'
-    complete.root.write_text(sheet.format("#PWR01"))
+@pytest.mark.parametrize("before_kicad_7", [False, True])
+def test_a_power_symbol_needs_no_footprint_whatever_its_field_says(
+    complete, written, before_kicad_7
+):
+    """KiCad 6 kept the reference and the footprint of every part in the top sheet as well."""
+    field = "" if before_kicad_7 else f'(property "Footprint" "{written}")'
+    placed = f'(symbol (lib_id "Parts:R") (property "Reference" "NAME"){field})'
+    listed = f'(symbol_instances (path "/1" (reference "NAME") (footprint "{written}")))'
+    sheet = f'(kicad_sch (lib_symbols (symbol "Parts:R")) {placed} {listed * before_kicad_7})'
+    complete.root.write_text(sheet.replace("NAME", "#PWR01"))
     assert _codes(complete) == set()
     plan_seal(complete.root).plan.apply()
-    complete.root.write_text(sheet.format("R1"))
+    complete.root.write_text(sheet.replace("NAME", "R1"))
     assert _codes(complete) == {"invalid-footprint-id"}
 
 

@@ -102,12 +102,15 @@ def sheet_files(text: str) -> list[str]:
 
 
 def parts_by_field(texts: Iterable[str], field: str) -> dict[str, list[str]]:
-    """What the placements have in one field, and the references of those that have it."""
+    """What the parts have in one field, and the references of those that have it.
+
+    Symbols for power and ground are no parts.
+    """
     found: dict[str, set[str]] = {}
     for text in texts:
         for placement in read_schematic(text).all("symbol"):
             fields = _fields(placement)
-            if value := fields.get(field):
+            if (value := fields.get(field)) and not _is_virtual(placement):
                 found.setdefault(value, set()).add(fields.get("reference", "?"))
     return {value: sorted(parts) for value, parts in sorted(found.items())}
 
@@ -178,7 +181,10 @@ def footprint_words(text: str) -> list[Word]:
         words += (word for word in named if on_board or _is_footprint(word.text))
     for instances in root.all("symbol_instances"):
         for path in instances.all("path"):
-            words += (node.words[0] for node in path.all("footprint") if node.words)
+            reference = path.first("reference")
+            on_board = reference is None or not (reference.text() or "").startswith("#")
+            named = [node.words[0] for node in path.all("footprint") if node.words]
+            words += (word for word in named if on_board or _is_footprint(word.text))
     blank = _means_blank(root)
     return [word for word in words if word.text not in blank]
 

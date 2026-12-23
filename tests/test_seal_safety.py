@@ -535,6 +535,8 @@ def test_a_footprint_that_no_file_can_be_named_after_is_refused(workspace, footp
     _refused(workspace, f"^U1 has an {reason}")
     workspace.sheet(*symbols, footprint=footprint)
     _refused(workspace, f"^U1, U2, U3 and 1 more have an {reason}")
+    workspace.root.write_text(workspace.root.read_text().replace('"U1"', '"#PWR01"'))
+    _refused(workspace, f"^U2, U3 and U4 have an {reason}")
 
 
 def test_the_place_a_part_is_copied_from_is_part_of_the_result(workspace):
