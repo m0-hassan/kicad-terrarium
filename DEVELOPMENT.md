@@ -62,7 +62,8 @@ src/kicad_terrarium/
     kinds.py               what differs between symbol and footprint libraries
     installed.py           KiCad's own libraries here, and the parts changed in them
     sources.py             which libraries seal keeps, copies, rebuilds, or refuses
-    physical.py            footprint/model half of the seal plan
+    physical.py            footprint half of the seal plan
+    seal_models.py         3D models that seal copies, and the paths to them
     recover.py             parts that only the project's own sheets and board still have
     placement.py           turning a footprint on a board back into a library's part
     sizing.py              validated named R/C assignment policy
