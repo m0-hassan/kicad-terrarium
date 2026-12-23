@@ -1,0 +1,161 @@
+"""Design rules and component classes can name footprints, whose library seal gives a new name.
+
+A rule that no longer covers its footprints would be silent about it, so it has to follow the
+library, or sealing refuses.
+"""
+
+import json
+
+import pytest
+
+from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import WorkflowError, plan_seal
+
+
+def _refused(workspace, message):
+    """Sealing raises this message and changes no file."""
+    before = workspace.snapshot()
+    with pytest.raises(WorkflowError, match=message):
+        plan_seal(workspace.root)
+    assert workspace.snapshot() == before
+
+
+def _named_in_rules(workspace, rule):
+    source = workspace.machine / "Parts.pretty"
+    workspace.footprint(source, "Pad")
+    workspace.table(("Parts", source, ""), kind="fp")
+    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    rules = workspace.root.with_suffix(".kicad_dru")
+    rules.write_text(f'(version 1)\n(rule "mine" (condition "{rule}"))\n')
+    return rules
+
+
+def _assign_component_class(workspace, kind, condition):
+    named = {"component_class": "HOT", "conditions": {kind: {"primary": condition}}}
+    settings = {"component_class_settings": {"assignments": [named]}}
+    workspace.root.with_suffix(".kicad_pro").write_text(json.dumps(settings))
+
+
+def test_design_rules_follow_a_library_to_its_new_name(workspace):
+    rule = "A.memberOfFootprint('{0}:Pad') || A.Library_Link == '{0}:*' || A.Reference == 'P*'"
+    rules = _named_in_rules(workspace, rule.format("Parts"))
+    plan_seal(workspace.root).plan.apply()
+    assert rule.format("Terrarium__Parts") in rules.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+def test_an_apostrophe_in_a_rules_name_or_a_comment_opens_no_quote(workspace):
+    """Otherwise the rule keeps the old library name, and stops working without a word."""
+    rules = _named_in_rules(workspace, "")
+    text = """(version 1)
+  # that's what 'Parts:Pad' is for
+(rule "don't crowd the sensor" (condition "A.memberOfFootprint('{0}:Pad')"))
+(rule plain (condition A.Library_Link=='{0}:Pad'))
+"""
+    rules.write_text(text.format("Parts"))
+    plan_seal(workspace.root).plan.apply()
+    assert rules.read_text() == text.format("Terrarium__Parts")
+
+
+@pytest.mark.parametrize("pattern", ["Par*:Pad", "parts:Pad", "Terrarium__*:Pad"])
+def test_a_rule_that_would_cover_other_footprints_stops_the_seal(workspace, pattern):
+    """Otherwise a board that breaks the designer's own rule would pass."""
+    _named_in_rules(workspace, f"A.Library_Link == '{pattern}'")
+    _refused(workspace, "board.kicad_dru: the rule for")
+
+
+@pytest.mark.parametrize(
+    ("kind", "condition", "stays"),
+    [
+        ("FOOTPRINT", "Parts:Pad", False),
+        ("CUSTOM", "A.memberOfFootprint('Parts:Pad')", False),
+        ("FOOTPRINT-1", "*:Pad", True),
+        ("FOOTPRINT", "Terrarium__Parts:Pad", True),
+        ("CUSTOM", "A.Reference == 'P*'", True),
+        ("FOOTPRINT_FIELD", "Parts:Pad", True),
+    ],
+)
+def test_a_component_class_never_loses_its_parts_silently(workspace, kind, condition, stays):
+    """KiCad turns the condition into a rule on the footprint's library name."""
+    _named_in_rules(workspace, "A.Reference == 'P*'")
+    _assign_component_class(workspace, kind, condition)
+    if stays:
+        plan_seal(workspace.root).plan.apply()
+        assert verify_project(workspace.root).ok
+    else:
+        _refused(workspace, "the component class HOT: 'Parts:Pad' would")
+
+
+def test_a_seal_that_was_cut_off_after_the_design_rules_can_be_finished(workspace):
+    rules = _named_in_rules(workspace, "A.Library_Link == 'Parts:Pad'")
+    rules.write_text(rules.read_text().replace("Parts:", "Terrarium__Parts:"))
+    plan_seal(workspace.root).plan.apply()
+    assert "'Terrarium__Parts:Pad'" in rules.read_text()
+    assert verify_project(workspace.root).ok
+
+
+def _sealed_without_its_rules(workspace, rule):
+    """What kt 0.2.0 left: the library has its new name, and the design rules have the old one."""
+    rules = _named_in_rules(workspace, "")
+    plan_seal(workspace.root).plan.apply()
+    assert plan_seal(workspace.root).plan.changes == []
+    rules.write_text(f'(version 1)\n(rule "mine" (condition "{rule}"))\n')
+    return rules
+
+
+def test_design_rules_that_an_older_version_left_behind_catch_up(workspace):
+    rule = "A.memberOfFootprint('{0}:Pad') || A.memberOfFootprint('{0}:Other')"
+    rules = _sealed_without_its_rules(workspace, rule.format("Parts"))
+    [change] = plan_seal(workspace.root).plan.changes
+    assert change.path == rules
+    plan_seal(workspace.root).plan.apply()
+    assert rule.format("Terrarium__Parts") in rules.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+@pytest.mark.parametrize("where", ["machine", "project"])
+def test_an_old_name_in_a_rule_that_is_used_again(workspace, where):
+    """A new part of the old library goes to the same copy. A library of the project doesn't."""
+    rules = _sealed_without_its_rules(workspace, "A.memberOfFootprint('Parts:*')")
+    parts = getattr(workspace, where) / "Parts.pretty"
+    workspace.footprint(parts, "Hole")
+    workspace.table(("Parts", parts, ""), kind="fp", where="machine")
+    workspace.board.write_text(
+        '(kicad_pcb (footprint "Terrarium__Parts:Pad") (footprint "Parts:Hole"))'
+    )
+    plan_seal(workspace.root).plan.apply()
+    expected = "Parts:*" if where == "project" else "Terrarium__Parts:*"
+    assert f"'{expected}'" in rules.read_text()
+
+
+@pytest.mark.parametrize(("library", "covered"), [("Resistor_SMD", False), ("*", True)])
+def test_a_rule_has_to_cover_an_old_copy_beside_kicads_own_library(workspace, library, covered):
+    """kt 0.2.0 copied KiCad's parts too, and new ones come from KiCad again."""
+    name = "Resistor_SMD:R_0603_1608Metric"
+    copies = workspace.project / "library/terrarium/footprints/Resistor_SMD.pretty"
+    workspace.footprint(copies, "R_0603_1608Metric")
+    row = "${KIPRJMOD}/library/terrarium/footprints/Resistor_SMD.pretty"
+    managed = '(descr "Managed by kicad-terrarium; mode=sealed; source=Resistor_SMD")'
+    workspace.table(("Terrarium__Resistor_SMD", row, managed), kind="fp")
+    workspace.board.write_text(f'(kicad_pcb (footprint "Terrarium__{name}") (footprint "{name}"))')
+    rules = workspace.root.with_suffix(".kicad_dru")
+    rules.write_text(f"""(rule "r" (condition "A.memberOfFootprint('{library}:R_*')"))""")
+    if covered:
+        assert plan_seal(workspace.root).plan.changes == []
+    else:
+        _refused(workspace, r"'Resistor_SMD:R_\*' would no longer cover Resistor_SMD:R_0603")
+
+
+@pytest.mark.parametrize(("pattern", "stays"), [("Par*:Pad", False), ("Terra*:Pad", True)])
+def test_a_pattern_that_an_older_version_disconnected_is_named(workspace, pattern, stays):
+    _sealed_without_its_rules(workspace, f"A.memberOfFootprint('{pattern}')")
+    if stays:
+        assert plan_seal(workspace.root).plan.changes == []
+    else:
+        _refused(workspace, "'Par.*:Pad' would no longer cover Parts:Pad under its new name")
+
+
+def test_a_component_class_that_an_older_version_emptied_is_named(workspace):
+    _sealed_without_its_rules(workspace, "A.Reference == 'P*'")
+    _assign_component_class(workspace, "FOOTPRINT", "Parts:Pad")
+    _refused(workspace, "the component class HOT: 'Parts:Pad' would no longer cover")
