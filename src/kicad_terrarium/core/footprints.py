@@ -61,19 +61,21 @@ def linked_copies(copies: list[Node]) -> list[Node]:
     return [footprint for footprint in copies if footprint.value_of("path")] or copies
 
 
-def placed_pads(board: Node) -> dict[tuple[str, str], frozenset[str]]:
-    """The pads of each part on a board, by its reference and footprint.
+def placed_parts(board: Node) -> dict[tuple[str, str], list[Node]]:
+    """The copies of each part on a board, by its reference and footprint.
 
-    A part can be there several times, as on a panel. Then a pad has to be on every copy.
+    There can be several, as on a panel.
     """
     placed: dict[tuple[str, str], list[Node]] = {}
     for footprint in board_footprints(board):
         part = placed_reference(footprint), footprint.text() or ""
         placed.setdefault(part, []).append(footprint)
-    return {
-        part: frozenset.intersection(*map(frozenset, map(pad_names, linked_copies(copies))))
-        for part, copies in placed.items()
-    }
+    return {part: linked_copies(copies) for part, copies in placed.items()}
+
+
+def shared_pads(copies: list[Node]) -> frozenset[str]:
+    """The pads that every copy of a part has."""
+    return frozenset.intersection(*map(frozenset, map(pad_names, copies)))
 
 
 def linked_library(footprint: Node) -> str:

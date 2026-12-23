@@ -46,6 +46,25 @@ def test_a_pin_that_leads_nowhere_needs_no_pad(workspace):
     assert _codes(workspace) == []
 
 
+def test_the_units_of_a_part_are_checked_together(workspace):
+    _part(workspace, cache={"Parts:R": "1", "R_1": "2"})
+    text = workspace.root.read_text()
+    first = text[text.index('(symbol (lib_id "Parts:R")') : -1]
+    second = first.replace("(symbol ", '(symbol (lib_name "R_1") ', 1)
+    bare = second.replace('"Parts:Pad"', '""')
+
+    def codes(*units):
+        workspace.root.write_text(f"{text.replace(first, ' '.join(units))}")
+        return _codes(workspace)
+
+    assert codes(first, second) == codes(first, bare) == codes(bare, first) == []
+    assert codes(bare) == ["unassigned-footprint"]
+    other = second.replace('"R1"', '"R2"').replace('"Parts:Pad"', '""')
+    assert codes(first, second, other) == ["unassigned-footprint"]
+    unnumbered = [unit.replace('"R1"', '"R?"') for unit in (first, bare)]
+    assert codes(*unnumbered) == ["unassigned-footprint"]
+
+
 def test_a_footprint_library_that_is_not_here_is_one_finding(workspace):
     _part(workspace, cache={"Parts:R": "12"})
     placed = "".join(

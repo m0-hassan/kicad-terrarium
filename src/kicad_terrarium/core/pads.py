@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from statistics import median_low
 
 from kicad_terrarium.core.footprints import read_footprint
-from kicad_terrarium.core.sexpr import Node, SExprError, Word
+from kicad_terrarium.core.sexpr import Node, SExprError, Word, parse
 
 _FEWEST_IN_A_RING = 5
 _FEWEST_AROUND_A_THERMAL_PAD = 4
 _MIDDLE_OF_A_RING = 0.2
+_MUCH_LARGER = 2.0
+_NOTHING_CONNECTED = "unconnected-("
 _SAME_PLACE = 0.75
 _PARTLY_THERE = 0.6
 _LARGE_ENOUGH = 0.5
@@ -187,20 +190,37 @@ def thermal_pad(pads: Sequence[Pad]) -> str | None:
     return largest.name if inside else None
 
 
+def connected_pads(text: str, copies: list[Node], names: Collection[str]) -> frozenset[str]:
+    """Those of some pads that lead somewhere on the board, which ``text`` is the file of.
+
+    KiCad also gives a pad a net of its own while nothing is connected to its pin.
+    """
+    pads = (pad for footprint in copies for pad in footprint.all("pad") if pad.text() in names)
+    found = set()
+    for pad in pads:
+        net = parse(text[pad.start : pad.end], "pad", everything=True).first("net")
+        name = net.words[-1].text if net is not None and net.words else ""
+        if name and not name.startswith(_NOTHING_CONNECTED):
+            found.add(pad.text() or "")
+    return frozenset(found)
+
+
 def runs_clockwise(pads: Sequence[Pad]) -> bool:
     """Whether pads 1, 2, 3 and so on go round the part clockwise, seen from above.
 
     Nearly every chip package counts the other way, so this is typical of a footprint
-    drawn from a bottom view. A pad in the middle is left out. Pads that aren't one round
-    trip, such as the two rows of a pin header, get no verdict.
+    drawn from a bottom view. A pad in the middle is left out, and so are those that are much
+    larger than most, such as the tabs of a plug. Pads that aren't one round trip, such as the
+    two rows of a pin header, get no verdict.
     """
     if len(pads) < _FEWEST_IN_A_RING:
         return False
     middle_x = (min(pad.x for pad in pads) + max(pad.x for pad in pads)) / 2
     middle_y = (min(pad.y for pad in pads) + max(pad.y for pad in pads)) / 2
+    largest = _MUCH_LARGER * median_low(pad.area for pad in pads)
     outermost: dict[int, tuple[float, float]] = {}
     for pad in pads:
-        if not pad.name.isdecimal():
+        if not pad.name.isdecimal() or pad.area > largest:
             continue
         x, y = pad.x - middle_x, middle_y - pad.y
         place = math.hypot(x, y), math.atan2(y, x)
@@ -252,8 +272,8 @@ Pads = Mapping[str, Sequence[Pad]]
 
 
 def is_mounting_pad(name: str) -> bool:
-    """KiCad's name for a pad that only holds the part, which has no pin."""
-    return name.startswith("MP")
+    """Whether a pad only holds the part, going by the usual names. KiCad's own is ``MP``."""
+    return name.startswith(("MP", "MH", "MECH"))
 
 
 def _whole(pieces: Sequence[Pad]) -> Pad:

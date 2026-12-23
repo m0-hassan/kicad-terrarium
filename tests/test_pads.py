@@ -2,10 +2,12 @@ from dataclasses import replace
 
 import pytest
 
+from kicad_terrarium.core.footprints import placed_parts, read_board
 from kicad_terrarium.core.pads import (
     Pad,
     PadDifferences,
     compare_pads,
+    connected_pads,
     read_pads,
     runs_clockwise,
     thermal_pad,
@@ -77,6 +79,17 @@ def test_a_pad_without_a_usable_place_is_an_error(place):
         one_pad(f'smd rect {place} (size 1 1) (layers "F.Cu")')
 
 
+def test_a_pad_is_connected_once_any_copy_of_the_part_has_a_net_on_it():
+    copies = """(kicad_pcb
+        (footprint "Parts:Plug" (property "Reference" "J1")
+            (pad "1" smd (net 1 "GND")) (pad "2" smd (net "")) (pad "3" smd (net 0 "")) (pad "4")
+            (pad "5" smd (net "unconnected-(J1-Pad5)")))
+        (footprint "Parts:Plug" (property "Reference" "J1") (pad "4" smd (net "+3V3"))))"""
+    [placed] = placed_parts(read_board(copies)).values()
+    assert connected_pads(copies, placed, set("12345")) == {"1", "4"}
+    assert connected_pads(copies, placed, {"2", "4"}) == {"4"}
+
+
 def test_numbering_direction_needs_one_ring_of_numbered_pads():
     assert not runs_clockwise(drawn(SOT6))
     mirrored = [pad.flipped() for pad in drawn(SOT6)]
@@ -86,6 +99,14 @@ def test_numbering_direction_needs_one_ring_of_numbered_pads():
     assert not runs_clockwise([replace(pad, name=f"A{pad.name}") for pad in mirrored])
     header = [(str(2 * row + side + 1), side, row) for row in range(4) for side in (0, 1)]
     assert not runs_clockwise(drawn(header))
+
+
+def test_the_tabs_of_a_plug_say_nothing_about_its_numbering():
+    contacts = drawn([(str(number), number, 0) for number in range(1, 6)], 0.6, 1.5)
+    tabs = drawn([("6", 7, 3), ("7", -1, 3)], 1.5, 3)
+    small = [replace(pad, width=0.6, height=1.5) for pad in tabs]
+    assert runs_clockwise([*contacts, *small])
+    assert not runs_clockwise([*contacts, *tabs])
 
 
 def test_the_thermal_pad_is_the_large_one_in_the_middle():

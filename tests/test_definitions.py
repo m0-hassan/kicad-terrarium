@@ -1,6 +1,6 @@
 import pytest
 
-from kicad_terrarium.core.definitions import pin_numbers, read_definitions
+from kicad_terrarium.core.definitions import joined, pin_numbers, read_definitions
 
 
 def _sheet(*units, extra="", name="L:X"):
@@ -26,6 +26,16 @@ def test_a_pin_that_two_units_name_differently_keeps_both_names():
 def test_a_pin_is_unconnected_only_if_every_unit_says_so():
     nowhere = _pin("1", kind="no_connect") + _pin("2", kind="no_connect")
     assert read_definitions(_sheet(nowhere, _pin("2")))["L:X"].unconnected == {"1"}
+
+
+def test_units_with_copies_of_their_own_are_still_one_part():
+    footprint = '(property "Footprint" "Parts:Pad")'
+    first = read_definitions(_sheet(_pin("1", "A") + _pin("9", kind="no_connect")))["L:X"]
+    second = read_definitions(_sheet(_pin("2", "B") + _pin("9"), extra=footprint))["L:X"]
+    whole = joined([first, second])
+    assert whole.pins == {"1": "A", "2": "B", "9": ""}
+    assert (whole.unconnected, whole.footprint, whole.mapped) == (set(), "Parts:Pad", False)
+    assert joined([first]) == first
 
 
 def test_the_default_footprint_and_pin_maps_are_read():

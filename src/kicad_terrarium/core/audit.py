@@ -7,22 +7,23 @@ that each pair is judged once, and checks everything around them.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from kicad_terrarium.core.datasheets import Datasheet, file_name, read_datasheets
-from kicad_terrarium.core.definitions import Definition, read_definitions
+from kicad_terrarium.core.definitions import Definition, joined, read_definitions
 from kicad_terrarium.core.discover import find_lib_ids, footprint_words, placed_symbols
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     board_models,
     embedded_files,
     model_words,
-    placed_pads,
+    placed_parts,
     read_board,
     read_footprint,
+    shared_pads,
 )
 from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.io import read_utf8
@@ -41,6 +42,7 @@ from kicad_terrarium.core.models import (
     ResolvedLibrary,
     by_library,
 )
+from kicad_terrarium.core.pads import connected_pads
 from kicad_terrarium.core.portable import PathError, ProjectFiles, path_in_project
 from kicad_terrarium.core.project import own_entries, read_sheet_tree, root_to_check
 from kicad_terrarium.core.resolve import resolve_library_details
@@ -70,6 +72,31 @@ class _Placement:
     definition: Definition | None
 
 
+def _whole_parts(units: Iterable[_Placement]) -> list[_Placement]:
+    """One entry for each part, with the pins of all its units.
+
+    KiCad takes the footprint from any unit that has one. Different footprints stay apart. Parts
+    without a number can't be told from each other, so those that are alike are one entry.
+    """
+    parts: dict[object, list[_Placement]] = {}
+    for unit in units:
+        item = unit.item
+        numbered = item.reference[-1:].isdecimal()
+        same = (item.symbol_id,) if numbered else (item.definition, item.footprint)
+        parts.setdefault((item.reference, *same), []).append(unit)
+    found: list[_Placement] = []
+    for part in parts.values():
+        known = [unit.definition for unit in part if unit.definition is not None]
+        first = next((unit for unit in part if unit.definition is None), part[0])
+        definition = joined(known) if first.definition is not None else None
+        remapped = any(unit.item.remapped for unit in part)
+        footprints = dict.fromkeys(unit.item.footprint for unit in part if unit.item.footprint)
+        for footprint in footprints or [""]:
+            item = replace(first.item, footprint=footprint, remapped=remapped)
+            found.append(_Placement(first.sheet, item, definition))
+    return found
+
+
 @dataclass
 class _Match:
     """A symbol on a footprint, and the parts that are made of the two."""
@@ -96,7 +123,8 @@ class _Auditor:
         self.unavailable: dict[str, list[_Placement]] = {}
         self.outside: set[str] = set()
         self.board = root.with_suffix(".kicad_pcb")
-        self.placed: dict[tuple[str, str], frozenset[str]] = {}
+        self.board_text = ""
+        self.placed: dict[tuple[str, str], list[Node]] = {}
 
     def note(self, code: str, message: str, path: Path, level: DiagnosticLevel = "error") -> None:
         self.report.findings.append(Diagnostic(level, message, path, code))
@@ -110,16 +138,16 @@ class _Auditor:
         kept = {sheet: read_definitions(read_utf8(sheet)) for sheet in tree.sheets}
         self._check_copies(kept)
         self._read_datasheets()
-        placements = [
+        placements = _whole_parts(
             item for sheet, known in kept.items() for item in self._placements(sheet, known)
-        ]
+        )
         self.report.symbols = len(placements)
         self.report.datasheet_parts = sum(
             self._datasheet(placement.item) is not None for placement in placements
         )
         libraries = resolve_library_details(self.setup, table_name="fp-lib-table")
         self._check_containment(placements, libraries)
-        self._read_placed_pads()
+        self._read_placed_parts()
         for placement in placements:
             self._check_placement(placement, libraries)
         self._check_matches()
@@ -160,11 +188,20 @@ class _Auditor:
                     datasheet.path,
                 )
 
-    def _read_placed_pads(self) -> None:
+    def _read_placed_parts(self) -> None:
         """What is on the board already. ``_check_board`` reports one that can't be read."""
         with suppress(ValueError):
             if self.board.is_file():
-                self.placed = placed_pads(read_board(read_utf8(self.board)))
+                self.board_text = read_utf8(self.board)
+                self.placed = placed_parts(read_board(self.board_text))
+
+    def _placed_pads(self, copies: list[Node], pins: Iterable[str]) -> frozenset[str]:
+        """The pads that a part has on the board.
+
+        Those that somebody connected there without a pin are fine, so they are left out.
+        """
+        pads = shared_pads(copies)
+        return pads - connected_pads(self.board_text, copies, pads - set(pins))
 
     def _datasheet(self, item: PlacedSymbol) -> Datasheet | None:
         """The file for this part, named after its value or its symbol.
@@ -176,15 +213,11 @@ class _Auditor:
         return next((self.datasheets[name] for name in names if name in self.datasheets), None)
 
     def _placements(self, sheet: Path, known: dict[str, Definition]) -> Iterator[_Placement]:
-        """Parts that end up on the board, with one entry for all units of a part."""
-        seen: set[tuple[str, str, str]] = set()
+        """The symbols of a sheet that end up on the board."""
         for item in placed_symbols(read_utf8(sheet)):
             self.named |= {file_name(item.value), file_name(item.symbol_id.name)}
-            key = (item.reference, item.definition, item.footprint)
-            if not item.on_board or item.dnp or item.reference.startswith("#") or key in seen:
-                continue
-            seen.add(key)
-            yield _Placement(sheet, item, known.get(item.definition))
+            if item.on_board and not item.dnp and not item.reference.startswith("#"):
+                yield _Placement(sheet, item, known.get(item.definition))
 
     def _check_containment(self, placements: list[_Placement], libraries: ResolutionResult) -> None:
         used = {item.item.footprint.partition(":")[0] for item in placements}
@@ -371,15 +404,15 @@ class _Auditor:
         """Get a part ready for its comparison, unless there is nothing to compare it with."""
         item, text = placement.item, None
         module = self._module(placement, libraries)
-        placed = (
+        copies = (
             self.placed.get((item.reference, item.footprint)) if ":" in item.footprint else None
         )
         if module is not None and module.is_file():
             text = self._read_module(item.reference, module)
             module = module if text is not None else None
-        elif module is not None and placed is None:
+        elif module is not None and copies is None:
             self.not_here[item.footprint] += 1
-        if module is None and placed is None:
+        if module is None and copies is None:
             return
         definition = placement.definition
         if definition is None:
@@ -402,6 +435,7 @@ class _Auditor:
         datasheet = self._datasheet(item)
         footprint, name = FootprintId.parse(item.footprint), item.symbol_id.name
         pins, unconnected = definition.pins, definition.unconnected
+        placed = self._placed_pads(copies, pins) if copies is not None else None
         pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed)
         drawn = frozenset(pins.items()), unconnected
         same = (name, drawn, footprint, datasheet and datasheet.path, placed)

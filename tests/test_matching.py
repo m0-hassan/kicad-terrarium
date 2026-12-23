@@ -5,7 +5,13 @@ from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
 from kicad_terrarium.core.audit import audit_project
-from kicad_terrarium.core.footprints import pad_names, placed_pads, read_board, read_footprint
+from kicad_terrarium.core.footprints import (
+    pad_names,
+    placed_parts,
+    read_board,
+    read_footprint,
+    shared_pads,
+)
 from kicad_terrarium.core.models import Level
 from kicad_terrarium.core.report import audit_data
 
@@ -101,7 +107,8 @@ def test_a_part_on_a_panel_has_the_pads_that_every_copy_has():
         (footprint "Parts:USB" (fp_text reference "J2" (at 0 0)) (pad "1" smd) (pad "SH" smd))
         (module Parts:USB (fp_text user "J3") (fp_text reference J3 (at 0 0)) (pad 1 smd))
         (footprint "Parts:Hole"))"""
-    assert placed_pads(read_board(copies)) == {
+    placed = placed_parts(read_board(copies))
+    assert {part: shared_pads(found) for part, found in placed.items()} == {
         ("J1", "Parts:USB"): {"1"},
         ("J2", "Parts:USB"): {"1", "SH"},
         ("J3", "Parts:USB"): {"1"},
@@ -113,7 +120,8 @@ def test_a_loose_copy_beside_the_part_does_not_count():
     linked = '(footprint "Parts:R" (property "Reference" "R3") (path "/1") (pad "1" smd))'
     loose = '(footprint "Parts:R" (property "Reference" "R3"))'
     for copies, pads in ((loose + linked, {"1"}), (loose + loose, set())):
-        assert placed_pads(read_board(f"(kicad_pcb {copies})")) == {("R3", "Parts:R"): pads}
+        [placed] = placed_parts(read_board(f"(kicad_pcb {copies})")).values()
+        assert shared_pads(placed) == pads
 
 
 def test_a_pad_that_no_pin_uses_is_pointed_out_once_for_all_parts(opamps):
@@ -133,10 +141,49 @@ def test_a_missing_pin_for_the_thermal_pad_is_named_as_such(board):
 
 
 def test_mounting_pads_and_parts_without_pins_need_no_pin(board):
-    pads = body([("1", 0, 0), ("MP", 3, 0), ("MP1", 6, 0)])
-    board.place("J1", symbol="Plug", pins={"1": "A"}, footprint="Plug", pads=pads)
+    pads = body((name, x * 3, 0) for x, name in enumerate(["1", "MP", "MP1", "MH2", "MECH"]))
+    board.place("U1", symbol="Module", pins={"1": "A"}, footprint="Module", pads=pads)
     board.place("H1", symbol="Hole", pins={}, footprint="Hole", pads=body([("1", 0, 0)]))
     assert board.codes() == []
+
+
+@pytest.mark.parametrize(
+    ("reference", "footprint", "pads", "warned"),
+    [
+        ("U1", "Chip", 3, True),
+        ("IC1", "Chip", 3, True),
+        ("Q1", "Mosfet", 3, True),
+        ("D1", "Protection", 3, True),
+        ("Y1", "Crystal", 3, True),
+        ("J1", "Jack", 3, False),
+        ("SW1", "Switch", 3, False),
+        ("K1", "Relay", 3, False),
+        ("J1", "PinHeader_1x03_P2.54mm", 3, True),
+        ("J1", "Header_1x02", 3, False),
+        ("J1", "Socket_2x02_Shielded", 4, True),
+    ],
+)
+def test_contacts_that_many_designs_leave_open_are_no_finding(
+    board, reference, footprint, pads, warned
+):
+    places = [(str(number), number * 3, 0) for number in range(1, pads + 1)]
+    pins = {"1": "A", "2": "B"}
+    board.place(reference, symbol="X", pins=pins, footprint=footprint, pads=body(places))
+    assert board.codes() == ([("warning", "pad-without-pin")] if warned else [])
+
+
+def test_a_pad_that_was_connected_on_the_board_needs_no_pin(opamps):
+    def placed(pads):
+        opamps.make(("U303", "SOT6", SOT6), ("U304", "SOT6", SOT6))
+        board = opamps.workspace.board
+        board.write_text(
+            board.read_text().replace('(pad "6" smd', '(pad "6" smd (net "+3V3")', pads)
+        )
+        return [item.message.partition(":")[0] for item in opamps.audit().findings]
+
+    assert placed(0) == ["U303 and U304"]
+    assert placed(1) == ["U304"]
+    assert placed(2) == []
 
 
 def test_a_pin_without_a_pad_is_reported_once_and_without_its_consequences(board):

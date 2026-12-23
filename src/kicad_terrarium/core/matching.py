@@ -36,6 +36,8 @@ _DIODE_LIBRARIES = ("Diode_SMD", "Diode_THT", "LED_SMD", "LED_THT")
 _ANODE = {"A", "ANODE"}
 _CATHODE = {"K", "C", "CATHODE"}
 _CHIP = re.compile(r"(U|IC|Q)\d")
+_ACTIVE_PART = re.compile(r"(U|IC|Q|D|X|Y)\d")
+_ROW_OF_CONTACTS = re.compile(r"_(\d+)x(\d+)(?:_|$)")
 _SAYS_CLOCKWISE = re.compile(r"clockwise|reverse|mirror", re.IGNORECASE)
 _MOST_SPELLED_OUT = 4
 
@@ -45,7 +47,8 @@ class Pair:
     """One symbol on one footprint, however often a project places the two together.
 
     ``module`` is the footprint's text, or None when this computer doesn't have it.
-    ``placed`` are the pads that the part has on the board, or None when it isn't there.
+    ``placed`` are the pads that the part has on the board, or None when it isn't there. Those
+    without a pin that somebody has connected on the board aren't among them.
     ``unconnected`` are the pins that lead nowhere inside the part, so they may have no pad.
     """
 
@@ -56,6 +59,19 @@ class Pair:
     datasheet: Datasheet | None = None
     unconnected: frozenset[str] = frozenset()
     placed: frozenset[str] | None = None
+
+
+def _needs_every_pad(pair: Pair, references: Iterable[str]) -> bool:
+    """Whether a pad without a pin is worth a look.
+
+    The maker of a chip says what each of its pads needs. Plugs, switches and the like have
+    tabs and contacts that many designs leave open, so there only a symbol with fewer pins than
+    the ``1x04`` in the footprint's name counts.
+    """
+    if any(_ACTIVE_PART.match(reference) for reference in references):
+        return True
+    row = _ROW_OF_CONTACTS.search(pair.footprint.name)
+    return row is not None and int(row[1]) * int(row[2]) > len(pair.pins)
 
 
 def number_order(name: str) -> list[tuple[bool, int, str]]:
@@ -180,7 +196,7 @@ class Matcher:
     def check(self, pair: Pair, references: Sequence[str]) -> Iterator[Problem]:
         """Everything that doesn't match, the footprint's own mistakes first."""
         module, datasheet = pair.module, pair.datasheet
-        yield from self._pads(pair)
+        yield from self._pads(pair, references)
         yield from self._reversed_diode(pair)
         if datasheet is not None:
             yield from self._pins(pair, datasheet)
@@ -195,7 +211,7 @@ class Matcher:
         """Whether KiCad has a footprint of this name in one of these libraries."""
         return any(self.knows(FootprintId(library, footprint.name)) for library in libraries)
 
-    def _pads(self, pair: Pair) -> Iterator[Problem]:
+    def _pads(self, pair: Pair, references: Sequence[str]) -> Iterator[Problem]:
         """Pins and pads that don't meet on the board or, before it is there, in the library.
 
         The board has its own copy of each footprint, and that copy is what gets made. The
@@ -231,7 +247,7 @@ class Matcher:
                 f"{pair.footprint} has none, so updating the footprint would disconnect "
                 f"{'it' if len(gone) == 1 else 'them'}",
             )
-        if not missing:
+        if not missing and _needs_every_pad(pair, references):
             yield from self._unused_pads(pair, pads)
 
     def _unused_pads(self, pair: Pair, pads: Iterable[str]) -> Iterator[Problem]:

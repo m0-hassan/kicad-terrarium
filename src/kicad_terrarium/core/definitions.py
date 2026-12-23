@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from kicad_terrarium.core.discover import cached_symbols
@@ -27,6 +28,21 @@ class Definition:
     unconnected: frozenset[str]
     mapped: bool
     footprint: str | None
+
+
+def joined(definitions: Sequence[Definition]) -> Definition:
+    """All units of a part as one symbol. A unit that somebody edited has a copy of its own."""
+    pins = {number: name for item in definitions for number, name in item.pins.items()}
+    return Definition(
+        pins=pins,
+        unconnected=frozenset(
+            number
+            for number in pins
+            if all(number in item.unconnected for item in definitions if number in item.pins)
+        ),
+        mapped=any(item.mapped for item in definitions),
+        footprint=next((item.footprint for item in definitions if item.footprint), None),
+    )
 
 
 def pin_numbers(written: str) -> set[str]:
