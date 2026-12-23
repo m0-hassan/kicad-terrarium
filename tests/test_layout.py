@@ -112,6 +112,7 @@ def test_the_overview_has_every_command_once():
 def test_the_help_of_a_command_explains_all_its_options(command):
     result = CliRunner().invoke(app, [command, "--help"], prog_name="kt")
     assert result.exit_code == 0 and result.stdout.startswith(f"\n  kt {command}")
+    assert "\\" not in result.stdout
     [found] = [
         item for item in app.registered_commands if command in (item.name, item.callback.__name__)
     ]
