@@ -93,11 +93,14 @@ def _keys() -> Iterator[Callable[[float], bool]]:
     """Wait for a key without taking it, so that what somebody types meanwhile reaches the shell."""
     try:
         import termios
-
+    except ImportError:
+        yield lambda _seconds: True
+        return
+    try:
         source = sys.stdin.fileno()
         before = termios.tcgetattr(source)
         ours = os.tcgetpgrp(source) == os.getpgrp()
-    except (ImportError, OSError, ValueError, termios.error):
+    except (OSError, ValueError, termios.error):
         ours = False
     if not ours:
         yield lambda _seconds: True

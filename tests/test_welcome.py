@@ -1,10 +1,12 @@
+import io
 import sys
 
 import pytest
+from rich.console import Console
 
 from kicad_terrarium import __version__
 from kicad_terrarium.cli import app
-from kicad_terrarium.commands.welcome import COLUMNS, SKY, STEPS, WORD, compose, render
+from kicad_terrarium.commands.welcome import COLUMNS, SKY, STEPS, WORD, compose, render, welcome
 from kicad_terrarium.core.config import Theme
 
 RUN = "from kicad_terrarium.cli import app; app(prog_name='kt')"
@@ -63,3 +65,10 @@ def test_a_plain_terminal_gets_a_still_picture(tmp_path, terminal, extra):
     kt = terminal([sys.executable, "-c", RUN], tmp_path, {"HOME": str(tmp_path), **extra})
     assert kt.finish() == 0
     assert kt.shown.count(b"kt --help") == 1 and b"\x1b" not in kt.shown
+
+
+def test_a_system_that_cannot_watch_the_keys_gets_the_finished_picture_at_once(monkeypatch):
+    monkeypatch.setitem(sys.modules, "termios", None)
+    shown = io.StringIO()
+    welcome(Console(file=shown, force_terminal=True, width=100, height=40), Theme.DARK, fern=True)
+    assert 1 <= shown.getvalue().count("kt --help") <= 3

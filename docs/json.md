@@ -48,8 +48,8 @@ project are relative to it.
 Each entry of `changes` has an `action` (`write`, `delete`, or `mkdir`), a `path`, and a
 `description`. With `--dry-run` it is what would happen, without it what happened.
 
-`level` is `portable`, the default, or `sealed`, as [the README](../README.md#portable-or-sealed)
-explains.
+`level` is `portable`, the default, or `sealed`.
+[The levels](commands.md#the-levels-portable-and-sealed) says what each one means.
 
 ## Problems
 

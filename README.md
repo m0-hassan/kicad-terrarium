@@ -225,7 +225,8 @@ says how kt knows KiCad's own parts.
   every file is as it was before.
 - The old version of each changed file stays beside it, as `board.kicad_sch.bak`.
 - kt stops when it isn't sure: when KiCad has the project open, when a file has changed
-  meanwhile, when two libraries define a part differently, or when a part is missing.
+  meanwhile, when two libraries define a part differently, or when a part is missing and the
+  project has no copy of it either.
 
 [How `seal` and `verify` work](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md) has the details.
 
