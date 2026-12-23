@@ -244,24 +244,33 @@ def test_browsing_in_a_real_terminal_copies_the_part(workspace, tmp_path, extra)
         run = "from kicad_terrarium.cli import app; app(prog_name='kt')"
         os.execve(sys.executable, [sys.executable, "-c", run, "browse"], environment)
     fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
-    shown = b""
+    shown, limit = b"", time.monotonic() + 20
+
+    def read() -> bool:
+        """Take what the terminal shows next. False when the program has ended."""
+        nonlocal shown
+        assert time.monotonic() < limit, shown[-500:]
+        if not select.select([terminal], [], [], 0.2)[0]:
+            return True
+        try:
+            piece = os.read(terminal, 65536)
+        except OSError:
+            return False
+        shown += piece
+        return bool(piece)
 
     def wait_for(text):
-        nonlocal shown
-        limit = time.monotonic() + 10
-        while text not in shown and time.monotonic() < limit:
-            if select.select([terminal], [], [], 0.2)[0]:
-                try:
-                    shown += os.read(terminal, 65536)
-                except OSError:
-                    break
+        while text not in shown and read():
+            pass
         assert text in shown
 
     wait_for(b"Vault")
     for text, keys in ((b"/ ", b"/"), (b"DFN-4", b"sht"), (b"copy", b"\r"), (b"done", b"\r")):
         os.write(terminal, keys)
         wait_for(text)
-    os.close(terminal)
+    while read():
+        pass
     _child, status = os.waitpid(child, 0)
-    assert os.waitstatus_to_exitcode(status) in (0, -1)
+    os.close(terminal)
+    assert os.waitstatus_to_exitcode(status) == 0
     assert '"SHT41"' in (workspace.project / "library/terrarium/sensors.kicad_sym").read_text()
