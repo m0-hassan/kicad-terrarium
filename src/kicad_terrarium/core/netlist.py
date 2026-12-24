@@ -27,6 +27,7 @@ from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.project import SheetTree, project_file_of
 
 _LONGEST_WAIT = 300
+_NOTE = re.compile(r"\d\d:\d\d:\d\d( [AP]M)?: ")
 _NOT_ABOUT_THE_CIRCUIT = re.compile(
     r"endpoint_off_grid|lib_symbol_.*|footprint_.*|unresolved_variable"
 )
@@ -155,6 +156,12 @@ def _run_all(program: Path, runs: Sequence[Sequence[str]]) -> list[str]:
             run.kill()
 
 
+def _reason(said: str) -> str:
+    """KiCad's last line. Lines with a time in front are notes about KiCad itself."""
+    lines = [line for line in said.splitlines() if line.strip()]
+    return ([line for line in lines if not _NOTE.match(line)] or lines or ["it gave no reason"])[-1]
+
+
 def read_netlist(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Netlist:
     """Ask KiCad for the netlist and its rule check. ``sheets`` has the text of every sheet."""
     program = kicad_program()
@@ -171,8 +178,7 @@ def read_netlist(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Net
             ),
         )
         if not netlist.is_file():
-            reason = said[0].splitlines()[-1] if said[0] else "it gave no reason"
-            raise ValueError(f"KiCad can't make a netlist of {root.name}: {reason}")
+            raise ValueError(f"KiCad can't make a netlist of {root.name}: {_reason(said[0])}")
         found = rules.read_text(encoding="utf-8") if rules.is_file() else ""
         doubled = doubled_references(sheets, tree.places)
         return parse_netlist(netlist.read_text(encoding="utf-8"), found, doubled)

@@ -9,6 +9,7 @@ from kicad_terrarium.core import circuit, kicad, netlist
 from kicad_terrarium.core.circuit import describe_circuit
 from kicad_terrarium.core.netlist import parse_netlist
 from kicad_terrarium.core.parity import board_differences
+from kicad_terrarium.core.project import SheetTree
 from kicad_terrarium.core.report import circuit_data
 
 PASSIVE = {"1": "", "2": ""}
@@ -687,3 +688,22 @@ def test_the_comparison_with_kicad_only_counts_what_there_is(show, tmp_path, mon
     assert bare[0].endswith("1 of 1 symbols have KiCad's pins.")
     assert bare[1] == "No part has a footprint yet."
     assert "KiCad's pins, and 1 of 1 footprints KiCad's pads." in placed[0]
+
+
+@pytest.mark.parametrize(
+    ("said", "reason"),
+    [
+        ("Loading\nFailed to load schematic", "Failed to load schematic"),
+        ("Failed to load\n23:55:56: Warning: Invalid lock file '/tmp/a'.", "Failed to load"),
+        ("05:50:14 PM: Font 'A' not found", "05:50:14 PM: Font 'A' not found"),
+        ("", "it gave no reason"),
+    ],
+)
+def test_a_note_of_kicad_about_itself_doesnt_hide_the_reason(workspace, monkeypatch, said, reason):
+    workspace.sheet("Parts:R")
+    sheet = workspace.root.resolve()
+    monkeypatch.setattr(netlist, "kicad_program", lambda: Path("kicad-cli"))
+    monkeypatch.setattr(netlist, "_run_all", lambda program, calls: [said, ""])
+    with pytest.raises(ValueError) as caught:
+        netlist.read_netlist(sheet, SheetTree(), {sheet: sheet.read_text()})
+    assert str(caught.value) == f"KiCad can't make a netlist of {sheet.name}: {reason}"
