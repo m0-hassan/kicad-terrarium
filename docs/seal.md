@@ -132,21 +132,142 @@ places this symbol again. Only errors make `audit` fail; warnings don't.
 
 ## How many projects have this problem?
 
-In December 2026, `kt verify` 0.3.0 read 150 public KiCad projects from GitHub:
+These are the 100 KiCad projects with the most stars on GitHub, the boards that most people look at
+and build on. On 24 December 2026, KiCad 10.0.3 checked a fresh clone of each one, on a computer
+that had only KiCad's own libraries:
 
-| On another computer | Projects |
+| In a fresh clone | Projects |
 |---|---|
-| KiCad can't find a library | 70 |
-| KiCad can't find a 3D model | 51 |
-| **at least one of the two** | **82** |
-| KiCad's own libraries don't have a part that the project takes from them | 37 |
-| nothing is missing | 51 |
+| KiCad can't find a library | 61 |
+| KiCad can't find a 3D model | 42 |
+| **at least one of the two** | **67** |
+| KiCad's own libraries don't have a part that the project takes from them | 39 |
+| nothing is missing | 18 |
 
-One project can be in several rows. The projects have 136 different owners, between 7 and 1,122
-parts, and files from KiCad 6 to 11. Forks, templates and examples were left out. The projects were
-picked to cover all of these versions and sizes, so this isn't a survey, and the share among all
-KiCad projects can be different. For the first two rows, 60 of kt's messages were compared with the
-files, and all of them were right.
+One project can be in several rows. The part that is missing most often is KiCad's old symbol for a
+USB-C connector, `USB_C_Receptacle_USB2.0`: 10 of the projects still use it.
+
+The boards still open, because KiCad keeps a copy of every placed part in the project. But without
+its library a part is hard to change and hard to use again, and without its 3D model it is missing
+in the 3D view and in the STEP file for the case.
+
+How it was counted:
+
+- The numbers are KiCad's own words, not those of kt: its ERC and DRC name the libraries and parts
+  that they can't find, and its STEP export names the 3D models.
+- The list joins two searches: everything that GitHub finds for "kicad", and every repository in
+  which [Sourcegraph](https://sourcegraph.com/search) finds KiCad files. A repository is in if it
+  has a schematic and a board with at least 20 parts, saved by KiCad 6 or newer.
+- If a repository has several boards, the one with the largest file counts. Tests, examples,
+  prototypes, panels and third-party code don't.
+- Submodules were fetched too. A part that names no library isn't counted, and neither is a 3D model
+  from KiCad's own folders, because KiCad doesn't have all of those that its footprints ask for.
+
+<details>
+<summary>The 100 projects, each at the version that was checked</summary>
+
+[scottbez1/smartknob](https://github.com/scottbez1/smartknob/tree/4eb988399c3f),
+[justcallmekoko/ESP32Marauder](https://github.com/justcallmekoko/ESP32Marauder/tree/5534e2385089),
+[nasa-jpl/open-source-rover](https://github.com/nasa-jpl/open-source-rover/tree/725d5b7e10a9),
+[greatscottgadgets/hackrf](https://github.com/greatscottgadgets/hackrf/tree/6166455ade26),
+[joeycastillo/The-Open-Book](https://github.com/joeycastillo/The-Open-Book/tree/6bb483f92e58),
+[hrvach/deskhop](https://github.com/hrvach/deskhop/tree/7c1e7b217184),
+[foostan/crkbd](https://github.com/foostan/crkbd/tree/1747b2623b01),
+[gusmanb/logicanalyzer](https://github.com/gusmanb/logicanalyzer/tree/4e88df784e48),
+[byrantech/laptop](https://github.com/byrantech/laptop/tree/007e853d2f83),
+[StuckAtPrototype/Racer](https://github.com/StuckAtPrototype/Racer/tree/846dd3e61d09),
+[opulo-inc/lumenpnp](https://github.com/opulo-inc/lumenpnp/tree/64cf68d5b798),
+[google/mozc-devices](https://github.com/google/mozc-devices/tree/1e93c1bc9940),
+[Modos-Labs/Glider](https://github.com/Modos-Labs/Glider/tree/ed94ef7fd95a),
+[sanni/cartreader](https://github.com/sanni/cartreader/tree/060d8ae0bf4b),
+[josefadamcik/SofleKeyboard](https://github.com/josefadamcik/SofleKeyboard/tree/fb294f7c58d0),
+[torvalds/GuitarPedal](https://github.com/torvalds/GuitarPedal/tree/1d2d4f02f6e2),
+[Circuit-Digest/ESP-Drone](https://github.com/Circuit-Digest/ESP-Drone/tree/ffe853164e95),
+[rbaron/b-parasite](https://github.com/rbaron/b-parasite/tree/bf15ebdea045),
+[dotnet/iot](https://github.com/dotnet/iot/tree/82776e917706),
+[RemiFM/USB-LiDAR-VL53L9](https://github.com/RemiFM/USB-LiDAR-VL53L9/tree/ba859fc25327),
+[kata0510/Lily58](https://github.com/kata0510/Lily58/tree/58c649797c18),
+[0x23/MicroManipulatorStepper](https://github.com/0x23/MicroManipulatorStepper/tree/552f7736624c),
+[GlasgowEmbedded/glasgow](https://github.com/GlasgowEmbedded/glasgow/tree/dea426cd629d),
+[davidphilipbarr/Sweep](https://github.com/davidphilipbarr/Sweep/tree/8ba72a256d62),
+[joeycastillo/Sensor-Watch](https://github.com/joeycastillo/Sensor-Watch/tree/a7b35c89e1a5),
+[GEIGEIGEIST/TOTEM](https://github.com/GEIGEIGEIST/TOTEM/tree/410e566dd474),
+[TalismanDesign/PocketMage_PDA](https://github.com/TalismanDesign/PocketMage_PDA/tree/b8d77d67e22d),
+[stack-chan/stack-chan](https://github.com/stack-chan/stack-chan/tree/c9479bd18748),
+[Nicholas-L-Johnson/flip-card](https://github.com/Nicholas-L-Johnson/flip-card/tree/9ca78ca53337),
+[pascallanger/DIY-Multiprotocol-TX-Module](https://github.com/pascallanger/DIY-Multiprotocol-TX-Module/tree/44c80666be0e),
+[joric/nrfmicro](https://github.com/joric/nrfmicro/tree/5ac390d9d133),
+[jfedor2/hid-remapper](https://github.com/jfedor2/hid-remapper/tree/ccc5e06ff14c),
+[AxxAxx/AxxSolder](https://github.com/AxxAxx/AxxSolder/tree/8f350aee5461),
+[jankae/LibreVNA](https://github.com/jankae/LibreVNA/tree/b282c4cd4013),
+[fossasia/pslab-hardware](https://github.com/fossasia/pslab-hardware/tree/c9d668747cf6),
+[joe-scotto/scottokeebs](https://github.com/joe-scotto/scottokeebs/tree/49c7102752b0),
+[asimovinc/asimov-1](https://github.com/asimovinc/asimov-1/tree/844a6e625fb8),
+[fossasia/badgemagic-hardware](https://github.com/fossasia/badgemagic-hardware/tree/a7e86f878953),
+[Wren6991/PicoDVI](https://github.com/Wren6991/PicoDVI/tree/dccd738bfa9a),
+[usbarmory/usbarmory](https://github.com/usbarmory/usbarmory/tree/aea8b3cf06d7),
+[solosky/pixl.js](https://github.com/solosky/pixl.js/tree/5521e315b62a),
+[skuep/AIOC](https://github.com/skuep/AIOC/tree/159895aac4c4),
+[system76/launch](https://github.com/system76/launch/tree/04dc963adad4),
+[mjbots/moteus](https://github.com/mjbots/moteus/tree/5d9c6693123a),
+[SPIRIT-org/SPIRIT](https://github.com/SPIRIT-org/SPIRIT/tree/aeac66a3f5d3),
+[skot/bitaxe](https://github.com/skot/bitaxe/tree/942bbd97aab0),
+[EEVengers/ThunderScope](https://github.com/EEVengers/ThunderScope/tree/cbcece0018b1),
+[jamro/tiny-engineer](https://github.com/jamro/tiny-engineer/tree/a007388a8579),
+[ataradov/usb-sniffer](https://github.com/ataradov/usb-sniffer/tree/6506e75a18cf),
+[Mentra-Community/OpenSourceSmartGlasses](https://github.com/Mentra-Community/OpenSourceSmartGlasses/tree/5ab7f5a6680d),
+[maxritter/diy-thermocam](https://github.com/maxritter/diy-thermocam/tree/76ceddb49958),
+[fossasia/pslab-mini-hardware](https://github.com/fossasia/pslab-mini-hardware/tree/127ffab52e07),
+[DraftShift/StealthChanger](https://github.com/DraftShift/StealthChanger/tree/2bbd25f99a24),
+[GEIGEIGEIST/KLOR](https://github.com/GEIGEIGEIST/KLOR/tree/e2f9c2cde520),
+[tompi/cheapino](https://github.com/tompi/cheapino/tree/e4bc9a9757a9),
+[Polprzewodnikowy/SummerCart64](https://github.com/Polprzewodnikowy/SummerCart64/tree/a1e7996d2cbe),
+[Chestnut-Robotics/aero-hand-open](https://github.com/Chestnut-Robotics/aero-hand-open/tree/7bb2f23485a7),
+[stuartpittaway/diyBMSv4](https://github.com/stuartpittaway/diyBMSv4/tree/7cfd12425bcd),
+[creapunk/CLN-ClosedLoopNemaDriver](https://github.com/creapunk/CLN-ClosedLoopNemaDriver/tree/2fbd6580de62),
+[hackclub/sprig](https://github.com/hackclub/sprig/tree/d413edb3c903),
+[lhndo/LH-Stinger](https://github.com/lhndo/LH-Stinger/tree/4fb1e2eb917b),
+[schlae/cm5-reveng](https://github.com/schlae/cm5-reveng/tree/7fe61ca84dcf),
+[W0rthlessS0ul/nRF24_jammer](https://github.com/W0rthlessS0ul/nRF24_jammer/tree/7ee64acf22c9),
+[willem-pennings/balancing-cube](https://github.com/willem-pennings/balancing-cube/tree/f8ec0758860f),
+[o7-machinehum/phantomdrive](https://github.com/o7-machinehum/phantomdrive/tree/9c92b0cee1a0),
+[VoronDesign/Voron-Hardware](https://github.com/VoronDesign/Voron-Hardware/tree/5e5fca576138),
+[hoglet67/RGBtoHDMI](https://github.com/hoglet67/RGBtoHDMI/tree/3c3151783ca7),
+[tenderlove/initial-v](https://github.com/tenderlove/initial-v/tree/00ef0ed87dcc),
+[fossasia/magic-epaper-hardware](https://github.com/fossasia/magic-epaper-hardware/tree/efa2c0f34614),
+[controlpaths/hackbat](https://github.com/controlpaths/hackbat/tree/816d0acb7881),
+[JesusFreke/lalboard](https://github.com/JesusFreke/lalboard/tree/eddf521062c8),
+[tzarc/keyboards](https://github.com/tzarc/keyboards/tree/21dd586153f7),
+[shorepine/tulipcc](https://github.com/shorepine/tulipcc/tree/5456a27d43f4),
+[ElectronicCats/CatSniffer](https://github.com/ElectronicCats/CatSniffer/tree/f7af615e3b0c),
+[shanteacontrols/OpenDeck](https://github.com/shanteacontrols/OpenDeck/tree/4708651d53f7),
+[scottbez1/FaderBuddy](https://github.com/scottbez1/FaderBuddy/tree/531ae6a6f40e),
+[jyjblrd/Core-R-Theta-4-Axis-Printer](https://github.com/jyjblrd/Core-R-Theta-4-Axis-Printer/tree/107e2c18c548),
+[Architeuthis-Flux/Jumperless](https://github.com/Architeuthis-Flux/Jumperless/tree/d6a272254bd9),
+[hackclub/OnBoard](https://github.com/hackclub/OnBoard/tree/4d3caeeabe21),
+[cheyao/icepi-zero](https://github.com/cheyao/icepi-zero/tree/c40cd7db8f5d),
+[beekeeb/piantor](https://github.com/beekeeb/piantor/tree/cd847afb4f9a),
+[Redherring32/OpenTendo](https://github.com/Redherring32/OpenTendo/tree/3bd0b0be5c9e),
+[waywardgeek/infnoise](https://github.com/waywardgeek/infnoise/tree/95c5e54dd722),
+[VanceVagell/kv4p-ht](https://github.com/VanceVagell/kv4p-ht/tree/88896fe00810),
+[dmcke5/Hapticpad](https://github.com/dmcke5/Hapticpad/tree/739746450546),
+[tjhorner/upsy-desky](https://github.com/tjhorner/upsy-desky/tree/c64216b91ca8),
+[xjtuecho/EBAZ4205](https://github.com/xjtuecho/EBAZ4205/tree/f67da36bb45d),
+[gcormier/megadesk](https://github.com/gcormier/megadesk/tree/7498ff71d791),
+[soulscircuit/pilet](https://github.com/soulscircuit/pilet/tree/5ab5baea43de),
+[brickbots/HandiPi](https://github.com/brickbots/HandiPi/tree/9cb9c32a1406),
+[polpo/picogus](https://github.com/polpo/picogus/tree/205460c44e81),
+[alvarop/usb_c_cable_tester](https://github.com/alvarop/usb_c_cable_tester/tree/8575dd5249b0),
+[loopj/short-stack](https://github.com/loopj/short-stack/tree/2a468f0519c0),
+[esphome/home-assistant-voice-pe](https://github.com/esphome/home-assistant-voice-pe/tree/19412c968f5f),
+[tanaes/whopping_Voron_mods](https://github.com/tanaes/whopping_Voron_mods/tree/62268ed81787),
+[Arrow-air/project-quiver](https://github.com/Arrow-air/project-quiver/tree/5d94e3dbd46e),
+[MaltWhiskey/Mega-Cube](https://github.com/MaltWhiskey/Mega-Cube/tree/6974a34e84a9),
+[ErichStyger/mcuoneclipse](https://github.com/ErichStyger/mcuoneclipse/tree/d431f5a88231),
+[Hanqaqa/Easyduino](https://github.com/Hanqaqa/Easyduino/tree/53b14b66d64f),
+[diepala/cantor](https://github.com/diepala/cantor/tree/13f8bc03bb8a).
+
+</details>
 
 ## When `seal` refuses
 

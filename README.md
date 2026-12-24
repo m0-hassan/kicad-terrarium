@@ -37,40 +37,38 @@ kt works on your computer and uploads nothing: no account, no cloud.
 
 ## Why kicad-terrarium?
 
-**KiCad can't warn you.** On your computer every library is there, so there is nothing to report.
-The next person gets the error. You can export the used parts and embed the 3D models by hand, one
-editor at a time. kt does it in one step and checks the result.
+**KiCad can't warn you.** On your computer all your libraries are there, so KiCad finds everything.
+The next person who opens the project gets the errors. `kt verify` shows them to you first. You can
+then export the parts by hand, one editor at a time, or let `kt seal` do it in one step.
 
-**Open-source hardware should be open for everybody.** The idea is that anyone can study a design,
-change it and build on it. But in 82 of 150 public KiCad projects, [KiCad can't find a library or 3D
-model](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#how-many-projects-have-this-problem)
-on another computer. The board still opens, because KiCad keeps a copy of every placed part. But
-without the libraries, these parts are hard to change and hard to use again. When they are in the
-repository, others can build on the design, take a good footprint into their own library instead of
-drawing it again, and fix a mistake once for everyone.
+**Open-source hardware can work like open-source software.** Find a board, clone it, change it, and
+send the improvement back. That needs every part in the repository, and today a library or a 3D
+model is missing in [67 of the 100 most-starred KiCad projects on
+GitHub](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#how-many-projects-have-this-problem).
+`kt seal` adds yours with one command. Then others can build on your design, reuse a good footprint,
+and fix a mistake once for everyone.
 
 **AI agents are starting to design hardware.** They draw symbols, footprints and 3D models, and
 somebody has to make sure that these are right and end up in the repository. That is what the MCP
-server is for. It tells an agent which datasheets to read, what doesn't match and what is missing,
-so the agent doesn't have to dig through megabytes of KiCad files. [In eight test
-runs](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves) an agent
-with kt needed about half the time and half the tokens for the same answer. Both are better spent on
-the design.
+server is for. It knows what a healthy hardware project looks like, so your agent doesn't have to
+work that out from megabytes of KiCad files. [In a
+test](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves) it needed
+about half the time and half the tokens for the same answer.
 
 **Libraries are the boring part.** Nobody designs boards to look for a footprint or repair the path
-of a 3D model. So kt is more than an MCP server: in the terminal you collect the parts that you
-trust, find them again with a few keys, and get back to the interesting work.
+of a 3D model. So kt isn't only an MCP server: in the terminal you build your own library of parts
+that you trust, walk through it, and get back to the interesting work.
 
-**A wrong footprint costs a new board.** KiCad's own checks look at your wiring and your layout. A
-symbol with five pins on a footprint with six pads passes both. kt compares the two for every part,
-and can do it on every push.
+**A wrong footprint costs a new board.** KiCad checks your wiring and your layout, and a part with
+the wrong footprint can pass both. kt compares every symbol with its footprint, on your computer or
+on every push.
 
-**Designs outlive libraries.** KiCad renames and removes parts. 37 of the same 150 projects ask its
-libraries for a part that isn't there today. kt tells you which one, and [brings it
+**KiCad's libraries change.** New versions rename and remove parts, and 39 of the same 100 projects
+ask for one that is gone. kt tells you which, and [brings it
 back](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#parts-that-no-library-here-has)
 if your schematic or board still has a copy.
 
-A terrarium has everything it needs inside its glass. A finished project should too.
+Why the name? A terrarium has everything it needs inside its glass.
 
 ## Install
 

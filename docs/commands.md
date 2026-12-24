@@ -53,10 +53,10 @@ because that is what gets made.
 
 ## How often is `audit` wrong?
 
-On the 150 public projects of [this count](seal.md#how-many-projects-have-this-problem), an AI agent
-reviewed 188 messages of an earlier version one by one, with the files, the board and the
-datasheets. A part of them was checked a second time. 111 messages were right, 48 were true but
-didn't matter for that board, 25 were wrong, and 4 stayed unclear.
+In December 2026, an AI agent reviewed 188 messages of an earlier version one by one, with the
+files, the board and the datasheets. They came from 150 public KiCad projects, picked to cover many
+sizes and every version since KiCad 6. Of the 188, 111 were right, 48 were true but didn't matter
+for that board, 25 were wrong, and 4 stayed unclear. A part of them was checked a second time.
 
 kt was changed after that. It still gives one of the wrong messages and 15 of those that didn't
 matter. Other projects will have other cases. If you find one, please
