@@ -86,14 +86,14 @@ def _found(workspace, level=Level.PORTABLE):
 
 def test_an_archive_keeps_the_pins_that_the_design_was_drawn_with(kicad):
     [library] = _seal(kicad).libraries
-    assert (library.older, library.recovered) == (("Device:R",), ())
+    assert (library.different, library.recovered) == (("Device:R",), ())
     assert _copies(kicad) == {"R": OLD}
     assert "(hidden)" in (kicad.project / "sym-lib-table").read_text()
     assert verify_project(kicad.root, Level.SEALED).diagnostics == []
     assert _found(kicad, Level.SEALED) == []
     before = kicad.snapshot()
     [again] = _seal(kicad).libraries
-    assert again.older == () and kicad.snapshot() == before
+    assert again.different == () and kicad.snapshot() == before
 
 
 def test_the_default_leaves_the_part_to_kicad_and_audit_warns(kicad):
@@ -118,7 +118,7 @@ def test_kicads_library_is_not_even_read_while_the_design_has_its_pins(kicad, mo
     monkeypatch.setattr("kicad_terrarium.core.audit.source_definitions", refuse)
     _draw(kicad, {"Device:R": KICADS}, [("R1", "Device:R", "Device:R")])
     assert _found(kicad) == []
-    assert _seal(kicad).libraries[0].older == () and _copies(kicad) == {"R": KICADS}
+    assert _seal(kicad).libraries[0].different == () and _copies(kicad) == {"R": KICADS}
 
 
 def test_a_computer_without_kicad_says_nothing(kicad, monkeypatch):
@@ -135,7 +135,9 @@ def test_a_library_of_the_users_own_counts_as_it_is(kicad):
         "R1 and R2: pin 2 of R is missing in the library Mine, so an update would disconnect it"
     ]
     [library] = _seal(kicad).libraries
-    assert library.older == () and _copies(kicad, "Mine") == {"R": _symbol((1, 2.54), (3, -2.54))}
+    assert library.different == () and _copies(kicad, "Mine") == {
+        "R": _symbol((1, 2.54), (3, -2.54))
+    }
     [finding] = _found(kicad)
     assert "in the library Terrarium__Mine" in finding.message
 
@@ -147,14 +149,14 @@ def test_what_somebody_changed_in_kicads_library_counts_as_it_is(kicad, level):
     [finding] = _found(kicad)
     assert finding.message.endswith("so an update would disconnect them")
     [library] = _seal(kicad, level).libraries
-    assert library.older == () and _copies(kicad) == {"R": changed}
+    assert library.different == () and _copies(kicad) == {"R": changed}
 
 
 def test_a_design_with_both_versions_keeps_kicads(kicad):
     parts = [("R1", "Device:R", "Device:R"), ("R2", "Device:R", "R_1")]
     _draw(kicad, {"Device:R": OLD, "R_1": KICADS}, parts)
     [library] = _seal(kicad).libraries
-    assert library.older == () and _copies(kicad) == {"R": KICADS}
+    assert library.different == () and _copies(kicad) == {"R": KICADS}
     [finding] = _found(kicad, Level.SEALED)
     assert finding.message.startswith("R1: pins 1 and 2 of R are at another place in the library T")
 
@@ -168,7 +170,7 @@ def test_a_symbol_that_is_derived_from_an_older_one_keeps_its_own_pins(kicad):
     parts = [("R1", "Device:Base", "Device:Base"), ("R2", "Device:R", "Device:R")]
     _draw(kicad, {"Device:Base": OLD.replace('"R', '"Base'), "Device:R": KICADS}, parts)
     [library] = _seal(kicad).libraries
-    assert library.older == ("Device:Base", "Device:R")
+    assert library.different == ("Device:Base", "Device:R")
     assert _copies(kicad) == {"Base": OLD.replace('"R', '"Base'), "R": KICADS}
     assert _found(kicad, Level.SEALED) == []
 
@@ -224,7 +226,7 @@ def test_a_symbol_from_an_older_design_joins_an_archive(kicad):
     names = ("Terrarium__Device:R", "Device:R")
     _draw(kicad, dict.fromkeys(names, OLD), [("R1", names[0], names[0]), ("R2", *names[1:] * 2)])
     [library] = _seal(kicad).libraries
-    assert (library.older, library.replaced) == (("Device:R",), ())
+    assert (library.different, library.replaced) == (("Device:R",), ())
     assert _copies(kicad) == {"R": archived}
 
 
@@ -233,9 +235,9 @@ def test_a_copy_that_gets_the_designs_pins_is_named_once(kicad):
     _seal(kicad)
     _draw(kicad, {"Device:R": OLD}, [("R1", "Device:R", "Device:R")])
     [library] = plan_seal(kicad.root, Level.SEALED).libraries
-    assert (library.older, library.replaced) == (("Device:R",), ("R",))
+    assert (library.different, library.replaced) == (("Device:R",), ("R",))
     answer = CliRunner().invoke(app, ["seal", str(kicad.root), "--level", "sealed"]).stdout
-    assert "with other pins in KiCad now" in answer and "replaced by" not in answer
+    assert "with other pins than in KiCad's library" in answer and "replaced by" not in answer
 
 
 def _wire(workspace, **nets):
@@ -286,13 +288,13 @@ def test_a_pin_that_goes_to_another_one_of_its_net_loses_nothing(kicad):
     assert _wire(kicad, Y1=("XIN", "", "")) == []
 
 
-def test_seal_says_which_parts_are_older(kicad):
+def test_seal_says_which_parts_come_from_the_design(kicad):
     command = ["seal", str(kicad.root), "--level", "sealed", "--dry-run"]
-    told = "with other pins in KiCad now, so taken from the project's own sheets\n"
+    told = "with other pins than in KiCad's library, so taken from the project's own sheets\n"
     text = CliRunner().invoke(app, command).stdout
     assert text.partition(told)[2].splitlines()[0].split() == ["symbols", "Device:R"]
     data = json.loads(CliRunner().invoke(app, [*command, "--json"]).stdout)
-    assert data["older"] == [{"kind": "symbols", "library": "Device", "name": "R"}]
+    assert data["different"] == [{"kind": "symbols", "library": "Device", "name": "R"}]
     assert data["recovered"] == []
 
 
@@ -364,17 +366,17 @@ def _outdated(workspace, level=Level.PORTABLE):
 
 def test_an_archive_keeps_the_pads_that_the_board_has(renamed):
     [message] = _outdated(renamed)
-    hint = "; kt seal --level sealed keeps the design's version"
+    hint = "; kt seal keeps the design's version"
     assert message.startswith("J1: pin S1 of Socket has a pad on the board, but the library's")
     assert message.endswith(f"so updating the footprint would disconnect it{hint}")
     assert _outdated(renamed, Level.SEALED) == [message.removesuffix(hint)]
     library, pads = _sockets(renamed)
-    assert (library.older, library.recovered) == ((f"Connector_USB:{SOCKET}",), ())
+    assert (library.different, library.recovered) == ((f"Connector_USB:{SOCKET}",), ())
     assert pads == ["1", "S1"] and _outdated(renamed, Level.SEALED) == []
     assert verify_project(renamed.root, Level.SEALED).diagnostics == []
     before = renamed.snapshot()
     library, _pads = _sockets(renamed)
-    assert library.older == () and renamed.snapshot() == before
+    assert library.different == () and renamed.snapshot() == before
 
 
 def test_a_footprint_library_of_the_users_own_counts_as_it_is(renamed):
@@ -384,7 +386,7 @@ def test_a_footprint_library_of_the_users_own_counts_as_it_is(renamed):
     _place(renamed, ("J1", "Sockets", ("1", "S1")))
     assert _outdated(renamed)[0].endswith("so updating the footprint would disconnect it")
     libraries = {library.nickname: library for library in _seal(renamed).libraries}
-    assert libraries["Terrarium__Sockets"].older == ()
+    assert libraries["Terrarium__Sockets"].different == ()
     [copy] = (renamed.project / "library/terrarium/footprints/Sockets.pretty").iterdir()
     assert pad_names(read_footprint(copy.read_text())) == ["1", "SH"]
 
@@ -392,14 +394,14 @@ def test_a_footprint_library_of_the_users_own_counts_as_it_is(renamed):
 def test_a_footprint_with_the_same_pads_comes_from_kicad(renamed):
     _place(renamed, ("J1", "Connector_USB", ("1", "SH")))
     library, pads = _sockets(renamed)
-    assert library.older == () and pads == ["1", "SH"]
+    assert library.different == () and pads == ["1", "SH"]
 
 
 def test_a_footprint_that_somebody_changed_in_kicads_library_stays(renamed):
     renamed.footprint(renamed.sockets, SOCKET, _socket("1", "2"))
     assert _outdated(renamed)[0].endswith("so updating the footprint would disconnect it")
     library, pads = _sockets(renamed)
-    assert library.older == () and pads == ["1", "2"]
+    assert library.different == () and pads == ["1", "2"]
 
 
 @pytest.mark.parametrize("pads", [("1", "SH"), ("1", "S1", "S2")])
@@ -407,13 +409,13 @@ def test_a_board_with_different_pads_keeps_kicads_footprint(renamed, pads):
     parts = [(name, "Connector_USB", ("1", "S1")) for name in ("J1", "J2")]
     _place(renamed, *parts, ("J3", "Connector_USB", pads))
     library, found = _sockets(renamed)
-    assert library.older == () and found == ["1", "SH"]
+    assert library.different == () and found == ["1", "SH"]
 
 
 def test_a_board_that_kt_cannot_take_footprints_from_keeps_kicads(renamed):
     _place(renamed, ("J1", "Connector_USB", ("1", "S1")), version=20200101)
     library, pads = _sockets(renamed)
-    assert library.older == () and pads == ["1", "SH"]
+    assert library.different == () and pads == ["1", "SH"]
 
 
 def test_a_part_from_an_older_design_joins_an_archive(renamed):
@@ -424,7 +426,7 @@ def test_a_part_from_an_older_design_joins_an_archive(renamed):
     _install(renamed, "1", "SH")
     _place(renamed, ("J1", "Terrarium__Connector_USB", pads), ("J2", "Connector_USB", pads))
     library, found = _sockets(renamed)
-    assert library.older == (f"Connector_USB:{SOCKET}",)
+    assert library.different == (f"Connector_USB:{SOCKET}",)
     assert found == ["1", "S1"] and library.replaced == ()
 
 
@@ -435,7 +437,10 @@ def test_seal_names_both_kinds_in_one_place(renamed):
     drawn = drawn.replace("(lib_symbols ", f"(lib_symbols {old} ", 1)
     renamed.root.write_text(f"{drawn[:-1]} {part})")
     command = ["seal", str(renamed.root), "--level", "sealed", "--dry-run"]
-    told = "with other pins and pads in KiCad now, so taken from the project's own sheets and board"
+    told = (
+        "with other pins, pads and holes than in KiCad's library, so taken from the project's own "
+        "sheets and board"
+    )
     rows = CliRunner().invoke(app, command).stdout.partition(told)[2].splitlines()[1:3]
     assert [row.split() for row in rows] == [
         ["symbols", "Device:R"],

@@ -157,7 +157,7 @@ class SymbolSeal:
             member.nickname: self._read(member.nickname, member.path) if member.path else {}
             for member in group.members
         }
-        chosen, recovered, older = self._choose(group, current, pools)
+        chosen, recovered, different = self._choose(group, current, pools)
         refuse_unsupported(chosen, "seal")
         for member in group.members:
             for name in self.wanted[member.nickname]:
@@ -193,7 +193,7 @@ class SymbolSeal:
             dropped=tuple(sorted(group.dropped)),
             edited=tuple(group.edited),
             recovered=tuple(recovered),
-            older=tuple(older),
+            different=tuple(different),
             removed=tuple(sorted(held - set(chosen))),
             replaced=tuple(sorted(replaced)),
         )

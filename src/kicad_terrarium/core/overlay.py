@@ -6,11 +6,12 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from kicad_terrarium.core.pads import EXACT, Pad, Span, is_mounting_pad
+from kicad_terrarium.core.pads import EXACT, Pad, Span, is_mounting_pad, read_holes, read_pads
 
 _SAME_PLACE = 0.75
 _PARTLY_THERE = 0.6
 _MAIN_PLACE = 0.5
+_SAME_HOLE = 0.1
 
 Pads = Mapping[str, Sequence[Pad]]
 
@@ -211,3 +212,43 @@ def compare_pads(pads: Iterable[Pad], package: Iterable[Pad]) -> PadDifferences:
         if not best(mirror).wrong:
             return replace(found, mirrored=True)
     return found
+
+
+@dataclass(frozen=True)
+class Drift:
+    """What is elsewhere in one version of a footprint than in another: pads, holes, or both.
+
+    ``holes`` is only about those without a pin. ``lacks`` says that a pad isn't there at all.
+    """
+
+    pads: bool
+    holes: bool
+    lacks: bool
+
+    @property
+    def contacts(self) -> list[str]:
+        return [word for word in ("pads", "holes") if getattr(self, word)]
+
+    def __bool__(self) -> bool:
+        return self.pads or self.holes
+
+
+def _same_hole(hole: Pad, other: Pad) -> bool:
+    return max(hole.distance(other), abs(hole.hole - other.hole)) <= _SAME_HOLE
+
+
+def compare_versions(own: str, other: str) -> Drift:
+    """What updating a footprint from one version of its file to another would change.
+
+    KiCad puts the new version exactly where the old one was, so nothing is lined up first.
+    Pads that only have another shape or size don't count, because KiCad has drawn many of its
+    own again.
+    """
+    pads = _differences(_by_name(read_pads(own)), _by_name(read_pads(other)))
+    here, there = read_holes(own), read_holes(other)
+    alone = any(
+        not any(_same_hole(hole, partner) for partner in partners)
+        for holes, partners in ((here, there), (there, here))
+        for hole in holes
+    )
+    return Drift(pads.wrong > 0, alone, bool(pads.missing))

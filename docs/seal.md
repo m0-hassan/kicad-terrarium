@@ -62,15 +62,32 @@ KiCad's libraries updated to version 10.0.3, at least one pin lost its net in 45
 most-starred KiCad projects](#how-many-projects-have-this-problem). kt says it before:
 
 - `audit` warns about each part that an update would disconnect, and names the pins or pads.
-- `seal --level sealed` takes such a part from your sheets or your board, so the project keeps the
-  version that it was made with. The preview and the real run name these parts. All others come from
-  KiCad's library.
-- With the default level KiCad's parts stay outside. If KiCad's library has to come along anyway,
-  because one of its parts is gone, the parts from it are treated in the same way.
+- `seal --level sealed` takes such a symbol from your sheets, so the project keeps the version that
+  it was made with. With the default level KiCad's symbols stay outside. If its library has to come
+  along anyway, because one of its parts is gone, the symbols from it are treated in the same way.
+- `seal` takes such a footprint from your board, with either level.
 
-If the design itself has a part in two versions, no copy fits both. Then KiCad's is taken, and
-`audit` names the parts that it doesn't fit. A library of your own counts as it is, because you may
-have corrected something there. `audit` warns about it too.
+The preview and the real run name these parts. If the design itself has a part in two versions, no
+copy fits both. Then KiCad's is taken, and `audit` names the parts that it doesn't fit. A library
+of your own counts as it is, because you may have corrected something there. `audit` warns about it
+too.
+
+## Footprints that you changed on the board
+
+KiCad lets you change the footprint of a single part on the board, for example to put the holes of a
+display where yours has them. No library has that version then. KiCad's design rules check says that
+the footprint "does not match copy in library", and the next update from the library puts the holes
+back.
+
+`seal` saves your version in the project and links the part to it, with either level. It does this
+for a footprint from KiCad's libraries if a pad or a hole is elsewhere or was added, or if a hole
+has another size. `audit` names these parts before. KiCad's version stays
+
+- if only the drawing or the shape of a pad is different. KiCad has redrawn many of its footprints;
+- if the board has the footprint in several versions;
+- if the board lacks a pad that the library's version has. The board may just be out of date then.
+
+A library of your own counts as it is. `audit` says which parts differ from it.
 
 ## New names for the copies
 

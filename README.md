@@ -115,7 +115,9 @@ kt seal --dry-run         # shows what will change, and where each part comes fr
 kt seal
 ```
 
-The parts that only you have are now in `library/terrarium/`, and the project uses these copies.
+The parts that only you have are now in `library/terrarium/`, and the project uses these copies. This
+includes a footprint that you changed on the board, such as a display with its holes moved, so that
+the next update from KiCad's library can't move them back.
 
 KiCad's own parts stay outside, because everyone who has KiCad has them. But a later KiCad version
 can change or drop them. For an archive, or a product that has to last for years, `kt seal --level

@@ -51,9 +51,9 @@ project are relative to it.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
   stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
   `missing_models`, `recovered` (parts that no library here has, taken from the project's own
-  sheets and board, with `kind`, `library` and `name`), `older` (the same for parts that KiCad
-  has with other pins or pads now), `dry_run`, `changes`, and `problems`, which lists what `seal`
-  couldn't fix.
+  sheets and board, with `kind`, `library` and `name`), `different` (the same for parts that KiCad
+  has with other pins, pads or holes than the design), `dry_run`, `changes`, and `problems`, which
+  lists what `seal` couldn't fix.
   In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
   this computer, and `no_longer_registered` the libraries that leave the project's table.
 
@@ -86,7 +86,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `external-path` | a path or link that leaves the project |
 | `external-project-table` | the library table is a link that leaves the project |
 | `external-simulation-model` | a part's SPICE model is a file outside the project, or its path has backslashes, which only Windows follows |
-| `footprint-changed` | a pin has its pad on the board, but the library's version of the footprint has none, so updating the footprint would disconnect it |
+| `footprint-changed` | the footprint has other pads or holes on the board than in its library, so updating it would disconnect a pin or move something |
 | `inheritance-cycle` | symbols that extend each other in a circle |
 | `invalid-board` | a board that can't be read |
 | `invalid-datasheet-file` | a datasheet file that kt can't use |

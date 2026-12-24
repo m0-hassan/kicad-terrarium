@@ -436,6 +436,37 @@ def test_kicad_sees_no_difference_between_a_placement_and_what_kt_makes_of_it(
     assert not {name for name in kicad.report("pcb", "drc", board) if name.startswith("lib_")}
 
 
+def test_kicad_no_longer_objects_to_holes_that_were_moved_on_the_board(
+    kicad, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.share))
+    project = tmp_path / "project"
+    shutil.copytree(FIXTURES / "kicad10/project", project)
+    major = kicad.run("version").partition(".")[0]
+    folder = f"${{KICAD{major}_FOOTPRINT_DIR}}/Display.pretty"
+    (project / "fp-lib-table").write_text(
+        f'(fp_lib_table (lib (name "Display")(type "KiCad")(uri "{folder}")))'
+    )
+    board, name = project / "board.kicad_pcb", "Adafruit_SSD1306"
+    text = board.read_text()
+    others = [(item.start, item.end, "") for item in board_footprints(read_board(text))]
+    empty = apply_replacements(text, others).rstrip().removesuffix(")")
+    text = (kicad.share / f"footprints/Display.pretty/{name}.kicad_mod").read_text()
+    module = read_footprint(text)
+    drawn = text[text.index("(layer", module.start) : module.end]
+    moved = re.sub(r"(np_thru_hole circle\s+\(at \S+ )(\S+)\)", r"\1 1\2)", drawn)
+    assert moved != drawn
+
+    def objections(body):
+        board.write_text(f'{empty}(footprint "Display:{name}" (at 100 100) {body})')
+        return {item for item in kicad.report("pcb", "drc", board) if item.startswith("lib_")}
+
+    assert objections(drawn) == set() and objections(moved) == {"lib_footprint_mismatch"}
+    plan_seal(project / "board.kicad_sch").plan.apply()
+    assert f'"Terrarium__Display:{name}"' in board.read_text()
+    assert not {item for item in kicad.report("pcb", "drc", board) if item.startswith("lib_")}
+
+
 def test_kicads_own_parts_are_still_the_same_after_saving_them(kicad, tmp_path):
     stock = stock_libraries(int(kicad.run("version").partition(".")[0]))
     symbols = Path(shutil.copy(kicad.share / "symbols/Device.kicad_sym", tmp_path))

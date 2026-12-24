@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -29,7 +30,13 @@ from kicad_terrarium.core.discover import (
     read_schematic,
 )
 from kicad_terrarium.core.extract import SymbolDefinition
-from kicad_terrarium.core.fingerprints import connections, disconnected, symbol_fingerprint
+from kicad_terrarium.core.fingerprints import (
+    connections,
+    disconnected,
+    footprint_fingerprint,
+    placed_fingerprint,
+    symbol_fingerprint,
+)
 from kicad_terrarium.core.footprints import (
     board_footprints,
     linked_copies,
@@ -41,6 +48,7 @@ from kicad_terrarium.core.footprints import (
 from kicad_terrarium.core.formats import BOARD_VERSIONS, library_version_for
 from kicad_terrarium.core.matching import number_order, shortened
 from kicad_terrarium.core.measures import NUMBER
+from kicad_terrarium.core.overlay import Drift, compare_versions
 from kicad_terrarium.core.placement import (
     IDENTIFIERS,
     LIBRARY_FIELDS,
@@ -352,6 +360,18 @@ class FootprintCopies:
             return name + self.board[value.end : item.end]
         return self.board[item.start : item.end] if item.head == "fp_text" else ""
 
+    def _only_pads(self, footprint: Node) -> str:
+        """A placement without its drawing and its place, the same for all with the same pads."""
+        kept: list[str] = []
+        start = footprint.start
+        for form in footprint.children:
+            if form.head != "pad":
+                kept.append(self.board[start : form.start])
+                start = form.end
+        kept.append(self.board[start : footprint.end])
+        text = _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(kept))
+        return _PLACE.sub(r"(at 0 0 \g<angle>)", text, count=1)
+
     def _twins(self, name: str, placements: Iterable[Node]) -> Iterator[_Twins]:
         """The placements in groups that look alike, whatever texts they have."""
         alike: dict[str, dict[str, list[Node]]] = {}
@@ -381,6 +401,52 @@ class FootprintCopies:
         """
         placed = {pad for copy in self._copies(footprints) for pad in pad_names(copy)}
         return placed.difference(pad_names(read_footprint(library)))
+
+    def drifts(self, footprints: Iterable[str], library: str) -> dict[Drift, list[str]]:
+        """What the board has elsewhere than the library's version, and the parts that have it.
+
+        ``footprints`` and ``library`` are as in ``lost_pads``. A copy whose pads kt can't turn
+        back to where a library would have them doesn't count.
+        """
+        same = footprint_fingerprint(library)
+        alike: dict[str, list[str]] = {}
+        for copy in self._copies(footprints):
+            alike.setdefault(self._only_pads(copy), []).append(placed_reference(copy))
+        found: dict[Drift, list[str]] = {}
+        for text, references in alike.items():
+            if placed_fingerprint(text) != same:
+                with suppress(RecoveryError, PlacementError):
+                    pads = PlacedFootprint(text, "", self._facts).library_part()
+                    if drift := compare_versions(pads, library):
+                        found.setdefault(drift, []).extend(references)
+        return found
+
+    def prefer_own(self, footprints: Collection[str], library: str) -> bool:
+        """Whether an update from the library would move or drop a pad or a hole of the design.
+
+        A design that lacks a pad may be out of date. So its version isn't preferred then, unless
+        the library has lost another one.
+        """
+        if self.lost_pads(footprints, library):
+            return True
+        drifts = self.drifts(footprints, library)
+        return bool(drifts) and not any(drift.lacks for drift in drifts)
+
+    def own_version(self, name: str, footprints: Collection[str]) -> str | None:
+        """What ``library_part`` has, if every placement has these pads and holes.
+
+        Otherwise no single version is the design's. There is none either if kt can't take it
+        from this board.
+        """
+        with suppress(RecoveryError):
+            own = self.library_part(name, footprints)
+            if own is not None and self.agree_with(footprints, own):
+                return own
+        return None
+
+    def agree_with(self, footprints: Collection[str], library: str) -> bool:
+        """Whether an update from the library would leave every pad and hole where it is."""
+        return not self.lost_pads(footprints, library) and not self.drifts(footprints, library)
 
     def library_part(self, name: str, footprints: Collection[str]) -> str | None:
         """The file that a library would have for a footprint, or None if it isn't on the board.

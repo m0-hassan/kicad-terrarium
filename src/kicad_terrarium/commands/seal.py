@@ -34,6 +34,7 @@ from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.io import PlannedChange
 from kicad_terrarium.core.kinds import LibraryKind
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.matching import listed
 from kicad_terrarium.core.model_files import MODELS
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
 from kicad_terrarium.core.sources import SealedLibrary
@@ -76,20 +77,20 @@ def _show_details(page: Layout, folder: Path, libraries: Sequence[SealedLibrary]
         return _plain(library.nickname)
 
     def replaced(library: SealedLibrary) -> list[str]:
-        older = {part.partition(":")[2] for part in library.older}
-        return [name for name in library.replaced if name not in older]
+        different = {part.partition(":")[2] for part in library.different}
+        return [name for name in library.replaced if name not in different]
 
     lost = dict.fromkeys(item.kind for item in libraries if item.recovered)
-    older = dict.fromkeys(item.kind for item in libraries if item.older)
+    different = dict.fromkeys(item.kind for item in libraries if item.different)
     for words, rows in (
         (
             f"in no library here, so {_taken_from(lost)}",
             _joined(libraries, kind, lambda item: item.recovered),
         ),
         (
-            f"with other {' and '.join(item.contacts for item in older)} in KiCad now, so "
-            f"{_taken_from(older)}",
-            _joined(libraries, kind, lambda item: item.older),
+            f"with other {listed([word for item in different for word in item.contacts])} than "
+            f"in KiCad's library, so {_taken_from(different)}",
+            _joined(libraries, kind, lambda item: item.different),
         ),
         (
             "changed in KiCad's own library here, so others have different ones",
@@ -170,9 +171,9 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
                 in_a_row((path_from(folder, change.path) for change in old), None), indent=INDENT
             )
     origins = {
-        _plain(item.nickname): ", ".join(short_path(path.parent) for path in item.origins)
+        _plain(item.nickname): ", ".join(short_path(path.parent) for path in item.copied_from)
         for item in sorted(result.libraries, key=lambda item: by_name(_plain(item.nickname)))
-        if item.origins
+        if item.copied_from
     }
     if origins:
         settings = result.setup.settings
@@ -277,7 +278,7 @@ def seal(
         found = verify_project(project, level)
         left = [item for item in found.diagnostics if item.level == "error"]
         _show_outcome(page, project, result, found, left)
-    if result.setup.notes and any(item.origins for item in result.libraries):
+    if result.setup.notes and any(item.copied_from for item in result.libraries):
         page.title("about KiCad on this computer", "warning")
         for note in result.setup.notes:
             page.text(note)

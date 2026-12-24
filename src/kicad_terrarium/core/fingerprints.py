@@ -197,13 +197,15 @@ def fingerprints_in_sheet(text: str, part: str) -> set[str]:
     }
 
 
+def placed_fingerprint(text: str) -> str:
+    """The pads and holes of a footprint on a board, turned back to the front."""
+    footprint = parse(text, everything=True)
+    turned = numbers(footprint.first("at"), 3)[2]
+    side = -1 if footprint.value_of("layer") == "B.Cu" else 1
+    return _shortened(_pads(footprint, turned, side))
+
+
 def fingerprints_on_board(text: str, part: str) -> set[str]:
-    """The pads that a board's own copies of a library footprint have, turned back to the front."""
-    found: set[str] = set()
-    for footprint in board_footprints(read_board(text)):
-        if footprint.text() == part:
-            whole = parse(text[footprint.start : footprint.end], everything=True)
-            turned = numbers(whole.first("at"), 3)[2]
-            side = -1 if whole.value_of("layer") == "B.Cu" else 1
-            found.add(_shortened(_pads(whole, turned, side)))
-    return found
+    """The pads and holes that a board's own copies of a library footprint have."""
+    copies = (item for item in board_footprints(read_board(text)) if item.text() == part)
+    return {placed_fingerprint(text[copy.start : copy.end]) for copy in copies}

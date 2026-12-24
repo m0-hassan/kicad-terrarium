@@ -273,7 +273,7 @@ def preview_seal(project: str, level: LevelName = "portable") -> Data:
 
     "portable" copies what KiCad itself doesn't ship. "sealed" copies every used part.
     "recovered" lists parts that no library here has, taken from the project's own copies.
-    "older" lists those that KiCad has with other pins or pads now, taken from there too.
+    "different" lists those that KiCad has with other pins, pads or holes, taken from there too.
     """
 
     def work() -> tuple[bool, Data]:

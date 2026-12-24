@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median_low
@@ -14,6 +15,7 @@ from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import LibraryKind
 from kicad_terrarium.core.library import symbol_files
 from kicad_terrarium.core.models import ResolutionResult, TableRow
+from kicad_terrarium.core.recover import FootprintCopies
 from kicad_terrarium.core.stock import StockLibraries, stock_libraries, stock_name
 
 _CLEARLY_LATER = 3600
@@ -99,6 +101,31 @@ class InstalledLibraries:
         """Whether somebody changed this part of KiCad's own library here."""
         stock = stock_libraries(self.setup.version.major)
         return stock is not None and bool(self.edited({nickname: {name}}, stock, ()))
+
+    def drifted(
+        self, wanted: Mapping[str, Collection[str]], copies: FootprintCopies
+    ) -> dict[str, list[str]]:
+        """Footprints that the board has with other pads or holes than KiCad's library here.
+
+        Somebody changed them on the board, or KiCad has since. Either way, no library has the
+        design's version. One that was changed in KiCad's library is left to ``edited``.
+        """
+        found: dict[str, list[str]] = {}
+        for nickname, names in wanted.items():
+            library = self.visible.libraries.get(nickname)
+            if library is None or self.original(nickname) is None:
+                continue
+            for name in sorted(names):
+                part = [f"{nickname}:{name}"]
+                with suppress(OSError, ValueError):
+                    text = self.read_text(library.path / f"{name}.kicad_mod")
+                    if (
+                        copies.prefer_own(part, text)
+                        and copies.own_version(name, part) is not None
+                        and not self.was_edited(nickname, name)
+                    ):
+                        found.setdefault(nickname, []).append(name)
+        return found
 
     def _installation_time(self) -> float | None:
         """When KiCad was installed here. Its files are all about equally old."""

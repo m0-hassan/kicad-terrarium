@@ -175,6 +175,13 @@ def read_pads(text: str) -> list[Pad]:
     return front + [pad for pad in back if pad.name not in names]
 
 
+def read_holes(text: str) -> list[Pad]:
+    """The holes of a footprint file that no pin goes to, such as those for screws and pegs."""
+    nodes = read_footprint(text, everything=True).all("pad")
+    free = (node for node in nodes if node.text(1) == "np_thru_hole" or not node.text())
+    return [pad for node in free if (pad := _read_pad(node, "")).hole]
+
+
 def is_mounting_pad(name: str) -> bool:
     """Whether a pad only holds the part, going by the usual names. KiCad's own is ``MP``."""
     return name.startswith(("MP", "MH", "MECH"))

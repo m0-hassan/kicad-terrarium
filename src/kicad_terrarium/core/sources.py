@@ -142,7 +142,8 @@ class SealedLibrary:
     names the outside libraries that leave the project's table, with all their other parts.
     ``edited`` names the parts that keep a library of KiCad's from being left out.
     ``recovered`` has the IDs of those that only the project's own copies still had, and
-    ``older`` those that KiCad has with other pins than the design, whose version was taken.
+    ``different`` those that the design has with other pins, pads or holes than KiCad's library,
+    so that its own version was taken.
     """
 
     kind: LibraryKind
@@ -157,8 +158,14 @@ class SealedLibrary:
     dropped: tuple[str, ...] = ()
     edited: tuple[str, ...] = ()
     recovered: tuple[str, ...] = ()
-    older: tuple[str, ...] = ()
+    different: tuple[str, ...] = ()
     registered: Path | None = None
+
+    @property
+    def copied_from(self) -> tuple[Path, ...]:
+        """The files that a part comes from. The design's own versions come from none."""
+        own = {part.partition(":")[2] for part in self.different}
+        return self.origins if len(own) < self.used else ()
 
 
 @dataclass
@@ -508,12 +515,14 @@ def plan_sources(
     wanted: Mapping[str, Collection[str]],
     stock: StockLibraries | None = None,
     documents: Collection[str] = (),
+    drifted: Collection[str] = (),
 ) -> SealSources:
     """Decide what sealing does with every used library.
 
     ``wanted`` holds the used parts of each library. With ``stock``, the libraries that
     KiCad itself ships stay where they are, unless one of these parts was changed here; see
-    ``InstalledLibraries.edited``, which also explains ``documents``.
+    ``InstalledLibraries.edited``, which also explains ``documents``. Those in ``drifted``
+    don't stay either, because the design has another version of one of their parts.
     """
     table = tables.project_dir / tables.kind.table_name
     if wanted and table.is_file() and not table.resolve().is_relative_to(tables.project_dir):
@@ -525,6 +534,7 @@ def plan_sources(
         if (
             stock is not None
             and nickname not in result.edited
+            and nickname not in drifted
             and tables.comes_with_kicad(nickname, names, stock)
         ):
             result.left_out.append(nickname)

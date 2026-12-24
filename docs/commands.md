@@ -112,7 +112,8 @@ for `seal`, `verify` and `audit`.
 those of 10.0.0 to 10.0.9, or of the first release candidate for a project saved by KiCad 11. The
 lists come with kt, so `verify` doesn't need KiCad. `seal` leaves a library out only if each
 release on the list has every part you use from it. It still copies a library of your own that
-merely has the name of one of KiCad's.
+merely has the name of one of KiCad's, and a footprint that you [changed on the
+board](seal.md#footprints-that-you-changed-on-the-board).
 
 **If you changed one of them.** KiCad can also save into its own libraries, and then only your
 computer has that version. So if a file there was saved after KiCad was installed, `seal` and

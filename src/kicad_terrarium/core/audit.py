@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 
 from kicad_terrarium.core.datasheets import Datasheet, PartNames, read_datasheets
@@ -64,6 +65,7 @@ from kicad_terrarium.core.models import (
     ResolvedLibrary,
     by_library,
 )
+from kicad_terrarium.core.overlay import Drift
 from kicad_terrarium.core.pads import pad_nets
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.portable import PathError, ProjectFiles
@@ -76,7 +78,7 @@ from kicad_terrarium.core.project import (
     root_sheet_of,
     root_to_check,
 )
-from kicad_terrarium.core.recover import Outdated, SymbolCopies
+from kicad_terrarium.core.recover import FootprintCopies, Outdated, SymbolCopies
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.sexpr import Node, SExprError
 from kicad_terrarium.core.stock import StockLibraries, stock_libraries
@@ -110,11 +112,15 @@ class AuditReport:
 
 @dataclass
 class _Match:
-    """A symbol on a footprint, and the parts that are made of the two."""
+    """A symbol on a footprint, and the parts that are made of the two.
+
+    ``update_disconnects`` says that they would lose a net with the library's version.
+    """
 
     pair: Pair
     file: Path
     references: list[str] = field(default_factory=list)
+    update_disconnects: bool = False
 
 
 class _Auditor:
@@ -147,6 +153,11 @@ class _Auditor:
         self.board = self.project_file.with_suffix(".kicad_pcb")
         self.board_text = ""
         self.placed: dict[tuple[str, str], list[Node]] = {}
+
+    @cached_property
+    def copies(self) -> FootprintCopies:
+        """The board's own footprints."""
+        return FootprintCopies(self.board_text)
 
     def note(
         self,
@@ -181,6 +192,7 @@ class _Auditor:
             self._check_models(library, footprint, path, embedded_files(footprint))
         self._check_edited()
         self._check_updates()
+        self._check_moved_pads()
         self._check_board()
         self.report.findings += self.models.notes(self.root)
         self._check_orphans()
@@ -307,8 +319,8 @@ class _Auditor:
                 self.note(
                     "edited-kicad-part",
                     f"{library}:{name} was changed in KiCad's own library on this computer: no "
-                    f"release up to {stock.newest} has these {kind.contacts}, so others don't "
-                    "either; kt seal copies yours into the project",
+                    f"release up to {stock.newest} has these {listed(kind.contacts)}, so others "
+                    "don't either; kt seal copies yours into the project",
                     libraries.libraries[library].path,
                 )
 
@@ -343,7 +355,7 @@ class _Auditor:
             what = lost_wires(name, library, moved, [pin for pin in pins if pin in found.gone])
             self.note(
                 "symbol-changed",
-                f"{shortened(parts)}: {what}{self._way_to_keep(SYMBOLS, nickname, name)}",
+                f"{shortened(parts)}: {what}{self._way_to_keep(nickname, name)}",
                 found.parts[parts[0]],
                 "warning",
             )
@@ -367,17 +379,52 @@ class _Auditor:
             if not any(nets[pin] == nets.get(other) for other in found.moved.get(pin, ()))
         }
 
-    def _way_to_keep(self, kind: LibraryKind, nickname: str, name: str) -> str:
-        """How to keep the design's version of one of KiCad's own parts, if KiCad changed it."""
-        libraries = self.symbols if kind is SYMBOLS else self.libraries
-        installed = InstalledLibraries(self.setup, kind, libraries)
+    def _way_to_keep(self, nickname: str, name: str) -> str:
+        """How to keep the design's version of one of KiCad's own symbols, if KiCad changed it."""
+        installed = InstalledLibraries(self.setup, SYMBOLS, self.symbols)
         if (
             self.level is not Level.PORTABLE
-            or self._kicads_own(kind, nickname) is None
+            or self._kicads_own(SYMBOLS, nickname) is None
             or installed.was_edited(nickname, name)
         ):
             return ""
         return "; kt seal --level sealed keeps the design's version"
+
+    def _check_moved_pads(self) -> None:
+        """Parts with pads or holes that are elsewhere on the board than in their library.
+
+        Those that an update would take off their nets are reported already.
+        """
+        reported = {
+            str(match.pair.footprint) for match in self.matches.values() if match.update_disconnects
+        }
+        installed = InstalledLibraries(self.setup, FOOTPRINTS, self.libraries)
+        for footprint in sorted({name for _reference, name in self.placed} - reported):
+            nickname, _colon, name = footprint.partition(":")
+            library = self.libraries.libraries.get(nickname)
+            if library is None or installed.was_edited(nickname, name):
+                continue
+            drifts: dict[Drift, list[str]] = {}
+            with suppress(OSError, ValueError):
+                text = read_utf8(library.path / f"{name}.kicad_mod")
+                drifts = self.copies.drifts([footprint], text)
+            own = self._kicads_own(FOOTPRINTS, nickname) is not None
+            where = "KiCad's library" if own else f"the library {nickname}"
+            for drift, references in drifts.items():
+                self.note(
+                    "footprint-changed",
+                    f"{shortened(sorted(set(references), key=number_order))}: {name} has other "
+                    f"{listed(drift.contacts)} on the board than in {where}, so updating the "
+                    f"footprint would change them{self._way_to_keep_pads(nickname, name)}",
+                    self.board,
+                    "warning",
+                )
+
+    def _way_to_keep_pads(self, nickname: str, name: str) -> str:
+        """How to keep the board's version of one of KiCad's own footprints."""
+        installed = InstalledLibraries(self.setup, FOOTPRINTS, self.libraries)
+        kept = self.level is Level.PORTABLE and installed.drifted({nickname: [name]}, self.copies)
+        return "; kt seal keeps the design's version" if kept else ""
 
     def _others_have(self, footprint: FootprintId) -> bool:
         """Whether everyone who gets the project can find this footprint."""
@@ -596,7 +643,8 @@ class _Auditor:
                 path = match.file
                 if code == "footprint-changed":
                     used = match.pair.footprint
-                    message += self._way_to_keep(FOOTPRINTS, used.library, used.name)
+                    match.update_disconnects = True
+                    message += self._way_to_keep_pads(used.library, used.name)
                 if datasheet is not None and datasheet.shown in message:
                     path = datasheet.path
                 elif match.pair.placed is not None and code in _ABOUT_PLACED_PADS:

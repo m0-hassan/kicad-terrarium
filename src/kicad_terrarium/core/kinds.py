@@ -23,7 +23,7 @@ class LibraryKind:
 
     part: str
     stock: StockKind
-    contacts: str
+    contacts: tuple[str, ...]
     noun: str
     table_name: str
     suffix: str
@@ -52,7 +52,7 @@ class LibraryKind:
 SYMBOLS = LibraryKind(
     part="symbol",
     stock="symbols",
-    contacts="pins",
+    contacts=("pins",),
     noun="symbol library",
     table_name="sym-lib-table",
     suffix=".kicad_sym",
@@ -66,7 +66,7 @@ SYMBOLS = LibraryKind(
 FOOTPRINTS = LibraryKind(
     part="footprint",
     stock="footprints",
-    contacts="pads",
+    contacts=("pads", "holes"),
     noun="footprint library",
     table_name="fp-lib-table",
     suffix=".pretty",

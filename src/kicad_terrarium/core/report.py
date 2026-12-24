@@ -221,7 +221,7 @@ def _sealed_library(item: SealedLibrary) -> Data:
         "kind": item.kind.stock,
         "name": item.nickname,
         "sources": list(item.sources),
-        "copied_from": [str(path) for path in item.origins],
+        "copied_from": [str(path) for path in item.copied_from],
         "edited": list(item.edited),
         "newly_registered": str(item.registered) if item.registered is not None else None,
         "no_longer_registered": list(item.dropped),
@@ -261,7 +261,7 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         "custom_models": result.model_files,
         "missing_models": list(result.missing_models),
         "recovered": _taken(result, lambda item: item.recovered),
-        "older": _taken(result, lambda item: item.older),
+        "different": _taken(result, lambda item: item.different),
         **plan_data(result.plan, root.parent, dry_run=dry_run),
         "problems": diagnostics_data(left, root.parent),
     }

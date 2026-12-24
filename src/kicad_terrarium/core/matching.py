@@ -86,7 +86,7 @@ def number_order(name: str) -> list[tuple[bool, int, str]]:
 
 def listed(items: Sequence[str]) -> str:
     """The items as a person would say them."""
-    *others, last = items
+    *others, last = items or [""]
     return f"{', '.join(others)} and {last}" if others else last
 
 
