@@ -22,57 +22,60 @@ hardware community.
 
 - **`kt verify`** checks that every symbol, footprint and 3D model in your design is in the project
   or comes with KiCad.
-- **`kt audit`** checks that every symbol fits its footprint, and both the datasheet. It finds
-  swapped pins, missing pads and wrong packages.
+- **`kt audit`** checks every symbol against its footprint, and both against the datasheet once your
+  agent has read it. It finds missing pads, wrong packages and swapped pins.
 - **`kt seal`** copies the missing parts into the project. `--dry-run` shows the changes first, and
   the old files stay as backups.
-- **`kt browse`** is your own library of symbols, footprints and 3D models. A few keys put a part
-  into your project.
-- **`kt mcp`** gives your AI agent all of this. It finds a mistake, fixes it, and checks again.
+- **`kt browse`** walks through your own library of symbols, footprints and 3D models. A few keys
+  put a part into your project.
+- **`kt mcp`** gives your AI agent all of this. The agent finds a mistake, fixes it, and checks
+  again.
 
-Everything happens on your computer: no account, no cloud, and nothing is uploaded.
+kt works on your computer and uploads nothing: no account, no cloud.
 
 > **Beta.** When kt can't be sure that a change is safe, it refuses and leaves every file as it was.
 
 ## Why kicad-terrarium?
 
-**KiCad can't warn you.** It reports a missing library only on the computer where it is missing, and
-that is never yours. You can export the used parts and embed the 3D models by hand, one editor at a
-time. kt does it in one step and checks the result.
+**KiCad can't warn you.** On your computer every library is there, so there is nothing to report.
+The next person gets the error. You can export the used parts and embed the 3D models by hand, one
+editor at a time. kt does it in one step and checks the result.
 
 **Open-source hardware should be open for everybody.** The idea is that anyone can study a design,
 change it and build on it. But in 82 of 150 public KiCad projects, [KiCad can't find a library or 3D
 model](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#how-many-projects-have-this-problem)
-on another computer. You can open such a board, but its parts are missing when you want to go on.
-When they are in the repository, others can change the design, take a good footprint into their own
-library instead of drawing it again, and fix a mistake once for everyone.
+on another computer. The board still opens, because KiCad keeps a copy of every placed part. But
+without the libraries, these parts are hard to change and hard to use again. When they are in the
+repository, others can build on the design, take a good footprint into their own library instead of
+drawing it again, and fix a mistake once for everyone.
 
 **AI agents are starting to design hardware.** They draw symbols, footprints and 3D models, and
 somebody has to make sure that these are right and end up in the repository. That is what the MCP
-server is for. It knows what a healthy hardware project looks like, so your agent doesn't have to
-work that out from megabytes of KiCad files. [In a
-test](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves) it needed
-about half the time and half the tokens for the same answer. Both are better spent on the design.
+server is for. It tells an agent which datasheets to read, what doesn't match and what is missing,
+so the agent doesn't have to dig through megabytes of KiCad files. [In eight test
+runs](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves) an agent
+with kt needed about half the time and half the tokens for the same answer. Both are better spent on
+the design.
 
 **Libraries are the boring part.** Nobody designs boards to look for a footprint or repair the path
-of a 3D model. That is why kt isn't only an MCP server. In the terminal you build your own library
-of parts that you trust, walk through it, and get back to the interesting work.
+of a 3D model. So kt is more than an MCP server: in the terminal you collect the parts that you
+trust, find them again with a few keys, and get back to the interesting work.
 
-**A wrong footprint costs a new board.** KiCad's own checks look at your wiring and your layout.
-They don't know that the chip you ordered has five pins and your footprint six. kt looks at every
-part, every time, and can do it on every push.
+**A wrong footprint costs a new board.** KiCad's own checks look at your wiring and your layout. A
+symbol with five pins on a footprint with six pads passes both. kt compares the two for every part,
+and can do it on every push.
 
 **Designs outlive libraries.** KiCad renames and removes parts. 37 of the same 150 projects ask its
 libraries for a part that isn't there today. kt tells you which one, and [brings it
 back](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#parts-that-no-library-here-has)
 if your schematic or board still has a copy.
 
-A finished project should be a terrarium: complete inside its glass.
+A terrarium has everything it needs inside its glass. A finished project should too.
 
 ## Install
 
-You need macOS or Linux, Python 3.10 or newer, and [pipx](https://pipx.pypa.io). Windows isn't
-supported yet.
+You need macOS or Linux, Python 3.10 or newer, and [pipx](https://pipx.pypa.io). kt works with
+projects of KiCad 10 and 11. Windows isn't supported yet.
 
 ```bash
 pipx install kicad-terrarium
@@ -94,7 +97,10 @@ kt audit                  # do the symbols, footprints and datasheets agree?
 This symbol is for a chip with five pins, and the footprint for one with six. KiCad doesn't report
 it, because every pin has a pad. `kt audit` does. It also finds pins without a pad, diodes that
 would be fitted backwards, and chips whose pads run the wrong way round. For a board with 127 parts
-that takes about half a second.
+that takes about half a second. [How often is it
+wrong?](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#how-often-is-audit-wrong)
+Swapped pins only show in the datasheet, so for those [your agent reads it
+first](#let-your-ai-agent-do-it).
 
 ## Seal it
 
@@ -105,9 +111,9 @@ kt seal
 
 The parts that only you have are now in `library/terrarium/`, and the project uses these copies.
 
-KiCad's own parts aren't copied, because everyone who has KiCad has them. Do you want them inside
-too, for an archive or a product that has to last for years? Use `kt seal --level sealed`. [What the
-two levels are good
+KiCad's own parts stay outside, because everyone who has KiCad has them. But a later KiCad version
+can change or drop them. For an archive, or a product that has to last for years, `kt seal --level
+sealed` copies them too. [What the two levels are good
 for](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#the-levels-portable-and-sealed)
 
 ## Build your own library
@@ -144,8 +150,8 @@ through the work:
 3. The agent fixes what is wrong and runs `audit` again.
 4. `verify` and `kt seal` make the project complete.
 
-The notes stay in the project, so every later `kt audit` compares the parts again, with or without an
-agent.
+The notes stay in the project, so every later `kt audit` compares the parts again, with or without
+an agent.
 
 The server needs Python 3.11 or newer. For Claude Code or Codex:
 
@@ -167,10 +173,11 @@ to. It doesn't need KiCad.
 
 ## Is it safe?
 
-`verify`, `audit`, `scan` and `list` never change a file. The other commands:
+`verify` and `audit` never change a file. The commands that do, such as `seal`:
 
-- show every change first, with `--dry-run`;
-- keep the old version of each file beside it, as `board.kicad_sch.bak`;
+- show every change first if you add `--dry-run`;
+- keep the old version of each file beside it, as `board.kicad_sch.bak`, which Git can ignore with
+  `*.bak`;
 - finish completely or not at all, so an error never leaves you with half a change;
 - stop and tell you why if something isn't clear, for example if KiCad has the project open or two
   libraries define the same part differently.
@@ -181,6 +188,8 @@ has the details.
 ## What kt doesn't do
 
 - It doesn't choose or download parts.
+- It doesn't know the license of a part. Some vendors don't let you publish their symbols or 3D
+  models, so look at their terms before you do.
 - It doesn't replace KiCad's ERC and DRC, or an engineer who looks at the design.
 - It can't take parts out of database or HTTP libraries, or work on a project with several top-level
   sheets. It stops and says so.

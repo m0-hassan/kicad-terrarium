@@ -50,6 +50,17 @@ times. For `audit`, all units of a part are one part. It leaves out what doesn't
 what isn't fitted (DNP). Once a part is on the board, the board's own copy of the footprint counts,
 because that is what gets made.
 
+## How often is `audit` wrong?
+
+On the 150 public projects of [this count](seal.md#how-many-projects-have-this-problem), an AI agent
+reviewed 188 messages of an earlier version one by one, with the files, the board and the
+datasheets. A part of them was checked a second time. 111 messages were right, 48 were true but
+didn't matter for that board, 25 were wrong, and 4 stayed unclear.
+
+kt was changed after that. It still gives one of the wrong messages and 15 of those that didn't
+matter. Other projects will have other cases. If you find one, please
+[open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
+
 ## The levels portable and sealed
 
 KiCad's own parts are on every computer with KiCad, so a project doesn't have to bring them along.
