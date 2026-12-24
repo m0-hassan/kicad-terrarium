@@ -151,6 +151,9 @@ that had only KiCad's own libraries:
 One project can be in several rows. The part that is missing most often is KiCad's old symbol for a
 USB-C connector, `USB_C_Receptacle_USB2.0`: 10 of the projects still use it.
 
+Together these are 204 libraries, 217 3D models and 96 parts. `kt verify` reports every one of them,
+and it doesn't need KiCad for that.
+
 The boards still open, because KiCad keeps a copy of every placed part in the project. But without
 its library a part is hard to change and hard to use again, and without its 3D model it is missing
 in the 3D view and in the STEP file for the case.
