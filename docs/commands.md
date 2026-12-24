@@ -5,8 +5,8 @@
 | `init` | Choose your vault and the folders with your projects |
 | `browse` | Walk through the vault and your projects, look at a part, and copy it with a few keys |
 | `list` | List projects, libraries, or symbols without opening KiCad; `--all` adds backup copies |
-| `pluck` | Copy a symbol, and those it is derived from, into a project |
-| `sprout` | Copy a project's symbol into the vault |
+| `pluck` | Copy a part into a project |
+| `sprout` | Copy a part into the vault, from a project, a library or a download |
 | `scan` | Show the libraries and symbols that a project uses |
 | `fit` | Fill in empty footprints of resistors and capacitors by fixed rules |
 | `audit` | Check that symbols, footprints and datasheets match, and find lost sheets and models |
@@ -14,6 +14,7 @@
 | `verify` | Check that every used symbol, footprint, and 3D model is in the project or comes with KiCad |
 | `mcp` | Give an AI agent the checks and previews as tools |
 
+A part is a symbol [with its footprint and its 3D model](settings.md#what-a-part-brings-along).
 `kt seal --help` and the like list every option of a command.
 
 ## Options that several commands share

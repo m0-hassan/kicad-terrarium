@@ -62,9 +62,10 @@ Terrarium__Sensors:SHT41      the project's copy with the parts it uses
 ```
 
 The new name goes into the schematics, onto the board, and into custom design rules that name the
-library. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same footprints. It
-also stops if a component class names the library, because it never changes the project file, and
-says what to write there instead.
+library. The copied symbols ask for the copied footprints, so a part that somebody places again
+still has its footprint. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same
+footprints. It also stops if a component class names the library, because it never changes the
+project file, and says what to write there instead.
 
 Everybody who opens the project finds `Terrarium__Sensors` in KiCad's chooser and can place more of
 its parts. Your complete `Sensors` library stays in your own list. If only the project's table
@@ -122,8 +123,9 @@ warns, but still passes.
 `audit` asks another question: does the design fit together? It looks for symbols without a
 footprint, footprints and models that can't be found, sheets that the project doesn't use, and
 [symbols, footprints and datasheets](datasheets.md) that don't match. In a sealed project it also
-warns when a symbol still names a footprint from a library that isn't sealed. That matters only
-when you place this symbol again. Only errors make `audit` fail; warnings don't.
+warns when a symbol asks for a footprint that others don't have. `seal` only copies footprints that
+the design uses, so this happens if you gave the part another one. It matters only when somebody
+places this symbol again. Only errors make `audit` fail; warnings don't.
 
 ## How many projects have this problem?
 

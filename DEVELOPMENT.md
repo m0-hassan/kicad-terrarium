@@ -7,7 +7,7 @@ implementation boundaries that should survive future work.
 
 Terrarium has two equally important jobs:
 
-1. make custom-symbol reuse dramatically faster than KiCad's library GUI path;
+1. make the reuse of custom parts dramatically faster than KiCad's library GUI path;
 2. make professional handoffs source-complete and self-contained across symbols,
    footprints, and custom 3D assets.
 
@@ -55,7 +55,7 @@ src/kicad_terrarium/
     verify.py              deep source-completeness proof
     parts.py               the soldered parts of a design, with all their units
     audit.py               parts, sheets and models before a handoff
-    definitions.py         pins and default footprint of the symbol copies in a sheet
+    definitions.py         what a symbol says about its pins and its footprint
     matching.py            whether a symbol, footprint and datasheet are one part
     pads.py                where a footprint's pads are, and how large
     overlay.py             laying one footprint on another, to see which pads differ
@@ -72,7 +72,8 @@ src/kicad_terrarium/
     sources.py             which libraries seal keeps, copies, rebuilds, or refuses
     seal_symbols.py        symbol half of a seal: libraries, table, links in the sheets
     seal_footprints.py     footprint half of a seal: libraries, table, board, design rules
-    seal_models.py         3D models that seal copies, and the paths to them
+    seal_models.py         3D models that kt copies into a project or a vault, and their paths
+    companions.py          the footprint and 3D models that a copied symbol brings along
     recover.py             parts that only the project's own sheets and board still have
     placement.py           turning a footprint on a board back into a library's part
     sizing.py              validated named R/C assignment policy
@@ -120,7 +121,8 @@ Rules:
 - edits replace only the token/form spans they own;
 - unknown and future forms remain byte-for-byte untouched;
 - quoted parentheses and escaped quotes must not affect depth;
-- packed symbol definitions are copied verbatim;
+- packed symbol definitions are copied verbatim, except for one value: the name in the
+  `Footprint` field, when the footprint is copied as well;
 - assembled wrapper text may be synthesized, but copied blocks may not. A part that is taken from
   a sheet or the board is the one exception. There kt undoes what KiCad changed when the part was
   placed, by edits of spans as well;
@@ -191,7 +193,45 @@ because a missing entry turns a good library into a false error.
 - Ambiguous symbol search must ask for `--from-library`; discovery order must
   never select a winner silently.
 - Pluck destinations are derived from the complete source path; every entry
-  point must preserve the same deterministic namespace.
+  point must preserve the same deterministic namespace. kt's own folder `library/terrarium`
+  isn't part of it (`LibrarySource.folders`), so a part from a sealed project gets the name
+  that its library had before.
+
+## What a part brings along
+
+A symbol only has the name of its footprint. `core.companions` finds the file behind the name for
+`pluck`, `sprout` and `browse`, and `core.seal_models` does the same for the 3D models.
+
+**Where it goes.** A footprint goes into the footprint library with the name of the symbol library
+that the symbol goes into, and the copied symbol asks for it there. So nobody needs a list of which
+library belongs to which, and the vault is an ordinary set of KiCad libraries. The path to a model
+in the vault is `../<library>.3dshapes/<file>`. KiCad looks for a relative path in the project first
+and beside the footprint's library second. In a project the files are laid out as by `seal`, so the
+next `seal` finds nothing to do.
+
+**Where kt looks.** `FootprintFinder` has the places in their order. A footprint that KiCad ships,
+in a library that means KiCad's here (`installed.kicads_own`), stays outside. For a symbol in a
+project, the project's own row comes first, as in KiCad, and then kt's copy of that library. Next
+are the folders beside the symbol library, where converters and part websites put the footprints,
+and last the user's own list. kt only takes the exact name, because a similar footprint is a wrong
+one. Of 446 symbols with a footprint in public projects, 233 bring it along like this, 78 ask for
+one of KiCad's, and for 135 it isn't in the repository.
+
+**Paths of the source.** The model paths in a footprint only have a meaning where the footprint
+comes from: with that project's folder and text variables. `Origin` carries this setup. Never expand
+them with the setup of the destination.
+
+**The same part or another one.** People copy a part twice, or on a second computer that doesn't
+have its footprint. So a symbol counts as the same if it equals the source with the old or with the
+new name of the footprint, and one that was copied before kt 0.3 gets the new name. The same goes
+for a footprint and the paths to its models. Everything else is a conflict and is never replaced.
+Two copies of one part can also ask for the same footprint in two libraries, because `seal` keeps
+footprints in the libraries that they came from. That isn't a conflict either
+(`definitions.same_part`), and the copy that the project has already stays.
+
+**Names of models.** In a project a name has a digest of the content, so a copy never changes. In
+the vault a file keeps its plain name, and gets the digest only if another model has the name
+already.
 
 ## Sealing semantics
 
@@ -203,7 +243,11 @@ Sealing uses namespaced project-local dependencies:
 - map an external `Sensors` source to `Terrarium__Sensors`;
 - write its used definition closure under
   `library/terrarium/Sensors.kicad_sym`;
-- rewrite only matching `lib_id` and cached-symbol identifiers;
+- rewrite only matching `lib_id` and cached-symbol identifiers, and the default footprint of the
+  copied symbols if the project has a copy of that footprint afterwards. KiCad compares this
+  field with the library, also for a copy that a placement uses through `lib_name`, and reports
+  `lib_symbol_mismatch`. So the copies in the sheets change with the library, and only those that
+  asked for a footprint of the same name;
 - register the namespaced source with a portable `${KIPRJMOD}` URI;
 - write to the folders that are there, in the spelling they have (`portable.existing_spelling`).
   A Mac finds `Library` as `library`; on Linux the files would go to a second folder while the
@@ -692,6 +736,7 @@ The highest-value regression corpus includes:
 - files that KiCad itself can't load, each next to a variant that it can;
 - wrong parts, each next to the closest right one that must stay silent;
 - idempotent custom-model copying and board-only mechanical models;
+- a footprint and its models in every place where people keep them, and one that isn't there;
 - parts whose library is lost, from every kind of placement, and those that no copy can replace.
 
 `tests/conftest.py` gives every run an empty home folder and KiCad profile, and

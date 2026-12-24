@@ -35,6 +35,13 @@ can use it.
 - `kt mcp` gives AI agents the checks and previews as tools, over the Model Context Protocol, so
   an agent can find a mistake, correct it and check again. It needs Python 3.11 and
   `kicad-terrarium[mcp]`.
+- A part brings its footprint and its 3D model along when `sprout`, `pluck` or `browse` copies it,
+  so your vault can hold complete parts. kt finds them in the project, beside the symbol library,
+  as converters and part websites write them, or in the libraries that you added to KiCad. If a
+  footprint isn't there, the symbol comes alone as before, and kt says so. `docs/settings.md` has
+  the details.
+- After `seal` the copied symbols ask for the footprints in the project, so a part that somebody
+  places again still has its footprint.
 - `kt audit` compares parts with their datasheets. The tool `prepare_audit` names the parts that
   are worth it, and the agent notes their pins and package in `datasheets/<part>.json`. kt then
   reports swapped and missing pins, other pin names, and pads that are in the wrong place.
@@ -117,6 +124,8 @@ can use it.
 - A `seal` that a power cut or `kill -9` stopped halfway is finished by the next one.
 - A plan is dropped if any file it was based on has changed, not only the files it writes.
 - A second `seal` has nothing to do, also after KiCad saved a sealed library again.
+- A part that you take from a sealed project gets the name of its library back. It used to arrive in
+  the next project as `Terrarium__terrarium__Sensors`.
 - Changing a row of a library table keeps its options, description and place.
 - Links, properties and model paths written without quotes, and sub-sheets saved by KiCad 6,
   are read. They used to be skipped without a word.

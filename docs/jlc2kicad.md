@@ -14,22 +14,33 @@ JLC2KiCadLib C24112 -dir ~/Documents/KiCad/inbox -symbol_lib Parts
 This writes `inbox/symbol/Parts.kicad_sym` and `inbox/footprint/`, with the STEP file in
 `inbox/footprint/packages3d/`.
 
-**2. Register the footprint folder once.** In KiCad, open *Preferences → Manage Footprint
-Libraries*, and on the *Global Libraries* tab add `~/Documents/KiCad/inbox/footprint` with the
-nickname `footprint`. The converted symbols ask for their footprints under that name.
-
-**3. Look at the part next to its datasheet.** The converter can't tell whether the pins, the
+**2. Look at the part next to its datasheet.** The converter can't tell whether the pins, the
 pads, and the outline are right.
 
-**4. Put the checked symbol into the vault,** and into a project when you need it:
+**3. Put the checked part into the vault:**
 
 ```bash
 kt sprout MPU-6050_C24112 --from ~/Documents/KiCad/inbox/symbol/Parts.kicad_sym
+```
+
+The symbol brings its footprint and its STEP file along. You don't have to register a library in
+KiCad, and you can delete the inbox:
+
+```text
+Parts.kicad_sym
+Parts.pretty/QFN-24_L4.0-W4.0-P0.50-BL-EP2.7.kicad_mod
+Parts.3dshapes/QFN-24_L4.0-W4.0-P0.50-BL-EP2.7.step
+```
+
+**4. Copy it into a project** when you need it:
+
+```bash
 cd ~/Documents/electronics/my-board
 kt pluck MPU-6050_C24112
 ```
 
-Place it in KiCad under the name `pluck` prints, here `Terrarium__Parts:MPU-6050_C24112`.
+Place it in KiCad under the name `pluck` prints, here `Terrarium__Parts:MPU-6050_C24112`. It has
+its footprint already.
 
 **5. Let kt compare it with the datasheet.** Copy the pin table and the package into
 `datasheets/MPU-6050_C24112.json`, as [datasheets.md](datasheets.md) explains, and run
@@ -43,12 +54,9 @@ kt seal
 kt verify
 ```
 
-`seal` copies the footprint and the STEP file from the inbox into the project. The project
-then opens, and exports its 3D model, on a computer without the inbox.
+All three files of this part are in the project since `pluck`. `seal` copies the other parts that
+only you have. The project then opens, and exports its 3D models, on a computer without your
+vault.
 
-Two things to know:
-
-- The vault holds symbols only. Keep the inbox folder, because footprints and models come
-  from there until a project is sealed.
-- After sealing, `audit` may warn about a `lost default footprint`. The placed part is fine.
-  If you place the same symbol again, choose the sealed footprint that the warning names.
+Other converters and part websites put their files into other folders. [What a part brings
+along](settings.md#what-a-part-brings-along) says where kt looks for them.

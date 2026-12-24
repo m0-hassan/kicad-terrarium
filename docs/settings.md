@@ -41,6 +41,46 @@ folder as the vault you `sprout` into. A library file that doesn't exist yet is 
 The project side of `browse` shows the libraries that are inside a project. Run `seal` first when
 an older project still uses only libraries outside.
 
+## What a part brings along
+
+`sprout`, `pluck` and `browse` copy a symbol together with its footprint and its 3D model. In the
+vault they are side by side, under the name of the library:
+
+```text
+terrarium-vault/
+  sensors/
+    environmental.kicad_sym          the symbols
+    environmental.pretty/            their footprints
+    environmental.3dshapes/          and the 3D models of these
+```
+
+These are ordinary KiCad libraries, and the paths to the 3D models are relative, so you can move
+the vault or keep it in Git. To use a library in KiCad without kt, add the `.kicad_sym` file and the
+`.pretty` folder to KiCad's library lists, both under the name `environmental`. In a project the
+copies go into `library/terrarium/`, as with `seal`.
+
+kt looks for the footprint that the symbol names
+
+1. in the project's own libraries, if the symbol comes from a project;
+2. beside the symbol library or one folder above it, where converters and part websites put it: in a
+   folder with the footprint library's name, with or without `.pretty`, in `footprints.pretty`, or
+   as a loose file;
+3. in the libraries that you added to KiCad.
+
+Only the exact name counts. If the footprint isn't there, the symbol comes alone, and kt says so.
+What comes with KiCad stays with KiCad, because everybody has it.
+
+A part takes the name of the library that it goes into, whatever its own was called. So give a
+download a better name than its own:
+
+```bash
+kt sprout RTL8211F-CG --library ethernet \
+  --from ~/Downloads/ul_RTL8211F-CG/KiCADv6/2026-05-31_13-21-40.kicad_sym
+```
+
+kt never replaces another footprint that has the same name. It stops, and you choose another
+library or rename one of the two.
+
 ## `fit` follows rules, it doesn't choose parts
 
 `fit` fills in empty footprints of resistors and of capacitors without polarity. It never
