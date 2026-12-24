@@ -24,6 +24,7 @@ WIDE_ARC = ARC.format("1 0", "-1 0", "0 -1")
 NARROW_ARC = ARC.format("1 0", "0.7071 0.7071", "0 1")
 BOLD = '(symbol "A" (text "x" (effects (font (size 1 1) (thickness 0.2) (bold yes)))))'
 
+UUID = "11111111-1111-4111-8111-111111111111"
 SYMBOLS = '(kicad_symbol_lib (version 20241209) (generator "a") {})'
 FOOTPRINT = '(footprint "F" (version 20241229) (generator "a") (layer "F.Cu") {})'
 SHEET = '(kicad_sch (version 20250114) (generator "a") (paper "A4") (lib_symbols {}) {})'
@@ -52,6 +53,9 @@ READABLE = [
 ]
 UNREADABLE = {
     **{SYMBOLS.format(symbol): reason for symbol, reason in UNREADABLE_SYMBOLS.items()},
+    SYMBOLS.format('(symbol "A" (at 0 0 0))'): "(at ...) form in the symbol A",
+    SYMBOLS.format('(symbol "A" (symbol "A_1_1" (layer A)))'): "(layer ...) form in the symbol A",
+    SYMBOLS.format(f"(uuid {UUID})"): "(uuid ...) form in a symbol library",
     FOOTPRINT.format(PAD.format("smd rect")): "the pad (smd rect ...)",
     FOOTPRINT.format(PAD.format('"" smd')): 'the pad ("" smd ...)',
     FOOTPRINT.format(PAD.format("1 smd round")): "the pad (1 smd round ...)",

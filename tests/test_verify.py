@@ -45,7 +45,7 @@ def test_a_board_larger_than_the_cache_is_read_only_once(complete, monkeypatch):
     read = []
     monkeypatch.setattr(sexpr, "_recent", sexpr._RecentDocuments(limit=1))
     original = sexpr._read_document
-    monkeypatch.setattr(sexpr, "_read_document", lambda text: read.append(text) or original(text))
+    monkeypatch.setattr(sexpr, "_read_document", lambda *it: read.append(it[0]) or original(*it))
     assert verify_project(complete.root).diagnostics == []
     assert read.count(complete.board.read_text()) == 1
 

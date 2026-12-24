@@ -12,7 +12,8 @@ word opens a form by itself.
 
 Large boards are mostly coordinates and identifiers that Terrarium never looks
 at. Forms named in ``UNREAD`` are checked and passed over, so they are in the
-text but not in the tree. A small file can be read with ``everything`` instead.
+text but not in the tree. A small file can be read with ``everything`` instead, and
+``outline`` reads only the frame of a large one.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import gc
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 from typing import NamedTuple
 
 Replacement = tuple[int, int, str]
@@ -40,10 +42,28 @@ def simple_forms(*heads: str) -> str:
 _ANY_TOKEN = r'"(?:[^"\\\n]|\\.)*"|[()]|[^ \t\r\n\0()"]+|"'
 _TOKEN = re.compile(f"{simple_forms(*UNREAD)}|{_ANY_TOKEN}")
 _EVERY_TOKEN = re.compile(_ANY_TOKEN)
+_DEEPEST_CLOSED_FORM = 5
 _ESCAPE = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|.)", re.DOTALL)
 _ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 _LFS_HEADER = "version https://git-lfs.github.com/spec/"
 _REMEMBERED_CHARACTERS = 40_000_000
+
+
+@lru_cache
+def _tokens_around(opened: frozenset[str]) -> re.Pattern[str]:
+    """Every token, but a whole form is a single one unless its head is in ``opened``.
+
+    A form that isn't properly nested, or that goes deeper than KiCad's usual ones, doesn't
+    match. Then its tokens come one by one, so an error in it is found as always.
+    """
+    ends = r'[ \t\r\n\0()"]'
+    string = r'"[^"\\\n]*(?:\\.[^"\\\n]*)*"'
+    values = rf'[^()"]*(?:{string}[^()"]*)*'
+    content = values
+    for _level in range(_DEEPEST_CLOSED_FORM - 1):
+        content = rf"{values}(?:\({content}\){values})*"
+    head = rf"(?!(?:{'|'.join(sorted(opened))}){ends})([^{ends[1:-1]}]+)(?={ends})"
+    return re.compile(rf"\({head}{content}\)|{_ANY_TOKEN}")
 
 
 class SExprError(ValueError):
@@ -133,22 +153,34 @@ def _line(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def _read_form(text: str, *, everything: bool) -> Node:
+def _closed_form(match: re.Match[str]) -> Node:
+    """The node for a form that ``_tokens_around`` found as a whole."""
+    node = Node(match.start())
+    node.head, node.end = match[1], match.end()
+    return node
+
+
+def _read_form(text: str, tokens: re.Pattern[str]) -> Node:
     """The first form in the text. Like KiCad, this never looks at what comes after its end."""
     source = _COMMENT.sub(lambda match: " " * len(match[0]), text) if "#" in text else text
     stack: list[Node] = []
     node: Node | None = None
     expect_head = False
-    for match in (_EVERY_TOKEN if everything else _TOKEN).finditer(source):
+    for match in tokens.finditer(source):
         token = match[0]
         first = token[0]
+        closed = _closed_form(match) if match.lastindex else None
         if node is None:
+            if closed is not None:
+                return closed
             if token != "(":
                 break
             node = Node(match.start())
             expect_head = True
         elif first == "(" and token != "(":
             expect_head = False
+            if closed is not None:
+                node.children.append(closed)
         elif first == "(":
             opened = Node(match.start())
             node.children.append(opened)
@@ -185,14 +217,14 @@ def _read_form(text: str, *, everything: bool) -> Node:
     raise SExprError("it doesn't start with '(' as every KiCad file does")
 
 
-def _read_document(text: str, *, everything: bool = False) -> Node:
+def _read_document(text: str, tokens: re.Pattern[str] = _TOKEN) -> Node:
     if text.startswith(_LFS_HEADER):
         raise SExprError("this is a Git LFS placeholder, not the file itself; run 'git lfs pull'")
     if not text.strip():
         raise SExprError("the file is empty")
     if text.startswith("\ufeff"):
         raise SExprError("it starts with a byte-order mark, which KiCad can't read")
-    return _read_form(text, everything=everything)
+    return _read_form(text, tokens)
 
 
 class _RecentDocuments:
@@ -240,9 +272,23 @@ def parse(text: str, *heads: str, everything: bool = False) -> Node:
     Results are shared between callers, so treat every node as read-only. With
     ``everything`` the tree also has the forms in ``UNREAD``, and isn't remembered.
     """
-    root = _read_document(text, everything=True) if everything else _recent.read(text)
+    root = _read_document(text, _EVERY_TOKEN) if everything else _recent.read(text)
     if heads and root.head not in heads:
         raise SExprError(f"expected a {' or '.join(heads)} file, found ({root.head} ...)")
+    return root
+
+
+def outline(text: str, head: str, opened: frozenset[str]) -> Node:
+    """The document as from ``parse``, but only a form with a head in ``opened`` has content.
+
+    The others are in the tree with nothing but their head, also those in ``UNREAD``. That takes
+    a quarter of the time for a library with many symbols. Errors stay the same, wherever they
+    are. It isn't remembered.
+    """
+    with _collector_paused():
+        root = _read_document(text, _tokens_around(opened | {head}))
+    if root.head != head:
+        raise SExprError(f"expected a {head} file, found ({root.head} ...)")
     return root
 
 

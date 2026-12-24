@@ -9,7 +9,6 @@ from kicad_terrarium.core.extract import (
     SymbolDefinition,
     assemble_library,
     extends_closure,
-    library_version,
     merge_symbols,
     pluck_symbols,
     symbol_blocks,
@@ -32,6 +31,11 @@ LIB = """(kicad_symbol_lib
 \t)
 )
 """
+
+
+def _version_of(library):
+    [version] = {item.version for item in symbol_definitions(library).values()}
+    return version
 
 
 def test_symbol_blocks_copies_byte_for_byte():
@@ -141,14 +145,14 @@ BLANK_PIN = '\t(symbol "Blank" (symbol "Blank_1_1" (pin (name "~") (number "1"))
 
 def test_an_empty_library_takes_the_version_of_what_is_added():
     merged = merge_symbols(_library("20251024"), _only(_library("20231120", BLANK_PIN), "Blank"))
-    assert library_version(merged) == "20231120"
+    assert _version_of(merged) == "20231120"
 
 
 def test_a_harmless_older_symbol_moves_up_to_the_newer_version():
     base = _library("20231120", PLAIN)
     newer = _only(_library("20251024", PLAIN.replace("Plain", "New")), "New")
     merged = merge_symbols(base, newer)
-    assert library_version(merged) == "20251024"
+    assert _version_of(merged) == "20251024"
     assert PLAIN in merged and '(symbol "New"' in merged
 
 
@@ -187,5 +191,5 @@ def test_the_newer_version_replaces_only_the_number():
     newer = _only(_library("20261130", PLAIN.replace("Plain", "New")), "New")
     merged = merge_symbols(base, newer)
     assert merged.startswith('( kicad_symbol_lib ( version  20261130 )(generator "x")')
-    assert library_version(merged) == "20261130"
+    assert _version_of(merged) == "20261130"
     assert set(symbol_blocks(merged)) == {"Plain", "New"}

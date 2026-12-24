@@ -11,6 +11,7 @@ from kicad_terrarium.core.sexpr import (
     SExprError,
     _RecentDocuments,
     apply_replacements,
+    outline,
     parse,
     quote,
 )
@@ -119,6 +120,68 @@ def test_an_odd_form_does_not_make_reading_slow(filler):
     assert time.perf_counter() - started < 1
 
 
+def _spans(node):
+    return [(child.head, child.start, child.end) for child in node.children]
+
+
+def test_an_outline_names_every_form_and_only_opens_some():
+    text = """(root (version 5)
+        (symbol "A (1" b (pin in (name "(\\"" (font (size 1 1)))) (at 0 0) (symbols "B" (x)) (empty)
+            # (a comment
+            (symbol "A_1_1" (xy 1 2) (pin\t"1")))(tail"x"))"""
+    root, full = outline(text, "root", frozenset({"symbol"})), parse(text, everything=True)
+    [symbol], [same] = root.all("symbol"), full.all("symbol")
+    assert _spans(root) == _spans(full) and _spans(symbol) == _spans(same)
+    assert [word.text for word in symbol.words] == ["A (1", "b"]
+    [unit] = symbol.all("symbol")
+    assert unit.text() == "A_1_1" and [child.head for child in unit.children] == ["xy", "pin"]
+    closed = [*root.all("version", "tail"), *symbol.all("pin", "at", "symbols", "empty")]
+    assert len(closed) == 6 and not any(node.words or node.children for node in closed)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '(root (pin (name "a" (b 1)) (symbol "A"))',
+        '(root (pin (name "a) (b 1)) (symbol "A"))',
+        '(root (pin (name "a\nb")))',
+        "(root (pin))) (pin",
+        '(other (symbol "A"))',
+        "(other)",
+        "root",
+        "",
+    ],
+)
+def test_an_outline_fails_like_the_whole_tree(text):
+    def result(read):
+        try:
+            return _spans(read())
+        except SExprError as error:
+            return str(error)
+
+    whole = result(lambda: parse(text, "root", everything=True))
+    assert result(lambda: outline(text, "root", frozenset({"symbol"}))) == whole
+
+
+def test_a_form_that_goes_very_deep_is_still_read_in_an_outline():
+    deep = "(a " * 40 + "(end 1)" + ")" * 40
+    root = outline(f"(root {deep} (b 2))", "root", frozenset())
+    assert [child.head for child in root.children] == ["a", "b"]
+    assert {node.head for node in root.walk()} >= {"root", "a", "b"}
+
+
+@pytest.mark.parametrize("missing", ["", ")", "))))"])
+def test_a_damaged_form_does_not_make_an_outline_slow(missing):
+    pin = '(pin in line (at 0 0 0) (name "x" (effects (font (size 1 1)))))'
+    started = time.perf_counter()
+    broken = pin.removesuffix(missing) if missing else pin
+    with pytest.raises(SExprError):
+        outline(f"(root {pin * 3000}{broken}{pin * 3000}", "root", frozenset())
+    with pytest.raises(SExprError):
+        outline(f"(root {broken * 3000}", "root", frozenset())
+    assert time.perf_counter() - started < 1
+
+
 def test_no_code_looks_for_a_form_that_is_passed_over():
     source = Path(sexpr.__file__).parents[1]
     texts = {
@@ -126,11 +189,11 @@ def test_no_code_looks_for_a_form_that_is_passed_over():
         for path in source.rglob("*.py")
     }
     reads_everything = {path for path, text in texts.items() if "everything=True" in text}
-    names = "fingerprints formats pads placement recover sexpr sketch_symbol".split()
+    names = "fingerprints formats pads placement recover sketch_symbol".split()
     assert reads_everything == {f"core/{name}.py" for name in names}
     used = {
         (path, name)
-        for path in texts.keys() - reads_everything
+        for path in texts.keys() - reads_everything - {"core/sexpr.py"}
         for name in UNREAD
         if f'"{name}"' in texts[path]
     }

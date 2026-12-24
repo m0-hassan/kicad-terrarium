@@ -78,7 +78,7 @@ can use it.
 - `sprout` adds to the vault's library of the same name, also when it is in a subfolder.
 - `list` and `browse` leave out backup folders and what matches the new `project_ignore`
   setting. `list --all` shows them.
-- Large boards are checked in seconds.
+- Large boards are checked in seconds, and a vault with all of KiCad's symbols opens in a few.
 
 ### `verify` and `audit` now catch
 

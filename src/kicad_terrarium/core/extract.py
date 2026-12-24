@@ -45,16 +45,22 @@ class SymbolDefinition:
         return changed_reading(older.block, int(older.version), int(newer.version)) is None
 
 
-def symbol_blocks(lib_text: str) -> dict[str, str]:
-    """Top-level (symbol "NAME" ...) blocks, byte-for-byte, keyed by name."""
-    blocks: dict[str, str] = {}
-    for symbol in read_symbol_library(lib_text).all("symbol"):
+def symbol_definitions(lib_text: str, origin: Path | None = None) -> dict[str, SymbolDefinition]:
+    """Every top-level symbol, byte for byte, with the format version that gives it meaning."""
+    root = read_symbol_library(lib_text)
+    version = str(file_version(root))
+    definitions: dict[str, SymbolDefinition] = {}
+    for symbol in root.all("symbol"):
         name = own_name(symbol)
-        block = lib_text[symbol.start : symbol.end]
-        if name in blocks and blocks[name] != block:
+        found = SymbolDefinition(lib_text[symbol.start : symbol.end], version, origin)
+        if definitions.setdefault(name, found) != found:
             raise SymbolConflictError(f"conflicting definitions for symbol {name!r}")
-        blocks[name] = block
-    return blocks
+    return definitions
+
+
+def symbol_blocks(lib_text: str) -> dict[str, str]:
+    """The same symbols without their version."""
+    return {name: found.block for name, found in symbol_definitions(lib_text).items()}
 
 
 def _parent_name(block: str) -> str | None:
@@ -98,20 +104,6 @@ def extends_closure(wanted: set[str], blocks: dict[str, str]) -> tuple[list[str]
                 seen.add(n)
                 ordered.append(n)
     return ordered, missing
-
-
-def library_version(lib_text: str) -> str:
-    """The `(version N)` of a .kicad_sym file."""
-    return str(file_version(read_symbol_library(lib_text)))
-
-
-def symbol_definitions(lib_text: str, origin: Path | None = None) -> dict[str, SymbolDefinition]:
-    """Every top-level symbol with the format version that gives it meaning."""
-    version = library_version(lib_text)
-    return {
-        name: SymbolDefinition(block, version, origin)
-        for name, block in symbol_blocks(lib_text).items()
-    }
 
 
 def shared_version(definitions: Mapping[str, SymbolDefinition]) -> str:
@@ -212,7 +204,7 @@ def merge_symbols(
     if not added:
         return dest_text
     text = _with_version(dest_text, shared_version({**existing, **added}))
-    close = parse(text).end - 1
+    close = read_symbol_library(text).end - 1
     newline = "\r\n" if "\r\n" in text else "\n"
     body = newline.join(definition.block for definition in added.values())
     separator = "" if text[:close].endswith(("\n", "\r")) else newline

@@ -25,7 +25,7 @@ from kicad_terrarium.core.discover import (
     symbol_name,
 )
 from kicad_terrarium.core.footprints import read_footprint
-from kicad_terrarium.core.sexpr import Node, SExprError, parse
+from kicad_terrarium.core.sexpr import Node, SExprError, outline, parse
 
 SYMBOL_LIBRARY_VERSIONS = {10: 20251024, 11: 20261130}
 SCHEMATIC_VERSIONS = {10: 20260306, 11: 20261130}
@@ -74,6 +74,7 @@ _FOOTPRINT_FORMS = frozenset(
 )
 
 _PIN_FORMS = {"pin_names": frozenset({"offset", "hide"}), "pin_numbers": frozenset({"hide"})}
+_CHECKED_FORMS = frozenset({"version", "symbol", *_PIN_FORMS})
 _PAD_KINDS = frozenset("thru_hole smd connect np_thru_hole non_component".split())
 _PAD_SHAPES = frozenset("circle rect oval trapezoid roundrect custom".split())
 _UNIT_AND_BODY = re.compile(r"\d+_\d+")
@@ -156,8 +157,11 @@ def _check_symbol(symbol: Node) -> None:
 
 
 def read_symbol_library(text: str) -> Node:
-    """A ``.kicad_sym`` file, checked the way KiCad checks it before using any of it."""
-    root = parse(text, "kicad_symbol_lib")
+    """A ``.kicad_sym`` file, checked the way KiCad checks it before using any of it.
+
+    Only what these checks look at is in the tree. Whoever needs a symbol reads its block again.
+    """
+    root = outline(text, "kicad_symbol_lib", _CHECKED_FORMS)
     if not root.children or root.children[0].head != "version":
         raise SExprError("a symbol library has to start with its format version")
     kicad_needed(file_version(root), SYMBOL_LIBRARY_VERSIONS)

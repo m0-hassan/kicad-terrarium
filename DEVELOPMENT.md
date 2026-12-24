@@ -133,12 +133,16 @@ search a file's text for something the tree can answer: a quoted-token scan once
 missed every unquoted value. `recover.FootprintCopies` does compare the text of placements, but
 only to turn back one of those that look alike. Which one is right is decided on the tree.
 
-Large boards decide how fast kt feels, so three things protect their speed:
+Large boards and libraries decide how fast kt feels, so four things protect their speed:
 
 - Forms named in `UNREAD` are recognized as a whole and left out of the tree. They make up
   half of a big board. Before you read one of them, take its name off the list; a test
   fails if you forget. A single symbol or footprint is small, so the modules that need all of it
   read it with `everything=True` instead.
+- `outline` makes one node of a whole pin or property, with nothing in it. The checks of a symbol
+  library need no more, and whoever wants to know what is in a symbol reads its block again. All of
+  KiCad's 22,744 symbols take 3 seconds and 250 MB this way, instead of 11 seconds and 1.4 GB. A
+  sheet has too many short forms to gain much, so it is read as a whole.
 - The garbage collector is paused while a file is read, and the trees are dropped before
   the program ends. Otherwise Python goes through millions of live objects again and
   again.
