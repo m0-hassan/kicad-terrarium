@@ -145,12 +145,12 @@ class FootprintSeal:
                     raise WorkflowError(f"{used.nickname}: {error}") from error
             if file is None:
                 lost = self._from_board(name, [used.nickname], f"looked in {used.path}")
-                text = self._with_portable_models(lost, used.path, used.nickname)
+                text = self._with_portable_models(lost, used.path, used.nickname, stays=True)
                 place = used.path / f"{name}.kicad_mod"
                 self.plan.write(place, text, f"add what {used.nickname} lacks")
                 recovered.append(name)
                 continue
-            text = self._read(file, used.nickname)
+            text = self._read(file, used.nickname, stays=True)
             if text != self.plan.read_text(file):
                 self.plan.write(file, text, "make footprint 3D models portable")
                 changed = True
@@ -248,17 +248,20 @@ class FootprintSeal:
             )
         return next(iter(texts.values())), [f"{library}:{name}" for library in without]
 
-    def _read(self, file: Path, group: str) -> str:
+    def _read(self, file: Path, group: str, *, stays: bool = False) -> str:
         """A library's footprint, with model paths that work for everybody."""
         try:
-            return self._with_portable_models(self.plan.read_text(file), file.parent, group)
+            return self._with_portable_models(
+                self.plan.read_text(file), file.parent, group, stays=stays
+            )
         except SExprError as error:
             raise WorkflowError(f"cannot read the footprint {file}: {error}") from error
 
-    def _with_portable_models(self, text: str, beside: Path, group: str) -> str:
-        return rewrite_model_paths(
-            text, lambda model: self.models.portable_path(model, beside=beside, group=group)
-        )
+    def _with_portable_models(
+        self, text: str, beside: Path, group: str, *, stays: bool = False
+    ) -> str:
+        path = self.models.kept_path if stays else self.models.portable_path
+        return rewrite_model_paths(text, lambda model: path(model, beside=beside, group=group))
 
     def _from_board(self, name: str, libraries: Collection[str], whereabouts: str) -> str:
         """The board's own copy of a footprint that no library here has.
@@ -329,10 +332,13 @@ class FootprintSeal:
         folders |= {used.nickname: used.path for used in self.sources.owned if used.path}
 
         def portable_path(library: str, model: str) -> str:
-            return self.models.portable_path(
+            name = self.sources.renamed.get(library, library)
+            copied = name in self.sources.groups
+            path = self.models.portable_path if copied else self.models.kept_path
+            return path(
                 model,
                 beside=folders.get(library, self.tables.project_dir),
-                group=self.sources.renamed.get(library, library or "Board"),
+                group=name or "Board",
             )
 
         text = rewrite_board_assets(self.board, self.sources.renamed, portable_path)

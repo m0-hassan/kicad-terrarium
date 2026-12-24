@@ -29,7 +29,6 @@ from kicad_terrarium.core.portable import (
     ProjectFiles,
     are_twins,
     existing_spelling,
-    path_in_project,
 )
 from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.resolve import (
@@ -211,10 +210,10 @@ def project_uri(project_dir: Path, path: Path) -> str:
     return f"${{KIPRJMOD}}/{ProjectFiles(project_dir).spelled(resolved)}"
 
 
-def works_elsewhere(project_dir: Path, written: str) -> bool:
+def works_elsewhere(setup: KicadSetup, written: str) -> bool:
     """Whether a table path leads to the same place in a copy of the project."""
     try:
-        ProjectFiles(project_dir).find(path_in_project(written))
+        ProjectFiles(setup.project_dir, setup.text_variables).find_written(written)
     except PathError:
         return False
     return True
@@ -451,7 +450,7 @@ def _keep_owned(tables: SourceTables, used: UsedLibrary, result: SealSources) ->
         row is not None
         and row.path is not None
         and row.path.resolve() == used.path.resolve()
-        and works_elsewhere(tables.project_dir, row.entry.uri)
+        and works_elsewhere(tables.setup, row.entry.uri)
     ):
         return
     described = used.entry.description if used.entry is not None else ""

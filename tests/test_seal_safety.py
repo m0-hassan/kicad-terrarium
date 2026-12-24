@@ -1,5 +1,6 @@
 """Sealing either finishes correctly or refuses and leaves the project unchanged."""
 
+import json
 import os
 import subprocess
 import sys
@@ -486,14 +487,73 @@ def test_a_library_in_the_project_that_no_table_lists_gets_registered(workspace)
     assert verify_project(workspace.root).ok
 
 
-def test_an_unregistered_footprint_library_is_registered_with_its_models(workspace):
+def test_an_unregistered_footprint_library_only_needs_its_row(workspace):
+    """KiCad finds the model beside the footprint once it knows the library."""
     folder = workspace.project / "parts/Mine.pretty"
     workspace.footprint(folder, "Pad", '(model "part.step")')
     (folder / "part.step").write_text("ISO-10303-21;")
     workspace.board.write_text('(kicad_pcb (footprint "Mine:Pad" (model "part.step")))')
-    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).diagnostics != []
+    plan = plan_seal(workspace.root).plan
+    assert [change.path.name for change in plan.changes] == ["fp-lib-table"]
+    plan.apply()
     assert verify_project(workspace.root).diagnostics == []
-    assert "${KIPRJMOD}/parts/Mine.pretty/part.step" in workspace.board.read_text()
+
+
+def _with_variable(workspace, **variables):
+    settings = json.dumps({"text_variables": variables})
+    workspace.root.with_suffix(".kicad_pro").write_text(settings)
+
+
+@pytest.mark.parametrize(
+    "written", ["models/part.step", "../part.step", "${MINE}/part.step", "models\\\\part.step"]
+)
+def test_a_path_that_works_for_everybody_is_left_as_it_is(workspace, written):
+    """The user's own library stays the user's own, down to the way its paths are written."""
+    _with_variable(workspace, MINE="${KIPRJMOD}/models")
+    parts = workspace.project / "library/Parts.pretty"
+    workspace.footprint(parts, "Widget", f'(model "{written}")')
+    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
+    for folder in ("models", "library"):
+        (workspace.project / folder).mkdir(exist_ok=True)
+        (workspace.project / folder / "part.step").write_text("solid")
+    here = workspace.machine / "here.step"
+    here.write_text("only here")
+    workspace.board.write_text(f"""(kicad_pcb
+        (footprint "Parts:Widget" (model "{written}"))
+        (footprint "Parts:Widget" (model "{here}")))""")
+
+    plan = plan_seal(workspace.root).plan
+    plan.apply()
+
+    [board, copy] = sorted(plan.changes, key=lambda change: change.path.suffix)
+    assert (board.path, copy.path.suffix) == (workspace.board, ".step")
+    assert f'(model "{written}")' in workspace.board.read_text()
+    assert f'(model "{written}")' in (parts / "Widget.kicad_mod").read_text()
+    assert str(here) not in workspace.board.read_text()
+    assert verify_project(workspace.root).diagnostics == []
+
+
+@pytest.mark.parametrize("written", ["${MINE}/part.step", "$(MINE)\\\\part.step"])
+def test_a_copied_footprint_no_longer_needs_the_projects_variable(workspace, written):
+    _with_variable(workspace, MINE="${KIPRJMOD}/models")
+    _modelled_board(workspace, written)
+    (workspace.project / "models").mkdir()
+    (workspace.project / "models/part.step").write_text("solid")
+    plan_seal(workspace.root).plan.apply()
+    [module] = (workspace.project / "library/terrarium/footprints").rglob("Widget.kicad_mod")
+    for file in (module, workspace.board):
+        assert '(model "${KIPRJMOD}/models/part.step")' in file.read_text()
+    assert verify_project(workspace.root).diagnostics == []
+
+
+def test_a_variable_can_lead_to_kicads_own_models(workspace):
+    _with_variable(workspace, SHAPES="${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes")
+    _modelled_board(workspace, "${SHAPES}/R_0603_1608Metric.step")
+    plan_seal(workspace.root).plan.apply()
+    stock = "${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"
+    assert f'(model "{stock}")' in workspace.board.read_text()
+    assert verify_project(workspace.root).diagnostics == []
 
 
 def test_several_unregistered_libraries_with_one_name_are_refused(workspace):

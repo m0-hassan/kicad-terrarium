@@ -7,6 +7,7 @@ import binascii
 import re
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial
+from pathlib import PurePosixPath
 
 from kicad_terrarium.core.discover import footprint_words, variant_footprints
 from kicad_terrarium.core.sexpr import (
@@ -20,7 +21,9 @@ from kicad_terrarium.core.sexpr import (
 
 EMBEDDED_PREFIX = "kicad-embed://"
 _FOOTPRINT_HEADS = ("footprint", "module")
-_STOCK_MODEL = re.compile(r"^\$[{(](?:KICAD\w*_3DMODEL_DIR|KISYS3DMOD)[})](?:[/\\]|$)")
+_STOCK_MODEL = re.compile(
+    r"\$[{(]?(?:KICAD\w*_3DMODEL_DIR|KISYS3DMOD)[})]?(?:[/\\](?P<tail>.*)|$)", re.DOTALL
+)
 _ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
 
@@ -132,7 +135,9 @@ def is_stock_model_path(path: str) -> bool:
 
 def stock_model_tail(path: str) -> str:
     """The part of a stock model path below KiCad's own model folder."""
-    return re.split(r"[})]", path, maxsplit=1)[1].replace("\\", "/").strip("/")
+    match = _STOCK_MODEL.match(path)
+    tail = (match["tail"] or "") if match is not None else path
+    return PurePosixPath(tail.replace("\\", "/").strip("/")).as_posix()
 
 
 def is_embedded_model_path(path: str) -> bool:

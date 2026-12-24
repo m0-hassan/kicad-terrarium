@@ -80,8 +80,9 @@ can use it.
 
 - library tables and libraries that KiCad drops: one unreadable file in a library folder, a
   missing or unknown format version, a wrong library type, a row that is switched off;
-- paths that only work on this computer: relative and absolute ones, links that leave the
-  project, other path variables, and names whose upper and lower case differ from the file;
+- paths that only work on this computer: absolute ones, relative ones in a library table, links
+  that leave the project, variables that others don't have, and names whose upper and lower case
+  differ from the file;
 - files without their content: empty files, Git LFS placeholders, and embedded 3D models
   whose data isn't there;
 - footprints that only one sheet instance or design variant uses;
@@ -116,6 +117,9 @@ can use it.
   KiCad's Plugin and Content Manager are found.
 - `seal` shows where each part is copied from. If one is missing and the project has no copy that
   would do, it says whether its library isn't registered, can't be found, or doesn't contain it.
+- `verify` and `audit` follow the path to a 3D model as KiCad does. It can use the project's own text
+  variables, or start in the project folder or beside the footprint's library. Such a path stays as
+  it is when you seal. Library tables can use the project's variables too.
 - A library file in the project that no table lists is registered by `seal`.
 - `browse`, `list` and `sprout` also offer a project's libraries outside its `library/` folder.
 

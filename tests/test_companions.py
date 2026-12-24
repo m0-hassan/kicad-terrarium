@@ -358,7 +358,9 @@ def test_a_model_comes_along_from_wherever_the_footprint_finds_it(
     assert _model("../Parts.3dshapes/x.step") in (vault / "Parts.pretty/SOT.kicad_mod").read_text()
 
 
-@pytest.mark.parametrize("written", ["${KIPRJMOD}/3d/x.step", "${MODELS}/x.step", "3d/x.step"])
+@pytest.mark.parametrize(
+    "written", ["${KIPRJMOD}/3d/x.step", "${MODELS}/x.step", "3d/x.step", "3d\\\\x.step"]
+)
 def test_a_projects_own_paths_are_read_in_that_project(workspace, vault, tmp_path, written):
     other = tmp_path / "other"
     (other / "3d").mkdir(parents=True)

@@ -85,6 +85,19 @@ def project_settings(project_file: Path) -> dict[str, Any]:
     return settings
 
 
+def text_variables(project_file: Path) -> dict[str, str]:
+    """The project's own text variables, which KiCad also accepts in paths."""
+    if not project_file.is_file():
+        return {}
+    values: object = None
+    with suppress(OSError, ValueError):
+        values = project_settings(project_file).get("text_variables")
+    found = {"PROJECTNAME": project_file.stem}
+    if isinstance(values, dict):
+        found.update({key: value for key, value in values.items() if isinstance(value, str)})
+    return found
+
+
 def drawing_sheets(project_file: Path) -> list[str]:
     """The files that a project's schematic and board take their frame and title block from."""
     if not project_file.is_file():

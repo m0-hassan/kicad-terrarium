@@ -493,6 +493,21 @@ tables. Both follow KiCad's source, not its documentation:
 - Nested `(type "Table")` rows are followed in order, with cycle detection. A row
   in a nested project table is a project row.
 
+**What others find.** `KicadSetup.expand` says where a path leads on this computer, and
+`portable.ProjectFiles` where it leads on any other one. There only the project folder and the
+project's own text variables are known. A library table needs a path that starts at the project
+folder, because KiCad looks up a relative one from the folder that it was started in. For a 3D model
+KiCad does more (`FILENAME_RESOLVER::ResolvePath`, with the same result in 10.0.3 and 11.0.0-rc1). It
+reads `\` as `/` on every system and fills in the variables. Then it looks for a relative path in the
+project folder, in the folder of the footprint's library, and in the folder with its own models, in
+this order. `verify` once accepted nothing but `${KIPRJMOD}`, and so it called models missing in
+well-known projects although everybody had them. `test_kicad_cli.py` gives KiCad and `verify` the
+same list of paths.
+
+`seal` leaves a path that works for everybody as it is, as long as the footprint stays in its
+library. A copy gets a path from `${KIPRJMOD}`: the folder of its library is another one, and two
+sources of one footprint have to be comparable.
+
 Never fall back to a global library when a project row with the same nickname is
 broken or switched off. KiCad doesn't, and `seal` once copied the wrong symbol
 that way. `ResolutionResult.problems` holds the reason for each such nickname, and

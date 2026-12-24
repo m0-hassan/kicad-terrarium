@@ -14,7 +14,14 @@ from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, unresolved_variables
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
 from kicad_terrarium.core.model_files import StockModel, StockModels
-from kicad_terrarium.core.portable import are_twins, content_problem, existing_spelling
+from kicad_terrarium.core.portable import (
+    PathError,
+    ProjectFiles,
+    are_twins,
+    content_problem,
+    existing_spelling,
+    fill_in,
+)
 from kicad_terrarium.core.sources import WorkflowError, project_uri
 from kicad_terrarium.core.tables import validate_library_nickname
 
@@ -70,15 +77,13 @@ class ModelCopies(ABC):
         ``beside`` is the folder of the footprint's library, and ``group`` names the folder
         that a copy goes into.
         """
-        if is_embedded_model_path(written) or (
-            is_stock_model_path(written) and self.stock.classify(written) is not StockModel.CUSTOM
-        ):
+        if is_embedded_model_path(written):
             return written
         validate_library_nickname(group)
         kicads = self._kicads_own(written, beside)
         if kicads is not None:
             return kicads
-        model = self._find(written, beside)
+        model = self._find(written.replace("\\", "/"), beside)
         if model is None:
             self.missing.add(written)
             return written
@@ -99,12 +104,19 @@ class ModelCopies(ABC):
         return len(self.plan.changes) - before
 
     def _kicads_own(self, written: str, beside: Path) -> str | None:
-        """KiCad's own model behind a relative path, which KiCad tries last of all."""
-        if written.startswith(("/", "$", "~")) or "\\" in written:
+        """The path of a model that everybody has with KiCad, or None for any other.
+
+        KiCad tries its own folder last of all for a relative path.
+        """
+        path = fill_in(written, self.setup.text_variables.get)
+        if is_stock_model_path(path):
+            return path if self.stock.classify(path) is not StockModel.CUSTOM else None
+        path = path.replace("\\", "/")
+        if path.startswith(("/", "$", "~")):
             return None
-        if any((folder / written).is_file() for folder in (*self._first, beside)):
+        if any((folder / path).is_file() for folder in (*self._first, beside)):
             return None
-        path = f"${{KICAD{self.stock.kicad}_3DMODEL_DIR}}/{written}"
+        path = self.stock.below(path.removeprefix("./"))
         known = {StockModel.SHIPPED, StockModel.NAMED}
         return path if self.stock.classify(path) in known else None
 
@@ -184,6 +196,24 @@ class SealedModels(ModelCopies):
     def __init__(self, project_dir: Path, origin: Origin, plan: OperationPlan, kicad: int) -> None:
         super().__init__(origin, plan, kicad)
         self.project_dir = project_dir
+        self.files = ProjectFiles(project_dir, origin.setup.text_variables)
+
+    def kept_path(self, written: str, *, beside: Path, group: str) -> str:
+        """The path for a footprint that stays in its library.
+
+        That is the written one, if others find the same model with it.
+        """
+        path = self.portable_path(written, beside=beside, group=group)
+        if is_stock_model_path(path):
+            return written
+        folder = beside.resolve()
+        try:
+            self.files.find_model(
+                written, folder if folder.is_relative_to(self.project_dir) else None
+            )
+        except PathError:
+            return path
+        return written
 
     def _stays(self, model: Path) -> bool:
         return model.is_relative_to(self.project_dir)

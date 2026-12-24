@@ -13,21 +13,19 @@ import plistlib
 import re
 import sys
 from collections.abc import Iterator, Mapping
-from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
 from kicad_terrarium.core.discover import read_schematic
 from kicad_terrarium.core.io import content_digest, home_path, read_utf8
-from kicad_terrarium.core.project import project_file_of, project_settings
+from kicad_terrarium.core.portable import fill_in
+from kicad_terrarium.core.project import project_file_of, text_variables
 
 VERSION_VARIABLE = "KICAD_TERRARIUM_KICAD"
 SHARE_VARIABLE = "KICAD_TERRARIUM_SHARE"
 OLDEST_SUPPORTED = 10
-_DEEPEST_NESTING = 10
 
-_VARIABLE = re.compile(r"\$(?:\{([\w:]*)\}|\(([\w:]*)\)|([\w:]+))", re.ASCII)
 _UNRESOLVED = re.compile(r"\$[{(]([^})]*)[})]")
 _LEGACY = re.compile(r"KICAD.*_(SYMBOL_DIR|FOOTPRINT_DIR|3DMODEL_DIR|3RD_PARTY)")
 _STOCK_VARIABLE = re.compile(r"\$\{KICAD(\d+)_SYMBOL_DIR\}")
@@ -133,9 +131,7 @@ class KicadSetup:
         A relative path starts at ``base_dir``, by default the project folder. An
         unknown variable stays as it is written; ``unresolved_variables`` finds it.
         """
-        text = written
-        for _depth in range(_DEEPEST_NESTING):
-            text = _VARIABLE.sub(self._replacement, text)
+        text = fill_in(written, self.lookup)
         try:
             path = home_path(text)
         except ValueError:
@@ -143,10 +139,6 @@ class KicadSetup:
         if path.is_absolute() or unresolved_variables(path):
             return path
         return (base_dir or self.project_dir) / path
-
-    def _replacement(self, match: re.Match[str]) -> str:
-        value = self.lookup(match[1] or match[2] or match[3] or "")
-        return match[0] if value is None else value
 
 
 def unresolved_variables(path: Path) -> list[str]:
@@ -324,20 +316,6 @@ def _saved_variables(settings: Path, inputs: dict[Path, str | None]) -> dict[str
     return {key.strip(): value.strip() for key, value in values.items() if isinstance(value, str)}
 
 
-def _text_variables(root: Path) -> dict[str, str]:
-    """The project's own text variables, which KiCad also accepts in paths."""
-    project_file = project_file_of(root)
-    if not project_file.is_file():
-        return {}
-    values: object = None
-    with suppress(OSError, ValueError):
-        values = project_settings(project_file).get("text_variables")
-    found = {"PROJECTNAME": project_file.stem}
-    if isinstance(values, dict):
-        found.update({key: value for key, value in values.items() if isinstance(value, str)})
-    return found
-
-
 def find_setup(root: Path) -> KicadSetup:
     """The KiCad setup for a project's root sheet.
 
@@ -370,7 +348,5 @@ def find_setup(root: Path) -> KicadSetup:
     inputs: dict[Path, str | None] = {}
     if settings is not None:
         variables.update(_saved_variables(settings, inputs))
-    text_variables = _text_variables(root)
-    return KicadSetup(
-        root.parent, version, settings, share, variables, text_variables, notes, inputs
-    )
+    own = text_variables(project_file_of(root))
+    return KicadSetup(root.parent, version, settings, share, variables, own, notes, inputs)

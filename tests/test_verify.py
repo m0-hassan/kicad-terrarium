@@ -7,6 +7,7 @@ import os
 import pytest
 
 from kicad_terrarium.core import sexpr
+from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import plan_seal
 
@@ -110,6 +111,7 @@ def test_rows_of_a_nested_project_table_count(complete):
         ("${KIPRJMOD}/library/parts.kicad_sym", "wrong-spelling"),
         ("${KIPRJMOD}/Library/Parts.kicad_sym", "wrong-spelling"),
         ("${KIPRJMOD}/library/Gone.kicad_sym", "missing-library"),
+        ("${KIPRJMOD}\\library\\Parts.kicad_sym", "nonportable-path"),
     ],
 )
 def test_a_library_path_has_to_work_on_every_computer(complete, monkeypatch, uri, code):
@@ -178,6 +180,86 @@ def test_every_way_a_model_can_be_missing_elsewhere(complete, model, code, quote
     written = quotes.format(model)
     complete.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model {written})))')
     assert _codes(complete) == {code}
+
+
+def _with_variables(workspace):
+    """The project gets text variables of its own, which KiCad also fills in in paths."""
+    variables = {
+        "LIBS": "${KIPRJMOD}/library",
+        "BASE": "${KIPRJMOD}",
+        "DEEP": "$(BASE)/library",
+        "RELATIVE": "library",
+        "HERE": str(workspace.project / "library"),
+        "CIRCLE": "${CIRCLE}/library",
+        "KICADS": "${KICAD10_3DMODEL_DIR}",
+    }
+    settings = json.dumps({"text_variables": variables})
+    workspace.root.with_suffix(".kicad_pro").write_text(settings)
+
+
+@pytest.mark.parametrize(
+    ("model", "code"),
+    [
+        ("$(KIPRJMOD)/library/part.step", None),
+        ("$KIPRJMOD/library/part.step", None),
+        ("${LIBS}/part.step", None),
+        ("${DEEP}/part.step", None),
+        ("${KIPRJMOD}/${RELATIVE}/part.step", None),
+        ("library/part.step", None),
+        ("./library//part.step", None),
+        ("inside.step", None),
+        ("../part.step", None),
+        ("${KIPRJMOD}\\\\library\\\\part.step", None),
+        ("..\\\\part.step", None),
+        ("${KICADS}/Resistor_SMD.3dshapes/R_0603_1608Metric.step", None),
+        ("$KICAD10_3DMODEL_DIR/Resistor_SMD.3dshapes/R_0603_1608Metric.step", None),
+        ("Resistor_SMD.3dshapes/R_0603_1608Metric.step", None),
+        ("./Resistor_SMD.3dshapes/R_0603_1608Metric.step", None),
+        ("Resistor_SMD.3dshapes\\\\R_0603_1608Metric.step", None),
+        ("${RELATIVE}/part.step", "nonportable-model"),
+        ("${HERE}/part.step", "nonportable-model"),
+        ("${CIRCLE}/part.step", "nonportable-model"),
+        ("library/Part.step", "wrong-spelling"),
+        ("../../outside.step", "nonportable-model"),
+        ("${LIBS}/../../outside.step", "external-model"),
+        ("Resistor_SMD.3dshapes/mine.step", "nonportable-model"),
+    ],
+)
+@pytest.mark.parametrize("place", ["board", "library"])
+def test_a_model_is_complete_exactly_when_kicad_finds_it_in_a_clone(complete, model, code, place):
+    """``test_kicad_cli.py`` asks KiCad the same."""
+    _with_variables(complete)
+    (complete.project.parent / "outside.step").write_text("solid")
+    library = complete.project / "library/Parts.pretty"
+    (library / "inside.step").write_text("solid")
+    if place == "board":
+        complete.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model "{model}")))')
+    else:
+        complete.footprint(library, "Pad", f'(model "{model}")')
+    assert _codes(complete) == ({code} if code else set())
+    audited = {item.code for item in audit_project(complete.root).findings}
+    assert (code in audited) if code else not audited & {"nonportable-model", "missing-model"}
+
+
+@pytest.mark.parametrize("library", ["", "Elsewhere:"])
+def test_a_model_beside_a_library_that_others_lack_is_missing(complete, library):
+    """KiCad starts from the library's folder, and for them there is none."""
+    link = f'(footprint "{library}Pad" (model "../part.step"))'
+    complete.board.write_text(f"(kicad_pcb {link})")
+    assert "nonportable-model" in _codes(complete)
+
+
+@pytest.mark.parametrize("uri", ["${LIBS}/Parts", "$(DEEP)/Parts", "$KIPRJMOD/library/Parts"])
+def test_a_table_can_use_the_projects_own_variables(complete, uri):
+    _with_variables(complete)
+    complete.table(("Parts", f"{uri}.kicad_sym", ""))
+    complete.table(("Parts", f"{uri}.pretty", ""), kind="fp")
+    complete.board.write_text('(kicad_pcb (footprint "Parts:Pad" (model "../part.step")))')
+    assert _codes(complete) == set()
+    assert "external-footprint-library" not in {
+        item.code for item in audit_project(complete.root).findings
+    }
+    assert plan_seal(complete.root).plan.changes == []
 
 
 def test_embedded_models_need_their_data_in_the_file(complete):

@@ -135,7 +135,7 @@ def test_verify_rejects_machine_specific_variables_even_when_they_resolve(tmp_pa
 
     assert result.exit_code == precise.exit_code == 1
     assert "missing on other computers\n    symbols      Local\n" in result.stdout
-    assert "doesn't start with ${KIPRJMOD}/" in precise.stdout
+    assert "uses a path variable that other computers don't have" in precise.stdout
 
 
 def test_audit_reports_unassigned_footprints(tmp_path):

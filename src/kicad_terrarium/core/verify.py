@@ -25,6 +25,7 @@ from kicad_terrarium.core.footprints import (
     board_models,
     embedded_files,
     is_embedded_model_path,
+    linked_library,
     model_words,
     read_board,
     read_footprint,
@@ -50,18 +51,14 @@ from kicad_terrarium.core.models import (
     SymbolId,
     by_library,
 )
-from kicad_terrarium.core.portable import (
-    PROJECT_PREFIXES,
-    PathError,
-    ProjectFiles,
-    path_in_project,
-)
+from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import (
     drawing_sheets,
     placed_ids,
     project_file_of,
     read_sheet_tree,
     root_to_check,
+    text_variables,
 )
 from kicad_terrarium.core.sexpr import Node, parse
 from kicad_terrarium.core.stock import stock_libraries, stock_name
@@ -114,7 +111,8 @@ class _Verifier:
         self.root = root
         self.project_file = project_file_of(root)
         self.report = report
-        self.files = ProjectFiles(root.parent)
+        self.files = ProjectFiles(root.parent, text_variables(self.project_file))
+        self.folders: dict[str, Path] = {}
         self.kicad = OLDEST_SUPPORTED
 
     def note(
@@ -204,8 +202,7 @@ class _Verifier:
     def _find(self, written: str) -> None:
         """Raise unless others find a file that KiCad looks up from the project folder."""
         if not is_embedded_model_path(written) and not _KICADS_FOLDER.match(written):
-            inside = written.startswith(PROJECT_PREFIXES)
-            self.files.find(path_in_project(written) if inside else written)
+            self.files.find_written(written, self.files.folder)
 
     def _check_companion(self, written: str, what: str, code: str, path: Path) -> None:
         """A file that kt doesn't copy, but that others will miss."""
@@ -291,7 +288,7 @@ class _Verifier:
         """Where a row leads on another computer, or None after reporting why not."""
         name = row.entry.nickname
         try:
-            return self.files.find(path_in_project(row.entry.uri))
+            return self.files.find_written(row.entry.uri)
         except PathError as error:
             code, message = error.code, f"{name}: registered {noun}: {error}"
             if code == "missing-path":
@@ -497,10 +494,11 @@ class _Verifier:
             folder = self._library(FOOTPRINTS, rows, name)
             if folder is None:
                 continue
+            self.folders[name] = folder
             for member, path in self._members(folder, ".kicad_mod"):
                 footprint = self._read_module(path)
                 if footprint is not None and member in wanted:
-                    self._check_models(footprint, path, embedded_files(footprint))
+                    self._check_models(footprint, path, embedded_files(footprint), folder)
             for missing in sorted(wanted):
                 try:
                     self.files.find(f"{missing}.kicad_mod", folder)
@@ -512,16 +510,19 @@ class _Verifier:
                         "missing-footprint", f"{name}: {detail}", folder, row=name, name=missing
                     )
 
-    def _check_models(self, footprint: Node, owner: Path, embedded: dict[str, bool]) -> None:
+    def _check_models(
+        self, footprint: Node, owner: Path, embedded: dict[str, bool], library: Path | None
+    ) -> None:
         for word in model_words(footprint):
-            problem = self.models.check(word.text, owner, embedded)
+            problem = self.models.check(word.text, owner, embedded, library)
             if problem is not None and problem not in self.report.diagnostics:
                 self.report.diagnostics.append(problem)
 
     def _check_board_models(self, placed: list[tuple[Node, dict[str, bool]]]) -> None:
         path = self.project_file.with_suffix(".kicad_pcb")
         for footprint, embedded in placed:
-            self._check_models(footprint, path, embedded)
+            library = self.folders.get(linked_library(footprint))
+            self._check_models(footprint, path, embedded, library)
 
 
 def verify_project(root: Path, level: Level = DEFAULT_LEVEL) -> VerificationReport:

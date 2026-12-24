@@ -9,12 +9,17 @@ and stops at the first step that would not work somewhere else.
 from __future__ import annotations
 
 import os
+import re
 import unicodedata
+from collections.abc import Callable, Mapping
 from pathlib import Path, PureWindowsPath
 
-PROJECT_PREFIXES = ("${KIPRJMOD}", "$(KIPRJMOD)")
+_VARIABLE = re.compile(r"\$(?:\{([\w:]*)\}|\(([\w:]*)\)|([\w:]+))", re.ASCII)
+_PROJECT = re.compile(r"\$(?:\{KIPRJMOD\}|\(KIPRJMOD\)|KIPRJMOD)(?:/|$)")
+_DEEPEST_NESTING = 10
 _LFS_HEADER = b"version https://git-lfs.github.com/spec/"
 _MOST_LINKS = 40
+_NOT_THERE = {"missing-path", "external-path"}
 
 
 class PathError(ValueError):
@@ -25,19 +30,19 @@ class PathError(ValueError):
         self.code = code
 
 
-def path_in_project(written: str) -> str:
-    """The part of a table or model path that follows the project folder."""
-    prefix = next((item for item in PROJECT_PREFIXES if written.startswith(item)), None)
-    tail = written[len(prefix) :] if prefix is not None else ""
-    if prefix is None or (tail and not tail.startswith("/")):
-        raise PathError(
-            "nonportable-path", f"{written} doesn't start with ${{KIPRJMOD}}/, the project folder"
-        )
-    if "$" in tail:
-        raise PathError(
-            "nonportable-path", f"{written} uses a path variable that other computers don't have"
-        )
-    return tail.strip("/")
+def fill_in(written: str, value_of: Callable[[str], str | None]) -> str:
+    """A path with its variables filled in, and then those inside their values.
+
+    A variable without a value stays as it is written.
+    """
+
+    def value(match: re.Match[str]) -> str:
+        found = value_of(match[1] or match[2] or match[3] or "")
+        return match[0] if found is None else found
+
+    for _depth in range(_DEEPEST_NESTING):
+        written = _VARIABLE.sub(value, written)
+    return written
 
 
 def content_problem(path: Path) -> str | None:
@@ -62,10 +67,14 @@ def are_twins(first: str, second: str) -> bool:
 
 
 class ProjectFiles:
-    """Lookups below one project folder, which must already be resolved."""
+    """Lookups below one project folder, which must already be resolved.
 
-    def __init__(self, folder: Path) -> None:
+    ``variables`` are the project's own. They travel with it, so a path can use them.
+    """
+
+    def __init__(self, folder: Path, variables: Mapping[str, str] | None = None) -> None:
         self.folder = folder
+        self.variables = variables or {}
         self.links: list[Path] = []
         self._names: dict[Path, frozenset[str]] = {}
 
@@ -131,6 +140,44 @@ class ProjectFiles:
                 raise PathError("missing-path", f"{written} goes through links in a circle")
             steps = [*target.split("/"), *steps]
         return current
+
+    def find_written(self, written: str, *starts: Path) -> Path:
+        """The file or folder behind a path as KiCad's files have it.
+
+        It starts at the project folder, with ``${KIPRJMOD}`` or a variable of the project. If
+        there are ``starts``, a relative path is fine too. Each of them is tried in turn.
+        """
+        text = fill_in(written, self.variables.get)
+        project = _PROJECT.match(text)
+        tail = text[project.end() :].lstrip("/") if project is not None else text
+        if "$" in tail:
+            raise PathError(
+                "nonportable-path",
+                f"{written} uses a path variable that other computers don't have",
+            )
+        if project is not None:
+            return self.find(tail)
+        if not starts or written.startswith(("${", "$(")):
+            raise PathError(
+                "nonportable-path",
+                f"{written} doesn't start with ${{KIPRJMOD}}/, the project folder",
+            )
+        for start in starts[:-1]:
+            try:
+                return self.find(tail, start)
+            except PathError as error:
+                if error.code not in _NOT_THERE:
+                    raise
+        return self.find(tail, starts[-1])
+
+    def find_model(self, written: str, beside: Path | None = None) -> Path:
+        """The file that KiCad loads for the path of a 3D model on any computer.
+
+        A relative path starts at the project folder or, if nothing is there, at ``beside``, the
+        folder of the footprint's library. Here KiCad reads a backslash as a slash everywhere.
+        """
+        starts = (self.folder,) if beside is None else (self.folder, beside)
+        return self.find_written(written.replace("\\", "/"), *starts)
 
     def spelled(self, path: Path) -> str:
         """A resolved path below the project folder, spelled the way it is on disk."""

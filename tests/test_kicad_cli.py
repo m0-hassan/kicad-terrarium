@@ -7,6 +7,7 @@ that has to be there.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ElementTree
@@ -166,6 +167,106 @@ def test_kicad_and_verify_both_notice_a_lost_source(kicad, wired, lost, reported
     file.unlink()
     assert reported in kicad.problems(wired)
     assert not verify_project(root).ok
+
+
+FOUND = (
+    "${KIPRJMOD}/3d/box.step",
+    "$KIPRJMOD/3d/box.step",
+    "${MINE}/box.step",
+    "$(DEEP)/box.step",
+    "${KIPRJMOD}/${NAME}/box.step",
+    "3d/box.step",
+    ".//3d//box.step",
+    "3d\\\\box.step",
+    "${KIPRJMOD}\\\\3d\\\\box.step",
+    "inside.step",
+    "../Own.3dshapes/beside.step",
+    "${KICADS}/Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+    "${KICAD6_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+    "Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+    "Resistor_SMD.3dshapes\\\\R_0603_1608Metric.step",
+)
+LOST = (
+    "${NAME}/box.step",
+    "${NOWHERE}/box.step",
+    ":MINE:box.step",
+    "box.step",
+    "../3d/box.step",
+    "Resistor_SMD.3dshapes/Mine.step",
+)
+VARIABLES = {
+    "MINE": "${KIPRJMOD}/3d",
+    "BASE": "${KIPRJMOD}",
+    "DEEP": "${BASE}/3d",
+    "NAME": "3d",
+    "KICADS": "${KICAD10_3DMODEL_DIR}",
+    "LIBS": "${KIPRJMOD}/library/terrarium",
+}
+
+
+def test_kicad_and_verify_follow_a_path_to_a_3d_model_in_the_same_way(kicad, wired, tmp_path):
+    """One footprint for each path. KiCad runs in another folder, so nothing is found by chance."""
+    project = tmp_path / "models"
+    for place in ("3d/box", "libs/Own.pretty/inside", "libs/Own.3dshapes/beside"):
+        (project / place).parent.mkdir(parents=True, exist_ok=True)
+        kicad.run(
+            "pcb", "export", "step", "-o", project / f"{place}.step", wired / "board.kicad_pcb"
+        )
+    (project / "libs/Own.pretty/Pad.kicad_mod").write_text(
+        '(footprint "Pad" (version 20241229) (generator "pcbnew") (layer "F.Cu"))'
+    )
+    (project / "fp-lib-table").write_text(
+        '(fp_lib_table (lib (name "Own")(type "KiCad")(uri "${KIPRJMOD}/libs/Own.pretty")))'
+    )
+    (project / "board.kicad_pro").write_text(json.dumps({"text_variables": VARIABLES}))
+    root, board = project / "board.kicad_sch", project / "board.kicad_pcb"
+    root.write_text("(kicad_sch (version 20250114) (lib_symbols))")
+    paths = {f"U{number}": path for number, path in enumerate((*FOUND, *LOST), 1)}
+    form = """(footprint "Own:Pad" (layer "F.Cu") (at {x} 10) (property "Reference" "{name}")
+        (model "{path}" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0))))"""
+    placed = [
+        form.format(x=10 * number, name=name, path=path)
+        for number, (name, path) in enumerate(paths.items(), 1)
+    ]
+    board.write_text(
+        "(kicad_pcb (version 20241229) (general (thickness 1.6))"
+        ' (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))\n'
+        + "\n".join(placed)
+        + '\n(gr_rect (start 0 0) (end 250 20) (layer "Edge.Cuts")))'
+    )
+
+    said = kicad.run("pcb", "export", "step", "-o", tmp_path / "board.step", board)
+    lost = set(re.findall(r"Could not add 3D model for (\w+)\.", said))
+    reported = [item.message for item in verify_project(root).diagnostics]
+
+    assert {paths[name] for name in lost} == set(LOST)
+    assert len(reported) == len(LOST)
+    for path in LOST:
+        assert any(message.endswith(f": {path}") for message in reported)
+
+
+@pytest.mark.parametrize(
+    ("start", "fine"),
+    [
+        ("${LIBS}/", True),
+        ("$(LIBS)/", True),
+        ("$KIPRJMOD/library/terrarium/", True),
+        ("${NOWHERE}/", False),
+        ("library/terrarium/", False),
+    ],
+)
+def test_kicad_and_verify_follow_a_library_table_in_the_same_way(kicad, wired, start, fine):
+    root = wired / "board.kicad_sch"
+    plan_seal(root).plan.apply()
+    settings = json.loads(root.with_suffix(".kicad_pro").read_text())
+    root.with_suffix(".kicad_pro").write_text(json.dumps(settings | {"text_variables": VARIABLES}))
+    for table in (wired / "sym-lib-table", wired / "fp-lib-table"):
+        written = table.read_text()
+        assert "${KIPRJMOD}/library/terrarium/" in written
+        table.write_text(written.replace("${KIPRJMOD}/library/terrarium/", start))
+    lost = {"lib_symbol_issues", "lib_footprint_issues"}
+    assert lost & kicad.problems(wired) == (set() if fine else lost)
+    assert verify_project(root).ok == fine
 
 
 def test_sealing_a_pin_map_would_swap_pads_so_it_is_refused(kicad, tmp_path):

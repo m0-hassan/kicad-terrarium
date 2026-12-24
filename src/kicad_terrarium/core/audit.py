@@ -29,6 +29,7 @@ from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     board_models,
     embedded_files,
+    linked_library,
     model_words,
     placed_parts,
     read_board,
@@ -64,7 +65,7 @@ from kicad_terrarium.core.models import (
 )
 from kicad_terrarium.core.pads import connected_pads
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
-from kicad_terrarium.core.portable import PathError, ProjectFiles, path_in_project
+from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import (
     is_earlier_version,
     own_entries,
@@ -120,8 +121,8 @@ class _Auditor:
     def __init__(self, root: Path, level: Level) -> None:
         self.root = root
         self.level = level
-        self.files = ProjectFiles(root.parent)
         self.setup = find_setup(root)
+        self.files = ProjectFiles(root.parent, self.setup.text_variables)
         self.tree = read_sheet_tree(root)
         self.report = AuditReport(findings=list(self.tree.problems))
         kicad = kicad_for_sheets(read_utf8(sheet) for sheet in self.tree.sheets)
@@ -130,7 +131,7 @@ class _Auditor:
         self.symbols = resolve_library_details(self.setup)
         self.libraries = resolve_library_details(self.setup, table_name="fp-lib-table")
         self.definitions: dict[str, dict[str, SymbolDefinition]] = {}
-        self.modules: dict[Path, Node] = {}
+        self.modules: dict[Path, tuple[str, Node]] = {}
         self.matcher = Matcher(self.setup)
         self.matches: dict[object, _Match] = {}
         self.datasheets: dict[str, Datasheet | None] = {}
@@ -172,8 +173,8 @@ class _Auditor:
         self._report_unavailable()
         self._report_not_here()
         self._check_defaults(placements)
-        for path, footprint in sorted(self.modules.items()):
-            self._check_models(footprint, path, embedded_files(footprint))
+        for path, (library, footprint) in sorted(self.modules.items()):
+            self._check_models(library, footprint, path, embedded_files(footprint))
         self._check_edited()
         self._check_board()
         self.report.findings += self.models.notes(self.root)
@@ -237,18 +238,23 @@ class _Auditor:
             self.named |= {file_name(item.value), file_name(item.symbol_id.name)}
         yield from soldered_units(sheet, text, known)
 
+    def _folder(self, name: str) -> Path | None:
+        """The folder of a footprint library, if everybody who gets the project has it."""
+        library = self.libraries.libraries.get(name)
+        if library is None or library.entry.scope != "project":
+            return None
+        try:
+            return self.files.find_written(library.entry.uri)
+        except PathError:
+            return None
+
     def _check_containment(self, placements: list[Part]) -> None:
         used = {item.item.footprint.partition(":")[0] for item in placements}
         for name in sorted(used & set(self.libraries.libraries)):
             library = self.libraries.libraries[name]
             if self._may_stay_out(name) is not None:
                 continue
-            try:
-                self.files.find(path_in_project(library.entry.uri))
-                contained = library.entry.scope == "project"
-            except PathError:
-                contained = False
-            if not contained:
+            if self._folder(name) is None:
                 self.outside.add(name)
                 other = self._namesake(name, library)
                 self.note(
@@ -443,11 +449,12 @@ class _Auditor:
             return None
         return module
 
-    def _read_module(self, reference: str, module: Path) -> str | None:
+    def _read_module(self, item: PlacedSymbol, module: Path) -> str | None:
         """The footprint's text, or None after reporting why it can't be used."""
+        reference, library = item.reference, item.footprint.partition(":")[0]
         try:
             text = read_utf8(module)
-            self.modules[module] = read_footprint(text)
+            self.modules[module] = library, read_footprint(text)
         except UnicodeError:
             message = f"{reference}: {module.name} isn't UTF-8 text"
         except (OSError, ValueError) as error:
@@ -468,7 +475,7 @@ class _Auditor:
             self.placed.get((item.reference, item.footprint)) if ":" in item.footprint else None
         )
         if module is not None and module.is_file():
-            text = self._read_module(item.reference, module)
+            text = self._read_module(item, module)
             module = module if text is not None else None
         elif module is not None and copies is None:
             self.not_here[item.footprint] += 1
@@ -555,9 +562,11 @@ class _Auditor:
             "warning",
         )
 
-    def _check_models(self, footprint: Node, owner: Path, embedded: dict[str, bool]) -> None:
+    def _check_models(
+        self, library: str, footprint: Node, owner: Path, embedded: dict[str, bool]
+    ) -> None:
         for word in model_words(footprint):
-            problem = self.models.check(word.text, owner, embedded)
+            problem = self.models.check(word.text, owner, embedded, self._folder(library))
             if problem is not None and problem not in self.report.findings:
                 self.report.findings.append(problem)
 
@@ -570,7 +579,7 @@ class _Auditor:
             self.note("invalid-board", f"cannot read {self.board.name}: {error}", self.board)
             return
         for footprint, embedded in board_models(board):
-            self._check_models(footprint, self.board, embedded)
+            self._check_models(linked_library(footprint), footprint, self.board, embedded)
 
     def _check_orphans(self) -> None:
         """Sheets that somebody may have forgotten to link.
