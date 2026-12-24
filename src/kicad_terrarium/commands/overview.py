@@ -13,9 +13,10 @@ from kicad_terrarium.presentation import GOOD, ColorMode
 
 SENTENCE = "your KiCad project, complete on any computer"
 COMMANDS = {
-    "make a project complete": {
+    "check and complete a project": {
         "verify": "find the parts that others don't have",
         "audit": "compare symbols, footprints and datasheets",
+        "circuit": "show what every pin leads to",
         "seal": "copy the missing parts into the project",
         "scan": "count the parts from each library",
     },

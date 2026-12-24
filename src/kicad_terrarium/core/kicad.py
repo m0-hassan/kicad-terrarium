@@ -11,6 +11,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import sys
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -269,6 +270,24 @@ def _installations() -> list[_Installation]:
         programs = Path(os.environ.get("ProgramFiles") or "C:/Program Files") / "KiCad"
         return list(_folder_installations(sorted(programs.glob("*/share/kicad"))))
     return list(_folder_installations([Path("/usr/share/kicad"), Path("/usr/local/share/kicad")]))
+
+
+def kicad_program() -> Path | None:
+    """KiCad's command line program: the one that a terminal finds, or that of the newest KiCad."""
+    if found := shutil.which("kicad-cli"):
+        return Path(found)
+    newest = sorted(
+        _installations(), key=lambda item: item.version or KicadVersion(0), reverse=True
+    )
+    for share in (item.share for item in newest):
+        for program in (
+            share.parent / "MacOS/kicad-cli",
+            share.parent.parent / "bin/kicad-cli.exe",
+            share.parent.parent / "bin/kicad-cli",
+        ):
+            if program.is_file():
+                return program
+    return None
 
 
 def _choose_share(version: KicadVersion) -> tuple[Path, tuple[str, ...]]:

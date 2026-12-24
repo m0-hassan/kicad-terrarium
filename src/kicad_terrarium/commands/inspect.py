@@ -17,10 +17,11 @@ from kicad_terrarium.commands.common import (
     resolve_root,
 )
 from kicad_terrarium.commands.findings import ELSEWHERE, NOWHERE, show_findings, title_of
-from kicad_terrarium.commands.layout import Layout
+from kicad_terrarium.commands.layout import INDENT, Layout
 from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.circuit import describe_circuit
 from kicad_terrarium.core.model_files import MODELS
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
 from kicad_terrarium.core.project import ProjectError, require_own_root
@@ -65,6 +66,29 @@ def scan(
             page.text(", ".join(sorted(used.names)), "dim", 2)
     page.show()
     emit(report.scan_data(result))
+
+
+def circuit(
+    path: Path | None = PROJECT_ARGUMENT,
+    parts: list[str] | None = typer.Argument(
+        None, metavar="PARTS...", help="Show only these parts, such as U3 Q1.", show_default=False
+    ),
+    as_json: bool = JSON_OPTION,
+) -> None:
+    """Show every part, and what each of its pins leads to."""
+    root = resolve_root(path)
+    with fail_on_error("read the circuit"):
+        result = describe_circuit(root, parts or ())
+    page = Layout(console())
+    page.headline(project_name(root), result.facts[0] if result.facts else "", "dim")
+    for fact in result.facts[1:]:
+        page.text(fact.strip(), indent=INDENT * fact.startswith(" "))
+    for block in result.blocks:
+        page.title(block.title, block.note)
+        for line in block.lines:
+            page.entry(line)
+    page.show()
+    emit(report.circuit_data(result))
 
 
 def audit(
@@ -173,5 +197,6 @@ def _show_steps(
 
 def register(app: typer.Typer) -> None:
     app.command(cls=Explained)(scan)
+    app.command(cls=Explained)(circuit)
     app.command(cls=Explained)(audit)
     app.command(cls=Explained)(verify)

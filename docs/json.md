@@ -27,6 +27,11 @@ project are relative to it.
   used, or null), `counts`, `problems`.
 - **`audit`**: `project`, `level`, `placed_parts`, `datasheet_parts` (how many of them were
   compared with a [datasheet file](datasheets.md)), `problems`.
+- **`circuit`**: `project`, `parts`, `board_differences` (a list of sentences, or null if no part is
+  on a board yet), `rule_check` (what KiCad's ERC found, with `code`, `level`, `message` and
+  `places`), and `texts` on the sheets. A part has `reference`, `value`, `footprint`, `symbol`,
+  `sheet`, `fitted` (false for DNP), `not_kicads` (what isn't exactly KiCad's own, or null), and
+  `pins` with `number`, `name`, `type` and `net`, which is null for an open pin.
 - **`scan`**: `project`, `sheets`, `placements`, `libraries` with `name`, `placements`, and
   `symbols`, `problems`.
 - **`list`** without a target: `projects` with `name` and `path`, `left_out`,

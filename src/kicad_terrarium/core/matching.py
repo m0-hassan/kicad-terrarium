@@ -146,7 +146,8 @@ def _off(noun: str, pads: Sequence[tuple[str, float]]) -> str:
     )
 
 
-def _told(found: PadDifferences) -> str:
+def pads_in_words(found: PadDifferences) -> str:
+    """How the pads of one footprint differ from those of another."""
     if found.mirrored:
         return "it is a mirror image of it, as if drawn from below"
     parts = []
@@ -373,12 +374,12 @@ class Matcher:
                 "error",
                 "package-mismatch",
                 f"{pair.footprint.name} isn't {package.name}, the package in {datasheet.shown}: "
-                f"{_told(found)}",
+                f"{pads_in_words(found)}",
             )
         elif found:
             yield (
                 "warning",
                 "package-differs",
                 f"{pair.footprint.name} is drawn differently from {package.name}, the package in "
-                f"{datasheet.shown}: {_told(found)}; check that the leads land on the pads",
+                f"{datasheet.shown}: {pads_in_words(found)}; check that the leads land on the pads",
             )

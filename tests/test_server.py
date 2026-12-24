@@ -46,6 +46,7 @@ def test_every_tool_is_marked_read_only_and_describes_itself():
 
     tools = asyncio.run(work())
     assert {tool.name for tool in tools} == {
+        "circuit",
         "verify",
         "prepare_audit",
         "audit",

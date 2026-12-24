@@ -9,6 +9,7 @@
 | `sprout` | Copy a part into the vault, from a project, a library or a download |
 | `scan` | Show the libraries and symbols that a project uses |
 | `fit` | Fill in empty footprints of resistors and capacitors by fixed rules |
+| `circuit` | Show what every pin of every part leads to, in short form |
 | `audit` | Check that symbols, footprints and datasheets match, and find lost sheets and models |
 | `seal` | Copy used symbols, footprints, and 3D models that others don't have into the project |
 | `verify` | Check that every used symbol, footprint, and 3D model is in the project or comes with KiCad |
@@ -19,8 +20,8 @@ A part is a symbol [with its footprint and its 3D model](settings.md#what-a-part
 
 ## Options that several commands share
 
-- **The project.** `scan`, `fit`, `audit`, `seal` and `verify` take the project's folder or its top
-  `.kicad_sch` file. Without it they use the project in the current folder. `browse` works in any
+- **The project.** `scan`, `fit`, `circuit`, `audit`, `seal` and `verify` take the project's folder or
+  its top `.kicad_sch` file. Without it they use the project in the current folder. `browse` works in any
   folder, and outside a project it asks which one a part goes into.
 - **`--dry-run`** shows what would change and writes nothing. Every command that writes has it,
   except `browse`, where Enter copies the part at once.
@@ -51,6 +52,32 @@ Both count a part once for each schematic file, also when the design uses the sa
 times. For `audit`, all units of a part are one part. It leaves out what doesn't go on the board and
 what isn't fitted (DNP). Once a part is on the board, the board's own copy of the footprint counts,
 because that is what gets made.
+
+## The circuit in short form
+
+`kt circuit` writes a design down so that you or your agent can compare it with the datasheets
+without opening KiCad:
+
+```text
+U6 MP1584EN, SOIC-8_3.9x4.9mm_P1.27mm (symbol MP1584EN:MP1584EN)
+  1 SW (out): C17 100nF > U6.8 BST, D5.K SS34 > GND, L1 22u > +5V
+  2 EN (in) = PWR_EN: R14 100k > +12V, U2.17 PB8
+  4 FB (in): R15 211k > +5V, R16 40.2k > GND
+  open: 5 NC
+```
+
+- Each line is one net with the pins of this part on it, the net's name behind `=`, and what else is
+  on it behind `:`. `>` goes on to the other end of a resistor or another part with two pins.
+- `(in)` and `(out)` are the directions that the symbol gives its pins. For diodes and electrolytic
+  capacitors the text has the side: `D5.K` is the cathode of D5.
+- A note in brackets says that the symbol or the footprint isn't exactly KiCad's own.
+- Long nets such as the supplies come at the end, each with everything on it. A net has the name of
+  its label. If two nets have the same one, the name of the sheet comes before it.
+
+Above the parts are the results of KiCad's own rule check (ERC), what is different on the board, and
+the texts on the sheets. `kt circuit . U6 L1` shows only these two parts. This is the one command
+that needs KiCad itself, because only KiCad knows for certain which wires belong together. It gets a
+temporary copy, so your project stays as it is.
 
 ## How often is `audit` wrong?
 

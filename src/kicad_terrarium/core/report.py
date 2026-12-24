@@ -13,6 +13,7 @@ from typing import Any
 
 from kicad_terrarium import __version__
 from kicad_terrarium.core.audit import AuditReport
+from kicad_terrarium.core.circuit import CircuitReport
 from kicad_terrarium.core.companions import Companion
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.io import OperationPlan
@@ -116,6 +117,42 @@ def scan_data(report: ScanReport) -> Data:
             for name, used in report.libraries.items()
         ],
         "problems": diagnostics_data(report.problems, folder),
+    }
+
+
+def circuit_data(report: CircuitReport) -> Data:
+    netlist = report.netlist
+    return {
+        "project": str(report.root),
+        "parts": [
+            {
+                "reference": part.reference,
+                "value": part.value,
+                "footprint": part.footprint,
+                "symbol": part.symbol,
+                "sheet": part.sheet,
+                "fitted": part.fitted,
+                "not_kicads": report.notes.get(part.reference),
+                "pins": [
+                    {"number": number, "name": pin.name, "type": pin.kind, "net": pin.net or None}
+                    for number, pin in part.pins.items()
+                ],
+            }
+            for part in netlist.parts.values()
+        ],
+        "board_differences": None if report.differences is None else list(report.differences),
+        "rule_check": None
+        if netlist.findings is None
+        else [
+            {
+                "code": item.kind,
+                "level": item.level,
+                "message": item.message,
+                "places": list(item.places),
+            }
+            for item in netlist.findings
+        ],
+        "texts": list(report.written),
     }
 
 

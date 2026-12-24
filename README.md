@@ -24,6 +24,8 @@ hardware community.
   or comes with KiCad.
 - **`kt audit`** checks every symbol against its footprint, and both against the datasheet once your
   agent has read it. It finds missing pads, wrong packages and swapped pins.
+- **`kt circuit`** writes down what every pin leads to, so your agent can compare the whole design
+  with the datasheets.
 - **`kt seal`** copies the missing parts into the project. `--dry-run` shows the changes first, and
   the old files stay as backups.
 - **`kt browse`** walks through your own library of symbols, footprints and 3D models. A few keys

@@ -36,6 +36,9 @@ can use it.
 - `kt mcp` gives AI agents the checks and previews as tools, over the Model Context Protocol, so
   an agent can find a mistake, correct it and check again. It needs Python 3.11 and
   `kicad-terrarium[mcp]`.
+- `kt circuit` shows what every pin of a design leads to, in a few lines for each part, so your agent
+  can compare the whole circuit with the datasheets. It also has KiCad's rule check, what is different
+  on the board, and which parts aren't KiCad's own. It is the only command that needs KiCad.
 - A part brings its footprint and its 3D model along when `sprout`, `pluck` or `browse` copies it,
   so your vault can hold complete parts. kt finds them in the project, beside the symbol library,
   as converters and part websites write them, or in the libraries that you added to KiCad. If a

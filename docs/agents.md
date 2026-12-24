@@ -112,6 +112,7 @@ Each has one sheet, 15 to 114 parts, and symbols, footprints and 3D models of it
 
 | Tool | Answer |
 |---|---|
+| `circuit` | what every pin of every part leads to, as plain text |
 | `verify` | whether every symbol, footprint and 3D model is in the project or comes with KiCad |
 | `prepare_audit` | the parts to look up in their datasheets, and where to note what they say |
 | `audit` | symbols, footprints and datasheets that don't match, lost footprints, sheets and models |
@@ -122,7 +123,7 @@ Each has one sheet, 15 to 114 parts, and symbols, footprints and 3D models of it
 | `preview_pluck` | what `kt pluck` would change to add one part |
 | `preview_fit` | which empty footprints `kt fit` would fill, and which not and why |
 
-The answers have the same fields as [the JSON output](json.md). A long list is cut, and the answer
+All others answer with the same fields as [the JSON output](json.md). A long list is cut, and the answer
 says so. The tools themselves only read, so your agent can call them at any time without asking you.
 Changes go through the `kt` command, with its backups and its checks, or through the agent's own
 editor.

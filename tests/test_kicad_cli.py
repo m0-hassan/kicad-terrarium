@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from test_formats import READABLE, READABLE_SHEETS, UNREADABLE, UNREADABLE_SHEETS
 
+from kicad_terrarium.core.circuit import describe_circuit
 from kicad_terrarium.core.extract import extends_closure, symbol_blocks
 from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fingerprint
 from kicad_terrarium.core.footprints import (
@@ -25,6 +26,7 @@ from kicad_terrarium.core.footprints import (
     read_footprint,
 )
 from kicad_terrarium.core.library import choose_source
+from kicad_terrarium.core.netlist import parse_netlist, read_netlist
 from kicad_terrarium.core.sexpr import apply_replacements
 from kicad_terrarium.core.stock import stock_libraries
 from kicad_terrarium.core.verify import verify_project
@@ -456,3 +458,46 @@ def test_kicads_own_parts_are_still_the_same_after_saving_them(kicad, tmp_path):
     assert changed() == set()
     kicad.save_again(tmp_path)
     assert changed() == set()
+
+
+def _tree_of(folder):
+    return {file: file.read_bytes() for file in folder.rglob("*") if file.is_file()}
+
+
+@pytest.mark.parametrize("behind_a_link", [False, True])
+def test_the_circuit_is_kicads_and_the_project_stays_as_it_is(kicad, wired, behind_a_link):
+    """KiCad writes a file into a project that it reads, and says nothing of a missing sheet."""
+    sheets = wired / "sheets"
+    sheets.mkdir()
+    (wired / "board.kicad_sch").rename(sheets / "divider.kicad_sch")
+    named = "sheets/divider.kicad_sch"
+    if behind_a_link:
+        named = "divider.kicad_sch"
+        (wired / named).symlink_to("sheets/divider.kicad_sch")
+    uuid, child = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+    small = "(effects (font (size 1.27 1.27)))"
+    (wired / "board.kicad_sch").write_text(
+        f'(kicad_sch (version 20250114) (generator "eeschema") (uuid "{uuid}") (paper "A4")'
+        f' (lib_symbols) (sheet (at 20 20) (size 20 20) (uuid "{child}")'
+        f' (property "Sheetname" "Divider" (at 20 19 0) {small})'
+        f' (property "Sheetfile" "{named}" (at 20 41 0) {small})'
+        f' (instances (project "board" (path "/{uuid}" (page "2"))))))'
+    )
+    before = _tree_of(wired)
+    report = describe_circuit(wired / "board.kicad_sch")
+    assert _tree_of(wired) == before
+    written = kicad.out / "netlist.xml"
+    kicad.run(
+        *("sch", "export", "netlist", "--format", "kicadxml", "-o", written),
+        wired / "board.kicad_sch",
+    )
+    assert report.netlist.nets == parse_netlist(written.read_text()).nets
+    assert {part.sheet for part in report.netlist.parts.values()} == {"/Divider/"}
+    assert [len(pins) for pins in report.netlist.nets.values()] == [2, 2]
+    assert report.netlist.findings is not None
+
+
+def test_kicads_reason_is_passed_on_when_it_has_no_netlist(kicad, wired):
+    sheet = wired / "board.kicad_sch"
+    with pytest.raises(ValueError, match=r"netlist of board\.kicad_sch: Failed to load schematic"):
+        read_netlist(sheet, {sheet.resolve(): "(kicad_sch (version 20250114) (symbol"})

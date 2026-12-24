@@ -21,6 +21,7 @@ NOT_DIAGNOSTICS = {
     "fp-lib-table",
     "general-symbol",
     "hand-solder",
+    "kicad-cli",
     "kicad-terrarium",
     "missing-table",
     "own-footprint",

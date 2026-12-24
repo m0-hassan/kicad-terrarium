@@ -29,7 +29,7 @@ src/kicad_terrarium/
     findings.py            what a check found, as titled lists
     overview.py            --help, and the few words that say what a command is for
     garden.py              pictures that move for a moment
-    inspect.py             scan, audit, verify
+    inspect.py             scan, circuit, audit, verify
     seal.py                seal: its preview and its result
     transfer.py            list, pluck, sprout
     setup.py               init and fit
@@ -63,6 +63,9 @@ src/kicad_terrarium/
     worklist.py            which parts are worth a look into the datasheet
     pin_names.py           spellings of a pin's name, and comparing two pin tables
     scan.py                which libraries and symbols a project uses
+    circuit.py             the whole circuit in a few lines per part
+    netlist.py             parts and nets as KiCad works them out, from kicad-cli
+    parity.py              whether the board still has the connections of the schematic
     stock.py               the parts in KiCad's own libraries, for the portable level
     fingerprints.py        whether a part still has the pins or pads that KiCad released
     report.py              every result as plain data, for --json and MCP
@@ -692,6 +695,23 @@ unless their numbers of the maker differ. One without any number belongs to the 
 with its value and its symbol, but if there are several, it stays alone. A field for an alternative
 or an earlier part isn't an order number, and neither is one such as `LCSC Rotation Offset`. A number
 of LCSC or JLCPCB has to look like `C20917`, because people also write packages into these fields.
+
+**The circuit in short form.** With kt an agent found the mistakes in a design neither faster nor
+cheaper, because `audit` only compares a part with its datasheet. To see what a part is connected to,
+every agent first wrote its own netlist reader. `circuit` replaces that:
+
+- The text names the other end of each resistor. A list of nets has the pins, and its reader has to
+  go through the whole list for every part.
+- `circuit` is the only command that needs KiCad. Which wires and labels belong together follows
+  rules that change between its versions, and a wrong net would be worse than none.
+- `kicad-cli` writes a `.kicad_prl` file even when it only exports, so it works on a temporary copy
+  of the sheets. It says nothing when it can't find a sheet, and simply leaves its parts out. That is
+  why the copy also has the links that lead to a sheet.
+- The board is compared by the pads that belong together. KiCad makes up a name for each net
+  without one, and older versions made up others.
+- It says what isn't KiCad's own, because that is where wrong pins are. It never says that a part is
+  right. A footprint of KiCad's gets a note only if a pad is missing or a lead would miss its pad.
+  Most boards have pads of an older shape, and in 241 public projects this left 8 boards with a note.
 
 **Pin names.** A name that belongs to another pin is an error. A name that isn't in the
 datasheet at all may be a synonym, so it is a warning and a person decides. Two grounds or
