@@ -53,7 +53,6 @@ class SourceCase(Enum):
 
     OWNED = "inside the project and kept by the user: leave it alone"
     SEALED = "kt's own copy: rebuild it in place"
-    LEGACY = "kt's own copy from before Terrarium__ names: move it to one"
     PROJECT_ROW = "outside, through the project's table: copy it in and drop the row"
     SHARED = "outside, through a global or nested table: copy it in"
     UNREGISTERED = "inside the project but in no library table: register it where it is"
@@ -202,7 +201,6 @@ class SealSources:
     owned: list[UsedLibrary] = field(default_factory=list)
     groups: dict[str, SealGroup] = field(default_factory=dict)
     renamed: dict[str, str] = field(default_factory=dict)
-    retired: list[Path] = field(default_factory=list)
 
     def offer(self, nickname: str) -> None:
         """Show a library in KiCad's chooser, because it has parts that no other library has."""
@@ -294,12 +292,10 @@ class SourceTables:
         if not seen.path.resolve().is_relative_to(self.project_dir):
             direct = row is not None and row.entry.library_type == KICAD_TYPE
             case = SourceCase.PROJECT_ROW if direct else SourceCase.SHARED
-        elif not is_terrarium_managed(entry):
-            case = SourceCase.OWNED
-        elif nickname.startswith(TERRARIUM_LIBRARY_PREFIX):
+        elif nickname.startswith(TERRARIUM_LIBRARY_PREFIX) and is_terrarium_managed(entry):
             case = SourceCase.SEALED
         else:
-            case = SourceCase.LEGACY
+            case = SourceCase.OWNED
         return UsedLibrary(nickname, case, seen.path, entry, row)
 
     def comes_with_kicad(
@@ -430,8 +426,7 @@ class SourceTables:
         Then the copy can be hidden there. One of the user's own library can't, because
         for everybody else it is the only one.
         """
-        name = used.nickname
-        library = name if used.case is SourceCase.LEGACY else self.installed.original(name)
+        library = self.installed.original(used.nickname)
         stock = stock_libraries(self.setup.version.major)
         if library is None or stock is None:
             return False
@@ -488,26 +483,7 @@ def _add_to_group(tables: SourceTables, used: UsedLibrary, result: SealSources) 
         used.case is SourceCase.MISSING and tables.leads_out(used.row)
     ):
         group.dropped.append(used.nickname)
-    if used.case is SourceCase.LEGACY or used.nickname in group.dropped:
         result.table.removed.add(used.nickname)
-
-
-def _retired_file(tables: SourceTables, used: UsedLibrary, result: SealSources) -> Path | None:
-    """The old copy of a migrated library, when nothing needs it any more."""
-    old = tables.project_dir / "library" / f"{used.nickname}{tables.kind.suffix}"
-    if (
-        used.case is not SourceCase.LEGACY
-        or tables.kind.is_folder
-        or used.row is None
-        or used.path is None
-        or old.is_symlink()
-        or not old.is_file()
-        or old.resolve() != used.path.resolve()
-        or any(old.resolve() == group.destination.resolve() for group in result.groups.values())
-        or tables.other_users(old, ignoring={used.nickname})
-    ):
-        return None
-    return old
 
 
 def plan_sources(
@@ -553,8 +529,4 @@ def plan_sources(
             group.description or managed_description(tables.kind.sealed_mode, set(group.sources)),
             hidden=group.hidden,
         )
-        for member in group.members:
-            retired = _retired_file(tables, member, result)
-            if retired is not None:
-                result.retired.append(retired)
     return result

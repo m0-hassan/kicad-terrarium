@@ -367,23 +367,12 @@ and delete what was new: the folder `library/terrarium/`, and a library table if
 none before. If the folder was there already, because you had plucked or sealed something, keep it.
 What this seal added to it does no harm.
 
-## Projects sealed by an older version
-
-Close KiCad, commit or copy the project folder, and look at the change first:
-
-```bash
-kt seal /path/to/board.kicad_sch --dry-run
-kt seal /path/to/board.kicad_sch
-kt verify /path/to/board.kicad_sch
-```
-
-Older versions gave a copy the name of its original. Only entries whose description says that
-Terrarium manages them are renamed, together with every place that uses them. The old files stay
-as `.bak`. Then open the project, and look whether its symbols are all there and whether you can
-find a part again in a library of yours that was hidden before.
+## Design rules that name a library
 
 Custom design rules and component classes can name a footprint library, as in
-`A.memberOfFootprint('Parts:R_0603')`. kt 0.2.0 renamed the library and not the rule, which then
-applied to nothing, and KiCad doesn't say so. `seal` now writes the new name into such a rule, so
-run DRC again afterwards. Component classes are in the project file, which kt never changes. If one
-of them still has the old name, `seal` stops and says what to write.
+`A.memberOfFootprint('Parts:R_0603')`. Such a rule applies to nothing once the library has a new name,
+and KiCad doesn't say so. So `seal` writes the new name into the rule. It also corrects one that you
+add later with the old name. Run DRC again afterwards.
+
+Component classes are in the project file, which kt never changes. If one of them has the old name,
+`seal` stops and says what to write.

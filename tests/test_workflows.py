@@ -125,27 +125,16 @@ def test_seal_does_not_replace_a_same_named_nested_table_registration(tmp_path):
     assert not (project / "library/terrarium").exists()
 
 
-def test_seal_replaces_a_copy_that_hides_the_original_under_its_own_name(workspace):
-    old = workspace.library(workspace.project / "library/Foo.kicad_sym", "A")
-    managed = '(descr "Managed by kicad-terrarium")'
-    table = workspace.table(("Foo", "${KIPRJMOD}/library/Foo.kicad_sym", managed))
+def test_seal_leaves_a_copy_alone_that_somebody_gave_another_name(workspace):
+    workspace.library(workspace.project / "library/Foo.kicad_sym", "A")
+    managed = '(descr "Managed by kicad-terrarium; mode=sealed; source=Foo")'
+    workspace.table(("Foo", "${KIPRJMOD}/library/Foo.kicad_sym", managed))
     source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B")
     workspace.table(("Foo", source, ""), where="machine")
     workspace.sheet("Foo:A")
 
-    plan_seal(workspace.root).plan.apply()
-
-    target = workspace.project / "library/terrarium/Foo.kicad_sym"
-    assert set(symbol_blocks(target.read_text())) == {"A"}
-    assert "Terrarium__Foo:A" in workspace.root.read_text()
-    assert '(name "Foo")' not in table.read_text()
-    assert '(name "Terrarium__Foo")' in table.read_text()
-    assert "(hidden)" not in table.read_text()
-    assert not old.exists()
-    for path in (old, workspace.root, table):
-        assert path.with_name(f"{path.name}.bak").is_file()
-    assert verify_project(workspace.root).ok
     assert plan_seal(workspace.root).plan.changes == []
+    assert verify_project(workspace.root).ok
 
 
 def test_seal_adds_to_a_library_that_was_plucked_into(workspace):

@@ -163,9 +163,9 @@ def repoint_rules(
     check that its designer wanted to fail. A rule that has the new nickname already is what
     a seal that was cut off has left.
 
-    ``earlier`` are the new names that libraries got when kt 0.2.0 sealed the project. It
-    left the rules behind, so an old name in a rule means the library that had it. If the
-    project uses the original again as well, no single name covers both.
+    ``earlier`` are the new names that libraries got when the project was sealed before. A
+    rule that somebody added since then can still have an old name, and means the library that
+    had it. If the project uses the original again as well, no single name covers both.
 
     Quotes only belong together inside one word of the file. An apostrophe in a rule's name
     doesn't open one, and comments are left alone.

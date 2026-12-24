@@ -9,7 +9,6 @@ from kicad_terrarium.core.tables import MANAGED_DESCRIPTION, validate_library_ni
 
 TERRARIUM_LIBRARY_PREFIX = "Terrarium__"
 TERRARIUM_LIBRARY_DIRECTORY = Path("library/terrarium")
-_OWNED = (MANAGED_DESCRIPTION.casefold(), "vendored by kicad-terrarium")
 
 
 def terrarium_library_nickname(source_nickname: str, group: tuple[str, ...] = ()) -> str:
@@ -41,4 +40,6 @@ def first_name(nickname: str, entry: LibraryEntry | None) -> str:
 
 def is_terrarium_managed(entry: LibraryEntry | None) -> bool:
     """Whether a table entry explicitly gives Terrarium ownership."""
-    return entry is not None and entry.description.casefold().partition(";")[0] in _OWNED
+    if entry is None:
+        return False
+    return entry.description.casefold().partition(";")[0] == MANAGED_DESCRIPTION.casefold()

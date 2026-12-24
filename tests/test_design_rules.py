@@ -94,8 +94,8 @@ def test_a_seal_that_was_cut_off_after_the_design_rules_can_be_finished(workspac
     assert verify_project(workspace.root).ok
 
 
-def _sealed_without_its_rules(workspace, rule):
-    """What kt 0.2.0 left: the library has its new name, and the design rules have the old one."""
+def _sealed_before_the_rule(workspace, rule):
+    """A sealed project with a rule that somebody added later, under the library's old name."""
     rules = _named_in_rules(workspace, "")
     plan_seal(workspace.root).plan.apply()
     assert plan_seal(workspace.root).plan.changes == []
@@ -103,9 +103,9 @@ def _sealed_without_its_rules(workspace, rule):
     return rules
 
 
-def test_design_rules_that_an_older_version_left_behind_catch_up(workspace):
+def test_a_rule_that_is_added_later_with_the_old_name_catches_up(workspace):
     rule = "A.memberOfFootprint('{0}:Pad') || A.memberOfFootprint('{0}:Other')"
-    rules = _sealed_without_its_rules(workspace, rule.format("Parts"))
+    rules = _sealed_before_the_rule(workspace, rule.format("Parts"))
     [change] = plan_seal(workspace.root).plan.changes
     assert change.path == rules
     plan_seal(workspace.root).plan.apply()
@@ -116,7 +116,7 @@ def test_design_rules_that_an_older_version_left_behind_catch_up(workspace):
 @pytest.mark.parametrize("where", ["machine", "project"])
 def test_an_old_name_in_a_rule_that_is_used_again(workspace, where):
     """A new part of the old library goes to the same copy. A library of the project doesn't."""
-    rules = _sealed_without_its_rules(workspace, "A.memberOfFootprint('Parts:*')")
+    rules = _sealed_before_the_rule(workspace, "A.memberOfFootprint('Parts:*')")
     parts = getattr(workspace, where) / "Parts.pretty"
     workspace.footprint(parts, "Hole")
     workspace.table(("Parts", parts, ""), kind="fp", where="machine")
@@ -130,7 +130,7 @@ def test_an_old_name_in_a_rule_that_is_used_again(workspace, where):
 
 @pytest.mark.parametrize(("library", "covered"), [("Resistor_SMD", False), ("*", True)])
 def test_a_rule_has_to_cover_an_old_copy_beside_kicads_own_library(workspace, library, covered):
-    """kt 0.2.0 copied KiCad's parts too, and new ones come from KiCad again."""
+    """The level sealed copies KiCad's parts too, and later ones come from KiCad again."""
     name = "Resistor_SMD:R_0603_1608Metric"
     copies = workspace.project / "library/terrarium/footprints/Resistor_SMD.pretty"
     workspace.footprint(copies, "R_0603_1608Metric")
@@ -147,15 +147,15 @@ def test_a_rule_has_to_cover_an_old_copy_beside_kicads_own_library(workspace, li
 
 
 @pytest.mark.parametrize(("pattern", "stays"), [("Par*:Pad", False), ("Terra*:Pad", True)])
-def test_a_pattern_that_an_older_version_disconnected_is_named(workspace, pattern, stays):
-    _sealed_without_its_rules(workspace, f"A.memberOfFootprint('{pattern}')")
+def test_a_later_pattern_that_covers_nothing_is_named(workspace, pattern, stays):
+    _sealed_before_the_rule(workspace, f"A.memberOfFootprint('{pattern}')")
     if stays:
         assert plan_seal(workspace.root).plan.changes == []
     else:
         _refused(workspace, "'Par.*:Pad' would no longer cover Parts:Pad under its new name")
 
 
-def test_a_component_class_that_an_older_version_emptied_is_named(workspace):
-    _sealed_without_its_rules(workspace, "A.Reference == 'P*'")
+def test_a_later_component_class_that_covers_nothing_is_named(workspace):
+    _sealed_before_the_rule(workspace, "A.Reference == 'P*'")
     _assign_component_class(workspace, "FOOTPRINT", "Parts:Pad")
     _refused(workspace, "the component class HOT: 'Parts:Pad' would no longer cover")

@@ -171,11 +171,6 @@ class SymbolSeal:
             group.refuse_change()
             text = assemble_library(chosen)
             self.plan.write(group.destination, text, f"seal {group.nickname}")
-        held = set(current)
-        retired = {path.resolve() for path in self.sources.retired}
-        for member in group.members:
-            if member.path is not None and member.path.resolve() in retired:
-                held |= set(pools[member.nickname])
         renamed = any(self.sources.renamed.get(name) == group.nickname for name in group.sources)
         replaced = (
             name
@@ -194,7 +189,7 @@ class SymbolSeal:
             edited=tuple(group.edited),
             recovered=tuple(recovered),
             different=tuple(different),
-            removed=tuple(sorted(held - set(chosen))),
+            removed=tuple(sorted(set(current) - set(chosen))),
             replaced=tuple(sorted(replaced)),
         )
 
@@ -339,10 +334,7 @@ class SymbolSeal:
         return found
 
     def write_table(self) -> None:
-        """Register the copies, and drop those that an older version kept elsewhere."""
         self.sources.table.write(self.plan, "register the copied symbol libraries")
-        for path in self.sources.retired:
-            self.plan.delete(path, "remove the copy that an older version made")
 
     def repointed_sheets(self) -> dict[Path, str]:
         """The sheets with the new names of the symbol libraries.

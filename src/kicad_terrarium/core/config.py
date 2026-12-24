@@ -82,7 +82,6 @@ def parse_config(text: str) -> Config:
         raise ConfigError("configuration root must be a JSON object")
     allowed = {
         "vault",
-        "curated_library",
         "project_roots",
         "project_ignore",
         "sizing",
@@ -93,10 +92,7 @@ def parse_config(text: str) -> Config:
     unknown = sorted(set(raw) - allowed)
     if unknown:
         raise ConfigError(f"unknown configuration field(s): {', '.join(unknown)}")
-    if "vault" in raw and "curated_library" in raw:
-        raise ConfigError("use 'vault', not both 'vault' and legacy 'curated_library'")
 
-    vault_value = raw.get("vault", raw.get("curated_library"))
     roots_value = raw.get("project_roots", [])
     if not isinstance(roots_value, list):
         raise ConfigError("project_roots must be a list of path strings")
@@ -123,7 +119,7 @@ def parse_config(text: str) -> Config:
         raise ConfigError("fern must be true or false")
 
     return Config(
-        vault=_path(vault_value, "vault"),
+        vault=_path(raw.get("vault"), "vault"),
         project_roots=[path for path in roots if path is not None],
         project_ignore=ignore,
         sizing=sizing,

@@ -19,7 +19,7 @@ def test_parse_empty_yields_defaults():
 
 
 def test_parse_expands_user_paths():
-    cfg = parse_config('{"curated_library": "~/lib/parts.kicad_sym", "project_roots": ["~/ee"]}')
+    cfg = parse_config('{"vault": "~/lib/parts.kicad_sym", "project_roots": ["~/ee"]}')
     assert cfg.vault == Path.home() / "lib/parts.kicad_sym"
     assert cfg.project_roots == [Path.home() / "ee"]
 
@@ -49,7 +49,6 @@ def test_dump_omits_unset_fields():
         ('{"project_ignore":"old"}', "project_ignore"),
         ('{"project_ignore":[""]}', "project_ignore"),
         ('{"valut":"typo"}', "unknown configuration"),
-        ('{"vault":"a","curated_library":"b"}', "not both"),
     ],
 )
 def test_invalid_config_has_actionable_errors(text, message):

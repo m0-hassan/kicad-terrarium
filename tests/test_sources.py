@@ -25,7 +25,7 @@ def _tables(workspace, kind=SYMBOLS):
     [
         ("Mine", SourceCase.OWNED),
         ("Terrarium__Foo", SourceCase.SEALED),
-        ("Old", SourceCase.LEGACY),
+        ("Renamed", SourceCase.OWNED),
         ("Personal", SourceCase.PROJECT_ROW),
         ("Shared", SourceCase.SHARED),
         ("Gone", SourceCase.MISSING),
@@ -34,7 +34,7 @@ def _tables(workspace, kind=SYMBOLS):
 )
 def test_every_kind_of_source_is_recognized(workspace, nickname, case):
     library = workspace.project / "library"
-    for path in (library / "Mine", library / "terrarium/Foo", library / "Old"):
+    for path in (library / "Mine", library / "terrarium/Foo", library / "Renamed"):
         workspace.library(path.with_suffix(".kicad_sym"), "A")
     personal = workspace.library(workspace.machine / "Personal.kicad_sym", "A")
     shared = workspace.library(workspace.machine / "Shared.kicad_sym", "A")
@@ -42,7 +42,7 @@ def test_every_kind_of_source_is_recognized(workspace, nickname, case):
     workspace.table(
         ("Mine", "${KIPRJMOD}/library/Mine.kicad_sym", ""),
         ("Terrarium__Foo", SEALED, MANAGED),
-        ("Old", "${KIPRJMOD}/library/Old.kicad_sym", MANAGED),
+        ("Renamed", "${KIPRJMOD}/library/Renamed.kicad_sym", MANAGED),
         ("Personal", personal, ""),
         ("Gone", "${KIPRJMOD}/library/Gone.kicad_sym", ""),
     )
