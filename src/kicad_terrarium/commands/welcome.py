@@ -23,7 +23,7 @@ WORD = (
 )
 _WORDS = {name: words for group in COMMANDS.values() for name, words in group.items()}
 STEPS = (
-    *((name, _WORDS[name]) for name in ("verify", "seal", "audit", "browse")),
+    *((name, _WORDS[name]) for name in ("verify", "audit", "seal", "browse")),
     ("--help", "all commands"),
 )
 COLUMNS, SKY, LEFT = 78, 7, 2

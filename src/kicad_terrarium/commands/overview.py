@@ -15,8 +15,8 @@ SENTENCE = "your KiCad project, complete on any computer"
 COMMANDS = {
     "make a project complete": {
         "verify": "find the parts that others don't have",
-        "seal": "copy them into the project",
         "audit": "compare symbols, footprints and datasheets",
+        "seal": "copy the missing parts into the project",
         "scan": "count the parts from each library",
     },
     "move parts around": {

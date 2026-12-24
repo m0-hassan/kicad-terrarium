@@ -132,7 +132,7 @@ other people's projects too, so a good part has to be drawn only once.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/agent-dark.webp">
-  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/agent-light.webp" alt="Check the board before I order it. The agent calls prepare_audit, reads four datasheets, calls audit and verify, and answers: Don't order it yet, U303 and U304 have the wrong footprint. Fix the op-amps and check again. It changes two footprints, calls audit and verify, and answers: The op-amps are fixed. Lines lead to the two parts on the board.">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/agent-light.webp" alt="Check the board before I order it. The agent calls prepare_audit, reads four datasheets, calls verify and audit, and answers: Don't order it yet, U303 and U304 have the wrong footprint. Fix the op-amps and check again. It changes two footprints, calls audit, and answers: The op-amps are fixed. Lines lead to the two parts on the board.">
 </picture>
 
 This is a real session, shortened. `kt mcp` gives an agent the checks as tools, and they lead it
