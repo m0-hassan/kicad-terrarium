@@ -99,8 +99,8 @@ has to be one of KiCad's own, and every part you use from it has to be on the of
 all others:
 
 - KiCad accepts the library table, and the entry is enabled, unique, and of a kind kt can read;
-- its path starts at `${KIPRJMOD}`, stays inside the project, and is spelled exactly like the
-  file, so it also works on Linux;
+- its path starts at the project folder, `${KIPRJMOD}`, stays inside it, and is spelled exactly
+  like the file, so it also works on Linux;
 - the KiCad version that the schematic needs can read every file of a used library, because one
   bad file makes KiCad drop the whole library;
 - no file is empty or a Git LFS placeholder;
@@ -111,8 +111,9 @@ all others:
 - every used footprint has its `.kicad_mod` file in the project, also one that only a design
   variant or one use of a sheet needs;
 - the footprints in the schematics and on the board lead to entries of the project's table;
-- every 3D model that isn't KiCad's own is embedded with its data, or is a file in the project
-  with a `${KIPRJMOD}` path.
+- every 3D model that isn't KiCad's own is embedded with its data, or is a file in the project that
+  KiCad finds on every computer. Its path may start at `${KIPRJMOD}`, or be relative to the project
+  folder or to the folder of the footprint's library.
 
 KiCad's own 3D models are a normal part of its installation, so kt leaves them there. They are on
 the list too, so a model of yours in KiCad's folder isn't taken for one of them. Nearly half of
@@ -312,9 +313,12 @@ knows, but they can't catch every case.
 
 ### Undo a seal
 
-Close the project in KiCad, give each `.bak` file that the seal made its old name back, and delete
-what was new: the folder `library/terrarium/`, and a library table if the project had none before.
-In a Git repository it is easier to commit before the seal and to go back to that commit.
+With Git it is easiest: commit before the seal, and go back to that commit.
+
+Without Git, close the project in KiCad, give each `.bak` file that the seal made its old name back,
+and delete what was new: the folder `library/terrarium/`, and a library table if the project had
+none before. If the folder was there already, because you had plucked or sealed something, keep it.
+What this seal added to it does no harm.
 
 ## Projects sealed by an older version
 
