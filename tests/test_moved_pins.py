@@ -288,6 +288,19 @@ def test_a_pin_that_goes_to_another_one_of_its_net_loses_nothing(kicad):
     assert _wire(kicad, Y1=("XIN", "", "")) == []
 
 
+def test_a_pin_that_kicad_connects_to_nothing_any_more_is_named_and_kept(kicad):
+    kicad.library(kicad.symbols, OLD.replace("passive", "no_connect", 1))
+    os.utime(kicad.symbols, (INSTALLED, INSTALLED))
+    [finding] = _found(kicad)
+    assert finding.message == (
+        "R1: pin 1 of R is of the type Unconnected in KiCad's library, so an update would "
+        "disconnect it; kt seal --level sealed keeps the design's version"
+    )
+    [library] = plan_seal(kicad.root, Level.SEALED).libraries
+    assert library.different == ("Device:R",)
+    assert _wire(kicad, R1=("A", "B")) == ["R1: pin 1"] and _wire(kicad, R1=("", "B")) == []
+
+
 def test_seal_says_which_parts_come_from_the_design(kicad):
     command = ["seal", str(kicad.root), "--level", "sealed", "--dry-run"]
     told = "with other pins than in KiCad's library, so taken from the project's own sheets\n"

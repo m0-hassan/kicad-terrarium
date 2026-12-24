@@ -124,7 +124,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `reversed-diode` | a diode or LED with its anode on the pad for the cathode |
 | `skipped-library` | a library that `list` or a search left out |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
-| `symbol-changed` | the library has moved or renamed pins of a symbol since the part was placed, so updating the symbol would disconnect them |
+| `symbol-changed` | the library has moved, renamed or closed pins of a symbol since the part was placed, so updating the symbol would disconnect them |
 | `table-cycle` | library tables that include each other |
 | `unassigned-footprint` | a part without a footprint |
 | `unchecked-footprints` | parts that aren't on the board yet and use KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |

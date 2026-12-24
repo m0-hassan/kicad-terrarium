@@ -4,6 +4,7 @@ import pytest
 
 from kicad_terrarium.core.fingerprints import (
     FINGERPRINT_LENGTH,
+    LostPins,
     connections,
     disconnected,
     fingerprints_in_sheet,
@@ -199,34 +200,45 @@ def _units(*pins, power=""):
     ],
 )
 def test_which_pins_an_update_from_the_library_would_disconnect(before, after, lost):
-    moved, gone = disconnected(_units(*before), [_units(*after)], [(1, 1)])
-    assert ("".join(sorted(moved)), "".join(sorted(gone))) == lost
+    found = disconnected(_units(*before), [_units(*after)], [(1, 1)])
+    assert ("".join(sorted(found.moved)), "".join(sorted(found.gone))) == lost
+    assert bool(found) is any(lost) and not found.closed
 
 
 def test_only_the_units_and_body_styles_that_parts_use_count():
     before = _units(("1_1", "1", 0, ""), ("2_1", "2", 0, ""), ("1_2", "1", 9, ""))
     after = _units(("1_1", "1", 0, ""))
-    assert disconnected(before, [after], [(1, 1), (2, 1)]) == ({}, {"2"})
-    assert disconnected(before, [after], [(1, 2)]) == ({}, {"1"})
+    assert disconnected(before, [after], [(1, 1), (2, 1)]) == LostPins(gone={"2"})
+    assert disconnected(before, [after], [(1, 2)]) == LostPins(gone={"1"})
 
 
 def test_a_power_symbol_connects_by_its_value_and_not_by_its_pin():
     before, after = (_units(("1_1", "1", 0, name), power="(power)") for name in ("GND", "Earth"))
-    assert disconnected(before, [after], [(1, 1)]) == ({}, set())
+    assert not disconnected(before, [after], [(1, 1)])
 
 
 def test_a_moved_pin_comes_with_those_that_were_at_its_new_place():
     """KiCad put the two ground pins of its crystal on top of each other."""
     before = _units(("1_1", "1", 0, ""), ("1_1", "2", 1, ""), ("1_1", "4", 2, ""))
     after = _units(("1_1", "1", 0, ""), ("1_1", "2", 2, ""), ("1_1", "4", 2, ""))
-    assert disconnected(before, [after], [(1, 1)]) == ({"2": {"4"}}, set())
+    assert disconnected(before, [after], [(1, 1)]) == LostPins({"2": {"4"}})
     swapped = _units(("1_1", "1", 0, ""), ("1_1", "2", 2, ""), ("1_1", "4", 1, ""))
-    assert disconnected(before, [swapped], [(1, 1)]) == ({"2": {"4"}, "4": {"2"}}, set())
+    assert disconnected(before, [swapped], [(1, 1)]) == LostPins({"2": {"4"}, "4": {"2"}})
 
 
 def test_a_pin_that_was_drawn_twice_may_have_its_wire_at_the_lost_place():
     before, after = _units(("1_1", "1", 0, ""), ("1_1", "1", 5, "")), _units(("1_1", "1", 5, ""))
-    assert disconnected(before, [after], [(1, 1)]) == ({"1": set()}, set())
+    assert disconnected(before, [after], [(1, 1)]) == LostPins({"1": set()})
+
+
+def test_a_pin_that_nothing_may_be_connected_to_loses_its_wire():
+    """KiCad joins a pin of the type Unconnected with nothing, even if a wire ends at it."""
+    used = _units(("1_1", "1", 0, ""), ("1_1", "2", 1, ""), ("2_1", "3", 2, ""))
+    closed = used.replace("passive", "no_connect")
+    assert disconnected(used, [closed], [(1, 1)]) == LostPins(closed={"1", "2"})
+    assert not disconnected(closed, [used], [(1, 1)])
+    both = _units(("1_1", "1", 5, ""), ("1_1", "2", 1, "")).replace("passive", "no_connect", 1)
+    assert disconnected(used, [both], [(1, 1), (2, 1)]) == LostPins(closed={"1"}, gone={"3"})
 
 
 def test_a_derived_symbol_has_the_pins_of_its_parent():

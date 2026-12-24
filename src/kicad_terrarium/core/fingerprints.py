@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from kicad_terrarium.core.definitions import pin_numbers
@@ -21,6 +22,7 @@ from kicad_terrarium.core.measures import numbers
 from kicad_terrarium.core.sexpr import Node, parse
 
 FINGERPRINT_LENGTH = 3
+_NEVER_CONNECTED = "no_connect"
 _STEPS_IN_A_SYMBOL = 10_000
 _STEPS_ON_A_BOARD = 100_000
 _STEPS_IN_A_DEGREE = 1000
@@ -102,46 +104,81 @@ def connections(block: str) -> str:
     return "\n".join([json.dumps(others), *sorted(map(json.dumps, pins))])
 
 
+def _placed_pins(symbols: Iterable[Node], unit: int, style: int) -> Iterator[tuple[str, Pin]]:
+    """The pins of a placed unit, once for each pad that they are for."""
+    for symbol in symbols:
+        for pin in _pins(symbol):
+            if pin.unit in (0, unit) and pin.style in (0, style):
+                yield from ((number, pin) for number in pin_numbers(pin.number))
+
+
 def _contacts(symbols: Sequence[Node], unit: int, style: int) -> set[tuple[str, str, int, int]]:
     """How a placed unit connects: each pad with the place of its pin.
 
     A hidden supply pin connects by its name, wherever it is, so it has that instead of a place.
+    A pin of the type ``no_connect`` never connects, even if a wire ends at it.
     """
     power = any(symbol.first("power") is not None for symbol in symbols)
     return {
         (number, pin.name, 0, 0) if pin.supply and not power else (number, "", pin.x, pin.y)
-        for symbol in symbols
-        for pin in _pins(symbol)
-        if pin.unit in (0, unit) and pin.style in (0, style)
-        for number in pin_numbers(pin.number)
+        for number, pin in _placed_pins(symbols, unit, style)
+        if pin.kind != _NEVER_CONNECTED
     }
 
 
-def disconnected(
-    copy: str, library: Iterable[str], placed: Iterable[tuple[int, int]]
-) -> tuple[dict[str, set[str]], set[str]]:
+@dataclass(frozen=True)
+class LostPins:
     """The pins of a sheet's symbol that lose their wire when it is updated from the library.
 
-    KiCad leaves the wires where they are, so a pin has to stay at its place. ``library`` is
-    the symbol there with all of its parents, and ``placed`` has the units that parts use, each
-    with its body style. The first pins are elsewhere in the library's version. Each comes with
-    the other pins of the design that were at its new place, because it gets their wire. The
-    second ones aren't in the library's version of that unit at all.
+    KiCad leaves the wires where they are, so a pin has to stay at its place. The ``moved`` ones
+    are elsewhere in the library's version. Each comes with the other pins of the design that were
+    at its new place, because it gets their wire. The ``closed`` ones are there, but KiCad connects
+    nothing to them any more, and the ``gone`` ones aren't in the library's version of that unit.
+    """
+
+    moved: dict[str, set[str]] = field(default_factory=dict)
+    closed: set[str] = field(default_factory=set)
+    gone: set[str] = field(default_factory=set)
+
+    @property
+    def numbers(self) -> set[str]:
+        return self.moved.keys() | self.closed | self.gone
+
+    def __bool__(self) -> bool:
+        return bool(self.numbers)
+
+    def add(self, other: LostPins) -> None:
+        """Take in the pins of another copy. Each is only in one of the three."""
+        for pin, others in other.moved.items():
+            self.moved.setdefault(pin, set()).update(others)
+        self.closed.update(other.closed)
+        self.gone.update(other.gone)
+        self.closed.difference_update(self.moved)
+        self.gone.difference_update(self.moved, self.closed)
+
+
+def disconnected(copy: str, library: Iterable[str], placed: Iterable[tuple[int, int]]) -> LostPins:
+    """What an update from the library would do to the wires of a sheet's symbol.
+
+    ``library`` is the symbol there with all of its parents, and ``placed`` has the units that
+    parts use, each with its body style.
     """
     before = [parse(copy, "symbol", everything=True)]
     after = [parse(block, "symbol", everything=True) for block in library]
-    moved: dict[str, set[str]] = {}
-    gone: set[str] = set()
+    lost = LostPins()
     for unit, style in placed:
         old, new = _contacts(before, unit, style), _contacts(after, unit, style)
+        there = {number for number, _pin in _placed_pins(after, unit, style)}
+        found = LostPins()
         for number in {contact[0] for contact in old - new}:
             places = {contact[1:] for contact in new if contact[0] == number}
             if places:
-                there = {contact[0] for contact in old if contact[1:] in places}
-                moved.setdefault(number, set()).update(there - {number})
+                others = {contact[0] for contact in old if contact[1:] in places}
+                found.moved[number] = others - {number}
             else:
-                gone.add(number)
-    return moved, gone
+                (found.closed if number in there else found.gone).add(number)
+        lost.add(found)
+    return lost
 
 
 def _layers(pad: Node, side: int) -> list[str]:

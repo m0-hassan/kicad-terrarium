@@ -350,9 +350,7 @@ class _Auditor:
             if not parts:
                 continue
             library = "KiCad's library" if shipped is not None else f"the library {nickname}"
-            pins = sorted({pin for lost in losing.values() for pin in lost}, key=number_order)
-            moved = [pin for pin in pins if pin in found.moved]
-            what = lost_wires(name, library, moved, [pin for pin in pins if pin in found.gone])
+            what = lost_wires(name, library, set[str]().union(*losing.values()), found.pins)
             self.note(
                 "symbol-changed",
                 f"{shortened(parts)}: {what}{self._way_to_keep(nickname, name)}",
@@ -366,17 +364,17 @@ class _Auditor:
         One that isn't connected has nothing to lose. One that goes where another pin was gets
         that pin's net, and this can be the same. All pins count if the part isn't there yet.
         """
-        pins = found.moved.keys() | found.gone
+        pins, moved = found.pins.numbers, found.pins.moved
         copies = [
             node for (part, _), nodes in self.placed.items() if part == reference for node in nodes
         ]
         if not copies:
             return pins
-        nets = pad_nets(self.board_text, copies, pins.union(*found.moved.values()))
+        nets = pad_nets(self.board_text, copies, pins.union(*moved.values()))
         return {
             pin
             for pin in pins & nets.keys()
-            if not any(nets[pin] == nets.get(other) for other in found.moved.get(pin, ()))
+            if not any(nets[pin] == nets.get(other) for other in moved.get(pin, ()))
         }
 
     def _way_to_keep(self, nickname: str, name: str) -> str:

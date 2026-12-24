@@ -8,11 +8,12 @@ each one.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from kicad_terrarium.core.datasheets import Datasheet
+from kicad_terrarium.core.fingerprints import LostPins
 from kicad_terrarium.core.footprints import pad_names, read_footprint
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup
@@ -112,16 +113,19 @@ def _counted(noun: str, names: Sequence[str]) -> str:
     return f"{noun}{'s' if len(names) > 1 else ''} {listed(short)}"
 
 
-def lost_wires(symbol: str, library: str, moved: Sequence[str], gone: Sequence[str]) -> str:
-    """What an update from the library would do to pins that are elsewhere or missing there."""
+def lost_wires(symbol: str, library: str, pins: Collection[str], lost: LostPins) -> str:
+    """What an update from the library would do to these pins."""
     whose, where, told = f" of {symbol}", f" in {library}", []
-    for pins, what in ((moved, "at another place"), (gone, "missing")):
-        if pins:
-            be = "is" if len(pins) == 1 else "are"
-            told.append(f"{_counted('pin', pins)}{whose} {be} {what}{where}")
+    for group, what in (
+        (lost.moved, "at another place"),
+        (lost.closed, "of the type Unconnected"),
+        (lost.gone, "missing"),
+    ):
+        if here := [pin for pin in sorted(pins, key=number_order) if pin in group]:
+            be = "is" if len(here) == 1 else "are"
+            told.append(f"{_counted('pin', here)}{whose} {be} {what}{where}")
             whose = where = ""
-    lost = "it" if len(moved) + len(gone) == 1 else "them"
-    return f"{' and '.join(told)}, so an update would disconnect {lost}"
+    return f"{listed(told)}, so an update would disconnect {'it' if len(pins) == 1 else 'them'}"
 
 
 def _of_symbol(pins: Sequence[str], pair: Pair) -> str:

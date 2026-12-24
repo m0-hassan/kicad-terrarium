@@ -350,7 +350,8 @@ one has nothing to lose, and one with a net is reported as a pin that would lose
 they are. `fingerprints.disconnected` finds the pins that would lose their wire, and
 `symbol-changed` names them. It is a warning, because the design is right until somebody updates it.
 The board says which pins matter: one without a net has nothing to lose, and one that lands on
-another pin of its net stays connected.
+another pin of its net stays connected. A pin whose type has become `no_connect` loses its wire too,
+because KiCad joins such a pin with nothing.
 
 **All units are one part.** An op-amp can have its amplifiers on one sheet and its supply on
 another. KiCad joins them by their reference and takes the footprint from any of them, so kt does

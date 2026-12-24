@@ -31,6 +31,7 @@ from kicad_terrarium.core.discover import (
 )
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.fingerprints import (
+    LostPins,
     connections,
     disconnected,
     footprint_fingerprint,
@@ -96,14 +97,12 @@ class _SheetCopy:
 class Outdated:
     """Parts whose symbol has other pins in its library than in the design.
 
-    An update from the library would disconnect the ``moved`` pins, which are elsewhere there,
-    and those that are ``gone``. ``parts`` has the references, each with its sheet. See
-    ``disconnected`` for what belongs to each moved pin.
+    An update from the library would disconnect the ``pins``. ``parts`` has the references, each
+    with its sheet.
     """
 
     parts: dict[str, Path]
-    moved: dict[str, set[str]]
-    gone: set[str]
+    pins: LostPins
 
 
 def _count(placement: Node, *heads: str) -> int:
@@ -159,21 +158,16 @@ class SymbolCopies:
         ``symbols`` are the IDs of one symbol, and ``library`` is its definition there with all
         of its parents.
         """
-        moved: dict[str, set[str]] = {}
-        gone: set[str] = set()
+        pins = LostPins()
         copies: list[_SheetCopy] = []
         for copy in (copy for symbol in symbols for copy in self._used.get(symbol, [])):
-            elsewhere, nowhere = disconnected(self._block(copy), library, copy.placed)
-            if elsewhere or nowhere:
+            if lost := disconnected(self._block(copy), library, copy.placed):
                 copies.append(copy)
-                gone |= nowhere
-                for pin, others in elsewhere.items():
-                    moved.setdefault(pin, set()).update(others)
+                pins.add(lost)
         if not copies:
             return None
         parts = {part: copy.sheet for copy in copies for part in copy.parts}
-        ordered = {part: parts[part] for part in sorted(parts, key=number_order)}
-        return Outdated(ordered, moved, gone - moved.keys())
+        return Outdated({part: parts[part] for part in sorted(parts, key=number_order)}, pins)
 
     def library_part(self, symbols: Collection[str]) -> SymbolDefinition | None:
         """The symbol the way a library would have it, or None if no sheet has a copy.
