@@ -42,10 +42,9 @@ kt pluck MPU-6050_C24112
 Place it in KiCad under the name `pluck` prints, here `Terrarium__Parts:MPU-6050_C24112`. It has
 its footprint already.
 
-**5. Let kt compare it with the datasheet.** Copy the pin table and the package into
-`datasheets/MPU-6050_C24112.json`, as [datasheets.md](datasheets.md) explains, and run
-`kt audit`. It reports swapped pins and pads that are in the wrong place. The outline and the
-3D model stay yours to check.
+**5. Compare it with the datasheet.** Your AI agent can do this [with kt](agents.md): it notes the
+pins and the package from the datasheet, and `kt audit` reports swapped pins and pads that are in
+the wrong place. The outline and the 3D model stay yours to check.
 
 **6. Seal before the handoff:**
 

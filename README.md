@@ -182,8 +182,8 @@ to. It doesn't need KiCad.
 `verify` and `audit` never change a file. The commands that do, such as `seal`:
 
 - show every change first if you add `--dry-run`;
-- keep the old version of each file beside it, as `board.kicad_sch.bak`, which Git can ignore with
-  `*.bak`;
+- keep the old version of each file beside it, as `board.kicad_sch.bak`, so you can [undo a
+  seal](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#undo-a-seal);
 - finish completely or not at all, so an error never leaves you with half a change;
 - stop and tell you why if something isn't clear, for example if KiCad has the project open or two
   libraries define the same part differently.

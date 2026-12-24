@@ -17,6 +17,9 @@ It copies only the parts you use, never a complete library. Everything goes into
 `library/terrarium/`: symbols beside each other, footprints in `footprints/`, models in `models/`.
 If the project already has a folder `Library`, kt uses that one.
 
+Symbols and footprints are small: in 41 public projects they took about 20 kB, and 1 MB at most.
+3D models take more, because a STEP file can have several megabytes.
+
 The preview names the KiCad version and the file each part comes from. A library that lies in the
 project but isn't in a library table is registered where it is. A 3D model that can't be found is
 listed and left alone.
@@ -185,6 +188,12 @@ result; kt never reads them.
 
 Close the project in KiCad before you run a command that writes. kt looks for the lock files it
 knows, but they can't catch every case.
+
+### Undo a seal
+
+Close the project in KiCad, give each `.bak` file that the seal made its old name back, and delete
+what was new: the folder `library/terrarium/`, and a library table if the project had none before.
+In a Git repository it is easier to commit before the seal and to go back to that commit.
 
 ## Projects sealed by an older version
 
