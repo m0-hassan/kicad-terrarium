@@ -453,3 +453,15 @@ def test_only_pads_that_really_differ_from_kicads_are_noted(show, tmp_path, monk
     assert "footprint" not in note(*swapped[:2])
     monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(tmp_path / "nothing"))
     assert note(pads[0]).endswith("footprint perhaps with other pads than KiCad's")
+
+
+def test_the_comparison_with_kicad_only_counts_what_there_is(show, tmp_path, monkeypatch):
+    name = "Resistor_SMD:R_0603_1608Metric"
+    _library(tmp_path, monkeypatch, name, '(pad "1" smd rect (at 0 0) (size 1 1))')
+    bare, placed = (
+        show(_part("U1", "", PASSIVE, {"1": "A"}, footprint=footprint)).facts[1:3]
+        for footprint in ("", name)
+    )
+    assert bare[0].endswith("1 of 1 symbols have KiCad's pins.")
+    assert bare[1] == "No part has a footprint yet."
+    assert "KiCad's pins, and 1 of 1 footprints KiCad's pads." in placed[0]

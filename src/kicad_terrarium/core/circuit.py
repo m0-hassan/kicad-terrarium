@@ -356,9 +356,12 @@ def _facts(
         footprints = placed - sum("footprint " in note for note in notes.values())
         yield (
             f"Compared with KiCad's libraries: {symbols} of {len(netlist.parts)} symbols have"
-            f" KiCad's pins, and {footprints} of {placed} footprints KiCad's pads. The"
-            " others have a note."
+            " KiCad's pins"
+            + (f", and {footprints} of {placed} footprints KiCad's pads." if placed else ".")
+            + " The others have a note." * bool(notes)
         )
+        if not placed:
+            yield "No part has a footprint yet."
     if differences is None:
         yield "There are no parts on a board yet."
     elif differences:
