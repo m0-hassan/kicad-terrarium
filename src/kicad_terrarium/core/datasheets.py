@@ -2,7 +2,7 @@
 
 A symbol and a footprint can agree with each other and both be wrong. Checking them takes
 a second source: a file ``datasheets/<part>.json`` in the project, with the pin table and
-the package copied from the datasheet by a person or an assistant. ``docs/datasheets.md``
+the package copied from the datasheet by an agent or a person. ``docs/datasheets.md``
 describes it.
 """
 
@@ -92,9 +92,14 @@ def _read(path: Path) -> Datasheet:
     return Datasheet(path, pins, footprint)
 
 
+def written_name(part: str) -> str:
+    """The name of a new file for this part, without what a file name can't have."""
+    return _NOT_IN_FILE_NAMES.sub("_", part).strip()
+
+
 def file_name(part: str) -> str:
     """How a file for this part is called, whatever upper and lower case it is written in."""
-    return _NOT_IN_FILE_NAMES.sub("_", part).strip().casefold()
+    return written_name(part).casefold()
 
 
 def _has_pins(path: Path) -> bool:

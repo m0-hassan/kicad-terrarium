@@ -219,6 +219,7 @@ def _placed_symbol(placement: Node, blank: set[str]) -> PlacedSymbol:
         dnp=_switched_on(placement, "dnp", False),
         definition=symbol_name(placement.value_of("lib_name") or str(symbol_id)),
         remapped=any(node.head == "pin_map_override" for node in placement.walk()),
+        fields=fields,
     )
 
 

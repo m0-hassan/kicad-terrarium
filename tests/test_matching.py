@@ -393,6 +393,29 @@ def test_a_broken_file_for_the_value_is_not_replaced_by_the_one_for_the_symbol(b
     assert swapped.code == "swapped-pins" and swapped.message.startswith("Q2: ")
 
 
+@pytest.mark.parametrize("footprint", ["", "SOT6", "Nowhere:SOT6"])
+def test_a_part_without_a_usable_footprint_is_still_compared_with_its_datasheet(board, footprint):
+    """An agent may draw the schematic first and choose the footprints later."""
+    board.place("U1", symbol="X", pins=AMPLIFIER, footprint="F")
+    board.placed = [text.replace("Parts:F", footprint) for text in board.placed]
+    [missing] = board.audit().findings
+    assert missing.code != "swapped-pins" and board.audit().datasheet_parts == 0
+    board.datasheet("X", {**AMPLIFIER, "3": AMPLIFIER["4"], "4": AMPLIFIER["3"]})
+    report = board.audit()
+    assert report.datasheet_parts == 1
+    assert {item.code for item in report.findings} == {missing.code, "swapped-pins"}
+
+
+def test_a_part_that_was_not_compared_does_not_count(board):
+    board.place("U1", symbol="X", pins=AMPLIFIER, footprint="F")
+    board.placed = [text.replace("Parts:F", "") for text in board.placed]
+    board.datasheet("X", AMPLIFIER)
+    board.symbols["X"] = board.symbols["X"].replace('"Lib:X" ', '"Lib:X" (pin_maps) ', 1)
+    report = board.audit()
+    assert [item.code for item in report.findings] == ["unassigned-footprint"]
+    assert report.datasheet_parts == 0
+
+
 def test_a_file_that_fits_no_part_may_have_a_typo(board):
     board.place("U1", symbol="X", pins=AMPLIFIER, footprint="F", pads=body(SOT5))
     board.datasheet("XX", AMPLIFIER)

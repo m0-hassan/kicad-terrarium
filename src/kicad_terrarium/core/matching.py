@@ -31,6 +31,8 @@ from kicad_terrarium.core.stock import stock_libraries
 
 Problem = tuple[DiagnosticLevel, str, str]
 
+NO_FOOTPRINT = FootprintId("", "")
+
 _DIODE_LIBRARIES = ("Diode_SMD", "Diode_THT", "LED_SMD", "LED_THT")
 _ANODE = {"A", "ANODE"}
 _CATHODE = {"K", "C", "CATHODE"}
@@ -45,6 +47,7 @@ _MOST_SPELLED_OUT = 4
 class Pair:
     """One symbol on one footprint, however often a project places the two together.
 
+    ``footprint`` is ``NO_FOOTPRINT`` for a part that only its datasheet can be compared with.
     ``module`` is the footprint's text, or None when this computer doesn't have it.
     ``placed`` are the pads that the part has on the board, or None when it isn't there. Those
     without a pin that somebody has connected on the board aren't among them.

@@ -22,6 +22,7 @@ from kicad_terrarium.core.sizing import Rules
 from kicad_terrarium.core.sources import SealedLibrary
 from kicad_terrarium.core.verify import VerificationReport
 from kicad_terrarium.core.workflows import FitResult, SealResult, TransferResult
+from kicad_terrarium.core.worklist import Worklist
 
 FORMAT = 1
 Data = dict[str, Any]
@@ -78,6 +79,28 @@ def audit_data(root: Path, report: AuditReport, level: Level) -> Data:
         "placed_parts": report.symbols,
         "datasheet_parts": report.datasheet_parts,
         "problems": diagnostics_data(report.findings, root.parent),
+    }
+
+
+def worklist_data(root: Path, worklist: Worklist) -> Data:
+    return {
+        "project": str(root),
+        "parts": [
+            {
+                "references": list(item.references),
+                "value": item.value,
+                "symbol": str(item.symbol),
+                "footprints": list(item.footprints),
+                "part_numbers": dict(item.numbers),
+                "datasheet": item.link or None,
+                "reasons": list(item.reasons),
+                "file": str(item.file),
+                "file_exists": item.exists,
+            }
+            for item in worklist.candidates
+        ],
+        "left_out": worklist.left_out,
+        "problems": diagnostics_data(worklist.problems, root.parent),
     }
 
 

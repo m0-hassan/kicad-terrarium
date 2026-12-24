@@ -25,8 +25,8 @@ project are relative to it.
 
 - **`verify`**: `project`, `level`, `stock_release` (the KiCad release whose library list was
   used, or null), `counts`, `problems`.
-- **`audit`**: `project`, `level`, `placed_parts`, `datasheet_parts` (how many of them have a
-  [datasheet file](datasheets.md)), `problems`.
+- **`audit`**: `project`, `level`, `placed_parts`, `datasheet_parts` (how many of them were
+  compared with a [datasheet file](datasheets.md)), `problems`.
 - **`scan`**: `project`, `sheets`, `placements`, `libraries` with `name`, `placements`, and
   `symbols`, `problems`.
 - **`list`** without a target: `projects` with `name` and `path`, `left_out`,

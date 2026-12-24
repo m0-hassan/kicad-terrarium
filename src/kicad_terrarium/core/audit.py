@@ -16,7 +16,6 @@ from kicad_terrarium.core.datasheets import Datasheet, file_name, read_datasheet
 from kicad_terrarium.core.definitions import (
     Definition,
     default_footprint,
-    joined,
     read_definitions,
 )
 from kicad_terrarium.core.discover import (
@@ -43,7 +42,14 @@ from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
-from kicad_terrarium.core.matching import Matcher, Pair, listed, number_order, shortened
+from kicad_terrarium.core.matching import (
+    NO_FOOTPRINT,
+    Matcher,
+    Pair,
+    listed,
+    number_order,
+    shortened,
+)
 from kicad_terrarium.core.model_files import ModelChecker
 from kicad_terrarium.core.models import (
     DEFAULT_LEVEL,
@@ -57,6 +63,7 @@ from kicad_terrarium.core.models import (
     by_library,
 )
 from kicad_terrarium.core.pads import connected_pads
+from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.portable import PathError, ProjectFiles, path_in_project
 from kicad_terrarium.core.project import (
     is_earlier_version,
@@ -91,41 +98,11 @@ def _sealed(footprint: FootprintId) -> FootprintId:
 
 @dataclass
 class AuditReport:
+    """``datasheet_parts`` counts the parts that were compared with a datasheet file."""
+
     findings: list[Diagnostic] = field(default_factory=list)
     symbols: int = 0
     datasheet_parts: int = 0
-
-
-@dataclass(frozen=True)
-class _Placement:
-    sheet: Path
-    item: PlacedSymbol
-    definition: Definition | None
-
-
-def _whole_parts(units: Iterable[_Placement]) -> list[_Placement]:
-    """One entry for each part, with the pins of all its units.
-
-    KiCad takes the footprint from any unit that has one. Different footprints stay apart. Parts
-    without a number can't be told from each other, so those that are alike are one entry.
-    """
-    parts: dict[object, list[_Placement]] = {}
-    for unit in units:
-        item = unit.item
-        numbered = item.reference[-1:].isdecimal()
-        same = (item.symbol_id,) if numbered else (item.definition, item.footprint)
-        parts.setdefault((item.reference, *same), []).append(unit)
-    found: list[_Placement] = []
-    for part in parts.values():
-        known = [unit.definition for unit in part if unit.definition is not None]
-        first = next((unit for unit in part if unit.definition is None), part[0])
-        definition = joined(known) if first.definition is not None else None
-        remapped = any(unit.item.remapped for unit in part)
-        footprints = dict.fromkeys(unit.item.footprint for unit in part if unit.item.footprint)
-        for footprint in footprints or [""]:
-            item = replace(first.item, footprint=footprint, remapped=remapped)
-            found.append(_Placement(first.sheet, item, definition))
-    return found
 
 
 @dataclass
@@ -159,7 +136,7 @@ class _Auditor:
         self.datasheets: dict[str, Datasheet | None] = {}
         self.named: set[str] = set()
         self.not_here: Counter[str] = Counter()
-        self.unavailable: dict[str, list[_Placement]] = {}
+        self.unavailable: dict[str, list[Part]] = {}
         self.outside: set[str] = set()
         self.missing: set[FootprintId] = set()
         self.project_file = project_file_of(root)
@@ -182,14 +159,11 @@ class _Auditor:
     def run(self) -> AuditReport:
         kept = {sheet: read_definitions(read_utf8(sheet)) for sheet in self.tree.sheets}
         self._check_copies(kept)
-        placements = _whole_parts(
+        placements = whole_parts(
             item for sheet, known in kept.items() for item in self._placements(sheet, known)
         )
         self._read_datasheets()
         self.report.symbols = len(placements)
-        self.report.datasheet_parts = sum(
-            self._datasheet(placement.item) is not None for placement in placements
-        )
         self._check_containment(placements)
         self._read_placed_parts()
         for placement in placements:
@@ -256,14 +230,14 @@ class _Auditor:
         names = file_name(item.value), file_name(item.symbol_id.name)
         return next((self.datasheets[name] for name in names if name in self.datasheets), None)
 
-    def _placements(self, sheet: Path, known: dict[str, Definition]) -> Iterator[_Placement]:
+    def _placements(self, sheet: Path, known: dict[str, Definition]) -> Iterator[Part]:
         """The symbols of a sheet that end up on the board."""
-        for item in placed_symbols(read_utf8(sheet)):
+        text = read_utf8(sheet)
+        for item in placed_symbols(text):
             self.named |= {file_name(item.value), file_name(item.symbol_id.name)}
-            if item.on_board and not item.dnp and not item.reference.startswith("#"):
-                yield _Placement(sheet, item, known.get(item.definition))
+        yield from soldered_units(sheet, text, known)
 
-    def _check_containment(self, placements: list[_Placement]) -> None:
+    def _check_containment(self, placements: list[Part]) -> None:
         used = {item.item.footprint.partition(":")[0] for item in placements}
         for name in sorted(used & set(self.libraries.libraries)):
             library = self.libraries.libraries[name]
@@ -334,7 +308,7 @@ class _Auditor:
             return (library.path / f"{footprint.name}.kicad_mod").is_file()
         return self._kicad_has(FOOTPRINTS, footprint.library, footprint.name)
 
-    def _check_defaults(self, placements: list[_Placement]) -> None:
+    def _check_defaults(self, placements: list[Part]) -> None:
         """Parts that would come without their footprint when somebody places them again.
 
         What is reported already is left out: a missing footprint, and a library whose
@@ -372,7 +346,7 @@ class _Auditor:
                 "warning",
             )
 
-    def _defaults(self, placements: list[_Placement]) -> dict[tuple[str, str], Path]:
+    def _defaults(self, placements: list[Part]) -> dict[tuple[str, str], Path]:
         """Each used symbol with the footprint it asks for, and the first sheet that has it."""
         found: dict[tuple[str, str], Path] = {}
         for placement in placements:
@@ -381,7 +355,7 @@ class _Auditor:
                 found.setdefault((str(placement.item.symbol_id), footprint), placement.sheet)
         return found
 
-    def _default(self, placement: _Placement) -> str | None:
+    def _default(self, placement: Part) -> str | None:
         """What a symbol asks for when somebody places it again.
 
         It comes from its library then, and the copy in the sheet may be older. The copy only
@@ -424,7 +398,7 @@ class _Auditor:
         """The library of KiCad's own behind a nickname, if the project may rely on it."""
         return self._kicads_own(FOOTPRINTS, nickname) if self.level is Level.PORTABLE else None
 
-    def _module(self, placement: _Placement) -> Path | None:
+    def _module(self, placement: Part) -> Path | None:
         """Where the placement's footprint file is, or None after reporting what is wrong.
 
         A footprint that KiCad ships may be missing on this computer.
@@ -483,8 +457,11 @@ class _Auditor:
         self.note("invalid-footprint", message, module)
         return None
 
-    def _check_placement(self, placement: _Placement) -> None:
-        """Get a part ready for its comparison, unless there is nothing to compare it with."""
+    def _check_placement(self, placement: Part) -> None:
+        """Get a part ready for its comparison, unless there is nothing to compare it with.
+
+        Without a footprint, its pins can still be compared with its datasheet.
+        """
         item, text = placement.item, None
         module = self._module(placement)
         copies = (
@@ -495,7 +472,8 @@ class _Auditor:
             module = module if text is not None else None
         elif module is not None and copies is None:
             self.not_here[item.footprint] += 1
-        if module is None and copies is None:
+        has_pads, datasheet = module is not None or copies is not None, self._datasheet(item)
+        if not has_pads and datasheet is None:
             return
         definition = placement.definition
         if definition is None:
@@ -507,23 +485,24 @@ class _Auditor:
             )
             return
         if item.remapped or definition.mapped:
-            self.note(
-                "pin-map-not-checked",
-                f"{item.reference}: uses a KiCad 11 pin map, so its pins weren't compared "
-                f"with the pads of {item.footprint}",
-                placement.sheet,
-                "warning",
-            )
+            if has_pads:
+                self.note(
+                    "pin-map-not-checked",
+                    f"{item.reference}: uses a KiCad 11 pin map, so its pins weren't compared "
+                    f"with the pads of {item.footprint}",
+                    placement.sheet,
+                    "warning",
+                )
             return
-        datasheet = self._datasheet(item)
-        footprint, name = FootprintId.parse(item.footprint), item.symbol_id.name
-        pins, unconnected = definition.pins, definition.unconnected
+        footprint = FootprintId.parse(item.footprint) if has_pads else NO_FOOTPRINT
+        name, pins, unconnected = item.symbol_id.name, definition.pins, definition.unconnected
         placed = self._placed_pads(copies, pins) if copies is not None else None
         pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed)
         drawn = frozenset(pins.items()), unconnected
         same = (name, drawn, footprint, datasheet and datasheet.path, placed)
         file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
+        self.report.datasheet_parts += datasheet is not None
 
     def _check_matches(self) -> None:
         for match in self.matches.values():

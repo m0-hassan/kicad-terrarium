@@ -1,8 +1,9 @@
-"""kt as an MCP server: its checks and previews, for AI assistants.
+"""kt as an MCP server: its checks and previews, for AI agents.
 
-The server only reads. Every write stays with the ``kt`` command, where a person sees
-the preview first. Tools return the same data as ``--json``, described in
-``docs/json.md``. The MCP SDK is an optional extra, so only ``kt mcp`` imports this.
+An agent finds what is wrong here, fixes it, and checks again. The tools themselves only read.
+Every write of kt stays with the ``kt`` command, which an agent runs in a terminal like anybody
+else. Tools return the same data as ``--json``, described in ``docs/json.md``. The MCP SDK is an
+optional extra, so only ``kt mcp`` imports this.
 """
 
 from __future__ import annotations
@@ -30,21 +31,25 @@ from kicad_terrarium.core.sexpr import forget_parsed
 from kicad_terrarium.core.sizing import chosen_rules
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import plan_fit, plan_pluck, plan_seal
+from kicad_terrarium.core.worklist import datasheet_worklist
 
 LevelName = Literal["portable", "sealed"]
 Data = dict[str, Any]
 
 MOST_SYMBOLS = 500
 MOST_PROBLEMS = 100
+MOST_PARTS = 100
 INSTRUCTIONS = """\
-kicad-terrarium (kt) checks whether a KiCad project carries every library it uses, and
-previews how kt would fix it. All tools only read. To apply a preview, ask the user to run
-the matching kt command in a terminal, with KiCad closed.
+kicad-terrarium (kt) finds what is wrong with the parts of a KiCad project: a symbol, a footprint
+and a datasheet that don't agree, and libraries or 3D models that other computers don't have.
 
-To check a part, write what its datasheet says into the project as datasheets/<value>.json:
-{"source": "<link>, page <n>", "package": "<KiCad library>:<footprint>", "pins": {"1": "<name>"}}
-Then run audit. Copy every pin from the datasheet's table for the exact part, and never from the
-symbol or from memory, because audit compares the two. If you can't read the datasheet, say so.
+To check a board, call prepare_audit, write what the datasheets say into the files that it names,
+and call audit. If the user wants the faults fixed, fix them in the project and call audit again.
+To make a project complete for others, call verify, run "kt seal", and call verify again.
+
+The tools only read. To apply a preview, run the kt command with the same name in a terminal, or
+ask the user to if you have none. KiCad has to be closed before anything is changed, because it
+would save its old version over the new one.
 
 Give full paths. A project is its folder or its root .kicad_sch file. In every answer, "ok"
 says whether the project passed and "problems" lists what is wrong, each with a stable code. A
@@ -130,11 +135,33 @@ def verify(project: str, level: LevelName = "portable") -> Data:
     return _answer("verify", work)
 
 
+def prepare_audit(project: str) -> Data:
+    """List the parts whose datasheets you should read before an audit. Call this first.
+
+    Read the datasheet of each part and write what it says into the path in "file", as JSON:
+    {"source": "<link>, page <n>", "package": "<KiCad library>:<footprint>",
+     "pins": {"1": "<name>", "2": "<name>"}}
+    Copy every pin from the table for the exact part, and never from the symbol or from memory,
+    because audit compares the two. "package" is KiCad's own footprint for that part's package.
+    Leave it out if KiCad has none. If you can't read a datasheet, skip the part and say so.
+    """
+
+    def work() -> tuple[bool, Data]:
+        root = _root(project)
+        data = report.worklist_data(root, datasheet_worklist(root))
+        parts = data["parts"]
+        if len(parts) > MOST_PARTS:
+            data |= {"parts": parts[:MOST_PARTS], "truncated": True, "part_count": len(parts)}
+        return True, data
+
+    return _answer("prepare_audit", work)
+
+
 def audit(project: str, level: LevelName = "portable") -> Data:
     """Find symbols and footprints that don't match, and lost footprints, sheets and models.
 
-    With a file datasheets/<value>.json in the project it also compares that part's pins and
-    package with the datasheet. This is not KiCad's ERC or DRC and doesn't judge the circuit.
+    It also compares every part that has a datasheet file with what the file says; see
+    prepare_audit. This is not KiCad's ERC or DRC and doesn't judge the circuit.
     """
 
     def work() -> tuple[bool, Data]:
@@ -244,6 +271,7 @@ def preview_fit(project: str) -> Data:
 
 TOOLS: tuple[tuple[str, Callable[..., Data]], ...] = (
     ("Check that a project is complete", verify),
+    ("List the datasheets to read before an audit", prepare_audit),
     ("Check parts, pads, sheets and models", audit),
     ("List used libraries", scan),
     ("List projects", list_projects),
