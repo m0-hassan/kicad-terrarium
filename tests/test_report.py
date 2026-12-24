@@ -16,6 +16,7 @@ from kicad_terrarium.core.verify import verify_project
 runner = CliRunner()
 REPOSITORY = Path(__file__).parents[1]
 NOT_DIAGNOSTICS = {
+    "changed-symbol",
     "disabled",
     "fp-lib-table",
     "general-symbol",
