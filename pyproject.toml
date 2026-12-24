@@ -11,7 +11,10 @@ requires-python = ">= 3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Mo Hassan", email = "mohassan@uchicago.edu" }]
-keywords = ["kicad", "eda", "schematic", "footprint", "library", "vendoring", "lint", "mcp"]
+keywords = [
+    "kicad", "pcb", "eda", "open-source-hardware", "oshw", "schematic", "symbol", "footprint",
+    "3d-model", "library", "vendoring", "lint", "mcp", "ai-agents",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console :: Curses",

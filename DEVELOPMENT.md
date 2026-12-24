@@ -22,7 +22,7 @@ size proves electrical suitability is not.
 src/kicad_terrarium/
   cli.py                  Typer assembly and global terminal options only
   presentation.py         colours for dark and light terminals, NO_COLOR, named styles
-  server.py               MCP tools: the same checks and previews, never a write
+  server.py               MCP tools: the checks, the previews, and what to do next
   commands/
     common.py              settings, the chosen project, errors, carrying out a plan
     layout.py              the shape of every result: headline, lists, next step
@@ -53,12 +53,14 @@ src/kicad_terrarium/
     kicad.py               the KiCad version in use: settings, libraries, variables
     resolve.py             library tables and what each nickname leads to
     verify.py              deep source-completeness proof
+    parts.py               the soldered parts of a design, with all their units
     audit.py               parts, sheets and models before a handoff
     definitions.py         pins and default footprint of the symbol copies in a sheet
     matching.py            whether a symbol, footprint and datasheet are one part
     pads.py                where a footprint's pads are, and how large
     overlay.py             laying one footprint on another, to see which pads differ
-    datasheets.py          the datasheet files of a project
+    datasheets.py          what a project notes from its datasheets
+    worklist.py            which parts are worth a look into the datasheet
     pin_names.py           spellings of a pin's name, and comparing two pin tables
     scan.py                which libraries and symbols a project uses
     stock.py               the parts in KiCad's own libraries, for the portable level
@@ -94,9 +96,12 @@ not print, prompt, or depend on Typer/Rich/curses. Commands translate exceptions
 and domain results into concise human output.
 
 `server.py` is a second front end beside `commands`. Both turn results into plain data with
-`core.report`, so `--json` and the MCP tools give the same answers. Its tools stay read-only
-until an approval can name the exact project and every input is checked again before the
-write: a plan that was approved for one project must never run on another.
+`core.report`, so `--json` and the MCP tools give the same answers. An agent changes files with
+the `kt` command in its terminal or with its own editor, and the server's instructions lead it from
+one step to the next. The tools themselves stay read-only until an approval can name the exact
+project and every input is checked again before the write: a plan that was approved for one project
+must never run on another. The README doesn't say "it can't write", because that sounds as if an
+agent couldn't correct anything.
 
 The command split is by workflow, not one tiny file per verb. Avoid rebuilding a
 single CLI wall, but also avoid fragmenting one operation across arbitrary
@@ -495,8 +500,16 @@ these is worth a warning. kt recognises earlier versions by the name of their fo
 
 **The datasheet file is the second opinion.** kt must never write it, not even as a draft:
 a file made from the symbol always agrees with the symbol. The MCP instructions tell
-assistants the same. For the same reason no message may call a part correct. It was only
-compared "against a datasheet".
+agents the same, and `prepare_audit` doesn't say what the symbol calls its pins. For the same
+reason no message may call a part correct. It was only compared "against a datasheet". Such a
+file is mostly work for an agent, so the docs show it as a step of the MCP server. Somebody who
+copies a pin table by hand has already compared it.
+
+**Which parts are worth it.** `core.worklist` leaves out what KiCad ships as a pair, also when
+`seal` has copied it, and parts with fewer than three pins. General symbols such as `Q_NMOS_GSD`
+are on the list although they are KiCad's, because only the datasheet says whether the ordered
+transistor has that order of pins. In 149 public projects that makes 4 parts in the middle and 50
+at most.
 
 **Pin names.** A name that belongs to another pin is an error. A name that isn't in the
 datasheet at all may be a synonym, so it is a warning and a person decides. Two grounds or
@@ -731,7 +744,7 @@ pad a mapped pin belongs to, so it says that it didn't compare them.
 - `docs/ci.md` is run by `tests/test_docs.py`, except for the download in its second script.
   Follow `docs/jlc2kicad.md` by hand with real converter output before a release, because the
   converter's format can change.
-- The README's pictures show a real board, real folders and a real answer of an assistant. Draw
+- The README's pictures show a real board, real folders and a real session of an agent. Draw
   them again when a command or a folder gets another name. Each has a dark and a light version,
   because GitHub can switch between them. PyPI only shows the light one.
 - PyPI shows the README without its folder, so its links and pictures need full addresses.

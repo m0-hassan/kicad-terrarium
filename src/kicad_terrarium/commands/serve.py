@@ -9,7 +9,7 @@ from kicad_terrarium.commands.overview import Explained
 
 
 def mcp() -> None:
-    """Let an AI assistant use kt's checks and previews over MCP. It can't write."""
+    """Give an AI agent the checks and previews as tools, over MCP."""
     try:
         from kicad_terrarium.server import build_server
     except ModuleNotFoundError as error:

@@ -12,7 +12,7 @@
 | `audit` | Check that symbols, footprints and datasheets match, and find lost sheets and models |
 | `seal` | Copy used symbols, footprints, and 3D models that others don't have into the project |
 | `verify` | Check that every used symbol, footprint, and 3D model is in the project or comes with KiCad |
-| `mcp` | Let an AI assistant run the checks and previews; it can't write |
+| `mcp` | Give an AI agent the checks and previews as tools |
 
 `kt seal --help` and the like list every option of a command.
 
@@ -52,12 +52,20 @@ because that is what gets made.
 
 ## The levels portable and sealed
 
-`portable` is the default: `seal` copies only parts that KiCad doesn't ship. At the level `sealed`
-it copies every used part. Use the same level for `seal`, `verify` and `audit`.
+KiCad's own parts are on every computer with KiCad, so a project doesn't have to bring them along.
+The level says whether it does:
 
-KiCad's libraries change. A new major version removes some footprints and gives others new pads,
-and symbols move from one library to another. A sealed project keeps the parts it was made with. A
-portable one can still get the full copy later: seal it again with `--level sealed`.
+| | `portable`, the default | `sealed` |
+|---|---|---|
+| `seal` copies | only parts that don't come with KiCad | every used part |
+| Changed in the project | few lines, often none | every line that names a copied part |
+| The next big KiCad version brings | its own versions of KiCad's parts | the same parts as now |
+
+Take `sealed` for an archive, or for a product that somebody has to change years from now. KiCad's
+libraries change: a new major version removes some footprints and gives others new pads, and symbols
+move from one library to another. A sealed project keeps the parts it was made with. A portable one
+can get the full copy later: seal it again with `--level sealed`. Use the same level for `seal`,
+`verify` and `audit`.
 
 **How kt knows KiCad's own parts.** `portable` goes by the names in KiCad's official libraries:
 those of 10.0.0 to 10.0.9, or of the first release candidate for a project saved by KiCad 11. The

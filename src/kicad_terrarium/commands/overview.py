@@ -28,7 +28,7 @@ COMMANDS = {
     },
     "set up": {
         "init": "say where your vault and your projects are",
-        "mcp": "let an AI assistant run the checks",
+        "mcp": "let your AI agent use kt",
     },
 }
 _OPTIONS = {

@@ -4,7 +4,7 @@
 
 This release is about trust. When kt can't be sure that a write is right, it refuses, says
 why, and leaves every file as it was. When `verify` passes, the project really does open on
-another computer. kt now also compares your parts with their datasheets, and an AI assistant
+another computer. kt now also compares your parts with their datasheets, and your AI agent
 can use it.
 
 ### Different from 0.2.0
@@ -32,9 +32,13 @@ can use it.
 
 ### New
 
-- `kt audit` compares parts with their datasheets. Copy the pin table and the package into
-  `datasheets/<part>.json`, or let an assistant do it, and kt reports swapped and missing pins,
-  other pin names, and pads that are in the wrong place. `docs/datasheets.md` has the details.
+- `kt mcp` gives AI agents the checks and previews as tools, over the Model Context Protocol, so
+  an agent can find a mistake, correct it and check again. It needs Python 3.11 and
+  `kicad-terrarium[mcp]`.
+- `kt audit` compares parts with their datasheets. The tool `prepare_audit` names the parts that
+  are worth it, and the agent notes their pins and package in `datasheets/<part>.json`. kt then
+  reports swapped and missing pins, other pin names, and pads that are in the wrong place.
+  `docs/datasheets.md` has the details.
 - Without a datasheet, `audit` finds pads that no pin uses, diodes that would be fitted
   backwards, and chips whose pads are numbered the wrong way round. A pin that KiCad marks as
   unconnected may have no pad.
@@ -44,8 +48,6 @@ can use it.
 - `seal` no longer stops at a part that KiCad has renamed or removed, or whose library is lost. It
   takes the part from the project's own sheets and board and names it. If you keep the library in
   the project, it gets what it lacks. `docs/seal.md` says when this isn't possible.
-- `kt mcp` lets AI assistants use the checks and previews over the Model Context Protocol.
-  None of its tools writes a file. It needs Python 3.11 and `kicad-terrarium[mcp]`.
 - `--json` works on every command except `init`, `browse` and `mcp`. `docs/json.md` describes
   the fields and the problem codes.
 - Projects saved by KiCad 11 can be sealed and checked. This was tested with 11.0.0-rc1.

@@ -125,6 +125,24 @@ footprint, footprints and models that can't be found, sheets that the project do
 warns when a symbol still names a footprint from a library that isn't sealed. That matters only
 when you place this symbol again. Only errors make `audit` fail; warnings don't.
 
+## How many projects have this problem?
+
+In December 2026, `kt verify` 0.3.0 read 150 public KiCad projects from GitHub:
+
+| On another computer | Projects |
+|---|---|
+| KiCad can't find a library | 70 |
+| KiCad can't find a 3D model | 51 |
+| **at least one of the two** | **82** |
+| KiCad's own libraries don't have a part that the project takes from them | 37 |
+| nothing is missing | 51 |
+
+One project can be in several rows. The projects have 136 different owners, between 7 and 1,122
+parts, and files from KiCad 6 to 11. Forks, templates and examples were left out. The projects were
+picked to cover all of these versions and sizes, so this isn't a survey, and the share among all
+KiCad projects can be different. For the first two rows, 60 of kt's messages were compared with the
+files, and all of them were right.
+
 ## When `seal` refuses
 
 A refusal changes nothing, exits with code 2, and says what to do next. `seal` stops when:
