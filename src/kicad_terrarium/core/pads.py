@@ -53,6 +53,11 @@ class Pad:
     def distance(self, other: Pad) -> float:
         return math.hypot(self.x - other.x, self.y - other.y)
 
+    def covers(self, other: Pad) -> bool:
+        """Whether the middle of the other pad is on this one."""
+        across, down = abs(self.x - other.x), abs(self.y - other.y)
+        return across <= self.width / 2 + EXACT and down <= self.height / 2 + EXACT
+
     def joins(self, other: Pad) -> bool:
         """Whether two pads of one name are pieces of a single larger one."""
         gap = max(

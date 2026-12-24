@@ -216,9 +216,10 @@ def compare_pads(pads: Iterable[Pad], package: Iterable[Pad]) -> PadDifferences:
 
 @dataclass(frozen=True)
 class Drift:
-    """What is elsewhere in one version of a footprint than in another: pads, holes, or both.
+    """What one version of a footprint has otherwise than another: pads, holes, or both.
 
-    ``holes`` is only about those without a pin. ``lacks`` says that a pad isn't there at all.
+    A pad is elsewhere or has another number, and a hole is elsewhere or has another size.
+    ``lacks`` says that a pad isn't there at all.
     """
 
     pads: bool
@@ -242,13 +243,30 @@ def compare_versions(own: str, other: str) -> Drift:
 
     KiCad puts the new version exactly where the old one was, so nothing is lined up first.
     Pads that only have another shape or size don't count, because KiCad has drawn many of its
-    own again.
+    own again. It has also given the shields of many connectors another number. So a pad only
+    counts as renumbered if the other version has its number somewhere else.
     """
-    pads = _differences(_by_name(read_pads(own)), _by_name(read_pads(other)))
-    here, there = read_holes(own), read_holes(other)
-    alone = any(
+    drawn = read_pads(own)
+    here, there = _by_name(drawn), _by_name(read_pads(other))
+    found = _differences(here, there)
+    renumbered = any(
+        pad.name in there and not any(partner.covers(pad) for partner in there[pad.name])
+        for pad in drawn
+    )
+    resized = any(
+        pad.distance(partner) <= _SAME_HOLE < abs(pad.hole - partner.hole)
+        for name, places in here.items()
+        for pad in places
+        for partner in there.get(name, ())
+    )
+    bare, bare_there = read_holes(own), read_holes(other)
+    moved = any(
         not any(_same_hole(hole, partner) for partner in partners)
-        for holes, partners in ((here, there), (there, here))
+        for holes, partners in ((bare, bare_there), (bare_there, bare))
         for hole in holes
     )
-    return Drift(pads.wrong > 0, alone, bool(pads.missing))
+    return Drift(
+        pads=bool(found.missing or found.extra or found.moved) or renumbered,
+        holes=moved or resized or bool(found.no_hole),
+        lacks=bool(found.missing),
+    )

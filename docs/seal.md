@@ -80,8 +80,8 @@ the footprint "does not match copy in library", and the next update from the lib
 back.
 
 `seal` saves your version in the project and links the part to it, with either level. It does this
-for a footprint from KiCad's libraries if a pad or a hole is elsewhere or was added, or if a hole
-has another size. `audit` names these parts before. KiCad's version stays
+for a footprint from KiCad's libraries if a pad or a hole is elsewhere or was added, if a pad has
+another number, or if a hole has another size. `audit` names these parts before. KiCad's version stays
 
 - if only the drawing or the shape of a pad is different. KiCad has redrawn many of its footprints;
 - if the board has the footprint in several versions;

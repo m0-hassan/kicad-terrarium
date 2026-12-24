@@ -343,7 +343,8 @@ copy gets made. The library can change later, so kt compares the pins with the b
 as there is one. If the library has other pads or holes by now, the warning `footprint-changed` says
 what an update would do. `overlay.compare_versions` doesn't line the two versions up, because KiCad
 puts the new one exactly where the old one was. A new shape or size of a pad doesn't count, because
-KiCad has redrawn many of its own.
+KiCad has redrawn many of its own. It has also renumbered the shields of many connectors. An unused
+one has nothing to lose, and one with a net is reported as a pin that would lose its pad.
 
 **Symbols change too.** An update replaces the sheet's copy of a symbol and leaves the wires where
 they are. `fingerprints.disconnected` finds the pins that would lose their wire, and

@@ -26,12 +26,12 @@ MOVED = ((-11.0, 5.0, 3.0), (11.0, -5.0, 3.0))
 HINT = "; kt seal keeps the design's version"
 
 
-def _body(holes=HOLES, pads=PADS, *, turned=0, side="F", size=1.6):
+def _body(holes=HOLES, pads=PADS, *, turned=0, side="F", size=1.6, bore=1):
     """Pads and screw holes as KiCad writes them for a footprint that lies there like this."""
     up = -1 if side == "B" else 1
     drawn = [
-        f'(pad "{name}" thru_hole circle (at {x} {up * y} {turned}) (size {size} {size}) (drill 1)'
-        ' (layers "*.Cu" "*.Mask"))'
+        f'(pad "{name}" thru_hole circle (at {x} {up * y} {turned}) (size {size} {size})'
+        f' (drill {bore}) (layers "*.Cu" "*.Mask"))'
         for name, x, y in pads
     ]
     drawn += [
@@ -137,6 +137,9 @@ def test_seal_keeps_holes_that_were_moved_on_the_board(display, level, turned, s
         (_body((*HOLES, (0.0, 0.0, 3.0))), "holes"),
         (_body(pads=(("1", -2.54, 9.0), ("2", 2.54, 9.0))), "pads"),
         (_body(MOVED, (("1", 1.27, 9.0), ("2", -1.27, 9.0))), "pads and holes"),
+        (_body(pads=(*PADS, ("2", 5.0, 9.0))), "pads"),
+        (_body(size=2, bore=1.4), "holes"),
+        (_body(bore=0.6), "holes"),
     ],
 )
 def test_every_other_place_or_drill_counts(display, body, what):
@@ -239,3 +242,37 @@ def test_tiny_shifts_of_a_hole_do_not_count(shift, same):
         for holes in (HOLES, [(x + shift, y, d) for x, y, d in HOLES])
     )
     assert bool(compare_versions(own, other)) is not same
+
+
+@pytest.mark.parametrize(
+    ("own", "other", "same"),
+    [
+        ({"1": [0], "2": [3, 6]}, {"1": [0], "2": [3], "3": [6]}, False),
+        ({"1": [0, 3]}, {"1": [0]}, False),
+        ({"1": [0, 3]}, {"1": [0], "2": [3]}, False),
+        ({"1": [0], "S1": [3]}, {"1": [0], "SH": [3]}, True),
+        ({"B12": [0]}, {"B12": [0], "A1": [0]}, True),
+    ],
+)
+def test_a_pad_with_another_number_is_another_pad(own, other, same):
+    """KiCad has renumbered many shields itself, and it puts two pads in one place of some sockets.
+
+    A shield that is connected is reported as one that an update would take off its net.
+    """
+    own, other = (
+        f'(footprint "{NAME}" {_body([], [(name, x, 0) for name in pads for x in pads[name]])})'
+        for pads in (own, other)
+    )
+    assert bool(compare_versions(own, other)) is not same
+
+
+def test_a_thermal_pad_can_be_drawn_in_pieces_and_with_vias():
+    def pad(kind, x, y, size):
+        return f'(pad "9" {kind} rect (at {x} {y}) (size {size} {size}) (layers "F.Cu"))'
+
+    whole = [pad("smd", 0, 0, 3)]
+    pieces = [pad("smd", x, y, 1.3) for x in (-0.75, 0.75) for y in (-0.75, 0.75)]
+    vias = [pad("thru_hole", x, 0, 0.6).replace("(layers", "(drill 0.3) (layers") for x in (-1, 1)]
+    for one, two in ((whole, pieces), (whole, [*whole, *vias]), (pieces, [*pieces, *vias])):
+        first, second = (f'(footprint "{NAME}" {" ".join(pads)})' for pads in (one, two))
+        assert not compare_versions(first, second) and not compare_versions(second, first)
