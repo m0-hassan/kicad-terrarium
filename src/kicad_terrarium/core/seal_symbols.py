@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from kicad_terrarium.core.definitions import (
+    asking_for,
+    default_footprint,
+    own_footprint,
+    same_part,
+)
 from kicad_terrarium.core.discover import find_lib_ids
 from kicad_terrarium.core.extract import (
     SymbolConflictError,
@@ -21,7 +27,11 @@ from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.models import SymbolId, by_library
 from kicad_terrarium.core.recover import RecoveryError, SymbolCopies
-from kicad_terrarium.core.repoint import CacheConflictError, repoint_libraries
+from kicad_terrarium.core.repoint import (
+    CacheConflictError,
+    repoint_default_footprints,
+    repoint_libraries,
+)
 from kicad_terrarium.core.sources import (
     SealedLibrary,
     SealGroup,
@@ -65,7 +75,8 @@ class SymbolSeal:
     """Everything about a project's symbols that ``kt seal`` changes, step by step.
 
     ``wanted`` has the names of the used symbols by library. With ``stock``, the libraries
-    that KiCad itself ships stay outside.
+    that KiCad itself ships stay outside. ``name_after`` says what a footprint is called after
+    the seal.
     """
 
     def __init__(
@@ -75,13 +86,16 @@ class SymbolSeal:
         plan: OperationPlan,
         setup: KicadSetup,
         stock: StockLibraries | None,
+        name_after: Callable[[str], str],
     ) -> None:
         self.sheets = sheets
         self.wanted = wanted
         self.plan = plan
+        self.name_after = name_after
         self.tables = SourceTables(SYMBOLS, setup, plan)
         self.sources = plan_sources(self.tables, wanted, stock, sheets.values())
         self.copies = SymbolCopies(sheets)
+        self.asked: dict[str, str] = {}
 
     def write_libraries(self) -> list[SealedLibrary]:
         """Plan every library that the project needs inside, the user's own ones first."""
@@ -138,6 +152,9 @@ class SymbolSeal:
         }
         chosen, recovered = self._choose(group, current, pools)
         refuse_unsupported(chosen, "seal")
+        for member in group.members:
+            for name in self.wanted[member.nickname]:
+                self.asked[f"{member.nickname}:{name}"] = default_footprint(chosen, name) or ""
         if recovered:
             self.sources.offer(group.nickname)
         rebuilt = current.keys() != chosen.keys() or any(
@@ -154,7 +171,9 @@ class SymbolSeal:
                 held |= set(pools[member.nickname])
         renamed = any(self.sources.renamed.get(name) == group.nickname for name in group.sources)
         replaced = (
-            name for name, item in chosen.items() if not current.get(name, item).same_as(item)
+            name
+            for name, item in chosen.items()
+            if name in current and not same_part(current[name], item)
         )
         return SealedLibrary(
             SYMBOLS,
@@ -179,7 +198,8 @@ class SymbolSeal:
         The other sources of the group only fill gaps, and the sheets' own copies only those
         that are left then. Their IDs are the second result. When two libraries are both asked
         for one name and define it differently, neither is right for every placement, so
-        nothing is chosen.
+        nothing is chosen. The library that a footprint is in makes no such difference: the
+        project's own copy keeps the one that it names.
         """
         wanted = {member.nickname: self.wanted[member.nickname] for member in group.members}
         chosen: dict[str, SymbolDefinition] = {}
@@ -195,8 +215,10 @@ class SymbolSeal:
             needed, absent = pluck_symbols({**available, **own}, names)
             recovered += [f"{member.nickname}:{name}" for name in own]
             missing |= absent
-            for name, definition in needed.items():
-                if not chosen.setdefault(name, definition).same_as(definition):
+            for name, found in needed.items():
+                held = current.get(name, found)
+                definition = self._following(held if same_part(held, found) else found)
+                if not same_part(chosen.setdefault(name, definition), definition):
                     clashes.add(name)
         if missing:
             raise WorkflowError(
@@ -212,6 +234,11 @@ class SymbolSeal:
         everything = {name for names in wanted.values() for name in names}
         ordered, _ = extends_closure(everything, {name: d.block for name, d in chosen.items()})
         return {name: chosen[name] for name in ordered}, recovered
+
+    def _following(self, definition: SymbolDefinition) -> SymbolDefinition:
+        """A copied symbol that asks for its footprint by the name that this has after the seal."""
+        asked = own_footprint(definition)
+        return asking_for(definition, self.name_after(asked)) if asked else definition
 
     def _read(self, nickname: str, library: Path) -> dict[str, SymbolDefinition]:
         """Every definition in a packed file or an unpacked library folder."""
@@ -249,9 +276,14 @@ class SymbolSeal:
             self.plan.delete(path, "remove the copy that an older version made")
 
     def repointed_sheets(self) -> dict[Path, str]:
-        """The sheets with the new names of the symbol libraries."""
+        """The sheets with the new names of the symbol libraries.
+
+        Their copies of the sealed symbols change like the ones in the libraries. That comes
+        first, because two copies that differ can't get the same name.
+        """
         texts: dict[Path, str] = {}
         for sheet, text in self.sheets.items():
+            text = repoint_default_footprints(text, self.asked)
             try:
                 texts[sheet] = repoint_libraries(text, self.sources.renamed)
             except CacheConflictError as error:

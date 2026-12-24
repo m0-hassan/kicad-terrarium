@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.extract import SymbolConflictError, symbol_blocks
 from kicad_terrarium.core.library import find_symbol_sources
 from kicad_terrarium.core.verify import verify_project
@@ -344,3 +345,170 @@ def test_seal_keeps_the_model_of_a_footprint_as_jlc2kicad_writes_it(workspace, p
     inside = "${KIPRJMOD}/" + model.relative_to(workspace.project).as_posix()
     assert inside in module.read_text()
     assert not placed or inside in workspace.board.read_text()
+
+
+def _asking(name, footprint):
+    return f'(symbol "{name}" (property "Footprint" "{footprint}" (at 0 0 0)))'
+
+
+def _placed(link, footprint, own_name=""):
+    name = f'(lib_name "{own_name}") ' if own_name else ""
+    return (
+        f'(symbol {name}(lib_id "{link}") (property "Reference" "U1")'
+        f' (property "Footprint" "{footprint}"))'
+    )
+
+
+def _sheet_of(workspace, copies, placements):
+    text = "\n".join(["(kicad_sch (lib_symbols", *copies, ")", *placements, ")"])
+    workspace.root.write_text(text + "\n")
+
+
+@pytest.fixture
+def default_footprints(workspace):
+    """Two outside symbols with a footprint of their own: one is used, the other isn't."""
+    symbols = workspace.library(
+        workspace.machine / "Foo.kicad_sym", _asking("A", "Pads:SOT"), _asking("B", "Pads:QFN")
+    )
+    workspace.footprint(workspace.machine / "Pads.pretty", "SOT")
+    workspace.footprint(workspace.machine / "Pads.pretty", "QFN")
+    workspace.table(("Foo", symbols, ""), where="machine")
+    workspace.table(("Pads", workspace.machine / "Pads.pretty", ""), kind="fp", where="machine")
+    return workspace
+
+
+def test_a_sealed_symbol_asks_for_the_footprint_in_the_project(default_footprints):
+    """Somebody who places the part again finds its footprint. KiCad compares both copies."""
+    workspace = default_footprints
+    _sheet_of(
+        workspace,
+        [
+            _asking("Foo:A", "Pads:SOT"),
+            _asking("A_1", "Pads:SOT"),
+            _asking("Foo:B", "Pads:QFN"),
+            _asking("Device:R", "Pads:SOT"),
+        ],
+        [
+            _placed("Foo:A", "Pads:SOT"),
+            _placed("Foo:A", "Pads:SOT", own_name="A_1"),
+            _placed("Foo:B", "Pads:SOT"),
+            _placed("Device:R", "Pads:SOT"),
+        ],
+    )
+
+    result = plan_seal(workspace.root)
+    result.plan.apply()
+
+    library = (workspace.project / "library/terrarium/Foo.kicad_sym").read_text()
+    assert _asking("A", "Terrarium__Pads:SOT") in library
+    assert _asking("B", "Pads:QFN") in library
+    sheet = workspace.root.read_text()
+    assert _asking("Terrarium__Foo:A", "Terrarium__Pads:SOT") in sheet
+    assert _asking("A_1", "Terrarium__Pads:SOT") in sheet
+    assert _asking("Terrarium__Foo:B", "Pads:QFN") in sheet
+    assert _asking("Device:R", "Pads:SOT") in sheet
+    assert not any(item.replaced for item in result.libraries)
+    [lost] = [item for item in audit_project(workspace.root).findings if "lost" in item.code]
+    assert lost.message.startswith("Terrarium__Foo:B: placed again, it asks for Pads:QFN")
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+def test_a_seal_from_before_gets_the_new_names_of_the_footprints(default_footprints):
+    workspace = default_footprints
+    _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "Pads:SOT")])
+    plan_seal(workspace.root).plan.apply()
+    sealed = workspace.snapshot()
+    library = workspace.project / "library/terrarium/Foo.kicad_sym"
+    for path in (library, workspace.root):
+        new = _asking("A", "Terrarium__Pads:SOT").partition(" (")[2]
+        assert new in path.read_text()
+        path.write_text(path.read_text().replace(new, new.replace("Terrarium__", "")))
+        path.with_name(f"{path.name}.bak").unlink(missing_ok=True)
+
+    result = plan_seal(workspace.root)
+    assert {change.path.name for change in result.plan.changes} == {library.name, "board.kicad_sch"}
+    assert not any(item.replaced or item.removed for item in result.libraries)
+    result.plan.apply()
+
+    assert library.read_bytes() == sealed["library/terrarium/Foo.kicad_sym"]
+    assert workspace.root.read_bytes() == sealed["board.kicad_sch"]
+
+
+def test_a_part_that_was_placed_again_from_outside_joins_its_sealed_copy(default_footprints):
+    workspace = default_footprints
+    _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "Pads:SOT")])
+    plan_seal(workspace.root).plan.apply()
+    _sheet_of(
+        workspace,
+        [_asking("Foo:A", "Pads:SOT"), _asking("Terrarium__Foo:A", "Terrarium__Pads:SOT")],
+        [_placed("Foo:A", "Pads:SOT"), _placed("Terrarium__Foo:A", "Terrarium__Pads:SOT")],
+    )
+    plan_seal(workspace.root).plan.apply()
+    sheet = workspace.root.read_text()
+    assert sheet.count(_asking("Terrarium__Foo:A", "Terrarium__Pads:SOT")) == 1
+    assert '"Foo:A"' not in sheet
+    assert verify_project(workspace.root).ok
+
+
+@pytest.mark.parametrize("chosen", ["Pads:SOT", "Elsewhere:TO"])
+def test_a_plucked_part_and_the_same_from_its_first_library_become_one(default_footprints, chosen):
+    """Only the library of their footprint differs, because ``pluck`` brought that along."""
+    workspace = default_footprints
+    folders = [workspace.machine / f"{name}.pretty" for name in ("Pads", "Elsewhere")]
+    workspace.footprint(folders[1], "TO")
+    rows = [(folder.stem, folder, "") for folder in folders]
+    workspace.table(*rows, kind="fp", where="machine")
+    _sheet_of(workspace, [], [])
+    [source] = find_symbol_sources(workspace.machine / "Foo.kicad_sym", "A")
+    plan_pluck(source, workspace.root).plan.apply()
+    plucked = _asking("Terrarium__Foo:A", "Terrarium__Foo:SOT")
+    _sheet_of(
+        workspace,
+        [_asking("Foo:A", "Pads:SOT"), plucked, _asking("A_1", "Pads:SOT_changed")],
+        [
+            _placed("Foo:A", chosen),
+            _placed("Terrarium__Foo:A", "Terrarium__Foo:SOT"),
+            _placed("Foo:A", chosen, own_name="A_1"),
+        ],
+    )
+    library = workspace.project / "library/terrarium/Foo.kicad_sym"
+    before = library.read_text()
+
+    result = plan_seal(workspace.root)
+    assert not any(item.replaced or item.removed for item in result.libraries)
+    result.plan.apply()
+
+    assert library.read_text() == before
+    sheet = workspace.root.read_text()
+    assert sheet.count(plucked) == 1
+    assert '"Foo:A"' not in sheet
+    assert _asking("A_1", "Pads:SOT_changed") in sheet
+    assert verify_project(workspace.root).ok
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+def test_two_parts_with_another_footprint_each_stay_apart(default_footprints):
+    workspace = default_footprints
+    _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "Pads:SOT")])
+    plan_seal(workspace.root).plan.apply()
+    library = workspace.machine / "Foo.kicad_sym"
+    library.write_text(library.read_text().replace("Pads:SOT", "Pads:QFN"))
+    _sheet_of(
+        workspace,
+        [_asking("Foo:A", "Pads:QFN"), _asking("Terrarium__Foo:A", "Terrarium__Pads:SOT")],
+        [_placed("Foo:A", "Pads:QFN"), _placed("Terrarium__Foo:A", "Terrarium__Pads:SOT")],
+    )
+    with pytest.raises(SymbolConflictError, match="define A differently"):
+        plan_seal(workspace.root)
+
+
+def test_seal_never_edits_the_symbols_that_the_user_keeps(default_footprints):
+    workspace = default_footprints
+    own = workspace.library(workspace.project / "library/Own.kicad_sym", _asking("A", "Pads:SOT"))
+    workspace.table(("Own", "${KIPRJMOD}/library/Own.kicad_sym", ""))
+    _sheet_of(workspace, [_asking("Own:A", "Pads:SOT")], [_placed("Own:A", "Pads:SOT")])
+    before = own.read_bytes()
+    plan_seal(workspace.root).plan.apply()
+    assert own.read_bytes() == before
+    assert _asking("Own:A", "Pads:SOT") in workspace.root.read_text()
+    assert '(property "Footprint" "Terrarium__Pads:SOT"))' in workspace.root.read_text()

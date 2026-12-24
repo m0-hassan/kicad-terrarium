@@ -285,11 +285,28 @@ class FootprintSeal:
             "KiCad, and seal again"
         )
 
-    def repointed_sheets(self) -> dict[Path, str]:
-        """The sheets with the new names of the footprint libraries."""
+    def name_after(self, footprint: str) -> str:
+        """What a footprint is called after the seal.
+
+        That is a new name if the project gets a copy of it, or has one from an earlier seal.
+        """
+        library, _colon, name = footprint.partition(":")
+        copy = self.sources.renamed.get(library)
+        if copy is None:
+            own = self.tables.visible.libraries.get(library)
+            if own is not None and own.path.resolve().is_relative_to(self.tables.project_dir):
+                return footprint
+            copy = TERRARIUM_LIBRARY_PREFIX + library
+        group = self.sources.groups.get(copy)
+        if group is None or not any(name in self.wanted[used.nickname] for used in group.members):
+            return footprint
+        return f"{copy}:{name}"
+
+    def repointed_sheets(self, sheets: Mapping[Path, str]) -> dict[Path, str]:
+        """These sheets with the new names of the footprint libraries."""
         return {
             sheet: repoint_schematic_footprints(text, self.sources.renamed)
-            for sheet, text in self.sheets.items()
+            for sheet, text in sheets.items()
         }
 
     def write_board(self) -> None:

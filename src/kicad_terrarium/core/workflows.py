@@ -334,7 +334,8 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     ``PORTABLE`` leaves out what KiCad itself ships, as ``verify_project`` accepts it.
 
     First come the symbols and then the footprints, each with their libraries and what refers
-    to them. The sheets refer to both, so they are written at the end.
+    to them. The symbols need the new names of the footprints. The sheets refer to both, so
+    they are written at the end.
     """
     project, plan = _open_project(root)
     _refuse_shared_folder(project, plan)
@@ -343,14 +344,13 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     setup = find_setup(project.sheet)
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
 
-    symbols = SymbolSeal(sheets, wanted, plan, setup, stock)
+    footprints = FootprintSeal(project.sheet, sheets, plan, setup, stock)
+    symbols = SymbolSeal(sheets, wanted, plan, setup, stock, footprints.name_after)
     libraries = symbols.write_libraries()
     symbols.write_table()
-    sheets = symbols.repointed_sheets()
 
-    footprints = FootprintSeal(project.sheet, sheets, plan, setup, stock)
     libraries += footprints.write_libraries()
-    sheets = footprints.repointed_sheets()
+    sheets = footprints.repointed_sheets(symbols.repointed_sheets())
     footprints.write_board()
     footprints.write_rules()
     footprints.write_table()

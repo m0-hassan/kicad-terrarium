@@ -226,6 +226,19 @@ def test_a_project_can_give_its_own_copies_when_the_libraries_are_gone(kicad, wi
     assert kicad.problems(wired) == before
 
 
+def test_kicad_compares_the_default_footprint_of_a_symbol_as_well(kicad, modelled):
+    root = modelled / "board.kicad_sch"
+    before = kicad.problems(modelled)
+    plan_seal(root).plan.apply()
+    assert kicad.problems(modelled) == before
+    assert not {name for name in before if name.startswith("lib_")}
+
+    sheet, new = root.read_text(), '(property "Footprint" "Terrarium__Parts:R_0603"'
+    assert sheet.count(new) == 3
+    root.write_text(sheet.replace(new, '(property "Footprint" "Parts:R_0603"', 1))
+    assert kicad.problems(modelled) == before | {"lib_symbol_mismatch"}
+
+
 def test_kicad_finds_every_piece_of_a_part_in_the_vault_and_in_the_next_project(
     kicad, modelled, tmp_path
 ):

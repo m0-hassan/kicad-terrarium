@@ -6,7 +6,14 @@ import re
 from collections.abc import Iterable, Mapping
 from fnmatch import fnmatchcase
 
-from kicad_terrarium.core.discover import lib_id_word, read_schematic, symbol_name
+from kicad_terrarium.core.definitions import footprint_field, footprint_name
+from kicad_terrarium.core.discover import (
+    cached_symbols,
+    lib_id_word,
+    placed_symbols,
+    read_schematic,
+    symbol_name,
+)
 from kicad_terrarium.core.sexpr import Node, Replacement, apply_replacements
 
 _RULE_WORD = re.compile(r'^[ \t]*#.*$|"(?:[^"\\]|\\.)*"|[^\s()"]+', re.MULTILINE)
@@ -73,6 +80,24 @@ def repoint_libraries(text: str, mapping: dict[str, str]) -> str:
         cached[symbol_name(new)] = (old, block)
         if new != old:
             replacements.append(name.replaced_by(new))
+    return apply_replacements(text, replacements)
+
+
+def repoint_default_footprints(text: str, asked: Mapping[str, str]) -> str:
+    """Let a sheet's copies of symbols ask for the footprint that their library names now.
+
+    ``asked`` has it for each symbol ID. KiCad compares every copy with its library, and the
+    footprint is part of that. A copy that asks for one of another name differs anyway, so it
+    stays.
+    """
+    wanted = {item.definition: asked.get(str(item.symbol_id)) for item in placed_symbols(text)}
+    replacements: list[Replacement] = []
+    for name, symbol in cached_symbols(text):
+        field, new = footprint_field(symbol), wanted.get(name)
+        if field is None or not new or field.text == new:
+            continue
+        if footprint_name(field.text) == footprint_name(new):
+            replacements.append(field.replaced_by(new))
     return apply_replacements(text, replacements)
 
 
