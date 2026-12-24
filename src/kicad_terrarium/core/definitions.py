@@ -8,7 +8,14 @@ from dataclasses import dataclass, replace
 
 from kicad_terrarium.core.discover import cached_symbols
 from kicad_terrarium.core.extract import SymbolDefinition, pluck_symbols
-from kicad_terrarium.core.sexpr import Node, Word, apply_replacements, parse
+from kicad_terrarium.core.sexpr import (
+    Node,
+    Replacement,
+    Word,
+    apply_replacements,
+    parse,
+    quote,
+)
 
 _STACKED = re.compile(r"\[(.+)\]")
 _RANGE = re.compile(r"(\D*)(\d+)-(\D*)(\d+)")
@@ -77,18 +84,29 @@ def _asked_for(symbol: Node) -> str | None:
     return field.text if field is not None else None
 
 
+def _new_field(symbol: Node, footprint: str) -> Replacement:
+    """The field for a footprint, behind the last of the others."""
+    *_others, end = [symbol.words[0].end, *(field.end for field in symbol.all("property"))]
+    hidden = "(at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes))"
+    return end, end, f' (property "Footprint" {quote(footprint)} {hidden})'
+
+
 def own_footprint(definition: SymbolDefinition) -> str:
     """The footprint that a symbol names itself, or nothing."""
     return _asked_for(parse(definition.block, "symbol")) or ""
 
 
 def asking_for(definition: SymbolDefinition, footprint: str) -> SymbolDefinition:
-    """The same symbol with another footprint. Not a character changes besides that name."""
-    field = footprint_field(parse(definition.block, "symbol"))
-    if field is None or field.text == footprint:
+    """The same symbol with another footprint. Not a character changes besides that name.
+
+    A symbol without the field gets one, hidden as KiCad has it.
+    """
+    symbol = parse(definition.block, "symbol")
+    field = footprint_field(symbol)
+    if (field.text if field is not None else "") == footprint:
         return definition
-    block = apply_replacements(definition.block, [field.replaced_by(footprint)])
-    return replace(definition, block=block)
+    change = field.replaced_by(footprint) if field is not None else _new_field(symbol, footprint)
+    return replace(definition, block=apply_replacements(definition.block, [change]))
 
 
 def stands_alone(definition: SymbolDefinition) -> bool:
@@ -117,7 +135,7 @@ def default_footprint(library: Mapping[str, SymbolDefinition], name: str) -> str
     """What a library's symbol asks for. Where it says nothing itself, its parent decides."""
     parts, _missing = pluck_symbols(library, {name})
     asked = [_asked_for(parse(part.block, "symbol")) for part in parts.values()]
-    return next((footprint for footprint in reversed(asked) if footprint), None)
+    return next((name for name in reversed(asked) if name not in {None, "", "~"}), None)
 
 
 def _definition(symbol: Node) -> Definition:

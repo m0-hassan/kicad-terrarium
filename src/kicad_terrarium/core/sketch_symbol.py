@@ -137,7 +137,8 @@ def read_sketch(name: str, definitions: Mapping[str, SymbolDefinition]) -> Sketc
     for _depth in range(_DEEPEST):
         symbol = parse(definitions[name].block, "symbol", everything=True)
         for item in symbol.all("property"):
-            fields.setdefault(item.text() or "", item.text(1) or "")
+            if item.text(1) not in {None, "", "~"}:
+                fields.setdefault(item.text() or "", item.text(1) or "")
         parent = symbol.value_of("extends")
         if parent is None:
             break

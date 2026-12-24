@@ -10,6 +10,8 @@ from typer.testing import CliRunner
 from kicad_terrarium.cli import app
 from kicad_terrarium.core.companions import Companion, Preview, Previews, State
 from kicad_terrarium.core.config import Config
+from kicad_terrarium.core.definitions import own_footprint
+from kicad_terrarium.core.extract import held_definitions
 from kicad_terrarium.core.library import choose_source, find_symbol_sources
 from kicad_terrarium.core.sources import WorkflowError
 from kicad_terrarium.core.verify import verify_project
@@ -654,8 +656,12 @@ def test_a_seal_gives_the_board_a_model_that_came_later(source, workspace):
         ([""], ""),
     ],
 )
-def test_the_footprint_that_only_the_design_names_comes_along(workspace, vault, placed, name):
-    source = _borrow(workspace, "", workspace.machine)
+@pytest.mark.parametrize("asked", ["", None])
+def test_the_footprint_that_only_the_design_names_comes_along(
+    workspace, vault, placed, name, asked
+):
+    """A symbol can have an empty field for the footprint or no such field."""
+    source = _borrow(workspace, asked, workspace.machine)
     workspace.footprint(workspace.machine / "Pads.pretty", "SO8", OTHER_PAD)
     parts = "".join(
         f'(symbol (lib_id "Parts:A") (property "Reference" "U{number}")'
@@ -670,9 +676,11 @@ def test_the_footprint_that_only_the_design_names_comes_along(workspace, vault, 
     result = plan_sprout(chosen, vault)
     result.plan.apply()
     assert [(item.asked, item.name) for item in result.footprints] == [("", name)]
-    assert _part("A", name) in (vault / "Parts.kicad_sym").read_text()
+    [copy] = held_definitions((vault / "Parts.kicad_sym").read_text(), vault).values()
+    assert own_footprint(copy) == name
     assert (vault / "Parts.pretty/SOT.kicad_mod").is_file() == bool(name)
-    assert _part("A", "") in source.read_text()
+    assert _part("A", asked) in source.read_text()
+    assert plan_sprout(choose_source(workspace.root, "A"), vault).plan.changes == []
 
 
 @pytest.mark.parametrize(

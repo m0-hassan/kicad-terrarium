@@ -111,7 +111,8 @@ def test_a_derived_symbol_is_drawn_like_its_parent_and_keeps_its_own_words():
         "Parent",
         fields='(property "Footprint" "Lib:SO-8") (property "Description" "An old part")',
     )
-    child = '(symbol "Chip" (extends "Parent") (property "Description" "A new part"))'
+    blank = '(property "Footprint" "") (property "Description" "A new part")'
+    child = f'(symbol "Chip" (extends "Parent") {blank})'
     found = sketch(parent, child)
     assert (found.description, found.footprint, found.pin_count) == ("A new part", "Lib:SO-8", 6)
     assert drawn(found) == drawn(sketch(parent, name="Parent"))
