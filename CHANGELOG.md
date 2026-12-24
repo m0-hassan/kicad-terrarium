@@ -66,8 +66,9 @@ can use it.
 - `docs/ci.md` has a GitHub Actions workflow that checks a project on every push, and
   `docs/jlc2kicad.md` shows how to use parts from JLC2KiCad.
 - `kt browse` has a new look. It draws the selected part with its pin names and numbers, and
-  says what the library says about it. The search shows results while you type. A fern moves in
-  the wind beside the list; `"fern": false` in the settings takes it out.
+  says what the library says about it and whether its footprint and 3D model come along. The
+  search shows results while you type. A fern moves in the wind beside the list; `"fern": false`
+  in the settings takes it out.
 - `kt` without a command shows the first steps, and a fern grows over its name. Any key ends the
   movement. Where text can't move, or `"fern": false` is set, it is a still picture.
 - Results are easier to read. The verdict comes first, then short lists that name each thing once,

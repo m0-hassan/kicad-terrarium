@@ -94,7 +94,7 @@ class ModelCopies(ABC):
         if is_embedded_model_path(written):
             return written
         validate_library_nickname(group)
-        kicads = self._kicads_own(written, beside)
+        kicads = self.kicads_own(written, beside)
         if kicads is not None:
             return kicads
         model = self._find(written, beside)
@@ -110,13 +110,30 @@ class ModelCopies(ABC):
         """Whether a path leads to no file here, and KiCad doesn't bring the model either."""
         return (
             not is_embedded_model_path(written)
-            and self._kicads_own(written, beside) is None
+            and self.kicads_own(written, beside) is None
             and self._find(written, beside) is None
         )
 
+    def kicads_own(self, written: str, beside: Path) -> str | None:
+        """The path of a model that everybody has with KiCad, or None for any other.
+
+        KiCad tries its own folder last of all for a relative path.
+        """
+        path = fill_in(written, self.origin.setup.text_variables.get)
+        if is_stock_model_path(path):
+            return path if self.stock.classify(path) is not StockModel.CUSTOM else None
+        path = path.replace("\\", "/")
+        if path.startswith(("/", "$", "~")):
+            return None
+        if any(place.is_file() for place in self.origin.places(path, beside)):
+            return None
+        path = self.stock.below(path.removeprefix("./"))
+        known = {StockModel.SHIPPED, StockModel.NAMED}
+        return path if self.stock.classify(path) in known else None
+
     def content_at_source(self, written: str, beside: Path) -> bytes | None:
         """The model behind a path of the original footprint, unless it is lost or KiCad's own."""
-        if self._kicads_own(written, beside) is not None:
+        if self.kicads_own(written, beside) is not None:
             return None
         model = self._find(written, beside)
         return self.plan.read_bytes(model) if model is not None else None
@@ -141,23 +158,6 @@ class ModelCopies(ABC):
         for place, content in sorted(self._copies.items()):
             self.plan.write(place, content, "copy a 3D model")
         return len(self.plan.changes) - before
-
-    def _kicads_own(self, written: str, beside: Path) -> str | None:
-        """The path of a model that everybody has with KiCad, or None for any other.
-
-        KiCad tries its own folder last of all for a relative path.
-        """
-        path = fill_in(written, self.origin.setup.text_variables.get)
-        if is_stock_model_path(path):
-            return path if self.stock.classify(path) is not StockModel.CUSTOM else None
-        path = path.replace("\\", "/")
-        if path.startswith(("/", "$", "~")):
-            return None
-        if any(place.is_file() for place in self.origin.places(path, beside)):
-            return None
-        path = self.stock.below(path.removeprefix("./"))
-        known = {StockModel.SHIPPED, StockModel.NAMED}
-        return path if self.stock.classify(path) in known else None
 
     def _find(self, written: str, beside: Path) -> Path | None:
         """The file KiCad loads for a model path, or None when there is none.

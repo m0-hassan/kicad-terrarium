@@ -8,7 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
-from kicad_terrarium.core.companions import Companion, State
+from kicad_terrarium.core.companions import Companion, Preview, Previews, State
 from kicad_terrarium.core.config import Config
 from kicad_terrarium.core.library import choose_source, find_symbol_sources
 from kicad_terrarium.core.sources import WorkflowError
@@ -664,12 +664,74 @@ def test_the_footprint_that_only_the_design_names_comes_along(workspace, vault, 
     )
     workspace.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:A")) {parts})')
 
-    result = plan_sprout(choose_source(workspace.root, "A"), vault)
+    chosen = choose_source(workspace.root, "A")
+    seen = Previews(chosen.library).look("A", "")
+    assert seen == (Preview(State.COPIED, "SOT", 1) if name else Preview(State.NONE))
+    result = plan_sprout(chosen, vault)
     result.plan.apply()
     assert [(item.asked, item.name) for item in result.footprints] == [("", name)]
     assert _part("A", name) in (vault / "Parts.kicad_sym").read_text()
     assert (vault / "Parts.pretty/SOT.kicad_mod").is_file() == bool(name)
     assert _part("A", "") in source.read_text()
+
+
+SHIPPED = "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-6.step"
+NEVER_DRAWN = "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/Diodes_SOT-553.step"
+
+
+@pytest.mark.parametrize(
+    ("body", "model"),
+    [
+        (_model("../Parts.3dshapes/SOT.step"), State.COPIED),
+        (_model("kicad-embed://SOT.step"), State.COPIED),
+        (_model(SHIPPED) + _model("../Parts.3dshapes/SOT.step"), State.COPIED),
+        (_model(SHIPPED), State.KICADS),
+        (_model(NEVER_DRAWN), State.NONE),
+        (PAD + PAD + PAD.replace('"1"', '""'), State.NONE),
+        (_model("/gone/SOT.step") + _model(SHIPPED), State.MISSING),
+    ],
+)
+def test_a_look_ahead_says_what_a_copy_will_bring(source, vault, workspace, body, model):
+    workspace.footprint(source.parent / "Parts.pretty", "SOT", body)
+    [chosen] = find_symbol_sources(source, "A")
+    before = _files(workspace.machine)
+    seen = Previews(chosen.library).look("A", "Parts:SOT")
+    assert seen == Preview(State.COPIED, "SOT", 1, model)
+    assert _files(workspace.machine) == before
+    [copied] = _sprout(source, vault).footprints
+    assert copied.state is State.COPIED
+    assert bool(copied.missing_models) == (model is State.MISSING)
+    assert bool(copied.kicad_models and not copied.models) == (
+        model is State.KICADS or model is State.MISSING
+    )
+
+
+def test_a_body_that_kicad_11_draws_itself_is_a_model_too(source, workspace):
+    workspace.footprint(source.parent / "Parts.pretty", "SOT", f"{PAD} (model (type extruded))")
+    [chosen] = find_symbol_sources(source, "A")
+    assert Previews(chosen.library).look("A", "Parts:SOT").model is State.COPIED
+
+
+@pytest.mark.parametrize("asked", ["", "~", "N/A", "Parts:a/b"])
+def test_a_look_ahead_at_a_part_without_a_footprint(source, asked):
+    [chosen] = find_symbol_sources(source, "A")
+    assert Previews(chosen.library).look("A", asked) == Preview(State.NONE)
+
+
+def test_a_look_ahead_at_kicads_own_and_at_a_lost_footprint(source, workspace, monkeypatch):
+    [chosen] = find_symbol_sources(source, "A")
+    look = Previews(chosen.library).look
+    assert look("A", KICADS) == Preview(State.KICADS, "SOT-23-6", None, State.KICADS)
+    assert look("A", "Lost:QFN") == Preview(State.MISSING, "QFN")
+
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(workspace.machine / "share"))
+    library, _colon, name = KICADS.partition(":")
+    folder = workspace.machine / f"share/footprints/{library}.pretty"
+    workspace.table((library, folder, ""), kind="fp", where="machine")
+    for path, model in ((SHIPPED, State.KICADS), (NEVER_DRAWN, State.NONE)):
+        workspace.footprint(folder, name, _model(path))
+        seen = Previews(chosen.library).look("A", KICADS)
+        assert seen == Preview(State.KICADS, "SOT-23-6", 1, model)
 
 
 def test_a_part_from_a_subfolder_gets_the_first_name_of_its_library_back(workspace, vault):

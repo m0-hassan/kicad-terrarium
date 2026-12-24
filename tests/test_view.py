@@ -5,16 +5,19 @@ import pytest
 
 from kicad_terrarium.commands.view import (
     View,
+    _companions,
     _paint,
     _press,
     _read_key,
     compose,
 )
 from kicad_terrarium.core.browse import Browser, Item, Screen
+from kicad_terrarium.core.companions import Preview, State
 from kicad_terrarium.core.fern import Breeze
 from kicad_terrarium.core.library import LibrarySource, SymbolSource
 from kicad_terrarium.core.page import LEAF, STRONG, Page
 
+SHIPPED = "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-6.step"
 CHIP = """(symbol "SHT41"
     (property "Footprint" "Sensors:DFN-4")
     (property "Description" "Humidity and temperature sensor with a long story about itself")
@@ -104,6 +107,40 @@ def test_every_part_has_its_place_so_that_nothing_jumps(browser, view, workspace
         words = min(r for c, r in places(page, STRONG) if c > 41 and 0 < r < 29)
         found.append((view.pose, words, places(page, 4)))
     assert found[0] == found[1]
+
+
+@pytest.mark.parametrize(
+    ("footprint", "body", "words"),
+    [
+        ("sensors:DFN-4", '(pad "1" smd rect) (model "DFN-4.step")', "1 pad, 3D model included"),
+        ("sensors:DFN-4", '(pad "1" smd rect) (pad "2" smd rect)', "2 pads, no 3D model"),
+        ("sensors:DFN-4", '(model "gone.step")', "0 pads, 3D model isn't here"),
+        ("sensors:DFN-4", f'(model "{SHIPPED}")', "0 pads, 3D model from KiCad"),
+        ("Package_TO_SOT_SMD:SOT-23-6", "", "comes with KiCad"),
+        ("sensors:QFN-9", "", "footprint isn't here"),
+        ("~", "", None),
+        ("sensors:DFN-4", '(pad "1"', None),
+    ],
+)
+def test_one_line_says_what_comes_along(view, workspace, tmp_path, footprint, body, words):
+    folder = workspace.footprint(tmp_path / "sensors.pretty", "DFN-4", body).parent
+    (folder / "DFN-4.step").write_text("a model")
+    chip = CHIP.replace("Sensors:DFN-4", footprint)
+    library = LibrarySource("sensors", (workspace.library(tmp_path / "sensors.kicad_sym", chip),))
+    part = Item("SHT41", action=nothing, part=SymbolSource("SHT41", library))
+    page = compose(Browser(Screen("", [part])), view, 80, 24)
+    caption = [line[34:63].strip() for line in page.text().splitlines()[-7:-2]]
+    name = "no footprint" if footprint == "~" else footprint.partition(":")[2]
+    assert caption[:2] == ["SHT41", f"2 pins  {name}"]
+    assert caption[2] == (words or "Humidity and temperature")
+
+
+def test_kicads_own_footprint_says_so_and_a_long_line_goes_on_below():
+    seen = Preview(State.KICADS, "LQFP-144", 144, State.KICADS)
+    assert _companions(seen, 29) == ["144 pads, comes with KiCad"]
+    undrawn = Preview(State.KICADS, "LQFP-144", 144, State.NONE)
+    assert _companions(undrawn, 40) == ["144 pads, no 3D model in KiCad"]
+    assert _companions(undrawn, 29) == ["144 pads, no 3D model in", "KiCad"]
 
 
 def test_a_part_without_a_drawing_still_has_its_words(browser, view):

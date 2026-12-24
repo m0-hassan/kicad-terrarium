@@ -249,6 +249,11 @@ tables. `LibrarySource.used_in` remembers that project, because its tables and p
 footprint and the 3D models too. `list` and `browse` leave borrowed parts out: they would have to
 read every sheet of every project before they show anything.
 
+**Before a copy.** `Previews` tells `browse` what a part would bring along. It asks the same
+`FootprintFinder` and `ModelCopies` as a copy does, but only about the selected part, which takes
+a few milliseconds. What it can't find out, such as a footprint that is damaged, it leaves out,
+because the copy says it with the reason.
+
 **Paths of the source.** The model paths in a footprint only have a meaning where the footprint
 comes from: with that project's folder and text variables. `Origin` carries this setup. Never expand
 them with the setup of the destination.

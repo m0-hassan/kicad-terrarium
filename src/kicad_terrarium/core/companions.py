@@ -19,6 +19,7 @@ from kicad_terrarium.core.footprints import (
     is_embedded_model_path,
     is_stock_model_path,
     model_words,
+    pad_names,
     read_footprint,
     rewrite_model_paths,
 )
@@ -29,11 +30,12 @@ from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS
 from kicad_terrarium.core.library import LibrarySource
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.model_files import StockModel
 from kicad_terrarium.core.portable import are_twins, existing_spelling
 from kicad_terrarium.core.project import read_sheet_tree, root_sheet_of
 from kicad_terrarium.core.resolve import resolve_library_details
-from kicad_terrarium.core.seal_models import ModelCopies, Origin
-from kicad_terrarium.core.sexpr import SExprError, apply_replacements
+from kicad_terrarium.core.seal_models import ModelCopies, Origin, SealedModels
+from kicad_terrarium.core.sexpr import Node, SExprError, apply_replacements
 from kicad_terrarium.core.sources import WorkflowError
 from kicad_terrarium.core.stock import stock_libraries
 from kicad_terrarium.core.tables import validate_library_nickname
@@ -196,6 +198,63 @@ class FootprintFinder:
             yield registered.path
         if copy:
             yield copy.path
+
+
+@dataclass(frozen=True)
+class Preview:
+    """What would come along with a symbol that nobody has copied yet.
+
+    ``pads`` counts each number once, like the pins of a symbol. It is None if there is no
+    file to count in. ``model`` says the same about the 3D model as ``footprint`` about the
+    footprint.
+    """
+
+    footprint: State
+    name: str = ""
+    pads: int | None = None
+    model: State = State.NONE
+
+
+class Previews:
+    """Looks up what the symbols of one library would bring along, one symbol at a time."""
+
+    def __init__(self, library: LibrarySource) -> None:
+        plan = OperationPlan(library.files[0].parent)
+        self.finder = FootprintFinder(library, plan)
+        self.models = SealedModels(self.finder.origin, plan, self.finder.kicad)
+
+    def look(self, symbol: str, asked: str) -> Preview:
+        """What is behind the footprint that a symbol or its parent asks for."""
+        named = _named(asked if asked not in {"", "~"} else self.finder.chosen_for(symbol))
+        if named is None:
+            return Preview(State.NONE)
+        library, name = named
+        if self.finder.comes_with_kicad(library, name):
+            known = self.finder.tables.libraries.get(library)
+            if known is None:
+                return Preview(State.KICADS, name, None, State.KICADS)
+            return self._read(State.KICADS, known.path / f"{name}.kicad_mod")
+        file = self.finder.find(library, name)
+        return Preview(State.MISSING, name) if file is None else self._read(State.COPIED, file)
+
+    def _read(self, state: State, file: Path) -> Preview:
+        footprint = read_footprint(read_utf8(file))
+        model = self._model(footprint, file.parent)
+        return Preview(state, file.stem, len(pad_names(footprint)), model)
+
+    def _model(self, footprint: Node, beside: Path) -> State:
+        """What would become of the 3D models. One that isn't here matters more than the others.
+
+        KiCad 11 can draw a body itself, which is a model without a file.
+        """
+        models = [word.text for word in model_words(footprint)]
+        if any(self.models.is_lost(model, beside) for model in models):
+            return State.MISSING
+        kicads = [self.models.kicads_own(model, beside) for model in models]
+        if None in kicads or len(models) < len(footprint.all("model")):
+            return State.COPIED
+        classes = {self.models.stock.classify(model) for model in kicads if model is not None}
+        return State.KICADS if classes - {StockModel.NAMED} else State.NONE
 
 
 def _alike(first: str, second: str) -> bool:

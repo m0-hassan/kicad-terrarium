@@ -12,6 +12,7 @@ from typing import Any
 
 from kicad_terrarium.core import sketch_pieces as tones
 from kicad_terrarium.core.browse import Action, Browser, Screen
+from kicad_terrarium.core.companions import Preview, Previews, State
 from kicad_terrarium.core.config import Theme
 from kicad_terrarium.core.fern import Breeze, Pose, Room, draw_fern, root_column, stand
 from kicad_terrarium.core.library import SymbolSource, source_definitions
@@ -28,6 +29,12 @@ _UNCUT = 200
 _PAUSE_AFTER = 90.0
 _FRAME = 100
 _STYLES = {tones.LINE: QUIET, tones.PIN: PIN, tones.NUMBER: QUIET, tones.NAME: PLAIN}
+_MODELS = {
+    State.COPIED: "3D model included",
+    State.KICADS: "3D model from KiCad",
+    State.MISSING: "3D model isn't here",
+    State.NONE: "no 3D model",
+}
 
 
 class TerminalError(RuntimeError):
@@ -61,6 +68,7 @@ class View:
 
 
 _definitions = lru_cache(maxsize=4)(source_definitions)
+_previews = lru_cache(maxsize=4)(Previews)
 
 
 @lru_cache(maxsize=64)
@@ -175,15 +183,39 @@ class _Shown:
     room: Room
 
 
+def _preview(part: SymbolSource, sketch: Sketch) -> Preview | None:
+    """What the part brings along. If kt can't find that out, copying it says why."""
+    try:
+        return _previews(part.library).look(part.symbol, sketch.footprint)
+    except (OSError, ValueError):
+        return None
+
+
+def _companions(preview: Preview | None, wide: int) -> list[str]:
+    """What the footprint is like and whether there is a 3D model, in one line if it fits."""
+    if preview is None or preview.footprint is State.NONE:
+        return []
+    if preview.footprint is State.MISSING:
+        return ["footprint isn't here"]
+    model = _MODELS[preview.model]
+    if preview.footprint is State.KICADS:
+        model = f"{model} in KiCad" if preview.model is State.NONE else "comes with KiCad"
+    pads = [counted(preview.pads, "pad")] if preview.pads is not None else []
+    return textwrap.wrap(", ".join([*pads, model]), wide)
+
+
 def _words(part: SymbolSource, sketch: Sketch, wide: int, high: int) -> list[tuple[str, int]]:
-    """Name, pins, footprint and as much of the description as fits."""
+    """Name, pins, footprint, what comes along, and as much of the description as fits."""
     facts = counted(sketch.pin_count, "pin")
     if sketch.units > 1:
         facts += "  " + counted(sketch.units, "unit")
-    footprint = sketch.footprint.rpartition(":")[2] or "no footprint"
+    preview = _preview(part, sketch)
+    named = preview.name if preview is not None else sketch.footprint.rpartition(":")[2]
+    footprint = named or "no footprint"
     ends = [f"{facts}  {footprint}"]
     if len(ends[0]) > wide:
         ends = [facts, footprint]
+    ends += _companions(preview, wide)
     about = textwrap.wrap(sketch.description, wide)
     most = max(0, high - 1 - len(ends))
     if len(about) > most > 0:
