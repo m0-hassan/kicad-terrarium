@@ -779,7 +779,8 @@ def test_a_library_on_somebody_elses_computer_leaves_the_table(workspace, place)
     workspace.table(("Pads", f"{place}/Pads.pretty", ""), kind="fp")
     workspace.board.write_text("(kicad_pcb)")
     workspace.sheet("Mine:A", footprint="Pads:SOT")
-    _refused(workspace, f"registers Pads at {re.escape(place)}.Pads.pretty, which doesn't exist")
+    shown = re.sub(r"[/\\]", lambda _slash: r"[/\\]", place)
+    _refused(workspace, rf"registers Pads at (\w:)?{shown}.Pads.pretty, which doesn't exist")
 
 
 def test_a_library_that_leaves_the_projects_table_is_named(workspace):
