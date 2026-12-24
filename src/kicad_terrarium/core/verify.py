@@ -28,14 +28,13 @@ from kicad_terrarium.core.footprints import (
     linked_library,
     model_words,
     read_board,
-    read_footprint,
 )
 from kicad_terrarium.core.formats import (
     BOARD_VERSIONS,
     SYMBOL_LIBRARY_VERSIONS,
-    check_footprint,
     kicad_for_schematic,
     kicad_needed,
+    read_module,
 )
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
@@ -60,7 +59,7 @@ from kicad_terrarium.core.project import (
     root_to_check,
     text_variables,
 )
-from kicad_terrarium.core.sexpr import Node, parse
+from kicad_terrarium.core.sexpr import Node
 from kicad_terrarium.core.stock import stock_libraries, stock_name
 from kicad_terrarium.core.tables import (
     KICAD_TYPE,
@@ -470,10 +469,7 @@ class _Verifier:
     def _read_module(self, path: Path) -> Node | None:
         """A footprint file. KiCad drops the whole library when it can't read one."""
         try:
-            text = read_utf8(path)
-            footprint = read_footprint(text)
-            version = file_version(parse(text))
-            check_footprint(footprint, version)
+            footprint, version = read_module(read_utf8(path))
         except (OSError, ValueError) as error:
             self.note("invalid-footprint", f"cannot read footprint {path.name}: {error}", path)
             return None

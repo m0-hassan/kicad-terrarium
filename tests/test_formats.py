@@ -1,11 +1,19 @@
+import re
+
 import pytest
 
+from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.formats import (
     _RULES,
+    BOARD_VERSIONS,
     changed_reading,
+    kicad_needed,
     library_version_for,
+    read_module,
+    read_symbol_library,
     unsupported_feature,
 )
+from kicad_terrarium.core.sexpr import SExprError
 
 OVERBAR = '(symbol "A" (property "Value" "~RESET~"))'
 BLANK = '(symbol "A" (symbol "A_1_1" (pin (name "~") (number "1"))))'
@@ -14,6 +22,48 @@ ARC = '(symbol "A" (symbol "A_0_1" (arc (start {}) (mid {}) (end {}))))'
 WIDE_ARC = ARC.format("1 0", "-1 0", "0 -1")
 NARROW_ARC = ARC.format("1 0", "0.7071 0.7071", "0 1")
 BOLD = '(symbol "A" (text "x" (effects (font (size 1 1) (thickness 0.2) (bold yes)))))'
+
+SYMBOLS = '(kicad_symbol_lib (version 20241209) (generator "a") {})'
+FOOTPRINT = '(footprint "F" (version 20241229) (generator "a") (layer "F.Cu") {})'
+PAD = "(pad {} (at 0 0) (size 1 1) (drill 1) (layers *.Cu))"
+MODEL = "(model {} (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))"
+READABLE = [
+    SYMBOLS.format('(symbol "A" (symbol "A_0_1") (symbol "A_12_2"))'),
+    SYMBOLS.format('(symbol "old:A" (symbol "A_1_1"))'),
+    SYMBOLS.format('(symbol "A{slash}B" (symbol "A/B_1_1"))'),
+    SYMBOLS.format('(symbol "A" (pin_names (offset 1) hide) (pin_numbers (hide yes)))'),
+    SYMBOLS.format('(symbol "A")') + ' (symbol "B"))',
+    FOOTPRINT.format(PAD.format('"" np_thru_hole circle') + PAD.format("A1 thru_hole custom")),
+    FOOTPRINT.format(MODEL.format('"a.step"')) + "\n)",
+    FOOTPRINT.replace("20241229", "2.02412e+07").format(""),
+]
+UNREADABLE = {
+    SYMBOLS.format('(symbol "old:A" (symbol "old:A_1_1"))'): "a unit called 'old:A_1_1'",
+    SYMBOLS.format('(symbol "A" (symbol "A_1"))'): "a unit called 'A_1'",
+    SYMBOLS.format('(symbol "A" (symbol "B_1_1"))'): "a unit called 'B_1_1'",
+    SYMBOLS.format('(symbol "A" (pin_numbers (offset 1)))'): "(offset ...) form in pin_numbers",
+    FOOTPRINT.format(PAD.format("smd rect")): "the pad (smd rect ...)",
+    FOOTPRINT.format(PAD.format('"" smd')): 'the pad ("" smd ...)',
+    FOOTPRINT.format(PAD.format("1 smd round")): "the pad (1 smd round ...)",
+    FOOTPRINT.format(PAD.format('1 "smd" rect')): "the pad (1 smd rect ...)",
+    FOOTPRINT.format(MODEL.format("")): "a 3D model without a path",
+}
+
+
+@pytest.mark.parametrize("text", READABLE)
+def test_a_library_file_that_kicad_loads_is_accepted(text):
+    read_module(text) if text.startswith("(footprint") else symbol_definitions(text)
+
+
+@pytest.mark.parametrize(("text", "reason"), UNREADABLE.items())
+def test_a_library_file_that_kicad_refuses_is_refused_with_the_reason(text, reason):
+    with pytest.raises(SExprError, match=re.escape(reason)):
+        read_module(text) if text.startswith("(footprint") else read_symbol_library(text)
+
+
+def test_an_extruded_body_needs_kicad_11_whatever_version_the_file_gives():
+    _footprint, version = read_module(FOOTPRINT.format("(model (type extruded))"))
+    assert kicad_needed(version, BOARD_VERSIONS) == 11
 
 
 @pytest.mark.parametrize(

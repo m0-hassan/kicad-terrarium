@@ -18,13 +18,15 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 
-from kicad_terrarium.core.discover import file_version, read_schematic
+from kicad_terrarium.core.discover import file_version, own_name, read_schematic, symbol_name
+from kicad_terrarium.core.footprints import read_footprint
 from kicad_terrarium.core.sexpr import Node, SExprError, parse
 
 SYMBOL_LIBRARY_VERSIONS = {10: 20251024, 11: 20261130}
 SCHEMATIC_VERSIONS = {10: 20260306, 11: 20261130}
 BOARD_VERSIONS = {10: 20260206, 11: 20261031}
 NEWEST_KNOWN_VERSION = SYMBOL_LIBRARY_VERSIONS[11]
+_FIRST_EXTRUDED_BODY = 20260410
 _LIBRARY_VERSIONS_OF_SCHEMATICS = {20211123: 20211014, 20230121: 20220914, 20250114: 20241209}
 
 _DRAWING = frozenset(
@@ -48,6 +50,10 @@ _FOOTPRINT_FORMS = frozenset(
     "embedded_files component_classes variant custom_property".split()
 )
 
+_PIN_FORMS = {"pin_names": frozenset({"offset", "hide"}), "pin_numbers": frozenset({"hide"})}
+_PAD_KINDS = frozenset("thru_hole smd connect np_thru_hole non_component".split())
+_PAD_SHAPES = frozenset("circle rect oval trapezoid roundrect custom".split())
+_UNIT_AND_BODY = re.compile(r"\d+_\d+")
 _ALTERNATE_BODY = re.compile(r"_\d+_([2-9]|\d\d+)$")
 
 _UNSUPPORTED = {
@@ -96,6 +102,28 @@ def _refuse_unknown_forms(owner: Node, known: frozenset[str], place: str) -> Non
         raise SExprError(f"KiCad can't read the ({unknown} ...) form in {place}")
 
 
+def _check_symbol(symbol: Node) -> None:
+    """Raise when KiCad couldn't load a library because of this symbol.
+
+    KiCad takes the number of a unit and of its body style out of the unit's name, which has
+    to start with the name of the symbol.
+    """
+    if symbol.text() is None:
+        raise SExprError("a symbol in the library has no name")
+    name = own_name(symbol)
+    _refuse_unknown_forms(symbol, _SYMBOL_FORMS, f"the symbol {name}")
+    for pins in symbol.all(*_PIN_FORMS):
+        _refuse_unknown_forms(pins, _PIN_FORMS[pins.head], f"{pins.head} of the symbol {name}")
+    for unit in symbol.all("symbol"):
+        _refuse_unknown_forms(unit, _UNIT_FORMS, f"the symbol {name}")
+        called = symbol_name(unit.text() or "")
+        if not (called.startswith(name) and _UNIT_AND_BODY.fullmatch(called[len(name) + 1 :])):
+            raise SExprError(
+                f"KiCad can't read the symbol {name}: it has a unit called {called!r}, and not "
+                f"{name}_1_1 or the like"
+            )
+
+
 def read_symbol_library(text: str) -> Node:
     """A ``.kicad_sym`` file, checked the way KiCad checks it before using any of it."""
     root = parse(text, "kicad_symbol_lib")
@@ -104,21 +132,42 @@ def read_symbol_library(text: str) -> Node:
     kicad_needed(file_version(root), SYMBOL_LIBRARY_VERSIONS)
     _refuse_unknown_forms(root, _LIBRARY_FORMS, "a symbol library")
     for symbol in root.all("symbol"):
-        name = symbol.text()
-        if name is None:
-            raise SExprError("a symbol in the library has no name")
-        _refuse_unknown_forms(symbol, _SYMBOL_FORMS, f"the symbol {name}")
-        for unit in symbol.all("symbol"):
-            _refuse_unknown_forms(unit, _UNIT_FORMS, f"the symbol {name}")
+        _check_symbol(symbol)
     return root
 
 
-def check_footprint(footprint: Node, version: int) -> None:
-    """Raise when KiCad couldn't load a footprint file with this content."""
+def _check_pad(pad: Node) -> None:
+    """Raise unless a pad has a number, a kind and a shape. KiCad never quotes the last two."""
+    _number, *known = [*pad.words[:3], None, None, None][:3]
+    for word, choices in zip(known, (_PAD_KINDS, _PAD_SHAPES), strict=True):
+        if word is None or word.quoted or word.text not in choices:
+            written = " ".join(word.text or '""' for word in pad.words[:3])
+            raise SExprError(
+                f"KiCad can't read the pad ({written} ...), which needs a number, a kind such as "
+                "smd, and a shape such as rect"
+            )
+
+
+def read_module(text: str) -> tuple[Node, int]:
+    """A ``.kicad_mod`` file, checked the way KiCad checks it, and its format version.
+
+    Some files give an older version than their content needs.
+    """
+    footprint = read_footprint(text)
+    version = file_version(parse(text))
     if footprint.text() is None:
         raise SExprError("the footprint has no name")
     kicad_needed(version, BOARD_VERSIONS)
     _refuse_unknown_forms(footprint, _FOOTPRINT_FORMS, "a footprint")
+    for pad in footprint.all("pad"):
+        _check_pad(pad)
+    for model in footprint.all("model"):
+        if model.words:
+            continue
+        if model.first("type") is None:
+            raise SExprError("KiCad can't read a 3D model without a path")
+        version = max(version, _FIRST_EXTRUDED_BODY)
+    return footprint, version
 
 
 def unsupported_feature(text: str) -> str | None:

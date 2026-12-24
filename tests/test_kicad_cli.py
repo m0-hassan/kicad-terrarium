@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 import pytest
+from test_formats import READABLE, UNREADABLE
 
 from kicad_terrarium.core.extract import extends_closure, symbol_blocks
 from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fingerprint
@@ -243,6 +244,23 @@ def test_kicad_and_verify_follow_a_path_to_a_3d_model_in_the_same_way(kicad, wir
     assert len(reported) == len(LOST)
     for path in LOST:
         assert any(message.endswith(f": {path}") for message in reported)
+
+
+def test_kicad_and_kt_can_read_the_same_library_files(kicad, tmp_path):
+    loaded = []
+    for number, text in enumerate([*READABLE, *UNREADABLE]):
+        kind = "fp" if text.startswith("(footprint") else "sym"
+        library = tmp_path / f"{number}.kicad_sym"
+        if kind == "fp":
+            library = tmp_path / f"{number}.pretty"
+            library.mkdir()
+        (library / "F.kicad_mod" if kind == "fp" else library).write_text(text)
+        try:
+            kicad.run(kind, "upgrade", "--force", library)
+        except subprocess.CalledProcessError:
+            continue
+        loaded.append(text)
+    assert loaded == READABLE
 
 
 @pytest.mark.parametrize(

@@ -10,9 +10,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.discover import file_version, symbol_name
+from kicad_terrarium.core.discover import file_version, own_name, symbol_name
 from kicad_terrarium.core.formats import changed_reading, read_symbol_library
-from kicad_terrarium.core.sexpr import Node, SExprError, apply_replacements, parse
+from kicad_terrarium.core.sexpr import SExprError, apply_replacements, parse
 
 DEFAULT_VERSION = "20251024"
 
@@ -45,17 +45,11 @@ class SymbolDefinition:
         return changed_reading(older.block, int(older.version), int(newer.version)) is None
 
 
-def _own_name(symbol: Node) -> str:
-    """Libraries rescued by KiCad 5 write ``library:NAME``, and KiCad drops that prefix."""
-    written = symbol_name(symbol.words[0].text)
-    return written.partition(":")[2] or written
-
-
 def symbol_blocks(lib_text: str) -> dict[str, str]:
     """Top-level (symbol "NAME" ...) blocks, byte-for-byte, keyed by name."""
     blocks: dict[str, str] = {}
     for symbol in read_symbol_library(lib_text).all("symbol"):
-        name = _own_name(symbol)
+        name = own_name(symbol)
         block = lib_text[symbol.start : symbol.end]
         if name in blocks and blocks[name] != block:
             raise SymbolConflictError(f"conflicting definitions for symbol {name!r}")
@@ -184,7 +178,7 @@ def replace_symbols(lib_text: str, changed: Mapping[str, SymbolDefinition]) -> s
         [
             (symbol.start, symbol.end, changed[name].block)
             for symbol in symbols
-            if (name := _own_name(symbol)) in changed
+            if (name := own_name(symbol)) in changed
         ],
     )
 

@@ -8,6 +8,7 @@ KiCad's reader, ``sch_io_kicad_sexpr_parser.cpp``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Iterator
 
 from kicad_terrarium.core.models import FootprintId, PlacedSymbol, SymbolId
@@ -22,16 +23,21 @@ from kicad_terrarium.core.sexpr import (
 
 FIRST_LITERAL_TILDE = 20250318
 _SHEET_FILE_FIELDS = {"sheetfile", "sheet file"}
+_WHOLE_NUMBER = re.compile(r"\d+")
 
 
 def file_version(root: Node) -> int:
-    """The ``(version N)`` of a KiCad document, or 0 when it has none."""
+    """The ``(version N)`` of a KiCad document, or 0 when it has none.
+
+    KiCad reads the digits at its start, so ``2.02412e+07`` is version 2.
+    """
     value = root.value_of("version")
     if value is None:
         return 0
-    if not value.isdigit():
+    digits = _WHOLE_NUMBER.match(value)
+    if digits is None:
         raise SExprError(f"invalid format version: {value!r}")
-    return int(value)
+    return int(digits[0])
 
 
 def read_schematic(text: str) -> Node:
@@ -41,6 +47,15 @@ def read_schematic(text: str) -> Node:
 def symbol_name(written: str) -> str:
     """A symbol name or ID as KiCad compares it; older files escape the slash."""
     return written.replace("{slash}", "/")
+
+
+def own_name(symbol: Node) -> str:
+    """The name of a symbol in a library.
+
+    Libraries rescued by KiCad 5 write ``library:NAME``, and KiCad drops that prefix.
+    """
+    written = symbol_name(symbol.words[0].text)
+    return written.partition(":")[2] or written
 
 
 def is_hidden(item: Node) -> bool:

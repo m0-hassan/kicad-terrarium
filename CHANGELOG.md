@@ -78,8 +78,9 @@ can use it.
 
 ### `verify` and `audit` now catch
 
-- library tables and libraries that KiCad drops: one unreadable file in a library folder, a
-  missing or unknown format version, a wrong library type, a row that is switched off;
+- library tables and libraries that KiCad drops: one unreadable file in a library folder, such as
+  a footprint with a pad that has no number, a missing or unknown format version, a wrong library
+  type, a row that is switched off;
 - paths that only work on this computer: absolute ones, relative ones in a library table, links
   that leave the project, variables that others don't have, and names whose upper and lower case
   differ from the file;
@@ -145,6 +146,7 @@ can use it.
 - `audit` says once what several parts or sheets have in common, and doesn't look for lost sheets
   in the folders that KiCad 10 makes when it restores an older version.
 - An error about a damaged file names the file.
+- A file with something after its end, such as one bracket too many, is read as KiCad reads it.
 - Boards saved by KiCad 9 with teardrop settings, and symbols in libraries rescued by KiCad 5,
   can be read.
 - A `.kicad_pro` file that starts with a byte order mark can be read.

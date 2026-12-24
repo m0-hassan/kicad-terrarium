@@ -76,9 +76,8 @@ def test_comment_lines_are_skipped_without_moving_anything():
         ('(root "unterminated)', "unterminated quoted string on line 1"),
         ('(root\n "two\nlines")', "unterminated quoted string on line 2"),
         ("(root\n (open)", "starts on line 1"),
-        ("(root))", "unexpected"),
-        ("(a)(b)", "expected one root form, found 2"),
-        ("junk (a)", "unexpected text on line 1"),
+        ("junk (a)", "doesn't start with '('"),
+        (") (a)", "doesn't start with '('"),
         ("", "empty"),
         ("\ufeff(root)", "byte-order mark"),
         ("version https://git-lfs.github.com/spec/v1\noid sha256:0", "git lfs pull"),
@@ -87,6 +86,13 @@ def test_comment_lines_are_skipped_without_moving_anything():
 def test_a_document_kicad_cannot_read_is_rejected_with_the_reason(text, message):
     with pytest.raises(SExprError, match=re.escape(message)):
         parse(text)
+
+
+@pytest.mark.parametrize("rest", [")", "(b)", 'junk "', "\n(net 1) )"])
+def test_what_comes_after_the_end_is_ignored_as_in_kicad(rest):
+    root = parse(f"(root (kept)){rest}")
+    assert root.end == len("(root (kept))")
+    assert [child.head for child in root.children] == ["kept"]
 
 
 def test_forms_nothing_looks_at_are_passed_over_without_moving_the_rest():

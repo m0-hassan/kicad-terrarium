@@ -133,37 +133,34 @@ def _line(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def read_forms(text: str, *, everything: bool = False) -> list[Node]:
-    """Every top-level form in the text."""
+def _read_form(text: str, *, everything: bool) -> Node:
+    """The first form in the text. Like KiCad, this never looks at what comes after its end."""
     source = _COMMENT.sub(lambda match: " " * len(match[0]), text) if "#" in text else text
-    roots: list[Node] = []
     stack: list[Node] = []
     node: Node | None = None
     expect_head = False
     for match in (_EVERY_TOKEN if everything else _TOKEN).finditer(source):
         token = match[0]
         first = token[0]
-        if first == "(" and token != "(":
-            if node is None:
-                roots.append(Node(match.start()))
+        if node is None:
+            if token != "(":
+                break
+            node = Node(match.start())
+            expect_head = True
+        elif first == "(" and token != "(":
             expect_head = False
         elif first == "(":
             opened = Node(match.start())
-            if node is None:
-                roots.append(opened)
-            else:
-                node.children.append(opened)
-                stack.append(node)
+            node.children.append(opened)
+            stack.append(node)
             node = opened
             expect_head = True
         elif first == ")":
-            if node is None:
-                raise SExprError(f"unexpected ')' on line {_line(text, match.start())}")
             node.end = match.end()
-            node = stack.pop() if stack else None
+            if not stack:
+                return node
+            node = stack.pop()
             expect_head = False
-        elif node is None:
-            raise SExprError(f"unexpected text on line {_line(text, match.start())}")
         elif first == '"':
             if len(token) == 1:
                 raise SExprError(f"unterminated quoted string on line {_line(text, match.start())}")
@@ -185,7 +182,7 @@ def read_forms(text: str, *, everything: bool = False) -> list[Node]:
             node.words.append(Word(token, match.start(), match.end(), False))
     if node is not None:
         raise SExprError(f"unclosed form that starts on line {_line(text, node.start)}")
-    return roots
+    raise SExprError("it doesn't start with '(' as every KiCad file does")
 
 
 def _read_document(text: str, *, everything: bool = False) -> Node:
@@ -195,10 +192,7 @@ def _read_document(text: str, *, everything: bool = False) -> Node:
         raise SExprError("the file is empty")
     if text.startswith("\ufeff"):
         raise SExprError("it starts with a byte-order mark, which KiCad can't read")
-    roots = read_forms(text, everything=everything)
-    if len(roots) != 1:
-        raise SExprError(f"expected one root form, found {len(roots)}")
-    return roots[0]
+    return _read_form(text, everything=everything)
 
 
 class _RecentDocuments:

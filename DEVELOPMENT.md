@@ -163,12 +163,21 @@ source and were confirmed with `kicad-cli`:
 - The last row with a nickname wins, even when it is switched off, and a project
   row hides the global one in either case.
 - A value means the same with or without quotes.
+- KiCad stops where the first form ends. It never looks at what comes after that, such as one
+  bracket too many.
+- A version such as `2.02412e+07`, which some converters write, is version 2.
 - KiCad 9 writes `filter_ratio` in teardrop settings without its opening bracket.
   Generic parsers fail on such boards; `core.sexpr` allows that one word.
 
 `core.formats` keeps the forms each kind of library file may contain. When a new
 KiCad adds one, add it there, and run the lists against KiCad's own libraries,
 because a missing entry turns a good library into a false error.
+
+It also knows the faults inside these forms that occur in public libraries: a pad without a
+number, a kind or a known shape, a 3D model without a path, a form that doesn't belong in
+`pin_names` or `pin_numbers`, and a unit that isn't called `NAME_1_1`. KiCad itself only says that
+it can't load the library. `tests/test_formats.py` lists files that it loads and files that it
+refuses, and `tests/test_kicad_cli.py` asks KiCad about each of them.
 
 ## Symbol-library invariants
 
