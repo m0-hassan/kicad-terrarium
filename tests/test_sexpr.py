@@ -185,7 +185,7 @@ def test_a_damaged_form_does_not_make_an_outline_slow(missing):
 def test_no_code_looks_for_a_form_that_is_passed_over():
     source = Path(sexpr.__file__).parents[1]
     texts = {
-        str(path.relative_to(source)): path.read_text(encoding="utf-8")
+        path.relative_to(source).as_posix(): path.read_text(encoding="utf-8")
         for path in source.rglob("*.py")
     }
     reads_everything = {path for path, text in texts.items() if "everything=True" in text}

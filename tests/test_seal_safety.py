@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 from itertools import permutations
@@ -278,7 +279,7 @@ def test_pluck_does_not_take_over_an_unregistered_library(workspace):
     source = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
     [chosen] = find_symbol_sources(source, "A")
     before = workspace.snapshot()
-    with pytest.raises(WorkflowError, match=f"{existing} already exists"):
+    with pytest.raises(WorkflowError, match=f"{re.escape(str(existing))} already exists"):
         plan_pluck(chosen, workspace.root)
     assert workspace.snapshot() == before
 
@@ -552,7 +553,7 @@ def test_a_path_that_works_for_everybody_is_left_as_it_is(workspace, written):
     here.write_text("only here")
     workspace.board.write_text(f"""(kicad_pcb
         (footprint "Parts:Widget" (model "{written}"))
-        (footprint "Parts:Widget" (model "{here}")))""")
+        (footprint "Parts:Widget" (model "{here.as_posix()}")))""")
 
     plan = plan_seal(workspace.root).plan
     plan.apply()
@@ -597,9 +598,9 @@ def test_several_unregistered_libraries_with_one_name_are_refused(workspace):
 @pytest.mark.parametrize(
     ("row", "reason"),
     [
-        (None, "isn't registered in the project's sym-lib-table or in .*10.0/sym-lib-table"),
+        (None, "isn't registered in the project's sym-lib-table or in .*10.0.sym-lib-table"),
         ("${NOPE}/Mine.kicad_sym", "the path variable .*NOPE.* isn't defined"),
-        ("/gone/Mine.kicad_sym", "at /gone/Mine.kicad_sym, which doesn't exist"),
+        ("/gone/Mine.kicad_sym", "at .*gone.Mine.kicad_sym, which doesn't exist"),
         ("empty", "looked in .*Mine.kicad_sym"),
     ],
 )
@@ -671,7 +672,7 @@ def _borrowed_from_everywhere(workspace):
     """A project with a symbol, a footprint, and a 3D model that only this machine has."""
     symbols = workspace.library(workspace.machine / "Mine.kicad_sym", "A")
     parts = workspace.machine / "Parts.pretty"
-    workspace.footprint(parts, "Pad", f'(model "{workspace.machine}/body.step")')
+    workspace.footprint(parts, "Pad", f'(model "{workspace.machine.as_posix()}/body.step")')
     (workspace.machine / "body.step").write_text("solid")
     workspace.table(("Mine", symbols, ""))
     workspace.table(("Parts", parts, ""), kind="fp")
@@ -692,7 +693,7 @@ def test_kt_uses_the_folder_that_is_there_in_any_spelling(workspace, folder):
     assert verify_project(workspace.root).diagnostics == []
     assert plan_seal(workspace.root).plan.changes == []
     folders = [item for item in workspace.project.rglob("*") if item.is_dir()]
-    names = [str(item.relative_to(workspace.project)) for item in folders]
+    names = [item.relative_to(workspace.project).as_posix() for item in folders]
     assert folder in names and len({name.casefold() for name in names}) == len(names)
 
 

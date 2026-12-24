@@ -192,13 +192,13 @@ def test_seal_vendors_used_footprints_board_links_and_custom_models(tmp_path):
     (source / "Widget.kicad_mod").write_text(
         f'''(footprint "Widget"
           (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu" "*.Mask"))
-          (model "{model}"))'''
+          (model "{model.as_posix()}"))'''
     )
     (project / "fp-lib-table").write_text(
-        f'(fp_lib_table (lib (name "Parts")(type "KiCad")(uri "{source}")))'
+        f'(fp_lib_table (lib (name "Parts")(type "KiCad")(uri "{source.as_posix()}")))'
     )
     board = project / "board.kicad_pcb"
-    board.write_text(f'(kicad_pcb (footprint "Parts:Widget" (model "{model}")))')
+    board.write_text(f'(kicad_pcb (footprint "Parts:Widget" (model "{model.as_posix()}")))')
 
     first = plan_seal(root)
     first.plan.apply()
@@ -237,7 +237,7 @@ def test_a_missing_model_does_not_stop_the_rest_from_being_sealed(tmp_path):
     source.mkdir(parents=True)
     (source / "Widget.kicad_mod").write_text('(footprint "Widget" (model "/missing/widget.step"))')
     (project / "fp-lib-table").write_text(
-        f'(fp_lib_table (lib (name "Parts")(type "KiCad")(uri "{source}")))'
+        f'(fp_lib_table (lib (name "Parts")(type "KiCad")(uri "{source.as_posix()}")))'
     )
 
     result = plan_seal(root)
@@ -259,7 +259,9 @@ def test_seal_carries_a_custom_model_from_an_unlinked_board_footprint(tmp_path):
     source_model.write_bytes(b"VRML model")
     source_model.with_suffix(".step").write_bytes(b"STEP companion")
     board = project / "board.kicad_pcb"
-    board.write_text(f'(kicad_pcb (footprint "BoardMechanical" (model "{source_model}")))')
+    board.write_text(
+        f'(kicad_pcb (footprint "BoardMechanical" (model "{source_model.as_posix()}")))'
+    )
 
     result = plan_seal(root)
     assert (result.model_files, result.changed_model_files) == (1, 2)
@@ -287,7 +289,7 @@ def test_seal_preserves_a_project_footprint_library_and_localizes_its_model(tmp_
     external_model.parent.mkdir()
     external_model.write_bytes(b"project part model")
     module = footprint_library / "Widget.kicad_mod"
-    module.write_text(f'(footprint "Widget" (model "{external_model}"))')
+    module.write_text(f'(footprint "Widget" (model "{external_model.as_posix()}"))')
     (project / "fp-lib-table").write_text(
         '(fp_lib_table (lib (name "ProjectParts")(type "KiCad")'
         '(uri "${KIPRJMOD}/library/ProjectParts.pretty")))'

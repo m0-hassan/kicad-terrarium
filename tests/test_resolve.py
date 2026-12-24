@@ -30,7 +30,7 @@ def test_a_project_library_hides_the_global_one(workspace):
     _write(workspace.project, _row("Dev", "${KIPRJMOD}/library/Dev.kicad_sym"))
     found = _resolve(workspace)
     assert _paths(found) == {"Dev": ours}
-    assert "/nope/Ghost.kicad_sym, which doesn't exist" in found.problems["Ghost"].message
+    assert "Ghost.kicad_sym, which doesn't exist" in found.problems["Ghost"].message
 
 
 def test_nested_tables_are_followed_and_cycles_stop(workspace):

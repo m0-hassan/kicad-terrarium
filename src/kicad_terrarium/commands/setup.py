@@ -60,7 +60,10 @@ def _typed(value: str) -> str:
         with suppress(ValueError):
             words = shlex.split(value)
             return words[0] if len(words) == 1 else value
-    return value
+        return value
+    value = value.strip()
+    quoted = len(value) > 1 and value[0] == value[-1] and value[0] in "\"'"
+    return value[1:-1] if quoted else value
 
 
 def _ask(saved: Config) -> Config:

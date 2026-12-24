@@ -73,8 +73,9 @@ Why the name? A terrarium has everything it needs inside its glass.
 
 ## Install
 
-You need macOS or Linux, Python 3.10 or newer, and [pipx](https://pipx.pypa.io). kt works with
-projects of KiCad 10 and 11. Windows isn't supported yet.
+You need Python 3.10 or newer and [pipx](https://pipx.pypa.io). kt works with projects of KiCad 10
+and 11, on macOS and Linux. Windows is new: everything but `kt browse` runs there, but few people
+have tried it yet.
 
 ```bash
 pipx install kicad-terrarium

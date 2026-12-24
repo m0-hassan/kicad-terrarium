@@ -50,7 +50,7 @@ def test_the_kicad_that_saved_the_project_is_used(workspace):
     _saved_by(workspace, "11.0")
     setup = find_setup(workspace.root)
     assert setup.settings.name == "11.0"
-    assert setup.lookup("KICAD11_SYMBOL_DIR").endswith("/symbols")
+    assert Path(setup.lookup("KICAD11_SYMBOL_DIR")).name == "symbols"
 
 
 @pytest.mark.parametrize(
@@ -143,8 +143,9 @@ def test_paths_are_expanded_like_in_kicad(workspace, monkeypatch):
     monkeypatch.setenv("LOOP", "x${LOOP}")
     (workspace.project / "board.kicad_pro").write_text('{"text_variables": {"FAMILY": "rf"}}')
     setup = find_setup(workspace.root)
-    assert setup.expand("${ROOT}/${FAMILY}/$PROJECTNAME.kicad_sym") == Path(
-        "/users/me/libs/rf/board.kicad_sym"
+    assert (
+        setup.expand("${ROOT}/${FAMILY}/$PROJECTNAME.kicad_sym")
+        == Path("/users/me/libs/rf/board.kicad_sym").absolute()
     )
     assert setup.expand("${KIPRJMOD}/a.kicad_sym") == workspace.project / "a.kicad_sym"
     assert setup.expand("a.kicad_sym", Path("/base")) == Path("/base/a.kicad_sym")
@@ -200,6 +201,7 @@ def test_a_linux_library_folder_names_its_own_version(tmp_path):
     assert [item.version and item.version.major for item in found] == [9, 10, None]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="only Linux has these")
 @pytest.mark.parametrize("where", [".var/app/org.kicad.KiCad/config", "snap/kicad/current/.config"])
 def test_flatpak_and_snap_settings_are_found(workspace, monkeypatch, tmp_path, where):
     monkeypatch.setattr(kicad.sys, "platform", "linux")

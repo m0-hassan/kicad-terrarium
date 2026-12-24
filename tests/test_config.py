@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -47,14 +48,21 @@ def test_dump_omits_unset_fields():
         ('{"fern":"no"}', "fern"),
         ('{"project_ignore":"old"}', "project_ignore"),
         ('{"project_ignore":[""]}', "project_ignore"),
-        ('{"vault":"~nosuchuser/lib"}', "no home folder for ~nosuchuser/lib"),
-        ('{"project_roots":["~nosuchuser"]}', "no home folder"),
         ('{"valut":"typo"}', "unknown configuration"),
         ('{"vault":"a","curated_library":"b"}', "not both"),
     ],
 )
 def test_invalid_config_has_actionable_errors(text, message):
     with pytest.raises(ConfigError, match=message):
+        parse_config(text)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows never looks whether there is such a user")
+@pytest.mark.parametrize(
+    "text", ['{"vault":"~nosuchuser/x"}', '{"project_roots":["~nosuchuser/x"]}']
+)
+def test_a_folder_of_a_user_who_does_not_exist_is_an_error(text):
+    with pytest.raises(ConfigError, match="no home folder for ~nosuchuser/x"):
         parse_config(text)
 
 

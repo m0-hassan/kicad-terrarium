@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import textwrap
 import time
 from contextlib import suppress
@@ -28,6 +29,7 @@ _CAPTION = 5
 _UNCUT = 200
 _PAUSE_AFTER = 90.0
 _FRAME = 100
+_WINDOWS = os.name == "nt"
 _STYLES = {tones.LINE: QUIET, tones.PIN: PIN, tones.NUMBER: QUIET, tones.NAME: PLAIN}
 _MODELS = {
     State.COPIED: "3D model included",
@@ -400,6 +402,8 @@ def run_browser(
     def loop(window: Any) -> Action | None:
         with suppress(curses.error):
             curses.curs_set(0)
+        if _WINDOWS:
+            window.encoding = "utf-8"
         styles = _styles(curses, theme, colors)
         browser, view = Browser(root), View(target, fern=fern)
         began = touched = time.monotonic()
@@ -413,6 +417,8 @@ def run_browser(
             key = _read_key(window)
             if key is None:
                 continue
+            if _WINDOWS and key == curses.KEY_RESIZE:
+                curses.resize_term(0, 0)
             touched = time.monotonic()
             view.breeze.gust(view.time, 0.18, 0.9)
             done, action = _press(browser, view, key, curses)
@@ -420,7 +426,8 @@ def run_browser(
                 return action
 
     try:
-        curses.set_escdelay(25)
+        if not _WINDOWS:
+            curses.set_escdelay(25)
         return curses.wrapper(loop)
     except curses.error as error:
         raise TerminalError(str(error)) from error

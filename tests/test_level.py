@@ -209,7 +209,7 @@ def test_your_own_model_on_one_of_kicads_footprints_still_comes_in(kicad):
     model.write_text("ISO-10303-21;")
     kicad.board.write_text(
         f'(kicad_pcb (footprint "Resistor_SMD:{RESISTOR}" (property "Reference" "R1")'
-        f' (model "{model}")))'
+        f' (model "{model.as_posix()}")))'
     )
     result = _seal(kicad)
     assert result.left_out["footprints"] == ["Resistor_SMD"] and result.model_files == 1

@@ -577,8 +577,19 @@ below the home folder: that would take long, and macOS would ask for permission 
 the documents, the downloads and the desktop one after the other.
 
 Flatpak and Snap settings folders are searched, but neither package has been
-tested, and their stock libraries can't be found from outside. Windows isn't
-supported yet.
+tested, and their stock libraries can't be found from outside.
+
+**Windows.** Every command but `browse` works there, and a project that kt seals on Windows
+has the same bytes as one that it seals on a Mac. Three things differ:
+
+- A path in a KiCad file has forward slashes, on Windows too. What kt writes into a file
+  or prints about a place in the project goes through `as_posix()`.
+- Two spellings of a path that differ in upper and lower case are equal for `Path`. A check
+  for the spelling has to compare text.
+- Python for Windows has no `curses`. With the package `windows-curses` the browser opens
+  and takes keys, but nobody has looked at its picture in a real Windows terminal. Until
+  then kt doesn't depend on the package, `browse` names the other commands, and the first
+  screen leaves it out.
 
 ## Matching symbols, footprints and datasheets
 
@@ -818,7 +829,9 @@ If you use [pre-commit](https://pre-commit.com), `pre-commit install` runs both 
 before every commit.
 
 Mypy runs in strict mode. CI covers Python 3.10, 3.12, and 3.14 on Linux, adds a
-macOS 3.12 gate, and builds the distribution on the newest Linux interpreter.
+macOS 3.12 gate, runs the tests on Windows, and builds the distribution on the newest Linux
+interpreter. The tests write their files without naming an encoding, so on Windows they need
+`PYTHONUTF8=1`. kt itself names it everywhere.
 
 Tests should prefer real minimal S-expression fixtures over mocked call graphs.
 The highest-value regression corpus includes:

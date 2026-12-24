@@ -392,8 +392,8 @@ def test_a_leftover_sheet_is_not_checked_in_place_of_the_real_one(complete):
 
 
 def test_a_board_that_is_spelled_differently_is_reported(complete):
-    complete.board.write_text("(kicad_pcb)")
-    complete.board.rename(complete.project / "Board.kicad_pcb")
+    complete.board.unlink()
+    (complete.project / "Board.kicad_pcb").write_text("(kicad_pcb)")
     assert _codes(complete) == {"wrong-spelling"}
 
 
@@ -508,7 +508,7 @@ def test_forms_without_quotes_are_not_skipped(complete):
 def test_every_sheet_is_followed_or_reported(complete, child, codes):
     """A disk that tells upper and lower case apart can't open the sheet with the wrong spelling."""
     complete.sheet("Elsewhere:R", path=complete.project / "sub.kicad_sch")
-    complete.sheet("Parts:R", extra=SHEET.format(child.format(project=complete.project)))
+    complete.sheet("Parts:R", extra=SHEET.format(child.format(project=complete.project.as_posix())))
     if child == "Sub.kicad_sch" and not (complete.project / child).exists():
         codes = {"wrong-spelling"}
     assert _codes(complete) == codes

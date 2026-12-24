@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from importlib.util import find_spec
+
 from rich.console import Console
 from rich.text import Text
 
@@ -22,10 +24,8 @@ WORD = (
     "\\__/\\___/_/  /_/   \\__,_/_/  /_/\\__,_/_/ /_/ /_/",
 )
 _WORDS = {name: words for group in COMMANDS.values() for name, words in group.items()}
-STEPS = (
-    *((name, _WORDS[name]) for name in ("verify", "audit", "seal", "browse")),
-    ("--help", "all commands"),
-)
+_FIRST = ("verify", "audit", "seal", *(("browse",) if find_spec("_curses") else ()))
+STEPS = (*((name, _WORDS[name]) for name in _FIRST), ("--help", "all commands"))
 COLUMNS, SKY, LEFT = 78, 7, 2
 LASTS = 1.8
 _WIDE = max(map(len, WORD))

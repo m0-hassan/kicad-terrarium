@@ -81,6 +81,8 @@ can use it.
 - `list` and `browse` leave out backup folders and what matches the new `project_ignore`
   setting. `list --all` shows them.
 - Large boards are checked in seconds, and a vault with all of KiCad's symbols opens in a few.
+- kt runs on Windows, except for `browse`. A project that is sealed there has the same bytes as one
+  that is sealed on a Mac.
 
 ### `verify` and `audit` now catch
 

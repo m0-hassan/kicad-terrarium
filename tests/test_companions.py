@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 
 import pytest
@@ -307,7 +308,8 @@ def test_a_copy_from_before_gets_what_it_lacks(source, vault, workspace, copied)
         (source.parent / "Parts.pretty").rename(source.parent / "Old.pretty")
     if copied in {"footprint", "both"}:
         module = next(source.parent.rglob("SOT.kicad_mod")).read_text()
-        workspace.footprint(vault / "Parts.pretty", "SOT").write_text(module.replace("\n", "\r\n"))
+        windows = module.replace("\n", "\r\n").encode()
+        workspace.footprint(vault / "Parts.pretty", "SOT").write_bytes(windows)
     _sprout(source, vault)
     files = _files(vault)
     assert _part("A", "Parts:SOT") in files["Parts.kicad_sym"]
@@ -343,7 +345,10 @@ def test_a_footprint_that_was_copied_elsewhere_counts(source, vault, workspace, 
     assert footprint.state is (State.COPIED if there else State.MISSING)
 
 
-@pytest.mark.parametrize("written", ["models/x.step", "ABSOLUTE", "${MINE}/x.step"])
+ESCAPED = pytest.param("ESCAPED", marks=pytest.mark.skipif(os.sep == "/", reason="only Windows"))
+
+
+@pytest.mark.parametrize("written", ["models/x.step", "ABSOLUTE", ESCAPED, "${MINE}/x.step"])
 def test_a_model_comes_along_from_wherever_the_footprint_finds_it(
     workspace, vault, monkeypatch, written
 ):
@@ -353,7 +358,8 @@ def test_a_model_comes_along_from_wherever_the_footprint_finds_it(
     model.parent.mkdir(parents=True)
     model.write_text("a model")
     monkeypatch.setenv("MINE", str(model.parent))
-    path = str(model) if written == "ABSOLUTE" else written
+    absolute = {"ABSOLUTE": model.as_posix(), "ESCAPED": str(model).replace("\\", "\\\\")}
+    path = absolute.get(written, written)
     workspace.footprint(folder / "Parts.pretty", "SOT", _model(path))
     _sprout(source, vault)
     assert (vault / "Parts.3dshapes/x.step").read_text() == "a model"

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from kicad_terrarium.commands.browser import _build_browse_tree
 from kicad_terrarium.core.browse import Browser, Item, Screen, search_items
 from kicad_terrarium.core.config import Config
@@ -119,7 +121,7 @@ def test_projects_of_the_same_name_are_told_apart_by_their_folder(workspace, tmp
     [projects] = _build_browse_tree(config, workspace.root, []).items
     notes = {(item.label, item.note) for item in projects.children}
     assert ("sensor", "2") in notes
-    assert {note.split("/")[-1] for label, note in notes if label == "main"} == {"one", "two"}
+    assert {Path(note).name for label, note in notes if label == "main"} == {"one", "two"}
 
 
 def test_the_project_being_worked_on_is_not_offered_as_a_source(workspace):

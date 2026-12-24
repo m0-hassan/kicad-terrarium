@@ -304,7 +304,7 @@ class SourceTables:
             return None
         found = self.kind.named(nickname, self.project_dir)
         if len(found) > 1:
-            places = ", ".join(str(path.relative_to(self.project_dir)) for path in found)
+            places = ", ".join(path.relative_to(self.project_dir).as_posix() for path in found)
             raise WorkflowError(
                 f"{nickname} isn't registered in {self.kind.table_name}, and the project has "
                 f"several libraries with that name: {places}; register the right one in KiCad"

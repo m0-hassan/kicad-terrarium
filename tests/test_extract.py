@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -167,7 +168,7 @@ def test_a_symbol_that_would_change_meaning_is_not_moved_to_a_newer_version(old_
 def test_an_older_symbol_from_a_sheet_comes_with_the_command_for_the_sheet():
     sheet = Path("/project/power.kicad_sch")
     old = SymbolDefinition(BLANK_PIN, "20241209", sheet)
-    with pytest.raises(FormatVersionError, match=f'kicad-cli sch upgrade "{sheet}"'):
+    with pytest.raises(FormatVersionError, match=re.escape(f'kicad-cli sch upgrade "{sheet}"')):
         merge_symbols(_library("20251024", PLAIN), {"Blank": old})
 
 

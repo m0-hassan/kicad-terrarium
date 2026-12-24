@@ -313,7 +313,7 @@ def test_a_library_that_the_user_keeps_in_the_project_gets_what_it_lacks(lost):
 def test_a_model_of_a_footprint_from_the_board_comes_in_too(lost):
     model = lost.machine / "knob.step"
     model.write_text("ISO-10303-21;")
-    lost.board.write_text(_board(_placed("U1", f'{PAD.format(0, 1)} (model "{model}")')))
+    lost.board.write_text(_board(_placed("U1", f'{PAD.format(0, 1)} (model "{model.as_posix()}")')))
     assert _seal(lost).model_files == 1
     part = lost.project / "library/terrarium/footprints/Old.pretty/Pad.kicad_mod"
     assert "${KIPRJMOD}/library/terrarium/models/Terrarium__Old/knob-" in part.read_text()
@@ -370,7 +370,7 @@ def test_a_used_symbol_in_the_project_that_lacks_its_parent_is_refused(lost):
     child = '(symbol "Sensor" (extends "Base"))'
     mine = lost.library(lost.project / "parts/Old.kicad_sym", child)
     lost.table(("Old", mine, ""))
-    _refused(lost, r"parts/Old\.kicad_sym lacks Base, which used symbols need; add it in KiCad's")
+    _refused(lost, r"parts.Old\.kicad_sym lacks Base, which used symbols need; add it in KiCad's")
 
 
 def test_a_library_of_single_files_and_one_that_others_use_are_not_changed(lost):

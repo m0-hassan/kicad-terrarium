@@ -17,11 +17,12 @@ def test_operation_plan_writes_atomically_and_keeps_unique_backups(tmp_path):
     target.parent.mkdir()
     target.write_text("before")
     target.chmod(0o640)
+    mode = target.stat().st_mode
     plan = OperationPlan(tmp_path / "project")
     plan.write(target, "after", "update")
     assert plan.apply() == [target.resolve()]
     assert target.read_text() == "after"
-    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+    assert target.stat().st_mode == mode
     assert target.with_name("file.txt.bak").read_text() == "before"
 
     second = OperationPlan(tmp_path / "project")
@@ -202,7 +203,7 @@ def test_operation_plan_accepts_a_project_reached_through_a_link(tmp_path):
 def test_operation_plan_rejects_paths_that_differ_only_in_case(tmp_path):
     plan = OperationPlan(tmp_path)
     plan.write(tmp_path / "Parts.kicad_sym", "x", "first")
-    with pytest.raises(MutationError, match="upper and lower case"):
+    with pytest.raises(MutationError, match="upper and lower case|the same path twice"):
         plan.write(tmp_path / "parts.kicad_sym", "y", "second")
 
 

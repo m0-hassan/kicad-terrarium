@@ -66,7 +66,7 @@ def _scripts():
 @pytest.fixture
 def check(tmp_path):
     """Run the workflow's script on a copy of the sample, in a repository's folder."""
-    if shutil.which("jq") is None or shutil.which("bash") is None:
+    if os.name == "nt" or shutil.which("jq") is None or shutil.which("bash") is None:
         pytest.skip("the workflow needs bash and jq")
     [script, _footprints] = _scripts()
     shutil.copytree(REPO / "examples/borrowed-parts", tmp_path / "hardware")
@@ -128,7 +128,7 @@ def test_the_workflow_says_when_it_could_not_check(check):
 
 
 def test_the_step_for_kicads_footprints_puts_them_where_kt_looks(workspace, monkeypatch, tmp_path):
-    if shutil.which("bash") is None:
+    if os.name == "nt" or shutil.which("bash") is None:
         pytest.skip("the workflow needs bash")
     [_check, footprints] = _scripts()
     name = "R_0603_1608Metric"

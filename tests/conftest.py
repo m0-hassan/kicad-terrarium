@@ -34,6 +34,11 @@ for _name in (
     os.environ.pop(_name, None)
 
 
+def as_kicad_writes(path: object) -> str:
+    """A path in a KiCad file has forward slashes, on Windows too."""
+    return path.as_posix() if isinstance(path, Path) else str(path)
+
+
 class Workspace:
     """A KiCad project plus the libraries of the machine it is on.
 
@@ -74,7 +79,9 @@ class Workspace:
         folder = self.project if where == "project" else self.settings
         lines = [
             f'\t(lib (name "{name}")(type "KiCad")(uri "{uri}")(options ""){extra})'
-            for name, uri, extra in rows
+            for name, uri, extra in (
+                (name, as_kicad_writes(uri), extra) for name, uri, extra in rows
+            )
         ]
         table = folder / f"{kind}-lib-table"
         table.write_text(
@@ -97,7 +104,7 @@ class Workspace:
     def snapshot(self) -> dict[str, bytes]:
         """Every project file, to prove that a refusal changed nothing."""
         return {
-            str(path.relative_to(self.project)): path.read_bytes()
+            path.relative_to(self.project).as_posix(): path.read_bytes()
             for path in sorted(self.project.rglob("*"))
             if path.is_file()
         }

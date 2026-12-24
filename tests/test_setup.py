@@ -1,5 +1,6 @@
 """What `kt init` asks for when it is run without options."""
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -55,7 +56,12 @@ def test_none_leaves_the_vault_and_the_projects_out(init, tmp_path):
     assert init("none", "none", saved=saved) == Config()
 
 
-@pytest.mark.parametrize("dragged", ["{0}/My\\ Parts", "'{0}/My Parts'", "{0}/My Parts"])
+DRAGGED = ["{0}/My\\ Parts", "'{0}/My Parts'", "{0}/My Parts"]
+if os.name == "nt":
+    DRAGGED = ['"{0}\\My Parts"', "'{0}\\My Parts'", "{0}\\My Parts"]
+
+
+@pytest.mark.parametrize("dragged", DRAGGED)
 def test_a_folder_can_be_dragged_into_the_terminal(init, tmp_path, dragged):
     """The terminal writes its path the way a shell needs it."""
     folder = tmp_path / "My Parts"

@@ -82,7 +82,7 @@ def test_a_sheet_that_kicad_cannot_open_is_reported_and_never_sealed(workspace):
 )
 def test_a_child_that_only_opens_on_this_computer_is_reported(workspace, written, code):
     _child(workspace, "power.kicad_sch", "Device:R")
-    workspace.sheet(extra=CHILD.format(written.format(project=workspace.project)))
+    workspace.sheet(extra=CHILD.format(written.format(project=workspace.project.as_posix())))
     tree = read_sheet_tree(workspace.root)
     assert [problem.code for problem in tree.problems] == [code]
     assert tree.complete is (code == "absolute-path")

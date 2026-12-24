@@ -548,7 +548,7 @@ def test_init_keeps_settings_it_does_not_ask_about(tmp_path, monkeypatch):
         ["list", "~nosuchuser/x"],
         ["verify", "~nosuchuser/x"],
         ["pluck", "A", "--from", "~nosuchuser/x"],
-        ["init", "--vault", "~nosuchuser/x"],
+        ["init", "--vault", "parts.txt"],
         ["pluck", "NoSuchPart", "--from", "."],
         ["list", "empty"],
     ],
@@ -556,6 +556,7 @@ def test_init_keeps_settings_it_does_not_ask_about(tmp_path, monkeypatch):
 def test_a_command_that_cannot_go_on_exits_with_2(tmp_path, monkeypatch, command):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "empty").mkdir()
+    (tmp_path / "parts.txt").write_text("not a folder")
     monkeypatch.setattr("kicad_terrarium.commands.common.load_config", Config)
     result = runner.invoke(app, command)
     assert result.exit_code == 2, result.output
