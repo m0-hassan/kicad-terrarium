@@ -371,13 +371,19 @@ def test_a_file_named_after_the_value_comes_before_one_for_the_symbol(board):
     pins = {"1": "B", "2": "E", "3": "C"}
     pads = body(SOT5[:3])
     board.place("Q1", symbol="NPN", pins=pins, footprint="F", pads=pads, value="MMBT3904")
-    board.place("Q2", symbol="NPN", pins=pins, footprint="F", pads=pads, value="BC547")
-    board.datasheet("mmbt3904", {"1": "Base", "2": "Emitter", "3": "Collector"})
     board.datasheet("NPN", {"1": "C", "2": "B", "3": "E"})
+    [finding] = board.audit().findings
+    assert finding.code == "swapped-pins"
+    board.datasheet("mmbt3904", {"1": "Base", "2": "Emitter", "3": "Collector"})
+    assert board.audit().findings == []
+
+    board.place("Q2", symbol="NPN", pins=pins, footprint="F", pads=pads, value="BC547")
     report = board.audit()
-    assert report.datasheet_parts == 2
     [finding] = report.findings
-    assert finding.code == "swapped-pins" and finding.message.startswith("Q2: ")
+    assert report.datasheet_parts == 1 and finding.code == "unused-datasheet-file"
+    assert "NPN.json: different parts can have this name; use MMBT3904.json or BC547.json" in (
+        finding.message
+    )
 
 
 def test_a_file_counts_only_for_the_part_that_it_is_about(board):
@@ -403,7 +409,8 @@ def test_a_file_counts_only_for_the_part_that_it_is_about(board):
     report = board.audit()
     assert report.datasheet_parts == 1
     assert [finding.code for finding in report.findings] == ["unused-datasheet-file"] * 2
-    assert all("different parts have this name" in item.message for item in report.findings)
+    advice = "different parts can have this name; use AO3400A.json or MMBF170.json"
+    assert all(item.message.endswith(advice) for item in report.findings)
 
     board.datasheet("MMBF170", swapped)
     [finding, *_unused] = board.audit().findings
@@ -411,16 +418,13 @@ def test_a_file_counts_only_for_the_part_that_it_is_about(board):
 
 
 def test_a_broken_file_for_the_value_is_not_replaced_by_the_one_for_the_symbol(board):
-    for reference, value in (("Q1", "MMBT3904"), ("Q2", "BC547")):
-        pins, pads = {"1": "B", "2": "E", "3": "C"}, body(SOT5[:3])
-        board.place(reference, symbol="Q", pins=pins, footprint="F", pads=pads, value=value)
+    pins, pads = {"1": "B", "2": "E", "3": "C"}, body(SOT5[:3])
+    board.place("Q1", symbol="Q", pins=pins, footprint="F", pads=pads, value="MMBT3904")
     board.datasheet("MMBT3904", {"1": ""})
     board.datasheet("Q", {"1": "C", "2": "B", "3": "E"})
     report = board.audit()
-    assert report.datasheet_parts == 1
-    broken, swapped = report.findings
-    assert broken.code == "invalid-datasheet-file"
-    assert swapped.code == "swapped-pins" and swapped.message.startswith("Q2: ")
+    assert report.datasheet_parts == 0
+    assert [item.code for item in report.findings] == ["invalid-datasheet-file"]
 
 
 @pytest.mark.parametrize("footprint", ["", "SOT6", "Nowhere:SOT6"])

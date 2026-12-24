@@ -15,9 +15,16 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.datasheets import FOLDER, PartNames, is_general, read_datasheets
+from kicad_terrarium.core.datasheets import (
+    FOLDER,
+    NOT_THE_PART,
+    PartNames,
+    is_general,
+    read_datasheets,
+)
 from kicad_terrarium.core.definitions import read_definitions
 from kicad_terrarium.core.discover import placed_symbols
+from kicad_terrarium.core.fingerprints import copied_symbol
 from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.installed import kicads_own
 from kicad_terrarium.core.io import read_utf8
@@ -85,17 +92,18 @@ class _KicadsOwn:
             return False
         return self.stock.releases_with(kind.stock, library, name) is not None
 
-    def has_changed(self, part: Part, text: str) -> bool:
+    def has_changed(self, part: Part, texts: Mapping[Path, str]) -> bool:
         """Whether a design's copy of a symbol has pins that KiCad's own never had.
 
-        Somebody edited it, or it is from KiCad 7 or older.
+        Somebody edited it, or it is from KiCad 7 or older. Each unit can have a copy of its own.
         """
         symbol = str(part.item.symbol_id)
         library = self._original(SYMBOLS, symbol)
         if library is None:
             return False
         known = symbol_fingerprints(library, part.item.symbol_id.name)
-        return not SYMBOLS.copies(text, symbol) <= known
+        copies = {copied_symbol(texts[sheet], name) for sheet, name in part.copies}
+        return not copies - {None} <= known
 
     def _original(self, kind: LibraryKind, part: str) -> str | None:
         """The library of KiCad's own that a part would be in."""
@@ -134,10 +142,11 @@ def _reasons(
     item = parts[0].item
     if not own.has(SYMBOLS, str(item.symbol_id)):
         found.append("own-symbol")
-    elif any(own.has_changed(part, texts[part.sheet]) for part in parts):
+    elif any(own.has_changed(part, texts) for part in parts):
         found.append("changed-symbol")
     elif is_general(item.symbol_id.name) and (
-        item.value.strip() != item.symbol_id.name or _numbers(part.item for part in parts)
+        item.value.strip() not in {*_BLANK, item.symbol_id.name}
+        or _numbers(part.item for part in parts)
     ):
         found.append("general-symbol")
     if not all(own.has(FOOTPRINTS, footprint) for footprint in footprints):
@@ -150,7 +159,8 @@ def _numbers(items: Iterable[PlacedSymbol]) -> dict[str, str]:
     found: dict[str, str] = {}
     for item in items:
         for name, written in item.fields.items():
-            if _NAMES_THE_PART.search(name) and written.strip() not in _BLANK:
+            known = written.strip() in _BLANK or NOT_THE_PART.search(name) is not None
+            if _NAMES_THE_PART.search(name) and not known:
                 found.setdefault(name, written.strip())
     return found
 
@@ -171,14 +181,14 @@ def datasheet_worklist(root: Path) -> Worklist:
         if part.definition is not None and len(part.definition.pins) >= FEWEST_PINS
     ]
     names = PartNames(item for text in texts.values() for item in placed_symbols(text))
-    parts: dict[tuple[str, SymbolId, str], list[Part]] = {}
+    parts: dict[tuple[str, SymbolId, object], list[Part]] = {}
     for part in placed:
-        same = part.item.value.strip(), part.item.symbol_id, names.number(part.item)
+        same = part.item.value.strip(), part.item.symbol_id, names.part(part.item)
         parts.setdefault(same, []).append(part)
 
     own, files = _KicadsOwn(root, texts.values()), _Files(root.parent, names)
     found: list[Candidate] = []
-    for (value, symbol, _number), same_parts in parts.items():
+    for (value, symbol, _part), same_parts in parts.items():
         items = [part.item for part in same_parts]
         footprints = sorted({item.footprint for item in items if item.footprint})
         reasons = _reasons(own, same_parts, texts, footprints)

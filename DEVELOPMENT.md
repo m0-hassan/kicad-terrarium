@@ -642,10 +642,19 @@ list had twice as many of these symbols. For the 155 boards in 149 public projec
 parts in the middle and 51 at most.
 
 **Which part a file is about.** `datasheets.PartNames` decides it for `audit` and the list alike.
-The value comes first, because people read it. If parts with one value have different order numbers,
-the value names none of them, and the order numbers do. Numbers that stand together on one part, such
-as `MPN` and `LCSC`, belong to the same part everywhere. Fields such as `LCSC Rotation Offset` aren't
-order numbers.
+A wrong answer is worse than none: `NMOS.json` once counted for two transistors with their gates on
+different pins, and the second one passed without a word. So a name only counts if it can mean one
+part here. The maker's number is the best one, because the table has to be the one for the exact
+part. Then come the value, which people read, a shop's number, and the symbol. If two parts could
+have the same name, the one with the order number gets it before the one with the value, and that one
+before the one with the symbol. Otherwise none of them does. What is left then is the value and the
+symbol together.
+
+Symbols with the same value are one part if they share a number of the maker, or a shop's number
+unless their numbers of the maker differ. One without any number belongs to the only numbered part
+with its value and its symbol, but if there are several, it stays alone. A field for an alternative
+or an earlier part isn't an order number, and neither is one such as `LCSC Rotation Offset`. A number
+of LCSC or JLCPCB has to look like `C20917`, because people also write packages into these fields.
 
 **Pin names.** A name that belongs to another pin is an error. A name that isn't in the
 datasheet at all may be a synonym, so it is a warning and a person decides. Two grounds or

@@ -127,6 +127,12 @@ def footprint_fingerprint(text: str) -> str:
     return _shortened(_pads(read_footprint(text, everything=True)))
 
 
+def copied_symbol(text: str, name: str) -> str | None:
+    """The pins of one of the symbols that a sheet keeps, under the name that it has there."""
+    symbol = dict(cached_symbols(text)).get(name)
+    return symbol_fingerprint([text[symbol.start : symbol.end]]) if symbol is not None else None
+
+
 def fingerprints_in_sheet(text: str, part: str) -> set[str]:
     """The pins that a sheet's own copies of a library symbol have."""
     used = {item.definition for item in placed_symbols(text) if str(item.symbol_id) == part}

@@ -99,6 +99,31 @@ def test_a_symbol_of_kicad_that_somebody_changed_in_the_sheet_is_on_the_list(wor
 
 
 @pytest.mark.usefixtures("drawn_by_kicad")
+def test_a_unit_that_somebody_edited_counts_on_any_sheet(workspace):
+    chip = "Regulator_Linear:AP2127N-1.0", "AP2127N-1.0", ""
+    edited = symbol("Mine:Edited", 4).replace("Mine:", "")
+    unit = part("U1", *chip, '(lib_name "Edited")')
+    child = workspace.project / "child.kicad_sch"
+    child.write_text(f"(kicad_sch (lib_symbols {edited}) {unit})")
+    opened = '(sheet (property "Sheetfile" "child.kicad_sch"))'
+    root = sheet(workspace, [symbol(chip[0])], [part("U1", *chip), opened])
+    [found] = datasheet_worklist(root).candidates
+    assert (found.references, found.reasons) == (("U1",), ("changed-symbol",))
+
+
+@pytest.mark.usefixtures("drawn_by_kicad")
+def test_a_part_is_not_changed_because_another_one_on_its_sheet_is(workspace):
+    chip = "Connector_Generic:Conn_01x05"
+    edited = symbol("Mine:Edited", 4).replace("Mine:", "")
+    parts = [
+        part("J3", chip, "Header", ""),
+        part("J4", chip, "Memory", "", '(lib_name "Edited")'),
+    ]
+    [found] = datasheet_worklist(sheet(workspace, [symbol(chip), edited], parts)).candidates
+    assert (found.references, found.reasons) == (("J4",), ("changed-symbol",))
+
+
+@pytest.mark.usefixtures("drawn_by_kicad")
 def test_a_general_symbol_with_an_order_number_is_a_certain_part(workspace):
     transistor = "Transistor_FET:Q_NMOS_GSD", "Q_NMOS_GSD", ""
     assert one(workspace, "Q1", *transistor, LCSC="~").candidates == []
@@ -165,7 +190,7 @@ def test_parts_with_one_value_are_told_apart_by_their_order_numbers(workspace):
     assert [(found.references, found.file.name) for found in work.candidates] == [
         (("Q1", "Q3"), "AO3400A.json"),
         (("Q2",), "BSS138.json"),
-        (("Q4",), "NMOS.json"),
+        (("Q4",), "NMOS_NMOS.json"),
     ]
 
 

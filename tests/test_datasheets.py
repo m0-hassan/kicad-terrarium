@@ -1,9 +1,12 @@
 import json
+import random
+from itertools import combinations, product
 
 import pytest
 
 from kicad_terrarium.core import datasheets
-from kicad_terrarium.core.datasheets import file_name
+from kicad_terrarium.core.datasheets import PartNames, file_name
+from kicad_terrarium.core.models import PlacedSymbol, SymbolId
 
 GOOD = {"source": "ds.pdf, page 4", "pins": {"1": "OUT", "2": "GND"}}
 
@@ -50,6 +53,128 @@ def test_two_files_for_one_part_are_a_problem(tmp_path):
     assert found["opa320"].shown == "datasheets/OPA320.json"
     assert problem.code == "invalid-datasheet-file"
     assert problem.message.endswith("opa320.json: datasheets/OPA320.json is for the same part")
+
+
+def placed(symbol, value, **fields):
+    return PlacedSymbol("X1", SymbolId.parse(symbol), value, fields=fields)
+
+
+@pytest.mark.parametrize(
+    ("parts", "files"),
+    [
+        pytest.param(
+            [
+                placed("Mine:NMOS", "NMOS", mpn="AO3400A"),
+                placed("Mine:NMOS", "NMOS", mpn="IRLZ44N"),
+            ],
+            [["ao3400a"], ["irlz44n"]],
+            id="two transistors with one symbol and one value",
+        ),
+        pytest.param(
+            [
+                placed("Mine:NMOS", "NMOS", mpn="AO3400A", lcsc="C20917"),
+                placed("Mine:NMOS", "NMOS", lcsc="C20917"),
+                placed("Mine:NMOS", "NMOS"),
+            ],
+            [["ao3400a", "nmos", "c20917"]] * 3,
+            id="one part whose symbols say more or less about it",
+        ),
+        pytest.param(
+            [placed("Mine:NMOS", "NMOS", mpn=number) for number in ("AO3400A", "IRLZ44N")]
+            + [placed("Mine:NMOS", "NMOS")],
+            [["ao3400a"], ["irlz44n"], ["nmos_nmos"]],
+            id="a third one that could be each of them",
+        ),
+        pytest.param(
+            [placed("Mine:LM317", "LM317"), placed("Mine:LM317_SO8", "LM317")],
+            [["lm317_lm317"], ["lm317_so8", "lm317_lm317_so8"]],
+            id="two packages with one value",
+        ),
+        pytest.param(
+            [placed("T:Q_NPN_EBC", "S8050"), placed("T:Q_NPN_BEC", "S8050")],
+            [["s8050_q_npn_ebc"], ["s8050_q_npn_bec"]],
+            id="two of KiCad's general symbols with one value",
+        ),
+        pytest.param(
+            [placed("Mine:NMOS", "NMOS"), placed("Mine:NMOS", "IRLZ44N")],
+            [["nmos", "nmos_nmos"], ["irlz44n", "irlz44n_nmos"]],
+            id="the name of the symbol is the value of only one of them",
+        ),
+        pytest.param(
+            [
+                placed("Mine:NMOS", "NMOS", mpn="AO3400A", lcsc="C20917"),
+                placed("Mine:NMOS", "NMOS", mpn="IRLZ44N", lcsc="C20917"),
+            ],
+            [["ao3400a"], ["irlz44n"]],
+            id="somebody forgot to change the number of the shop",
+        ),
+        pytest.param(
+            [
+                placed("Mine:LS", "Low side", mpn="AO3400A"),
+                placed("Mine:HS", "High", mpn="AO3400A"),
+            ],
+            [
+                ["ao3400a", "low side", "ls"],
+                ["ao3400a", "high", "hs"],
+            ],
+            id="one order number for two values",
+        ),
+        pytest.param(
+            [placed("T:Q_NMOS_GSD", "~"), placed("T:Q_NMOS_GSD", "BSS138")],
+            [["q_nmos_gsd", "q_nmos_gsd_q_nmos_gsd"], ["bss138", "bss138_q_nmos_gsd"]],
+            id="a symbol without a value has its own name as the value",
+        ),
+    ],
+)
+def test_a_name_that_could_mean_two_parts_counts_for_neither(parts, files):
+    names = PartNames(parts)
+    assert [names.of(part) for part in parts] == files
+    assert [file_name(names.new(part)) for part in parts] == [best for best, *_others in files]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"jlc_audit_status": "IN_CART_15NOV2026"},
+        {"jlcpcb_package": "SOT-23-3"},
+        {"jlc": "0402"},
+        {"order_quantity": "1000"},
+        {"mpn_alt": "BSS138"},
+        {"alternate_manufacturer_part_number": "BSS138"},
+        {"previous_mpn_v1": "BSS138"},
+        {"lcsc part name": "100nF 16V"},
+        {"digikey description": "MOSFET N-CH 30V"},
+        {"mouser price/stock": "https://www.mouser.com/ProductDetail/12345"},
+    ],
+)
+def test_a_field_that_says_something_else_is_no_order_number(field):
+    """Two parts that share it stay two parts."""
+    parts = [placed("Mine:A", "NMOS", **field), placed("Mine:B", "NMOS", **field)]
+    names = PartNames(parts)
+    assert [names.of(part) for part in parts] == [["a", "nmos_a"], ["b", "nmos_b"]]
+
+
+def test_no_file_counts_for_parts_with_different_numbers_of_the_maker():
+    """Parts out of so few names that most of them have some in common."""
+    makers, shops = (
+        ({}, {"mpn": "M100"}, {"mpn": "M200"}),
+        ({}, {"lcsc": "C1000"}, {"sku": "C2000"}),
+    )
+    symbols, values = ("Mine:M100", "T:Q_NPN_EBC", "T:Q_NPN_BEC"), ("M100", "S8050")
+    known = [
+        placed(symbol, value, **maker, **shop)
+        for symbol, value, maker, shop in product(symbols, values, makers, shops)
+    ]
+    chooser = random.Random(1)
+    for _ in range(1500):
+        parts = chooser.sample(known, 4)
+        names = PartNames(parts)
+        for part in parts:
+            assert file_name(names.new(part)) in names.of(part)
+        for one, other in combinations(parts, 2):
+            if set(names.of(one)) & set(names.of(other)):
+                numbers = {part.fields.get("mpn") for part in (one, other)} - {None}
+                assert len(numbers) < 2, (one, other)
 
 
 def test_part_names_become_file_names():

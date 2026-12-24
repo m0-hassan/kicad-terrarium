@@ -14,7 +14,7 @@ from collections.abc import Collection, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.models import Diagnostic, FootprintId, PlacedSymbol
@@ -27,14 +27,22 @@ _NOT_IN_FILE_NAMES = re.compile(r'[<>:"/\\|?*]')
 _HALF_A_CHARACTER = re.compile("[\ud800-\udfff]")
 _FOR_MANY_PARTS = re.compile(
     r"Q_|D_(\w+_)?(Dual|Bridge|Laser|[AKC]{3}(_|$))|LED_(Dual|RGB|[ARGBK]{4}(_|$))|Crystal_GND"
-    r"|L_(Ferrite_|Iron_)?Coupled|Filter_EMI|Opamp_|Transformer_"
+    r"|L_(Ferrite_|Iron_)?Coupled|Filter_EMI|Opamp_|Transformer_",
+    re.IGNORECASE,
 )
-_ORDER_FIELDS = (
-    re.compile(r"mpn|^mp$|^p/?n$|(manufacturer|mfr|mfg).*(part|number|p/?n|#)", re.IGNORECASE),
-    re.compile(r"part.?(no|num|#)|lcsc|jlc|digi.?key|mouser|order|sku", re.IGNORECASE),
+_MAKERS_NUMBER = re.compile(
+    r"mpn|^mp$|^p/?n$|(manufacturer|mfr|mfg).*(part|number|p/?n|#)", re.IGNORECASE
 )
-_NO_ORDER_FIELD = re.compile(r"rotation|offset|position|correction|price|stock", re.IGNORECASE)
+_SHOPS_NUMBER = re.compile(r"part.?(no|num|#)|lcsc|jlc|digi.?key|mouser|order|sku", re.IGNORECASE)
+NOT_THE_PART = re.compile(
+    r"rotation|offset|position|correction|price|stock(?!.?code)|status|package|quantity|qty"
+    r"|description|(?<![a-z])alt(?![a-z])|alternat|previous|reference",
+    re.IGNORECASE,
+)
+_LCSC = re.compile(r"lcsc|jlc", re.IGNORECASE)
+_LCSC_NUMBER = re.compile(r"C\d{3,}", re.IGNORECASE)
 _SHORTEST_NUMBER = 4
+_NUMBER, _VALUE, _SYMBOL, _BOTH, _NEVER = range(5)
 
 
 @dataclass(frozen=True)
@@ -117,80 +125,164 @@ def is_general(symbol: str) -> bool:
     return _FOR_MANY_PARTS.match(symbol) is not None
 
 
-def _order_numbers(item: PlacedSymbol) -> list[str]:
-    """The numbers that say exactly which part to buy, the maker's own first."""
-    found = [
-        written.strip()
-        for fields in _ORDER_FIELDS
-        for name, written in item.fields.items()
-        if fields.search(name) and not _NO_ORDER_FIELD.search(name)
-    ]
-    return [
-        number
-        for number in dict.fromkeys(found)
-        if len(number) >= _SHORTEST_NUMBER and re.search(r"\d", number) and "://" not in number
-    ]
+class _Facts(NamedTuple):
+    """What a placed symbol says about the part to buy, as it can stand in a file's name."""
+
+    value: str
+    symbol: str
+    maker: tuple[str, ...]
+    shops: tuple[str, ...]
+
+    @property
+    def numbers(self) -> tuple[str, ...]:
+        return (*self.maker, *self.shops)
+
+    @property
+    def both(self) -> str:
+        return f"{self.value}_{self.symbol}"
+
+    def folded(self) -> _Facts:
+        value, symbol, *numbers = self
+        maker, shops = (tuple(map(str.casefold, group)) for group in numbers)
+        return _Facts(value.casefold(), symbol.casefold(), maker, shops)
+
+    def is_same_part(self, other: _Facts) -> bool:
+        """Whether two symbols with one value stand for the same part, as far as they say it."""
+        for mine, theirs in ((self.maker, other.maker), (self.numbers, other.numbers)):
+            if mine and theirs:
+                return not set(mine).isdisjoint(theirs)
+        return self.symbol == other.symbol
+
+
+def _is_order_number(field: str, written: str) -> bool:
+    if _LCSC.search(field):
+        return _LCSC_NUMBER.fullmatch(written) is not None
+    has_digit = re.search(r"\d", written) is not None
+    return has_digit and len(written) >= _SHORTEST_NUMBER and "://" not in written
+
+
+def _facts(item: PlacedSymbol) -> _Facts:
+    """What a symbol says. KiCad gives a new one its own name as the value."""
+    symbol = item.symbol_id.name
+    value = item.value if item.value.strip() not in {"", "~"} else symbol
+    maker: dict[str, None] = {}
+    shops: dict[str, None] = {}
+    for field, written in item.fields.items():
+        number = written.strip()
+        if NOT_THE_PART.search(field) or not _is_order_number(field, number):
+            continue
+        if _MAKERS_NUMBER.search(field):
+            maker[written_name(number)] = None
+        elif _SHOPS_NUMBER.search(field):
+            shops[written_name(number)] = None
+    return _Facts(written_name(value), written_name(symbol), tuple(maker), tuple(shops))
+
+
+class _Part:
+    """The symbols that stand for one part to buy, and what a file for it could be called.
+
+    ``names`` starts with the best name, and says for each what it is.
+    """
+
+    def __init__(self, facts: list[_Facts]) -> None:
+        self.facts = facts
+        self.maker = {number for one in facts for number in one.maker}
+        self.names: dict[str, int] = {}
+        numbered = any(one.numbers for one in facts)
+        for one in facts:
+            self._add(_NUMBER, *one.maker)
+        self._add(_VALUE, facts[0].value)
+        for one in facts:
+            self._add(_NUMBER, *one.shops)
+        for one in facts:
+            self._add(_NEVER if is_general(one.symbol) else _SYMBOL, one.symbol)
+        if not numbered:
+            self._add(_BOTH, facts[0].both)
+
+    def _add(self, kind: int, *names: str) -> None:
+        for name in names:
+            self.names[name] = min(kind, self.names.get(name, kind))
+
+
+def _by_part(facts: Iterable[_Facts]) -> list[_Part]:
+    """The symbols with one value, each beside those that stand for the same part.
+
+    A maker's number says which part it is, so those that have one come first. A symbol that
+    could stand for several of the parts that are known by then stays alone.
+    """
+    parts: list[_Part] = []
+    for one in sorted(facts, key=lambda facts: (not facts.maker, not facts.shops)):
+        same = [part for part in parts if any(map(one.is_same_part, part.facts))]
+        known = [part for part in same if part.maker] if one.shops else same
+        if not one.maker and len(known) > 1:
+            same = []
+        parts = [part for part in parts if part not in same]
+        parts.append(_Part([*(other for part in same for other in part.facts), one]))
+    return parts
 
 
 class PartNames:
     """What the datasheet file of each part can be called, so that it counts for no other part.
 
-    That is the part's value, its order number or the name of its symbol. Different transistors
-    can all have the value NMOS, and then only their order numbers tell them apart. A symbol that
-    KiCad has for many parts doesn't say which one it is.
+    That is the part's order number, its value or the name of its symbol. A name that means
+    several parts counts for none of them: different transistors can all have the value NMOS, and
+    then only their order numbers tell them apart. Parts without such a number are told apart by
+    their value and their symbol together. A symbol that KiCad has for many parts doesn't say
+    which one it is.
     """
 
     def __init__(self, items: Iterable[PlacedSymbol]) -> None:
-        self._parts: dict[str, list[list[str]]] = {}
-        self._symbols: dict[str, set[str]] = {}
-        self._all: set[str] = set()
-        items = list(items)
-        for item in items:
-            value = file_name(item.value)
-            self._symbols.setdefault(value, set()).add(str(item.symbol_id))
-            known, numbers = self._parts.setdefault(value, []), _order_numbers(item)
-            same = [part for part in known if not set(part).isdisjoint(numbers)]
-            if numbers:
-                known[:] = [part for part in known if part not in same]
-                merged = [number for part in same for number in part]
-                known.append(list(dict.fromkeys([*merged, *numbers])))
-        for item in items:
-            self._all.update(self.of(item))
+        self._written: dict[str, str] = {}
+        values: dict[str, dict[_Facts, None]] = {}
+        for facts in dict.fromkeys(map(_facts, items)):
+            for name in (facts.value, facts.symbol, *facts.numbers, facts.both):
+                self._written.setdefault(name.casefold(), name)
+            folded = facts.folded()
+            values.setdefault(folded.value, {})[folded] = None
+        parts = [part for same in values.values() for part in _by_part(same)]
+        self._parts = {facts: part for part in parts for facts in part.facts}
+        self._claims: dict[str, list[_Part]] = {}
+        for part in parts:
+            for name in part.names:
+                self._claims.setdefault(name, []).append(part)
 
-    def number(self, item: PlacedSymbol) -> str:
-        """The order number that tells a part from others with its value, or nothing."""
-        known = self._parts.get(file_name(item.value), [])
-        numbers = _order_numbers(item)
-        part = next((part for part in known if not set(part).isdisjoint(numbers)), None)
-        return part[0] if part is not None and len(known) > 1 else ""
+    def _means(self, name: str, part: _Part) -> bool:
+        """Whether a name means this part and no other. One order number can be on many symbols."""
+        kind = part.names[name]
+        others = [other for other in self._claims[name] if other is not part]
+        if kind == _NEVER or any(other.names[name] < kind for other in others):
+            return False
+        rivals = [other for other in others if other.names[name] == kind]
+        if kind == _NUMBER:
+            return not any(
+                part.maker and other.maker and part.maker.isdisjoint(other.maker)
+                for other in rivals
+            )
+        return not rivals
+
+    def _new(self, part: _Part) -> str:
+        best = next((name for name in part.names if self._means(name, part)), [*part.names][-1])
+        return self._written[best]
+
+    def part(self, item: PlacedSymbol) -> object:
+        """Something that is the same for all symbols of one part."""
+        return self._parts[_facts(item).folded()]
 
     def of(self, item: PlacedSymbol) -> list[str]:
         """The names that count for a part, as ``file_name`` writes them, the best one first."""
-        names = [*_order_numbers(item)]
-        if not self.number(item):
-            names.insert(0, item.value)
-        if not is_general(item.symbol_id.name):
-            names.append(item.symbol_id.name)
-        return [name for name in map(file_name, names) if name not in {"", "~"}]
+        part = self._parts[_facts(item).folded()]
+        return [name for name in part.names if self._means(name, part)]
 
     def new(self, item: PlacedSymbol) -> str:
-        """The name for a file that isn't there yet: the value, if only this part has it."""
-        value, number, symbol = item.value, self.number(item), item.symbol_id.name
-        alone = len(self._symbols.get(file_name(value), ())) < 2
-        if value.strip() not in {"", "~"} and not number and (alone or is_general(symbol)):
-            return written_name(value)
-        return written_name(number or symbol)
+        """The name for a file that isn't there yet."""
+        return self._new(self._parts[_facts(item).folded()])
 
     def __contains__(self, name: str) -> bool:
-        return name in self._all
+        return any(self._means(name, part) for part in self._claims.get(name, ()))
 
-    def is_shared(self, name: str) -> bool:
-        """Whether different parts have this value, or it is a symbol for many parts."""
-        return len(self._parts.get(name, ())) > 1 or any(
-            is_general(symbol.partition(":")[2]) and file_name(symbol.partition(":")[2]) == name
-            for symbols in self._symbols.values()
-            for symbol in symbols
-        )
+    def instead(self, name: str) -> list[str]:
+        """What the files of the parts are called that this name could mean."""
+        return list(dict.fromkeys(self._new(part) for part in self._claims.get(name, ())))
 
 
 def _has_pins(path: Path) -> bool:

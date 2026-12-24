@@ -227,8 +227,8 @@ class _Auditor:
     def _datasheet(self, item: PlacedSymbol) -> Datasheet | None:
         """The file for this part. See ``PartNames`` for its name.
 
-        A file for its value that can't be used isn't replaced by the one for its symbol,
-        which may be about another version of the part.
+        A file for its order number or value that can't be used isn't replaced by the one for its
+        symbol, which may be about another version of the part.
         """
         names = self.names.of(item)
         return next((self.datasheets[name] for name in names if name in self.datasheets), None)
@@ -531,8 +531,9 @@ class _Auditor:
         for part, datasheet in self.datasheets.items():
             if datasheet is not None and part not in self.names:
                 reason = "no part here has this value, order number or symbol name"
-                if self.names.is_shared(part):
-                    reason = "different parts have this name; use the order number of the right one"
+                if instead := self.names.instead(part):
+                    right = " or ".join(f"{name}.json" for name in instead[:3])
+                    reason = f"different parts can have this name; use {right}"
                 self.note(
                     "unused-datasheet-file",
                     f"{datasheet.shown}: {reason}",
