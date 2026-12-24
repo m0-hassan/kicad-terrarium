@@ -16,11 +16,17 @@ import pytest
 
 from kicad_terrarium.core.extract import extends_closure, symbol_blocks
 from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fingerprint
-from kicad_terrarium.core.footprints import board_footprints, placed_reference, read_board
+from kicad_terrarium.core.footprints import (
+    board_footprints,
+    placed_reference,
+    read_board,
+    read_footprint,
+)
+from kicad_terrarium.core.library import choose_source
 from kicad_terrarium.core.sexpr import apply_replacements
 from kicad_terrarium.core.stock import stock_libraries
 from kicad_terrarium.core.verify import verify_project
-from kicad_terrarium.core.workflows import WorkflowError, plan_seal
+from kicad_terrarium.core.workflows import WorkflowError, plan_pluck, plan_seal, plan_sprout
 
 FIXTURES = Path(__file__).parent / "fixtures"
 EXAMPLE = Path(__file__).parents[1] / "examples/borrowed-parts"
@@ -105,6 +111,24 @@ def wired(tmp_path):
     example = tmp_path / "borrowed-parts"
     shutil.copytree(EXAMPLE, example)
     return example / "project"
+
+
+@pytest.fixture
+def modelled(kicad, wired):
+    """The same project, whose part has a default footprint and a 3D model as well."""
+    parts, board = wired.parent / "parts", wired / "board.kicad_pcb"
+    kicad.run("pcb", "export", "step", "-o", parts / "box.step", board)
+    empty = '(property "Footprint" ""'
+    for file in (parts / "Parts.kicad_sym", wired / "board.kicad_sch"):
+        assert file.read_text().count(empty) == 1
+        file.write_text(file.read_text().replace(empty, '(property "Footprint" "Parts:R_0603"'))
+    model = '(model "../box.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))'
+    module = parts / "Parts.pretty/R_0603.kicad_mod"
+    placed = board_footprints(read_board(board.read_text()))
+    for file, footprints in ((module, [read_footprint(module.read_text())]), (board, placed)):
+        ends = [(item.end - 1, item.end - 1, model) for item in footprints]
+        file.write_text(apply_replacements(file.read_text(), ends))
+    return wired
 
 
 @pytest.mark.parametrize("saved_again", [False, True])
@@ -200,6 +224,49 @@ def test_a_project_can_give_its_own_copies_when_the_libraries_are_gone(kicad, wi
     assert plan_seal(root).plan.changes == []
     assert kicad.nets(wired) == nets
     assert kicad.problems(wired) == before
+
+
+def test_kicad_finds_every_piece_of_a_part_in_the_vault_and_in_the_next_project(
+    kicad, modelled, tmp_path
+):
+    def missing_models():
+        target = tmp_path / "board.step"
+        target.unlink(missing_ok=True)
+        said = kicad.run("pcb", "export", "step", "-o", target, board)
+        return said.count("File not found")
+
+    def rename(old, new):
+        for file in (project / "board.kicad_sch", board):
+            file.write_text(file.read_text().replace(old, new))
+
+    before, vault = kicad.problems(modelled), tmp_path / "vault"
+    vault.mkdir()
+    parts = modelled.parent / "parts/Parts.kicad_sym"
+    plan_sprout(choose_source(parts, "R"), vault).plan.apply()
+    project = tmp_path / "next"
+    board = project / "board.kicad_pcb"
+    shutil.copytree(modelled, project, ignore=shutil.ignore_patterns("*-lib-table"))
+    shutil.rmtree(modelled.parent)
+    assert missing_models() == 2
+
+    rename("../box.step", "../Parts.3dshapes/box.step")
+    assert missing_models() == 2
+    for kind, place in (("sym", "Parts.kicad_sym"), ("fp", "Parts.pretty")):
+        row = f'(lib (name "Parts")(type "KiCad")(uri "{vault / place}")(options "")(descr ""))'
+        (project / f"{kind}-lib-table").write_text(f"({kind}_lib_table (version 7) {row})")
+    assert missing_models() == 0
+    assert kicad.problems(project) == before
+
+    for table in project.glob("*-lib-table"):
+        table.unlink()
+    result = plan_pluck(choose_source(vault, "R"), project / "board.kicad_sch")
+    result.plan.apply()
+    shutil.rmtree(vault)
+    rename('"Parts:', '"Terrarium__Parts:')
+    rename("../Parts.3dshapes/box.step", result.footprints[0].models[0])
+    assert missing_models() == 0
+    assert kicad.problems(project) == before
+    assert verify_project(project / "board.kicad_sch").ok
 
 
 @pytest.mark.parametrize("reference", ["U1", "U2", "U3", "U4"])

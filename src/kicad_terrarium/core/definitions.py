@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from kicad_terrarium.core.discover import cached_symbols
 from kicad_terrarium.core.extract import SymbolDefinition, pluck_symbols
-from kicad_terrarium.core.sexpr import Node, parse
+from kicad_terrarium.core.sexpr import Node, Word, apply_replacements, parse
 
 _STACKED = re.compile(r"\[(.+)\]")
 _RANGE = re.compile(r"(\D*)(\d+)-(\D*)(\d+)")
@@ -66,9 +66,42 @@ def pin_numbers(written: str) -> set[str]:
     return numbers
 
 
+def footprint_field(symbol: Node) -> Word | None:
+    """Where a symbol names the footprint it asks for. The last field of several counts."""
+    fields = (item.word(1) for item in symbol.all("property") if item.text() == "Footprint")
+    return next(reversed([word for word in fields if word is not None]), None)
+
+
 def _asked_for(symbol: Node) -> str | None:
-    written = [item.text(1) or "" for item in symbol.all("property") if item.text() == "Footprint"]
-    return written[-1] if written else None
+    field = footprint_field(symbol)
+    return field.text if field is not None else None
+
+
+def own_footprint(definition: SymbolDefinition) -> str:
+    """The footprint that a symbol names itself, or nothing."""
+    return _asked_for(parse(definition.block, "symbol")) or ""
+
+
+def asking_for(definition: SymbolDefinition, footprint: str) -> SymbolDefinition:
+    """The same symbol with another footprint. Not a character changes besides that name."""
+    field = footprint_field(parse(definition.block, "symbol"))
+    if field is None or field.text == footprint:
+        return definition
+    block = apply_replacements(definition.block, [field.replaced_by(footprint)])
+    return replace(definition, block=block)
+
+
+def footprint_name(footprint: str) -> str:
+    """A footprint's own name, without its library."""
+    return footprint.rpartition(":")[2]
+
+
+def same_part(first: SymbolDefinition, second: SymbolDefinition) -> bool:
+    """Whether two symbols are the same, apart from the library that their footprint is in."""
+    asked, other = own_footprint(first), own_footprint(second)
+    return footprint_name(asked) == footprint_name(other) and first.same_as(
+        asking_for(second, asked)
+    )
 
 
 def default_footprint(library: Mapping[str, SymbolDefinition], name: str) -> str | None:

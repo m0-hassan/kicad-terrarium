@@ -13,6 +13,7 @@ from typing import Any
 
 from kicad_terrarium import __version__
 from kicad_terrarium.core.audit import AuditReport
+from kicad_terrarium.core.companions import Companion
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.library import LibrarySource
@@ -155,11 +156,24 @@ def plan_data(plan: OperationPlan, folder: Path, *, dry_run: bool) -> Data:
     }
 
 
+def _companion(item: Companion) -> Data:
+    return {
+        "symbol": item.symbol,
+        "asked_for": item.asked,
+        "state": item.state.value,
+        "name": item.name,
+        "models": list(item.models),
+        "kicad_models": list(item.kicad_models),
+        "missing_models": list(item.missing_models),
+    }
+
+
 def transfer_data(symbol: str, result: TransferResult, *, dry_run: bool) -> Data:
     return {
         "symbol": f"{result.nickname}:{symbol}",
         "library": str(result.destination),
         "parents": result.parents,
+        "footprints": [_companion(item) for item in result.footprints],
         **plan_data(result.plan, result.folder, dry_run=dry_run),
     }
 

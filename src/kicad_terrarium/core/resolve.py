@@ -17,7 +17,12 @@ from kicad_terrarium.core.models import (
     TableRow,
     TableScope,
 )
-from kicad_terrarium.core.tables import KICAD_TYPE, TABLE_TYPE, parse_library_entries
+from kicad_terrarium.core.tables import (
+    KICAD_TYPE,
+    TABLE_TYPE,
+    TableError,
+    parse_library_entries,
+)
 
 
 def project_rows(setup: KicadSetup, *, table_name: str) -> list[TableRow]:
@@ -25,7 +30,10 @@ def project_rows(setup: KicadSetup, *, table_name: str) -> list[TableRow]:
     table = setup.project_dir / table_name
     if not table.is_file():
         return []
-    entries = parse_library_entries(read_utf8(table), table_name)
+    try:
+        entries = parse_library_entries(read_utf8(table), table_name)
+    except TableError as error:
+        raise TableError(f"{table_name}: {error}") from error
     return [_located(setup, entry, setup.project_dir) for entry in entries]
 
 

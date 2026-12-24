@@ -12,7 +12,7 @@ from pathlib import Path
 
 from kicad_terrarium.core.discover import file_version, symbol_name
 from kicad_terrarium.core.formats import changed_reading, read_symbol_library
-from kicad_terrarium.core.sexpr import SExprError, parse
+from kicad_terrarium.core.sexpr import Node, SExprError, apply_replacements, parse
 
 DEFAULT_VERSION = "20251024"
 
@@ -45,15 +45,17 @@ class SymbolDefinition:
         return changed_reading(older.block, int(older.version), int(newer.version)) is None
 
 
-def symbol_blocks(lib_text: str) -> dict[str, str]:
-    """Top-level (symbol "NAME" ...) blocks, byte-for-byte, keyed by name.
+def _own_name(symbol: Node) -> str:
+    """Libraries rescued by KiCad 5 write ``library:NAME``, and KiCad drops that prefix."""
+    written = symbol_name(symbol.words[0].text)
+    return written.partition(":")[2] or written
 
-    Libraries rescued by KiCad 5 write ``library:NAME``, and KiCad drops that prefix.
-    """
+
+def symbol_blocks(lib_text: str) -> dict[str, str]:
+    """Top-level (symbol "NAME" ...) blocks, byte-for-byte, keyed by name."""
     blocks: dict[str, str] = {}
     for symbol in read_symbol_library(lib_text).all("symbol"):
-        written = symbol_name(symbol.words[0].text)
-        name = written.partition(":")[2] or written
+        name = _own_name(symbol)
         block = lib_text[symbol.start : symbol.end]
         if name in blocks and blocks[name] != block:
             raise SymbolConflictError(f"conflicting definitions for symbol {name!r}")
@@ -166,6 +168,27 @@ def _with_version(lib_text: str, version: str) -> str:
     return lib_text[: header.start] + version + lib_text[header.end :]
 
 
+def held_definitions(dest_text: str, origin: Path | None) -> dict[str, SymbolDefinition]:
+    """What a library that gets new symbols has already. ``origin`` names it in messages."""
+    try:
+        return symbol_definitions(dest_text, origin)
+    except SExprError as error:
+        raise SExprError(f"cannot read {origin or 'the destination'}: {error}") from error
+
+
+def replace_symbols(lib_text: str, changed: Mapping[str, SymbolDefinition]) -> str:
+    """The library with another text for some of its symbols, and everything else as it was."""
+    symbols = read_symbol_library(lib_text).all("symbol")
+    return apply_replacements(
+        lib_text,
+        [
+            (symbol.start, symbol.end, changed[name].block)
+            for symbol in symbols
+            if (name := _own_name(symbol)) in changed
+        ],
+    )
+
+
 def merge_symbols(
     dest_text: str | None,
     additions: Mapping[str, SymbolDefinition],
@@ -180,10 +203,7 @@ def merge_symbols(
     """
     if dest_text is None:
         return assemble_library(additions)
-    try:
-        existing = symbol_definitions(dest_text, origin)
-    except SExprError as error:
-        raise SExprError(f"cannot read {origin or 'the destination'}: {error}") from error
+    existing = held_definitions(dest_text, origin)
     conflicts = [
         name
         for name, definition in additions.items()

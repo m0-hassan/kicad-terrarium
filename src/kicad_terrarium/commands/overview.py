@@ -22,8 +22,8 @@ COMMANDS = {
     "move parts around": {
         "browse": "walk through your parts",
         "list": "list projects, libraries or symbols",
-        "pluck": "copy a symbol into a project",
-        "sprout": "copy a project's symbol into your vault",
+        "pluck": "copy a part into a project",
+        "sprout": "copy a part into your vault",
         "fit": "give resistors and capacitors a footprint",
     },
     "set up": {

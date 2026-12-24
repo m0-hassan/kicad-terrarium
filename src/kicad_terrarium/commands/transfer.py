@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import re
+from pathlib import Path, PurePosixPath
 
 import typer
 
@@ -28,11 +29,14 @@ from kicad_terrarium.commands.findings import show_findings
 from kicad_terrarium.commands.layout import Layout
 from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
+from kicad_terrarium.core.companions import Companion, State
 from kicad_terrarium.core.library import SymbolSource, choose_source, read_libraries
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.project import find_projects
 from kicad_terrarium.core.workflows import TransferResult, plan_pluck, plan_sprout
 from kicad_terrarium.presentation import ATTENTION, GOOD, UNCHANGED, WARNING
+
+_DIGEST = re.compile(r"-[0-9a-f]{12}(?=\.\w+$)")
 
 
 def show_skipped(problems: list[Diagnostic]) -> None:
@@ -131,7 +135,7 @@ def pluck(
     dry_run: bool = DRY_RUN_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Copy a symbol, and those it is derived from, into a project."""
+    """Copy a part into a project: its symbol, its footprint and its 3D model."""
     config = load_user_config()
     source_path = from_ or config.vault
     if source_path is None:
@@ -140,8 +144,26 @@ def pluck(
     execute_pluck(source, resolve_root(into), dry_run=dry_run)
 
 
+def _show_footprint(page: Layout, footprint: Companion) -> None:
+    """Which footprint the symbol asks for, and whether it came along with its 3D models."""
+    if footprint.state is State.KICADS:
+        page.rows({"footprint": f"{footprint.name}, which comes with KiCad"})
+    elif footprint.state is State.MISSING:
+        words = f"{footprint.asked} isn't here, so the symbol comes without it"
+        page.rows({"footprint": words}, value=ATTENTION)
+    else:
+        page.rows({"footprint": footprint.name.partition(":")[2]})
+    if footprint.models:
+        names = [_DIGEST.sub("", PurePosixPath(path).name) for path in footprint.models]
+        page.rows({"3D model": ", ".join(names)})
+    for path in footprint.kicad_models:
+        page.rows({"3D model": f"{PurePosixPath(path).name}, which comes with KiCad"})
+    for path in footprint.missing_models:
+        page.rows({"3D model": f"{path} isn't here"}, value=ATTENTION)
+
+
 def _show_transfer(symbol: str, place: str, result: TransferResult, *, dry_run: bool) -> Layout:
-    """Carry a copy out or only show it, and say where the part is afterwards."""
+    """Carry a copy out or only show it, and say what belongs to the part now."""
     page, changes = Layout(console()), result.plan.changes
     if not changes:
         page.headline(symbol, f"is in {place} already", GOOD)
@@ -150,17 +172,19 @@ def _show_transfer(symbol: str, place: str, result: TransferResult, *, dry_run: 
     else:
         carry_out(result.plan)
         page.headline(symbol, f"is in {place} now", GOOD)
-    if dry_run and changes:
-        show_plan(page, changes, result.folder)
-    else:
-        page.rows({"library": path_from(result.folder, result.destination)})
+    page.rows({"library": path_from(result.folder, result.destination)})
+    if result.footprints:
+        _show_footprint(page, result.footprints[-1])
     if result.parents:
         page.rows({"with": f"{', '.join(result.parents)}, which it is derived from"})
+    if dry_run and changes:
+        page.gap()
+        show_plan(page, changes, result.folder)
     return page
 
 
 def execute_pluck(source: SymbolSource, root: Path, *, dry_run: bool = False) -> None:
-    """Copy a symbol into a project, once it is clear where it comes from."""
+    """Copy a part into a project, once it is clear where it comes from."""
     with fail_on_error():
         result = plan_pluck(source, root)
     page = _show_transfer(source.symbol, project_name(root), result, dry_run=dry_run)
@@ -192,7 +216,7 @@ def sprout(
     dry_run: bool = DRY_RUN_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Copy a project's symbol into your vault."""
+    """Copy a part into your vault: its symbol, its footprint and its 3D model."""
     config = load_user_config()
     if config.vault is None:
         fail("no vault configured; run 'kt init'")
@@ -203,7 +227,7 @@ def sprout(
 def execute_sprout(
     source: SymbolSource, vault: Path, *, library: str | None = None, dry_run: bool = False
 ) -> None:
-    """Copy a symbol into the vault, once it is clear where it comes from."""
+    """Copy a part into the vault, once it is clear where it comes from."""
     with fail_on_error():
         result = plan_sprout(source, vault, library=library)
     page = _show_transfer(source.symbol, "your vault", result, dry_run=dry_run)

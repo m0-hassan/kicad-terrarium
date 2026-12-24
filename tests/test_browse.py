@@ -174,3 +174,27 @@ def test_a_nested_vault_library_keeps_its_place_in_the_name(workspace, tmp_path)
     assert '"SHT41"' in copy.read_text()
     table = (workspace.project / "sym-lib-table").read_text()
     assert '(name "Terrarium__sensors__environmental")' in table
+
+
+def test_the_browser_brings_the_footprint_and_forgets_kts_own_folder(workspace, tmp_path):
+    other = tmp_path / "boards/amplifier"
+    sealed = "library/terrarium/Amps.kicad_sym"
+    part = '(symbol "INA333" (property "Footprint" "Amps:MSOP-8"))'
+    workspace.library(other / sealed, part)
+    workspace.footprint(other / "library/terrarium/Amps.pretty", "MSOP-8")
+    (other / "amplifier.kicad_pro").write_text("{}")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+
+    config = Config(vault, [tmp_path / "boards"])
+    [projects] = _build_browse_tree(config, workspace.root, []).items
+    [amplifier] = projects.children[0].children
+    into, back = amplifier.children
+    assert (into.note, back.note) == ("Terrarium__Amps", "Amps")
+    into.action()
+    back.action()
+
+    assert '"Terrarium__Amps:MSOP-8"' in (workspace.project / sealed).read_text()
+    copy = "library/terrarium/footprints/Amps.pretty/MSOP-8.kicad_mod"
+    assert (workspace.project / copy).is_file()
+    assert (vault / "Amps.pretty/MSOP-8.kicad_mod").is_file()

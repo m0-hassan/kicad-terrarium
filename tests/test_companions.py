@@ -1,0 +1,620 @@
+"""A part brings its footprint and its 3D models along when it is copied."""
+
+import hashlib
+import json
+import re
+
+import pytest
+from typer.testing import CliRunner
+
+from kicad_terrarium.cli import app
+from kicad_terrarium.core.companions import Companion, State
+from kicad_terrarium.core.config import Config
+from kicad_terrarium.core.library import find_symbol_sources
+from kicad_terrarium.core.sources import WorkflowError
+from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import plan_pluck, plan_seal, plan_sprout
+
+PAD = '(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))'
+OTHER_PAD = PAD.replace("(size 1 1)", "(size 2 2)")
+KICADS = "Package_TO_SOT_SMD:SOT-23-6"
+MANAGED = '(descr "Managed by kicad-terrarium; mode=workbench; source=Parts")'
+
+
+def _part(name, footprint, parent=""):
+    """A symbol that asks for a footprint. None leaves the field out."""
+    extends = f' (extends "{parent}")' if parent else ""
+    field = "" if footprint is None else f' (property "Footprint" "{footprint}" (at 0 0 0))'
+    return f'(symbol "{name}"{extends}{field})'
+
+
+def _model(path):
+    return f'{PAD} (model "{path}" (offset (xyz 0 0 0)))'
+
+
+def _digest(content, suffix=".step"):
+    return hashlib.sha256(suffix.encode() + b"\0" + content.encode()).hexdigest()[:12]
+
+
+@pytest.fixture
+def vault(workspace):
+    folder = workspace.machine / "vault"
+    folder.mkdir()
+    return folder
+
+
+@pytest.fixture
+def source(workspace):
+    """Somebody's library with one part, its footprint and its 3D model."""
+    folder = workspace.machine / "lib"
+    (folder / "Parts.3dshapes").mkdir(parents=True)
+    (folder / "Parts.3dshapes/SOT.step").write_text("a model")
+    workspace.footprint(folder / "Parts.pretty", "SOT", _model("../Parts.3dshapes/SOT.step"))
+    return workspace.library(folder / "Parts.kicad_sym", _part("A", "Parts:SOT"))
+
+
+def _sprout(source, vault, symbol="A", **options):
+    [chosen] = find_symbol_sources(source, symbol)
+    result = plan_sprout(chosen, vault, **options)
+    result.plan.apply()
+    return result
+
+
+def _pluck(source, root, symbol="A"):
+    [chosen] = find_symbol_sources(source, symbol)
+    result = plan_pluck(chosen, root)
+    result.plan.apply()
+    return result
+
+
+def _files(folder):
+    return {
+        path.relative_to(folder).as_posix(): path.read_text()
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize(
+    ("asked", "place"),
+    [
+        ("Parts:SOT", "lib/Parts.pretty"),
+        ("Parts:SOT", "lib/Parts"),
+        ("Parts:SOT", "Parts.pretty"),
+        ("footprint:SOT", "footprint"),
+        ("SOT", "lib/Parts.pretty"),
+        ("SOT", "lib/footprints.pretty"),
+        ("SOT", "lib"),
+        ("Elsewhere:SOT", "lib"),
+    ],
+)
+@pytest.mark.parametrize("library", ["Parts.kicad_sym", "Parts.kicad_symdir/A.kicad_sym"])
+def test_a_footprint_comes_along_from_wherever_people_keep_it(
+    workspace, vault, asked, place, library
+):
+    file = workspace.library(workspace.machine / "lib" / library, _part("A", asked))
+    module = workspace.footprint(workspace.machine / place, "SOT", PAD)
+
+    [footprint] = _sprout(file.parent if file.stem == "A" else file, vault).footprints
+
+    assert footprint == Companion("A", asked, State.COPIED, "Parts:SOT")
+    assert _part("A", "Parts:SOT") in (vault / "Parts.kicad_sym").read_text()
+    assert (vault / "Parts.pretty/SOT.kicad_mod").read_text() == module.read_text()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_users_own_list_of_libraries_is_the_last_place(workspace, vault, enabled):
+    source = workspace.library(workspace.machine / "lib/Parts.kicad_sym", _part("A", "Mine:SOT"))
+    workspace.footprint(workspace.machine / "far/away.pretty", "SOT", PAD)
+    off = "" if enabled else "(disabled)"
+    row = ("Mine", workspace.machine / "far/away.pretty", off)
+    workspace.table(row, kind="fp", where="machine")
+
+    [footprint] = _sprout(source, vault).footprints
+    assert footprint.state is (State.COPIED if enabled else State.MISSING)
+
+    workspace.footprint(workspace.machine / "lib/Mine.pretty", "SOT", OTHER_PAD)
+    second = workspace.machine / "second"
+    _sprout(source, second)
+    assert OTHER_PAD in (second / "Parts.pretty/SOT.kicad_mod").read_text()
+
+
+@pytest.mark.parametrize(
+    ("row", "folder"),
+    [("Own", "fp/any.pretty"), ("Terrarium__Own", "library/terrarium/footprints/Own.pretty")],
+)
+def test_a_project_says_itself_where_its_footprints_are(workspace, vault, row, folder):
+    source = workspace.library(workspace.project / "library/Parts.kicad_sym", _part("A", "Own:SOT"))
+    workspace.footprint(workspace.project / folder, "SOT", PAD)
+    workspace.footprint(workspace.project / "library/Own.pretty", "SOT", OTHER_PAD)
+    workspace.table((row, f"${{KIPRJMOD}}/{folder}", ""), kind="fp")
+
+    [footprint] = _sprout(source, vault).footprints
+
+    assert footprint.name == "Parts:SOT"
+    assert OTHER_PAD not in (vault / "Parts.pretty/SOT.kicad_mod").read_text()
+
+
+def test_what_comes_with_kicad_stays_there(workspace, vault):
+    library, _colon, name = KICADS.partition(":")
+    source = workspace.library(workspace.machine / "lib/Parts.kicad_sym", _part("A", KICADS))
+    workspace.footprint(workspace.machine / f"lib/{library}.pretty", name, PAD)
+
+    result = _sprout(source, vault)
+    assert result.footprints == [Companion("A", KICADS, State.KICADS, KICADS)]
+    assert list(_files(vault)) == ["Parts.kicad_sym"]
+    assert _part("A", KICADS) in (vault / "Parts.kicad_sym").read_text()
+
+    [footprint] = _pluck(vault, workspace.root).footprints
+    assert footprint.state is State.KICADS
+    assert not (workspace.project / "fp-lib-table").exists()
+
+
+def test_a_library_that_only_has_the_name_of_kicads_is_somebodys_own(workspace, vault):
+    library, _colon, name = KICADS.partition(":")
+    source = workspace.library(workspace.machine / "lib/Parts.kicad_sym", _part("A", KICADS))
+    own = workspace.machine / "own.pretty"
+    workspace.footprint(own, name, PAD)
+    workspace.table((library, own, ""), kind="fp", where="machine")
+    [footprint] = _sprout(source, vault).footprints
+    assert (footprint.state, footprint.name) == (State.COPIED, f"Parts:{name}")
+
+
+def test_a_part_comes_without_a_footprint_that_is_not_here(workspace, vault):
+    source = workspace.library(workspace.machine / "lib/Parts.kicad_sym", _part("A", "Lost:SOT"))
+    workspace.footprint(workspace.machine / "lib/Lost.pretty", "SOT-1", PAD)
+    workspace.footprint(workspace.machine / "lib/footprints.pretty", "SOT", PAD)
+
+    result = _sprout(source, vault)
+
+    assert result.footprints == [Companion("A", "Lost:SOT", State.MISSING, "Lost:SOT")]
+    assert list(_files(vault)) == ["Parts.kicad_sym"]
+    assert _part("A", "Lost:SOT") in (vault / "Parts.kicad_sym").read_text()
+
+    workspace.footprint(workspace.machine / "lib/Lost.pretty", "SOT", PAD)
+    [footprint] = _sprout(source, vault).footprints
+    assert footprint.name == "Parts:SOT"
+    assert _part("A", "Parts:SOT") in (vault / "Parts.kicad_sym").read_text()
+    assert _part("A", "Lost:SOT") not in (vault / "Parts.kicad_sym").read_text()
+
+
+@pytest.mark.parametrize("asked", [None, "", "~", "N/A", "../SOT", "a|b:SOT", ":SOT", "Parts:"])
+def test_a_part_that_names_no_footprint_is_copied_as_it_is(workspace, vault, asked):
+    workspace.footprint(workspace.machine / "lib/Parts.pretty", "SOT", PAD)
+    source = workspace.library(workspace.machine / "lib/Parts.kicad_sym", _part("A", asked))
+    assert _sprout(source, vault).footprints == []
+    assert _files(vault).keys() == {"Parts.kicad_sym"}
+    assert _part("A", asked) in (vault / "Parts.kicad_sym").read_text()
+
+
+def test_only_the_name_of_the_footprint_changes_in_a_symbol(workspace, vault):
+    block = (
+        '(symbol "A"\r\n   (property  "Footprint"\t"" (at 0 0 0))\r\n'
+        '  (property "Footprint" Mine:SOT (at 0 0 0) (hide yes)) (text "Mine:SOT" (at 0 0 0))\r\n'
+        '  (property "Description" "asks for Mine:SOT"))'
+    )
+    file = workspace.machine / "lib/Parts.kicad_sym"
+    workspace.library(file, "B")
+    file.write_bytes(f"(kicad_symbol_lib (version 20251024)\r\n{block}\r\n)\r\n".encode())
+    workspace.footprint(workspace.machine / "lib/Mine.pretty", "SOT", PAD)
+    _sprout(file, vault)
+    written = (vault / "Parts.kicad_sym").read_bytes().decode()
+    expected = block.replace(" Mine:SOT (at", ' "Parts:SOT" (at')
+    assert expected.replace("\r\n", "\n") in written.replace("\r\n", "\n")
+
+
+@pytest.mark.parametrize("own", [None, "", "Parts:SOT", "Parts:QFN"])
+def test_a_derived_part_brings_what_it_and_its_parents_ask_for(workspace, vault, own):
+    folder = workspace.machine / "lib"
+    source = workspace.library(
+        folder / "Parts.kicad_sym", _part("Base", "Parts:SOT"), _part("A", own, "Base")
+    )
+    workspace.footprint(folder / "Parts.pretty", "SOT", PAD)
+    workspace.footprint(folder / "Parts.pretty", "QFN", OTHER_PAD)
+
+    result = _sprout(source, vault, library="mine")
+
+    names = ["mine:SOT", *([own.replace("Parts", "mine")] if own else [])]
+    assert [item.name for item in result.footprints] == names
+    text = (vault / "mine.kicad_sym").read_text()
+    assert _part("Base", "mine:SOT") in text
+    assert _part("A", own and own.replace("Parts", "mine"), "Base") in text
+    assert {path.stem for path in (vault / "mine.pretty").iterdir()} == {
+        name.partition(":")[2] for name in names
+    }
+
+
+@pytest.mark.parametrize("library", [None, "sensors/air"])
+def test_everything_about_a_part_is_side_by_side_in_the_vault(source, vault, library):
+    result = _sprout(source, vault, library=library)
+    place = library or "Parts"
+    name = place.rpartition("/")[2]
+    files = _files(vault)
+    assert files.keys() == {
+        f"{place}.kicad_sym",
+        f"{place}.pretty/SOT.kicad_mod",
+        f"{place}.3dshapes/SOT.step",
+    }
+    assert _part("A", f"{name}:SOT") in files[f"{place}.kicad_sym"]
+    assert _model(f"../{name}.3dshapes/SOT.step") in files[f"{place}.pretty/SOT.kicad_mod"]
+    [footprint] = result.footprints
+    assert footprint.models == (f"../{name}.3dshapes/SOT.step",)
+
+    assert _sprout(source, vault, library=library).plan.changes == []
+    assert _files(vault) == files
+
+
+def test_a_vault_can_be_a_single_file(source, workspace):
+    vault = workspace.machine / "mine/All.kicad_sym"
+    _sprout(source, vault)
+    assert _files(vault.parent).keys() == {
+        "All.kicad_sym",
+        "All.pretty/SOT.kicad_mod",
+        "All.3dshapes/SOT.step",
+    }
+    assert _part("A", "All:SOT") in vault.read_text()
+    [footprint] = _pluck(vault, workspace.root).footprints
+    assert footprint.name == "Terrarium__All:SOT"
+
+
+@pytest.mark.parametrize("name", ["SOT", "sot"])
+def test_another_footprint_with_the_name_is_never_replaced(source, vault, workspace, name):
+    workspace.footprint(vault / "Parts.pretty", name, OTHER_PAD)
+    before = _files(vault)
+    with pytest.raises(WorkflowError, match="is another footprint than .* with --library"):
+        _sprout(source, vault)
+    assert _files(vault) == before
+
+    assert _sprout(source, vault, library="second").footprints[0].name == "second:SOT"
+    with pytest.raises(WorkflowError, match="is another footprint than .*; rename one of the two,"):
+        _sprout(source, workspace.library(vault / "Parts.kicad_sym"))
+
+    workspace.footprint(workspace.project / "library/terrarium/footprints/Parts.pretty", name)
+    row = ("Terrarium__Parts", "${KIPRJMOD}/library/terrarium/footprints/Parts.pretty", MANAGED)
+    workspace.table(row, kind="fp")
+    with pytest.raises(WorkflowError, match="is another footprint than .* that nothing needs, and"):
+        _pluck(source, workspace.root)
+
+
+@pytest.mark.parametrize("copied", ["nothing", "symbol", "footprint", "both"])
+def test_a_copy_from_before_gets_what_it_lacks(source, vault, workspace, copied):
+    """Older versions of kt copied the symbol alone, and people copy footprints themselves."""
+    if copied in {"symbol", "both"}:
+        workspace.library(vault / "Parts.kicad_sym", "Kept", _part("A", "Old:SOT"))
+        source.write_text(source.read_text().replace("Parts:SOT", "Old:SOT"))
+        (source.parent / "Parts.pretty").rename(source.parent / "Old.pretty")
+    if copied in {"footprint", "both"}:
+        module = next(source.parent.rglob("SOT.kicad_mod")).read_text()
+        workspace.footprint(vault / "Parts.pretty", "SOT").write_text(module.replace("\n", "\r\n"))
+    _sprout(source, vault)
+    files = _files(vault)
+    assert _part("A", "Parts:SOT") in files["Parts.kicad_sym"]
+    assert "Old:SOT" not in files["Parts.kicad_sym"]
+    assert ('"Kept"' in files["Parts.kicad_sym"]) is (copied in {"symbol", "both"})
+    assert "../Parts.3dshapes/SOT.step" in files["Parts.pretty/SOT.kicad_mod"]
+    assert files["Parts.3dshapes/SOT.step"] == "a model"
+
+
+def test_a_symbol_that_somebody_changed_stays_a_conflict(source, vault, workspace):
+    changed = _part("A", "Parts:SOT").replace("(at 0 0 0)", "(at 1 0 0)")
+    workspace.library(vault / "Parts.kicad_sym", changed)
+    with pytest.raises(ValueError, match="different definitions for: A"):
+        _sprout(source, vault)
+    assert _files(vault).keys() == {"Parts.kicad_sym"}
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_footprint_that_was_copied_elsewhere_counts(source, vault, workspace, there):
+    """The vault moves between computers, and the source's footprint may only be on one."""
+    source.write_text(source.read_text().replace("Parts:SOT", "Far:SOT"))
+    (source.parent / "Parts.pretty").rename(source.parent / "Far.pretty")
+    _sprout(source, vault)
+    (source.parent / "Far.pretty/SOT.kicad_mod").unlink()
+    if not there:
+        (vault / "Parts.pretty/SOT.kicad_mod").unlink()
+
+    result = _sprout(source, vault)
+
+    assert result.plan.changes == []
+    [footprint] = result.footprints
+    assert footprint.name == "Parts:SOT"
+    assert footprint.state is (State.COPIED if there else State.MISSING)
+
+
+@pytest.mark.parametrize("written", ["models/x.step", "ABSOLUTE", "${MINE}/x.step"])
+def test_a_model_comes_along_from_wherever_the_footprint_finds_it(
+    workspace, vault, monkeypatch, written
+):
+    folder = workspace.machine / "lib"
+    source = workspace.library(folder / "Parts.kicad_sym", _part("A", "Parts:SOT"))
+    model = folder / "Parts.pretty/models/x.step"
+    model.parent.mkdir(parents=True)
+    model.write_text("a model")
+    monkeypatch.setenv("MINE", str(model.parent))
+    path = str(model) if written == "ABSOLUTE" else written
+    workspace.footprint(folder / "Parts.pretty", "SOT", _model(path))
+    _sprout(source, vault)
+    assert (vault / "Parts.3dshapes/x.step").read_text() == "a model"
+    assert _model("../Parts.3dshapes/x.step") in (vault / "Parts.pretty/SOT.kicad_mod").read_text()
+
+
+@pytest.mark.parametrize("written", ["${KIPRJMOD}/3d/x.step", "${MODELS}/x.step", "3d/x.step"])
+def test_a_projects_own_paths_are_read_in_that_project(workspace, vault, tmp_path, written):
+    other = tmp_path / "other"
+    (other / "3d").mkdir(parents=True)
+    (other / "3d/x.step").write_text("a model")
+    settings = {"text_variables": {"MODELS": "${KIPRJMOD}/3d"}}
+    (other / "other.kicad_pro").write_text(json.dumps(settings))
+    (other / "other.kicad_sch").write_text("(kicad_sch (version 20250114))")
+    source = workspace.library(other / "library/Parts.kicad_sym", _part("A", "Parts:SOT"))
+    workspace.footprint(other / "library/Parts.pretty", "SOT", _model(written))
+    (workspace.project / "3d").mkdir()
+    (workspace.project / "3d/x.step").write_text("another model")
+
+    [footprint] = _pluck(source, workspace.root).footprints
+
+    [path] = footprint.models
+    copy = workspace.project / path.removeprefix("${KIPRJMOD}/")
+    assert copy.read_text() == "a model"
+
+
+def test_models_of_kicad_and_inside_the_footprint_stay_as_they_are(workspace, vault):
+    shipped = "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-6.step"
+    nobodys = "${KISYS3DMOD}/Housings_SOIC.3dshapes/SOIC-8_3.9x4.9mm_Pitch1.27mm.wrl"
+    inside = "kicad-embed://x.step"
+    folder = workspace.machine / "lib"
+    source = workspace.library(folder / "Parts.kicad_sym", _part("A", "Parts:SOT"))
+    body = "".join(f'(model "{path}")' for path in (shipped, nobodys, inside))
+    module = workspace.footprint(folder / "Parts.pretty", "SOT", body)
+    [footprint] = _sprout(source, vault).footprints
+    assert (vault / "Parts.pretty/SOT.kicad_mod").read_text() == module.read_text()
+    assert not (vault / "Parts.3dshapes").exists()
+    assert footprint.models == (inside,)
+    assert footprint.kicad_models == (shipped,)
+    assert footprint.missing_models == ()
+
+
+def test_a_model_that_is_not_here_is_named_and_can_come_later(source, vault):
+    model = source.parent / "Parts.3dshapes/SOT.step"
+    model.unlink()
+    [footprint] = _sprout(source, vault).footprints
+    assert footprint.state is State.COPIED
+    assert footprint.missing_models == ("../Parts.3dshapes/SOT.step",)
+    assert footprint.models == ()
+
+    model.write_text("a model")
+    [footprint] = _sprout(source, vault, library="other").footprints
+    assert footprint.models == ("../other.3dshapes/SOT.step",)
+    [footprint] = _sprout(source, vault).footprints
+    assert footprint.models == ("../Parts.3dshapes/SOT.step",)
+    assert (vault / "Parts.3dshapes/SOT.step").read_text() == "a model"
+
+
+@pytest.mark.parametrize(
+    ("there", "content"),
+    [("SOT.step", "another model"), ("sot.STEP", "another model"), ("sot.STEP", "a model")],
+)
+def test_two_models_with_one_name_can_be_in_the_vault(source, vault, there, content):
+    """Names that only differ in case are one name on most Mac and Windows disks."""
+    folder = vault / "Parts.3dshapes"
+    folder.mkdir()
+    (folder / there).write_text(content)
+    [footprint] = _sprout(source, vault).footprints
+    name = f"SOT-{_digest('a model')}.step"
+    assert footprint.models == (f"../Parts.3dshapes/{name}",)
+    assert _files(folder) == {there: content, name: "a model"}
+    assert _sprout(source, vault).plan.changes == []
+
+
+def test_a_drawing_brings_the_exact_model_beside_it(source, vault, workspace):
+    folder = source.parent / "Parts.3dshapes"
+    (folder / "SOT.wrl").write_text("a drawing")
+    workspace.footprint(source.parent / "Parts.pretty", "SOT", _model("../Parts.3dshapes/SOT.wrl"))
+    _sprout(source, vault)
+    assert (vault / "Parts.3dshapes/SOT.wrl").read_text() == "a drawing"
+    assert (vault / "Parts.3dshapes/SOT.step").read_text() == "a model"
+
+
+def test_a_model_path_with_two_meanings_stops_the_copy(workspace, vault):
+    library = workspace.project / "library"
+    source = workspace.library(library / "Parts.kicad_sym", _part("A", "Parts:SOT"))
+    workspace.footprint(library / "Parts.pretty", "SOT", _model("x.step"))
+    (library / "Parts.pretty/x.step").write_text("one")
+    (workspace.project / "x.step").write_text("two")
+    with pytest.raises(WorkflowError, match=r"^3D model x\.step could be either of two"):
+        _sprout(source, vault)
+    assert _files(vault) == {}
+
+
+@pytest.mark.parametrize("text", ["(footprint", "(kicad_footprint_lib)", "(kicad_pcb)", ""])
+def test_a_broken_footprint_stops_the_copy_and_is_named(source, vault, text):
+    module = source.parent / "Parts.pretty/SOT.kicad_mod"
+    module.write_text(text)
+    with pytest.raises(WorkflowError, match=r"cannot read the footprint .*SOT\.kicad_mod: "):
+        _sprout(source, vault)
+    assert _files(vault) == {}
+
+
+def test_a_plucked_part_is_complete_and_stays_through_a_seal(source, workspace):
+    result = _pluck(source, workspace.root)
+    files = _files(workspace.project)
+    module = files["library/terrarium/footprints/Parts.pretty/SOT.kicad_mod"]
+    model = f"library/terrarium/models/Terrarium__Parts/SOT-{_digest('a model')}.step"
+    assert files[model] == "a model"
+    assert _model(f"${{KIPRJMOD}}/{model}") in module
+    symbols = files["library/terrarium/Parts.kicad_sym"]
+    assert _part("A", "Terrarium__Parts:SOT") in symbols
+    table = files["fp-lib-table"]
+    assert '(name "Terrarium__Parts")' in table and "(hidden)" not in table
+    assert "${KIPRJMOD}/library/terrarium/footprints/Parts.pretty" in table
+    [footprint] = result.footprints
+    assert footprint.models == (f"${{KIPRJMOD}}/{model}",)
+    assert verify_project(workspace.root).ok
+    assert _pluck(source, workspace.root).plan.changes == []
+    assert plan_seal(workspace.root).plan.changes == []
+
+    workspace.sheet("Terrarium__Parts:A", footprint="Terrarium__Parts:SOT")
+    workspace.board.write_text(
+        module.replace('"SOT"', '"Terrarium__Parts:SOT"', 1).join(["(kicad_pcb ", ")"])
+    )
+    assert verify_project(workspace.root).ok
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+@pytest.mark.parametrize("group", ["", "sensors/"])
+def test_a_part_from_a_sealed_project_gets_its_old_names_back(
+    source, workspace, vault, tmp_path, group
+):
+    """No trace of kt's own folder or of the digest stays with a part that moves on."""
+    start = _sprout(source, vault, library=f"{group}Air").destination.parents[len(group) and 1]
+    _pluck(start, workspace.root)
+
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "other.kicad_pro").write_text("{}")
+    (other / "other.kicad_sch").write_text("(kicad_sch (version 20250114))")
+    result = _pluck(workspace.project, other / "other.kicad_sch")
+    assert result.nickname == f"Terrarium__{group.replace('/', '__')}Air"
+    assert result.footprints[0].name == f"{result.nickname}:SOT"
+    assert (other / f"library/terrarium/{group}Air.kicad_sym").is_file()
+    assert (other / f"library/terrarium/footprints/{group}Air.pretty/SOT.kicad_mod").is_file()
+    assert verify_project(other / "other.kicad_sch").ok
+
+    fresh = workspace.machine / "fresh"
+    fresh.mkdir()
+    _sprout(other, fresh)
+    assert _files(fresh) == {
+        "Air.kicad_sym": (start / f"{group}Air.kicad_sym").read_text(),
+        "Air.pretty/SOT.kicad_mod": (start / f"{group}Air.pretty/SOT.kicad_mod").read_text(),
+        "Air.3dshapes/SOT.step": "a model",
+    }
+
+
+@pytest.mark.parametrize("asked", ["Pads:SOT", "Parts:SOT", KICADS])
+def test_a_part_that_came_with_a_seal_is_recognised(workspace, asked):
+    """``seal`` names a footprint library after the original and not after the symbol's library."""
+    name = asked.partition(":")[2]
+    symbols, pads = "library/terrarium/Parts.kicad_sym", "library/terrarium/footprints/Pads.pretty"
+    workspace.library(workspace.project / symbols, _part("A", f"Terrarium__Pads:{name}"))
+    module = workspace.footprint(workspace.project / pads, name, PAD)
+    workspace.table(("Terrarium__Parts", f"${{KIPRJMOD}}/{symbols}", MANAGED))
+    workspace.table(("Terrarium__Pads", f"${{KIPRJMOD}}/{pads}", ""), kind="fp")
+    source = workspace.library(workspace.machine / "Parts.kicad_sym", _part("A", asked))
+
+    result = _pluck(source, workspace.root)
+    assert result.plan.changes == []
+    assert result.footprints == [Companion("A", asked, State.COPIED, f"Terrarium__Pads:{name}")]
+
+    module.unlink()
+    with pytest.raises(ValueError, match="different definitions for: A"):
+        _pluck(source, workspace.root)
+
+
+def test_a_footprint_folder_that_nobody_registered_is_left_alone(source, workspace):
+    workspace.footprint(workspace.project / "library/terrarium/footprints/Parts.pretty", "X", PAD)
+    before = workspace.snapshot()
+    with pytest.raises(WorkflowError, match="Parts.pretty"):
+        _pluck(source, workspace.root)
+    assert workspace.snapshot() == before
+
+
+def test_a_footprint_library_with_a_second_name_is_left_alone(source, workspace):
+    _pluck(source, workspace.root)
+    table = workspace.project / "fp-lib-table"
+    row = re.search(r"\(lib .*\)", table.read_text())
+    table.write_text(
+        table.read_text().replace(
+            row[0], row[0] + row[0].replace("Terrarium__Parts", "Also").replace("Managed", "Not")
+        )
+    )
+    workspace.library(source, _part("B", "Parts:QFN"))
+    workspace.footprint(source.parent / "Parts.pretty", "QFN", PAD)
+    before = workspace.snapshot()
+    with pytest.raises(WorkflowError, match="Also"):
+        _pluck(source, workspace.root, "B")
+    assert workspace.snapshot() == before
+
+
+def test_a_broken_table_only_matters_for_a_footprint_that_comes_along(source, workspace):
+    (workspace.project / "fp-lib-table").write_text("(fp_lib_table (lib")
+    before = workspace.snapshot()
+    with pytest.raises(ValueError, match="fp-lib-table: KiCad ignores this table"):
+        _pluck(source, workspace.root)
+    assert workspace.snapshot() == before
+
+    plain = workspace.library(source.parent / "Plain.kicad_sym", _part("B", None))
+    assert _pluck(plain, workspace.root, "B").nickname == "Terrarium__Plain"
+
+
+@pytest.fixture
+def kt(monkeypatch, vault):
+    monkeypatch.setattr("kicad_terrarium.commands.common.load_config", lambda: Config(vault=vault))
+
+    def run(*arguments, code=0):
+        result = CliRunner().invoke(app, [str(item) for item in arguments])
+        assert result.exit_code == code, result.output
+        return result.stdout
+
+    return run
+
+
+def test_the_result_names_everything_that_came_along(kt, source, workspace, vault):
+    preview = kt("sprout", "A", "--from", source, "--dry-run")
+    assert "A would go into your vault" in preview
+    assert "Nothing is written yet." in preview
+    assert _files(vault) == {}
+
+    lines = [" ".join(line.split()) for line in kt("sprout", "A", "--from", source).splitlines()]
+    assert [line for line in lines if line] == [
+        "A is in your vault now",
+        "library Parts.kicad_sym",
+        "footprint SOT",
+        "3D model SOT.step",
+    ]
+    lines = [
+        " ".join(line.split()) for line in kt("pluck", "A", "--into", workspace.root).split("\n")
+    ]
+    assert "footprint SOT" in lines and "3D model SOT.step" in lines
+    assert "in KiCad Terrarium__Parts:A" in lines
+    assert "A is in your vault already" in kt("sprout", "A", "--from", source)
+
+
+def test_the_result_says_what_is_not_here_and_what_kicad_has(kt, workspace):
+    folder = workspace.machine / "lib"
+    shipped = "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-6.step"
+    source = workspace.library(
+        folder / "Parts.kicad_sym",
+        _part("A", KICADS),
+        _part("B", "Lost:SOT"),
+        _part("C", "Parts:SOT"),
+        _part("D", None),
+    )
+    body = f'(model "{shipped}") (model "/gone/x.step")'
+    workspace.footprint(folder / "Parts.pretty", "SOT", body)
+
+    def said(symbol):
+        return " ".join(kt("sprout", symbol, "--from", source).split())
+
+    assert f"footprint {KICADS}, which comes with KiCad" in said("A")
+    assert "footprint Lost:SOT isn't here, so the symbol comes without it" in said("B")
+    both = said("C")
+    assert "3D model SOT-23-6.step, which comes with KiCad" in both
+    assert "3D model /gone/x.step isn't here" in both
+    assert "footprint" not in said("D")
+
+
+def test_the_same_facts_as_json(kt, source, workspace, vault):
+    answer = json.loads(kt("sprout", "A", "--from", source, "--json"))
+    assert answer["footprints"] == [
+        {
+            "symbol": "A",
+            "asked_for": "Parts:SOT",
+            "state": "copied",
+            "name": "Parts:SOT",
+            "models": ["../Parts.3dshapes/SOT.step"],
+            "kicad_models": [],
+            "missing_models": [],
+        }
+    ]
+    paths = [item["path"] for item in answer["changes"] if item["action"] == "write"]
+    assert paths == ["Parts.kicad_sym", "Parts.pretty/SOT.kicad_mod", "Parts.3dshapes/SOT.step"]

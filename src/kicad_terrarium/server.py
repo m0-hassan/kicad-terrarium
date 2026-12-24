@@ -240,9 +240,10 @@ def preview_seal(project: str, level: LevelName = "portable") -> Data:
 def preview_pluck(
     symbol: str, project: str, source: str | None = None, library: str | None = None
 ) -> Data:
-    """Show what 'kt pluck' would change to add one symbol to a project. Writes nothing.
+    """Show what 'kt pluck' would change to bring one part into a project. Writes nothing.
 
-    Without a source it looks in the user's vault. "library" picks one when several have
+    The symbol brings its footprint and 3D model along if they are here; see "footprints" in the
+    answer. Without a source it looks in the user's vault. "library" picks one when several have
     the symbol.
     """
 

@@ -26,7 +26,6 @@ from kicad_terrarium.commands.view import TerminalError, run_browser
 from kicad_terrarium.core.browse import Item, Screen
 from kicad_terrarium.core.config import Config
 from kicad_terrarium.core.library import LibrarySource, SymbolSource, read_libraries
-from kicad_terrarium.core.managed import terrarium_library_nickname
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.project import find_projects
 
@@ -50,12 +49,11 @@ def _project_items(symbols: list[SymbolSource], root: Path, vault: Path | None) 
     items: list[Item] = []
     for item in symbols:
         library = item.library
-        nickname = terrarium_library_nickname(library.nickname, library.group)
         choices = [
             Item(
                 f"Pluck into {root.parent.name}",
                 action=partial(execute_pluck, item, root),
-                note=nickname,
+                note=library.project_nickname,
                 part=item,
             )
         ]

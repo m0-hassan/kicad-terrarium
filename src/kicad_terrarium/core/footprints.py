@@ -9,7 +9,14 @@ from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 
 from kicad_terrarium.core.discover import footprint_words, variant_footprints
-from kicad_terrarium.core.sexpr import Node, Replacement, Word, apply_replacements, parse
+from kicad_terrarium.core.sexpr import (
+    Node,
+    Replacement,
+    SExprError,
+    Word,
+    apply_replacements,
+    parse,
+)
 
 EMBEDDED_PREFIX = "kicad-embed://"
 _FOOTPRINT_HEADS = ("footprint", "module")
@@ -32,7 +39,7 @@ def read_footprint(text: str, *, everything: bool = False) -> Node:
         return root
     found = root.all("footprint")
     if len(found) != 1:
-        raise ValueError(f"expected one footprint in the file, found {len(found)}")
+        raise SExprError(f"expected one footprint in the file, found {len(found)}")
     return found[0]
 
 

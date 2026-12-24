@@ -23,7 +23,7 @@ from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
 from kicad_terrarium.core.repoint import RuleError, check_component_classes, repoint_rules
-from kicad_terrarium.core.seal_models import SealedModels
+from kicad_terrarium.core.seal_models import Origin, SealedModels
 from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
     SealedLibrary,
@@ -119,7 +119,8 @@ class FootprintSeal:
         self.tables = SourceTables(FOOTPRINTS, setup, plan)
         boards = [self.board] if self.board is not None else []
         self.sources = plan_sources(self.tables, self.wanted, stock, boards)
-        self.models = SealedModels(setup, plan, kicad_for_sheets(sheets.values()))
+        kicad = kicad_for_sheets(sheets.values())
+        self.models = SealedModels(setup.project_dir, Origin(setup), plan, kicad)
         self.copies = FootprintCopies(self.board)
 
     def write_libraries(self) -> list[SealedLibrary]:

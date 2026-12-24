@@ -6,12 +6,19 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from kicad_terrarium.core.companions import Companion, Companions, FootprintFinder
 from kicad_terrarium.core.discover import reassign_footprints
-from kicad_terrarium.core.extract import SymbolDefinition, merge_symbols, pluck_symbols
-from kicad_terrarium.core.formats import kicad_for_schematic
+from kicad_terrarium.core.extract import (
+    SymbolDefinition,
+    held_definitions,
+    merge_symbols,
+    pluck_symbols,
+    replace_symbols,
+)
+from kicad_terrarium.core.formats import kicad_for_schematic, kicad_for_sheets
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, find_setup
-from kicad_terrarium.core.kinds import SYMBOLS
+from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.library import (
     LibrarySource,
     SymbolSource,
@@ -19,11 +26,7 @@ from kicad_terrarium.core.library import (
     discover_libraries,
     source_definitions,
 )
-from kicad_terrarium.core.managed import (
-    TERRARIUM_LIBRARY_DIRECTORY,
-    managed_description,
-    terrarium_library_nickname,
-)
+from kicad_terrarium.core.managed import managed_description
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol
 from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import (
@@ -34,7 +37,9 @@ from kicad_terrarium.core.project import (
     projects_sharing_folder,
     require_own_root,
 )
+from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.seal_footprints import FootprintSeal
+from kicad_terrarium.core.seal_models import SealedModels, VaultModels
 from kicad_terrarium.core.seal_symbols import SymbolSeal, refuse_unsupported, used_symbols
 from kicad_terrarium.core.sizing import Rules, choose_footprint
 from kicad_terrarium.core.sources import (
@@ -50,12 +55,16 @@ from kicad_terrarium.core.tables import NewRow, set_rows, validate_library_nickn
 
 @dataclass(frozen=True)
 class TransferResult:
-    """``folder`` is the project or the vault that the symbol goes into."""
+    """``folder`` is the project or the vault that the symbol goes into.
+
+    ``footprints`` says what became of the footprint that each copied symbol asks for.
+    """
 
     nickname: str
     folder: Path
     destination: Path
     parents: list[str]
+    footprints: list[Companion]
     plan: OperationPlan
 
 
@@ -102,43 +111,106 @@ def _symbol_additions(source: SymbolSource) -> dict[str, SymbolDefinition]:
     return additions
 
 
+def _write_symbols(
+    source: SymbolSource, destination: Path, companions: Companions, plan: OperationPlan
+) -> list[str]:
+    """Plan the library with the chosen symbol in it. Returns the names of its parents.
+
+    A symbol that is there word for word as in its source came without its footprint, so it
+    gets the new name of that. Any other text is another symbol.
+    """
+    originals = _symbol_additions(source)
+    text = plan.read_text(destination) if destination.is_file() else None
+    held = held_definitions(text, destination) if text is not None else {}
+    additions = {
+        name: companions.bring(name, definition, held.get(name))
+        for name, definition in originals.items()
+    }
+    older = {
+        name: additions[name]
+        for name in held.keys() & originals.keys()
+        if held[name].same_as(originals[name]) and not held[name].same_as(additions[name])
+    }
+    if text is not None and older:
+        text = replace_symbols(text, older)
+    output = merge_symbols(text, additions, destination)
+    plan.write(destination, output, f"add {source.symbol} to {companions.nickname}")
+    return sorted(additions.keys() - {source.symbol})
+
+
+def _place_in_project(kind: LibraryKind, library: LibrarySource, project_dir: Path) -> Path:
+    """The project's library for the parts that are plucked from this one."""
+    folder = (project_dir / kind.sealed_folder).joinpath(*library.folders)
+    return existing_spelling(project_dir, folder / f"{library.nickname}{kind.suffix}")
+
+
+class _Workbench:
+    """A library of a project that takes plucked parts, once kt is sure that it owns it."""
+
+    def __init__(
+        self, kind: LibraryKind, library: LibrarySource, setup: KicadSetup, plan: OperationPlan
+    ) -> None:
+        self.kind = kind
+        self.library = library
+        self.plan = plan
+        self.project_dir = setup.project_dir
+        self.nickname = library.project_nickname
+        self.place = _place_in_project(kind, library, setup.project_dir)
+        self.tables = SourceTables(kind, setup, plan)
+        claimed, _entry = self.tables.claim(self.nickname, self.place)
+        if claimed.resolve() != self.place.resolve():
+            raise WorkflowError(
+                f"{self.nickname!r} already points at a different project-local library: {claimed}"
+            )
+
+    def register(self, *, changed: bool) -> None:
+        """Plan its row in the project's table. ``changed`` says whether it gets a new part."""
+        if changed and self.place in self.tables.unregistered:
+            raise WorkflowError(self.tables.unregistered[self.place])
+        if changed:
+            others = self.tables.other_users(self.place, ignoring={self.nickname})
+            refuse_shared_change(self.place, others)
+        table = self.project_dir / self.kind.table_name
+        text = self.plan.read_text(table) if table.is_file() else None
+        row = NewRow(
+            project_uri(self.project_dir, self.place),
+            managed_description("workbench", [self.library.selector]),
+        )
+        text = set_rows(text, table.name, {self.nickname: row})
+        self.plan.write(table, text, f"register {self.nickname}")
+
+
+def _registered_footprints(setup: KicadSetup, plan: OperationPlan) -> dict[str, Path]:
+    """The footprint libraries in a project's own table."""
+    tables = resolve_library_details(setup, table_name=FOOTPRINTS.table_name)
+    plan.expect(tables.inputs)
+    libraries = tables.libraries.items()
+    return {name: item.path for name, item in libraries if item.entry.scope == "project"}
+
+
 def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
-    """Plan an unambiguous symbol transfer into a self-contained project."""
+    """Plan to bring one symbol into a project, with its footprint and 3D models."""
     project, plan = _open_project(root)
-    project_dir = project.sheet.parent
     for file in source.library.files:
         plan.guard(file)
-    nickname = terrarium_library_nickname(source.library.nickname, source.library.group)
-    destination = (project_dir / TERRARIUM_LIBRARY_DIRECTORY).joinpath(
-        *source.library.group,
-        f"{source.library.nickname}.kicad_sym",
-    )
-    tables = SourceTables(SYMBOLS, find_setup(project.sheet), plan)
-    claimed, _entry = tables.claim(nickname, destination)
-    destination = existing_spelling(project_dir, destination)
-    if claimed.resolve() != destination.resolve():
-        raise WorkflowError(
-            f"{nickname!r} already points at a different project-local library: {claimed}"
-        )
+    setup = find_setup(project.sheet)
+    workbench = _Workbench(SYMBOLS, source.library, setup, plan)
+    kicad = kicad_for_sheets([plan.read_text(project.sheet)])
+    finder = FootprintFinder(source.library, plan, kicad)
+    models = SealedModels(setup.project_dir, finder.origin, plan, kicad)
+    beside = _place_in_project(FOOTPRINTS, source.library, setup.project_dir)
+    registered = _registered_footprints(setup, plan)
+    companions = Companions(workbench.nickname, beside, finder, models, plan, registered=registered)
 
-    additions = _symbol_additions(source)
-    existing = plan.read_text(destination) if destination.is_file() else None
-    output = merge_symbols(existing, additions, destination)
-    if output != existing:
-        if destination in tables.unregistered:
-            raise WorkflowError(tables.unregistered[destination])
-        refuse_shared_change(destination, tables.other_users(destination, ignoring={nickname}))
-
-    table = project_dir / SYMBOLS.table_name
-    table_text = plan.read_text(table) if table.is_file() else None
-    row = NewRow(
-        project_uri(project_dir, destination),
-        managed_description("workbench", [source.library.selector]),
+    parents = _write_symbols(source, workbench.place, companions, plan)
+    workbench.register(changed=bool(plan.changes))
+    companions.write()
+    if companions.needed:
+        footprints = _Workbench(FOOTPRINTS, source.library, setup, plan)
+        footprints.register(changed=companions.changed)
+    return TransferResult(
+        workbench.nickname, setup.project_dir, workbench.place, parents, companions.found, plan
     )
-    plan.write(destination, output, f"add {source.symbol} to {nickname}")
-    plan.write(table, set_rows(table_text, table.name, {nickname: row}), f"register {nickname}")
-    parents = sorted(additions.keys() - {source.symbol})
-    return TransferResult(nickname, project_dir, destination, parents, plan)
 
 
 def _library_in_vault(source: LibrarySource, vault: Path) -> str:
@@ -197,7 +269,10 @@ def plan_sprout(
     *,
     library: str | None = None,
 ) -> TransferResult:
-    """Plan a symbol transfer into a vault, which is one library or a folder of them."""
+    """Plan to bring one symbol into the vault, with its footprint and 3D models beside it.
+
+    The vault is one library or a folder of them.
+    """
     check_vault(vault)
     if vault.suffix == ".kicad_sym":
         nickname = vault.stem
@@ -207,19 +282,22 @@ def plan_sprout(
             )
         destination = vault.resolve()
         folder = destination.parent
+        way_out = "rename one of the two"
     else:
         destination = _file_in_vault(vault, library or _library_in_vault(source.library, vault))
         nickname = destination.stem
         folder = vault
+        way_out = "choose another library with --library, or rename one of the two"
     plan = OperationPlan(folder)
     for file in source.library.files:
         plan.guard(file)
-    additions = _symbol_additions(source)
-    existing = plan.read_text(destination) if destination.is_file() else None
-    output = merge_symbols(existing, additions, destination)
-    plan.write(destination, output, f"sprout {source.symbol} into {nickname}")
-    parents = sorted(additions.keys() - {source.symbol})
-    return TransferResult(nickname, folder.resolve(), destination, parents, plan)
+    finder = FootprintFinder(source.library, plan)
+    models = VaultModels(destination, finder.origin, plan, finder.kicad)
+    beside = destination.with_suffix(FOOTPRINTS.suffix)
+    companions = Companions(nickname, beside, finder, models, plan, way_out=way_out)
+    parents = _write_symbols(source, destination, companions, plan)
+    companions.write()
+    return TransferResult(nickname, folder.resolve(), destination, parents, companions.found, plan)
 
 
 def _refuse_shared_folder(project: ProjectRoot, plan: OperationPlan) -> None:

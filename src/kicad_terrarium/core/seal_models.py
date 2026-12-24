@@ -1,9 +1,12 @@
-"""Copy the 3D models into a project that others don't have."""
+"""Copy the 3D models that others don't have, into a project or beside a library of the vault."""
 
 from __future__ import annotations
 
 import hashlib
 import re
+from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from kicad_terrarium.core.footprints import is_embedded_model_path, is_stock_model_path
@@ -11,7 +14,7 @@ from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, unresolved_variables
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
 from kicad_terrarium.core.model_files import StockModel, StockModels
-from kicad_terrarium.core.portable import content_problem, existing_spelling
+from kicad_terrarium.core.portable import are_twins, content_problem, existing_spelling
 from kicad_terrarium.core.sources import WorkflowError, project_uri
 from kicad_terrarium.core.tables import validate_library_nickname
 
@@ -19,21 +22,47 @@ _FOLDER = TERRARIUM_LIBRARY_DIRECTORY / "models"
 _UNSAFE_IN_A_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
-class SealedModels:
-    """The 3D models of a project's footprints, each with a path that works for everybody.
+@dataclass(frozen=True)
+class Origin:
+    """Where footprints come from. Their paths only have a meaning there.
 
-    ``inside`` are the models that are in the project afterwards, and ``missing`` the paths
+    ``in_project`` is false for a library that lies in no project. Then ``setup`` is only the
+    user's own.
+    """
+
+    setup: KicadSetup
+    in_project: bool = True
+
+
+class ModelCopies(ABC):
+    """The 3D models of some footprints, each with a path that works at its new place.
+
+    ``inside`` are the models that are at the new place afterwards, and ``missing`` the paths
     that lead to no file here.
     """
 
-    def __init__(self, setup: KicadSetup, plan: OperationPlan, kicad: int) -> None:
-        self.setup = setup
-        self.project_dir = setup.project_dir
+    plain_names = False
+
+    def __init__(self, origin: Origin, plan: OperationPlan, kicad: int) -> None:
+        self.setup = origin.setup
         self.plan = plan
-        self.stock = StockModels(setup, kicad)
+        self.stock = StockModels(origin.setup, kicad)
         self.inside: set[Path] = set()
         self.missing: set[str] = set()
+        self._first = (origin.setup.project_dir,) if origin.in_project else ()
         self._copies: dict[Path, bytes] = {}
+
+    @abstractmethod
+    def _stays(self, model: Path) -> bool:
+        """Whether a model is at the new place already."""
+
+    @abstractmethod
+    def _folder(self, group: str) -> Path:
+        """Where the copies for one library go."""
+
+    @abstractmethod
+    def _written(self, model: Path) -> str:
+        """The path to a model at the new place, as a footprint there has it."""
 
     def portable_path(self, written: str, *, beside: Path, group: str) -> str:
         """The path that a footprint should have for its model instead of the written one.
@@ -53,23 +82,27 @@ class SealedModels:
         if model is None:
             self.missing.add(written)
             return written
-        if not model.is_relative_to(self.project_dir):
+        if not self._stays(model):
             model = self._copy(model, group)
         self.inside.add(model.resolve())
-        return project_uri(self.project_dir, model)
+        return self._written(model)
+
+    def comes_with_kicad(self, path: str) -> bool:
+        """Whether everybody who has KiCad has the model at this path below KiCad's folder."""
+        return self.stock.classify(path) is StockModel.SHIPPED
 
     def write(self) -> int:
         """Plan the copies. Returns how many files that changes."""
         before = len(self.plan.changes)
         for place, content in sorted(self._copies.items()):
-            self.plan.write(place, content, "seal custom 3D model")
+            self.plan.write(place, content, "copy a 3D model")
         return len(self.plan.changes) - before
 
     def _kicads_own(self, written: str, beside: Path) -> str | None:
         """KiCad's own model behind a relative path, which KiCad tries last of all."""
         if written.startswith(("/", "$", "~")) or "\\" in written:
             return None
-        if any((folder / written).is_file() for folder in (self.project_dir, beside)):
+        if any((folder / written).is_file() for folder in (*self._first, beside)):
             return None
         path = f"${{KICAD{self.stock.kicad}_3DMODEL_DIR}}/{written}"
         known = {StockModel.SHIPPED, StockModel.NAMED}
@@ -82,7 +115,7 @@ class SealedModels:
         footprint's own library second. When both hold a different file, the
         footprint's author and this board disagree about which one is meant.
         """
-        folders = (self.project_dir, beside)
+        folders = (*self._first, beside)
         places = [self.setup.expand(written, folder).resolve() for folder in folders]
         places = list(dict.fromkeys(places))
         if unresolved_variables(places[0]):
@@ -104,7 +137,7 @@ class SealedModels:
         return found[0]
 
     def _copy(self, model: Path, group: str) -> Path:
-        """Where the copy of a model goes. The name says what is in it, so it never changes.
+        """Where the copy of a model goes. A name with a digest says what is in the file.
 
         KiCad draws a VRML file and exports the STEP file beside it, so that comes along.
         """
@@ -117,10 +150,68 @@ class SealedModels:
         digest = hashlib.sha256()
         for suffix, content in contents.items():
             digest.update(suffix.encode("ascii", errors="ignore") + b"\0" + content)
-        name = _UNSAFE_IN_A_NAME.sub("_", model.stem).strip("._-") or "model"
-        folder = existing_spelling(self.project_dir, self.project_dir / _FOLDER / group)
-        places = [folder / f"{name}-{digest.hexdigest()[:12]}{suffix}" for suffix in contents]
-        for place, content in zip(places, contents.values(), strict=True):
+        ending = f"-{digest.hexdigest()[:12]}"
+        name = _UNSAFE_IN_A_NAME.sub("_", model.stem.removesuffix(ending)).strip("._-") or "model"
+        folder = self._folder(group)
+        places = {folder / f"{name}{suffix}": content for suffix, content in contents.items()}
+        if not self.plain_names or self._taken(places):
+            places = {folder / f"{name}{ending}{suffix}": contents[suffix] for suffix in contents}
+        for place, content in places.items():
             if self._copies.setdefault(place, content) != content:
                 raise WorkflowError(f"3D model destination collision: {place}")
-        return places[0]
+        return next(iter(places))
+
+    def _taken(self, places: Mapping[Path, bytes]) -> bool:
+        """Whether another model has one of these names, or one that only differs in case."""
+        there = self.plan.list_folder(next(iter(places)).parent, "[!.]*")
+        return any(
+            are_twins(other.name, place.name)
+            or (other == place and self._content(other) != content)
+            for other in (*there, *self._copies)
+            for place, content in places.items()
+        )
+
+    def _content(self, place: Path) -> bytes:
+        return self._copies[place] if place in self._copies else self.plan.read_bytes(place)
+
+
+class SealedModels(ModelCopies):
+    """The 3D models of a project. What is in one is in its name, so a copy never changes.
+
+    ``project_dir`` is where they go, which is also where they come from in a seal.
+    """
+
+    def __init__(self, project_dir: Path, origin: Origin, plan: OperationPlan, kicad: int) -> None:
+        super().__init__(origin, plan, kicad)
+        self.project_dir = project_dir
+
+    def _stays(self, model: Path) -> bool:
+        return model.is_relative_to(self.project_dir)
+
+    def _folder(self, group: str) -> Path:
+        return existing_spelling(self.project_dir, self.project_dir / _FOLDER / group)
+
+    def _written(self, model: Path) -> str:
+        return project_uri(self.project_dir, model)
+
+
+class VaultModels(ModelCopies):
+    """The 3D models beside one library of the vault, with the names that they had before.
+
+    KiCad looks for a relative path beside the footprint's library, so the vault can be moved.
+    """
+
+    plain_names = True
+
+    def __init__(self, library: Path, origin: Origin, plan: OperationPlan, kicad: int) -> None:
+        super().__init__(origin, plan, kicad)
+        self.folder = library.with_suffix(".3dshapes")
+
+    def _stays(self, model: Path) -> bool:
+        return model.parent == self.folder.resolve()
+
+    def _folder(self, group: str) -> Path:
+        return self.folder
+
+    def _written(self, model: Path) -> str:
+        return f"../{self.folder.name}/{model.name}"

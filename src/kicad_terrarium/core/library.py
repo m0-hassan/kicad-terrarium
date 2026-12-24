@@ -13,6 +13,7 @@ from kicad_terrarium.core.extract import (
 )
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup, KicadVersion
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, terrarium_library_nickname
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import own_entries
@@ -37,6 +38,21 @@ class LibrarySource:
     def selector(self) -> str:
         """Unambiguous slash-delimited name accepted by --from-library."""
         return "/".join((*self.group, self.nickname))
+
+    @property
+    def folders(self) -> tuple[str, ...]:
+        """The folders that belong to the library's name when a part of it is copied.
+
+        kt's own folder in a project isn't one, so a part from a sealed project gets the name
+        that its library had before.
+        """
+        sealed = self.group[:1] == (TERRARIUM_LIBRARY_DIRECTORY.name,)
+        return self.group[1:] if sealed else self.group
+
+    @property
+    def project_nickname(self) -> str:
+        """What the library is called in a project that takes a part from it."""
+        return terrarium_library_nickname(self.nickname, self.folders)
 
 
 @dataclass(frozen=True)
@@ -105,7 +121,10 @@ def check_vault(path: Path) -> None:
             "use a .kicad_sym file or an ordinary folder as the vault"
         )
     if path.suffix == ".pretty":
-        raise ValueError(f"{path.name} is a footprint library; a vault holds symbol libraries")
+        raise ValueError(
+            f"{path.name} only has footprints; use a .kicad_sym file or an ordinary folder as the "
+            "vault, and kt keeps the footprints of its parts beside them"
+        )
     if path.suffix != ".kicad_sym":
         if path.is_file():
             raise ValueError(f"{path} isn't a symbol library; use a .kicad_sym file or a folder")
