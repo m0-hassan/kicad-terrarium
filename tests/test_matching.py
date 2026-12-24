@@ -370,13 +370,43 @@ def test_a_pin_that_only_the_symbol_has_is_an_error(board):
 def test_a_file_named_after_the_value_comes_before_one_for_the_symbol(board):
     pins = {"1": "B", "2": "E", "3": "C"}
     pads = body(SOT5[:3])
-    board.place("Q1", symbol="Q_NPN", pins=pins, footprint="F", pads=pads, value="MMBT3904")
-    board.place("Q2", symbol="Q_NPN", pins=pins, footprint="F", pads=pads, value="BC547")
+    board.place("Q1", symbol="NPN", pins=pins, footprint="F", pads=pads, value="MMBT3904")
+    board.place("Q2", symbol="NPN", pins=pins, footprint="F", pads=pads, value="BC547")
     board.datasheet("mmbt3904", {"1": "Base", "2": "Emitter", "3": "Collector"})
-    board.datasheet("Q_NPN", {"1": "C", "2": "B", "3": "E"})
+    board.datasheet("NPN", {"1": "C", "2": "B", "3": "E"})
     report = board.audit()
     assert report.datasheet_parts == 2
     [finding] = report.findings
+    assert finding.code == "swapped-pins" and finding.message.startswith("Q2: ")
+
+
+def test_a_file_counts_only_for_the_part_that_it_is_about(board):
+    """Both transistors are called NMOS, and only their order numbers tell them apart."""
+    pins, pads = {"1": "G", "2": "S", "3": "D"}, body(SOT5[:3])
+    for reference, number in (("Q1", "AO3400A"), ("Q2", "MMBF170")):
+        board.place(
+            reference,
+            symbol="Q_NMOS_GSD",
+            pins=pins,
+            footprint="F",
+            pads=pads,
+            value="NMOS",
+            extra=f'(property "MPN" "{number}")',
+        )
+    board.datasheet("AO3400A", {"1": "Gate", "2": "Source", "3": "Drain"})
+    report = board.audit()
+    assert report.datasheet_parts == 1 and report.findings == []
+
+    swapped = {"1": "Source", "2": "Gate", "3": "Drain"}
+    for shared in ("NMOS", "Q_NMOS_GSD"):
+        board.datasheet(shared, swapped)
+    report = board.audit()
+    assert report.datasheet_parts == 1
+    assert [finding.code for finding in report.findings] == ["unused-datasheet-file"] * 2
+    assert all("different parts have this name" in item.message for item in report.findings)
+
+    board.datasheet("MMBF170", swapped)
+    [finding, *_unused] = board.audit().findings
     assert finding.code == "swapped-pins" and finding.message.startswith("Q2: ")
 
 

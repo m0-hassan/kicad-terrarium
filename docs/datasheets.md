@@ -46,10 +46,14 @@ again, also without an agent.
 - **`package`** is optional. It names KiCad's own footprint for the package, as KiCad's footprint
   chooser shows it. Without one in KiCad it stays out.
 
-`<part>` is the part's value or, if there is no file with that name, the name of its symbol without
-the library. For the value `OPA320AIDBVR` and the symbol `Terrarium__Amps:OPA320`, kt looks for
-`OPA320AIDBVR.json` first and then for `OPA320.json`. Upper and lower case don't matter. Characters
-that a file name can't have, such as `/`, become `_`.
+`<part>` is the part's value, an order number from a field such as `MPN` or `LCSC`, or the name of
+its symbol without the library. For the value `OPA320AIDBVR` and the symbol `Terrarium__Amps:OPA320`,
+kt looks for `OPA320AIDBVR.json` first and then for `OPA320.json`. Upper and lower case don't matter.
+Characters that a file name can't have, such as `/`, become `_`.
+
+A note counts for one part only. If two transistors have the value `NMOS` and different order
+numbers, a file `NMOS.json` counts for neither, and each needs one with its order number. The name of
+a symbol that KiCad has for many parts, such as `Q_NMOS_GSD`, doesn't count either.
 
 The table has to be the one for the exact part you order. The OPA320 above has five pins. The
 OPA320S has six, and its supply is on another pin.

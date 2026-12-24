@@ -99,8 +99,13 @@ editor.
 
 For each part, `prepare_audit` has `references`, `value`, `symbol`, `footprints`, `part_numbers`
 (fields such as `MPN` or `LCSC`), `datasheet` (the link in the schematic), `file`, `file_exists`,
-and `reasons`: `own-symbol`, `own-footprint` or `general-symbol`. `left_out` counts the parts with
-three or more pins that are KiCad's own.
+and `reasons`. `left_out` counts the parts with three or more pins that are KiCad's own.
+
+| Reason | Meaning |
+|---|---|
+| `own-symbol`, `own-footprint` | KiCad doesn't have it, so somebody drew, downloaded or generated it |
+| `changed-symbol` | somebody changed the pins of KiCad's symbol, or it is from KiCad 7 or older |
+| `general-symbol` | KiCad has it for many parts, such as `Q_NMOS_GSD`, with a version for each order of pins |
 
 ## What leaves your computer
 

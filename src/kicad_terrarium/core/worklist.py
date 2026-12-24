@@ -11,13 +11,13 @@ and where its datasheet is, but not what its symbol has for pins.
 from __future__ import annotations
 
 import re
-from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.datasheets import FOLDER, file_name, read_datasheets, written_name
+from kicad_terrarium.core.datasheets import FOLDER, PartNames, is_general, read_datasheets
 from kicad_terrarium.core.definitions import read_definitions
+from kicad_terrarium.core.discover import placed_symbols
 from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.installed import kicads_own
 from kicad_terrarium.core.io import read_utf8
@@ -26,17 +26,17 @@ from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.models import Diagnostic, PlacedSymbol, SymbolId
-from kicad_terrarium.core.parts import soldered_units, whole_parts
+from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import read_sheet_tree, root_to_check
 from kicad_terrarium.core.resolve import resolve_library_details
-from kicad_terrarium.core.stock import stock_libraries
+from kicad_terrarium.core.stock import stock_libraries, symbol_fingerprints
 
 FEWEST_PINS = 3
 _BLANK = {"", "~"}
-_EVERY_ORDER_OF_PINS = re.compile(r"[QD]_")
 _NAMES_THE_PART = re.compile(
-    r"mpn|part.?(no|num|#)|manufacturer|mfr|mfg|lcsc|jlc|digi.?key|mouser|order", re.IGNORECASE
+    r"mpn|part.?(no|num|#)|manufacturer|mfr|mfg|lcsc|jlc|digi.?key|mouser|order|^m[fp]$|^p/?n$",
+    re.IGNORECASE,
 )
 
 
@@ -80,46 +80,65 @@ class _KicadsOwn:
         }
 
     def has(self, kind: LibraryKind, part: str) -> bool:
-        nickname, _colon, name = part.partition(":")
+        library, name = self._original(kind, part), part.partition(":")[2]
+        if library is None or self.stock is None:
+            return False
+        return self.stock.releases_with(kind.stock, library, name) is not None
+
+    def has_changed(self, part: Part, text: str) -> bool:
+        """Whether a design's copy of a symbol has pins that KiCad's own never had.
+
+        Somebody edited it, or it is from KiCad 7 or older.
+        """
+        symbol = str(part.item.symbol_id)
+        library = self._original(SYMBOLS, symbol)
+        if library is None:
+            return False
+        known = symbol_fingerprints(library, part.item.symbol_id.name)
+        return not SYMBOLS.copies(text, symbol) <= known
+
+    def _original(self, kind: LibraryKind, part: str) -> str | None:
+        """The library of KiCad's own that a part would be in."""
+        nickname = part.partition(":")[0]
         library: str | None = nickname.removeprefix(TERRARIUM_LIBRARY_PREFIX)
         if library == nickname:
             row = self.rows[kind.table_name].get(nickname)
             library = kicads_own(self.setup, kind, nickname, row)
-        if library is None or self.stock is None:
-            return False
-        return self.stock.releases_with(kind.stock, library, name) is not None
+        return library
 
 
 class _Files:
     """The datasheet files of a project, and the names of those that it doesn't have yet."""
 
-    def __init__(self, folder: Path, parts: Sequence[tuple[str, SymbolId]]) -> None:
+    def __init__(self, folder: Path, names: PartNames) -> None:
         self.folder = folder
-        named = {file_name(name) for value, symbol in parts for name in (value, symbol.name)}
-        known, self.problems = read_datasheets(folder, named)
+        self.names = names
+        known, self.problems = read_datasheets(folder, names)
         self.there = {name: sheet.path for name, sheet in known.items() if sheet is not None}
         self.there |= {item.path.stem.casefold(): item.path for item in self.problems if item.path}
-        self.values = Counter(file_name(value) for value, _symbol in parts)
 
-    def find(self, value: str, symbol: SymbolId) -> tuple[Path, bool]:
-        """The file of a part and whether it exists.
-
-        A new one gets the part's value as its name, unless different parts have that value.
-        """
-        for name in (file_name(value), file_name(symbol.name)):
+    def find(self, item: PlacedSymbol) -> tuple[Path, bool]:
+        """The file of a part and whether it exists."""
+        for name in self.names.of(item):
             if name in self.there:
                 return self.there[name], True
-        is_clear = value not in _BLANK and self.values[file_name(value)] == 1
-        new = f"{written_name(value if is_clear else symbol.name)}.json"
-        return existing_spelling(self.folder, self.folder / FOLDER / new), False
+        new = self.folder / FOLDER / f"{self.names.new(item)}.json"
+        return existing_spelling(self.folder, new), False
 
 
-def _reasons(own: _KicadsOwn, symbol: SymbolId, value: str, footprints: Iterable[str]) -> list[str]:
+def _reasons(
+    own: _KicadsOwn, parts: Iterable[Part], texts: Mapping[Path, str], footprints: Iterable[str]
+) -> list[str]:
     """What about a part nobody has compared with its datasheet yet, in stable words."""
-    found = []
-    if not own.has(SYMBOLS, str(symbol)):
+    parts, found = list(parts), []
+    item = parts[0].item
+    if not own.has(SYMBOLS, str(item.symbol_id)):
         found.append("own-symbol")
-    elif _EVERY_ORDER_OF_PINS.match(symbol.name) and value != symbol.name:
+    elif any(own.has_changed(part, texts[part.sheet]) for part in parts):
+        found.append("changed-symbol")
+    elif is_general(item.symbol_id.name) and (
+        item.value.strip() != item.symbol_id.name or _numbers(part.item for part in parts)
+    ):
         found.append("general-symbol")
     if not all(own.has(FOOTPRINTS, footprint) for footprint in footprints):
         found.append("own-footprint")
@@ -146,20 +165,26 @@ def datasheet_worklist(root: Path) -> Worklist:
         for sheet, text in texts.items()
         for unit in soldered_units(sheet, text, read_definitions(text))
     )
-    parts: dict[tuple[str, SymbolId], list[PlacedSymbol]] = {}
-    for part in whole_parts(units):
-        if part.definition is not None and len(part.definition.pins) >= FEWEST_PINS:
-            same = part.item.value.strip(), part.item.symbol_id
-            parts.setdefault(same, []).append(part.item)
+    placed = [
+        part
+        for part in whole_parts(units)
+        if part.definition is not None and len(part.definition.pins) >= FEWEST_PINS
+    ]
+    names = PartNames(item for text in texts.values() for item in placed_symbols(text))
+    parts: dict[tuple[str, SymbolId, str], list[Part]] = {}
+    for part in placed:
+        same = part.item.value.strip(), part.item.symbol_id, names.number(part.item)
+        parts.setdefault(same, []).append(part)
 
-    own, files = _KicadsOwn(root, texts.values()), _Files(root.parent, list(parts))
+    own, files = _KicadsOwn(root, texts.values()), _Files(root.parent, names)
     found: list[Candidate] = []
-    for (value, symbol), items in parts.items():
+    for (value, symbol, _number), same_parts in parts.items():
+        items = [part.item for part in same_parts]
         footprints = sorted({item.footprint for item in items if item.footprint})
-        reasons = _reasons(own, symbol, value, footprints)
+        reasons = _reasons(own, same_parts, texts, footprints)
         if reasons:
             links = (item.fields.get("datasheet", "").strip() for item in items)
-            file, exists = files.find(value, symbol)
+            file, exists = files.find(items[0])
             found.append(
                 Candidate(
                     value,

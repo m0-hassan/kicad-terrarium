@@ -144,6 +144,7 @@ def prepare_audit(project: str) -> Data:
     Copy every pin from the table for the exact part, and never from the symbol or from memory,
     because audit compares the two. "package" is KiCad's own footprint for that part's package.
     Leave it out if KiCad has none. If you can't read a datasheet, skip the part and say so.
+    A part with "file_exists" is done already, unless "problems" names its file.
     """
 
     def work() -> tuple[bool, Data]:

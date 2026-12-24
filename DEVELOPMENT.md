@@ -603,8 +603,17 @@ copies a pin table by hand has already compared it.
 **Which parts are worth it.** `core.worklist` leaves out what KiCad ships as a pair, also when
 `seal` has copied it, and parts with fewer than three pins. General symbols such as `Q_NMOS_GSD`
 are on the list although they are KiCad's, because only the datasheet says whether the ordered
-transistor has that order of pins. In 149 public projects that makes 4 parts in the middle and 50
-at most.
+transistor has that order of pins. So are symbols whose copy in the sheet has pins that KiCad's
+never had, because "Edit Symbol" in the schematic keeps KiCad's name. A sheet also keeps an old
+symbol of KiCad's, so `data/symbols-before-10.json.gz` has the pins of KiCad 8 and 9. Without it the
+list had twice as many of these symbols. For the 155 boards in 149 public projects, the list has 4
+parts in the middle and 51 at most.
+
+**Which part a file is about.** `datasheets.PartNames` decides it for `audit` and the list alike.
+The value comes first, because people read it. If parts with one value have different order numbers,
+the value names none of them, and the order numbers do. Numbers that stand together on one part, such
+as `MPN` and `LCSC`, belong to the same part everywhere. Fields such as `LCSC Rotation Offset` aren't
+order numbers.
 
 **Pin names.** A name that belongs to another pin is an error. A name that isn't in the
 datasheet at all may be a synonym, so it is a warning and a person decides. Two grounds or

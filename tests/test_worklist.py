@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from kicad_terrarium.core import worklist
+from kicad_terrarium.core.fingerprints import symbol_fingerprint
 from kicad_terrarium.core.report import worklist_data
 from kicad_terrarium.core.worklist import datasheet_worklist
 
@@ -33,6 +35,13 @@ def one(workspace, *arguments, pins=5, **fields):
     """The only part of a project, and what the list says about it."""
     root = sheet(workspace, [symbol(arguments[1], pins)], [part(*arguments, **fields)])
     return datasheet_worklist(root)
+
+
+@pytest.fixture
+def drawn_by_kicad(monkeypatch):
+    """All of KiCad's own symbols have the five pins that ``symbol`` draws."""
+    pins = {symbol_fingerprint([symbol("Any:Part")])}
+    monkeypatch.setattr(worklist, "symbol_fingerprints", lambda _library, _name: pins)
 
 
 def test_a_part_of_the_users_own_is_on_the_list(workspace):
@@ -69,14 +78,32 @@ def test_the_list_never_tells_what_the_symbol_has_for_pins(workspace):
             ("general-symbol",),
         ),
         ("Transistor_FET:Q_NMOS_GSD", "Q_NMOS_GSD", "Package_TO_SOT_SMD:SOT-23-3", None),
+        ("Device:LED_BGRA", "SK6812MINI", "", ("general-symbol",)),
+        ("Device:Crystal_GND24", "ABM8-16.000MHZ", "", ("general-symbol",)),
         ("Terrarium__Amplifier_Operational:LM358", "LM358", "", None),
         ("Terrarium__Amps:OPA320", "OPA320", "", ("own-symbol",)),
     ],
 )
+@pytest.mark.usefixtures("drawn_by_kicad")
 def test_the_reasons_say_what_is_not_kicads_own(workspace, symbol_id, value, footprint, reasons):
     work = one(workspace, "U1", symbol_id, value, footprint)
     assert [found.reasons for found in work.candidates] == ([reasons] if reasons else [])
     assert work.left_out == (0 if reasons else 1)
+
+
+@pytest.mark.usefixtures("drawn_by_kicad")
+def test_a_symbol_of_kicad_that_somebody_changed_in_the_sheet_is_on_the_list(workspace):
+    chip = "Regulator_Linear:AP2127N-1.0"
+    [found] = one(workspace, "U1", chip, "AP2127N-1.0", "", pins=4).candidates
+    assert found.reasons == ("changed-symbol",)
+
+
+@pytest.mark.usefixtures("drawn_by_kicad")
+def test_a_general_symbol_with_an_order_number_is_a_certain_part(workspace):
+    transistor = "Transistor_FET:Q_NMOS_GSD", "Q_NMOS_GSD", ""
+    assert one(workspace, "Q1", *transistor, LCSC="~").candidates == []
+    [found] = one(workspace, "Q1", *transistor, LCSC="C20917").candidates
+    assert found.reasons == ("general-symbol",) and found.numbers == {"lcsc": "C20917"}
 
 
 def test_a_library_of_the_user_with_kicads_name_is_not_kicads(workspace):
@@ -120,6 +147,31 @@ def test_a_value_that_several_parts_share_does_not_name_the_file(workspace):
     work = datasheet_worklist(sheet(workspace, symbols, parts))
     names = [found.file.name for found in work.candidates]
     assert names == ["J1.json", "J2.json", "Blank.json"]
+
+
+def test_parts_with_one_value_are_told_apart_by_their_order_numbers(workspace):
+    numbers = [
+        {"MPN": "AO3400A", "LCSC": "C20917"},
+        {"MPN": "BSS138"},
+        {"LCSC": "C20917"},
+        {"MPN": "Infineon", "LCSC Rotation Offset": "1800"},
+    ]
+    parts = [
+        part(f"Q{place}", "Mine:NMOS", "NMOS", **fields)
+        for place, fields in enumerate(numbers, start=1)
+    ]
+    work = datasheet_worklist(sheet(workspace, [symbol("Mine:NMOS", 3)], parts))
+    assert [(found.references, found.file.name) for found in work.candidates] == [
+        (("Q1", "Q3"), "AO3400A.json"),
+        (("Q2",), "BSS138.json"),
+        (("Q4",), "NMOS.json"),
+    ]
+
+
+def test_the_fields_of_part_websites_count_as_part_numbers(workspace):
+    fields = {"MP": "TPS62130RGTR", "MF": "Texas Instruments", "Tolerance": "1%"}
+    [found] = one(workspace, "U1", "Power:TPS62130", "TPS62130", **fields).candidates
+    assert found.numbers == {"mp": "TPS62130RGTR", "mf": "Texas Instruments"}
 
 
 def test_a_file_that_is_there_keeps_its_place_and_its_mistakes_are_told(workspace):

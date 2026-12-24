@@ -11,7 +11,7 @@ from kicad_terrarium.core.fingerprints import (
     symbol_fingerprint,
 )
 from kicad_terrarium.core.sexpr import SExprError
-from kicad_terrarium.core.stock import stock_libraries
+from kicad_terrarium.core.stock import stock_libraries, symbol_fingerprints
 
 UPPER = ' (pin passive line (at 0 3.81 270) (length 1.27) (name "") (number "1"))'
 LOWER = ' (pin passive line (at 0 -3.81 90) (length 1.27) (name "") (number "2"))'
@@ -83,6 +83,16 @@ def test_a_part_that_kicad_changed_has_the_fingerprints_of_both_versions():
     stock = stock_libraries(10)
     assert len(stock.fingerprints("footprints", "Package_SO", "TSSOP-14_4.4x5mm_P0.65mm")) == 2
     assert len(stock.fingerprints("symbols", "Device", "LED_Dual_AAK")) == 2
+
+
+def test_the_pins_that_kicad_8_and_9_had_are_known_as_well():
+    """A sheet keeps the symbol as it was when somebody placed it."""
+    now = [
+        stock_libraries(kicad).fingerprints("symbols", "Connector", "USB_B") for kicad in (10, 11)
+    ]
+    assert set.union(*now) < symbol_fingerprints("Connector", "USB_B")
+    assert symbol_fingerprints("Device", "R") == {symbol_fingerprint([RESISTOR])}
+    assert symbol_fingerprints("Device", "Homemade") == set()
 
 
 @pytest.mark.parametrize(

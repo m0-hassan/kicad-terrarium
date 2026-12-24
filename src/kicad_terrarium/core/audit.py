@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from kicad_terrarium.core.datasheets import Datasheet, file_name, read_datasheets
+from kicad_terrarium.core.datasheets import Datasheet, PartNames, read_datasheets
 from kicad_terrarium.core.definitions import (
     Definition,
     default_footprint,
@@ -135,7 +135,8 @@ class _Auditor:
         self.matcher = Matcher(self.setup)
         self.matches: dict[object, _Match] = {}
         self.datasheets: dict[str, Datasheet | None] = {}
-        self.named: set[str] = set()
+        self.items: list[PlacedSymbol] = []
+        self.names = PartNames(())
         self.not_here: Counter[str] = Counter()
         self.unavailable: dict[str, list[Part]] = {}
         self.outside: set[str] = set()
@@ -163,6 +164,7 @@ class _Auditor:
         placements = whole_parts(
             item for sheet, known in kept.items() for item in self._placements(sheet, known)
         )
+        self.names = PartNames(self.items)
         self._read_datasheets()
         self.report.symbols = len(placements)
         self._check_containment(placements)
@@ -195,7 +197,7 @@ class _Auditor:
                     )
 
     def _read_datasheets(self) -> None:
-        self.datasheets, problems = read_datasheets(self.root.parent, self.named)
+        self.datasheets, problems = read_datasheets(self.root.parent, self.names)
         self.report.findings += problems
         for part, datasheet in self.datasheets.items():
             package = datasheet.package if datasheet is not None else None
@@ -223,19 +225,18 @@ class _Auditor:
         return pads - connected_pads(self.board_text, copies, pads - set(pins))
 
     def _datasheet(self, item: PlacedSymbol) -> Datasheet | None:
-        """The file for this part, named after its value or its symbol.
+        """The file for this part. See ``PartNames`` for its name.
 
         A file for its value that can't be used isn't replaced by the one for its symbol,
         which may be about another version of the part.
         """
-        names = file_name(item.value), file_name(item.symbol_id.name)
+        names = self.names.of(item)
         return next((self.datasheets[name] for name in names if name in self.datasheets), None)
 
     def _placements(self, sheet: Path, known: dict[str, Definition]) -> Iterator[Part]:
         """The symbols of a sheet that end up on the board."""
         text = read_utf8(sheet)
-        for item in placed_symbols(text):
-            self.named |= {file_name(item.value), file_name(item.symbol_id.name)}
+        self.items += placed_symbols(text)
         yield from soldered_units(sheet, text, known)
 
     def _folder(self, name: str) -> Path | None:
@@ -528,10 +529,13 @@ class _Auditor:
                     path = self.board
                 self.note(code, f"{parts}: {message}", path, level)
         for part, datasheet in self.datasheets.items():
-            if datasheet is not None and part not in self.named:
+            if datasheet is not None and part not in self.names:
+                reason = "no part here has this value, order number or symbol name"
+                if self.names.is_shared(part):
+                    reason = "different parts have this name; use the order number of the right one"
                 self.note(
                     "unused-datasheet-file",
-                    f"{datasheet.shown}: no part here has this value or symbol name",
+                    f"{datasheet.shown}: {reason}",
                     datasheet.path,
                     "warning",
                 )

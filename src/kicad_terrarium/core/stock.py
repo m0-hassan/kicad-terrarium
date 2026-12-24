@@ -23,6 +23,8 @@ from kicad_terrarium.core.models import LibraryEntry
 from kicad_terrarium.core.tables import KICAD_TYPE
 
 StockKind = Literal["symbols", "footprints"]
+KICAD_VERSIONS = (10, 11)
+OLDER_SYMBOLS = "symbols-before-10.json.gz"
 _MODEL = re.compile(r"([^/]+)\.3dshapes/([^/]+?)\.(?:step|stp|wrl|stpz|step\.gz|wrz)")
 
 _STOCK_ROW = re.compile(
@@ -129,17 +131,36 @@ class StockLibraries:
         if name in names:
             place = names.index(name) * FINGERPRINT_LENGTH
             found += listed["fingerprints"][library][place : place + FINGERPRINT_LENGTH]
-        return {
-            found[place : place + FINGERPRINT_LENGTH]
-            for place in range(0, len(found), FINGERPRINT_LENGTH)
-        }
+        return _single(found)
 
 
-@lru_cache(maxsize=2)
+def _single(fingerprints: str) -> set[str]:
+    """The fingerprints of one part, which are written without anything between them."""
+    return {
+        fingerprints[place : place + FINGERPRINT_LENGTH]
+        for place in range(0, len(fingerprints), FINGERPRINT_LENGTH)
+    }
+
+
+def _read(name: str) -> dict[str, Any] | None:
+    file = resources.files("kicad_terrarium") / f"data/{name}"
+    return json.loads(gzip.decompress(file.read_bytes())) if file.is_file() else None
+
+
+@lru_cache(maxsize=len(KICAD_VERSIONS))
 def stock_libraries(kicad: int) -> StockLibraries | None:
     """The list for one major version, or None when this version of kt has none."""
-    file = resources.files("kicad_terrarium") / f"data/kicad-{kicad}.json.gz"
-    if not file.is_file():
-        return None
-    content = json.loads(gzip.decompress(file.read_bytes()))
-    return StockLibraries(tuple(content["releases"]), content)
+    content = _read(f"kicad-{kicad}.json.gz")
+    return StockLibraries(tuple(content["releases"]), content) if content is not None else None
+
+
+@lru_cache(maxsize=1)
+def _older_symbols() -> dict[str, str]:
+    return _read(OLDER_SYMBOLS) or {}
+
+
+def symbol_fingerprints(library: str, name: str) -> set[str]:
+    """All pins that KiCad's symbol ever had since version 8, because a sheet keeps old ones."""
+    lists = filter(None, map(stock_libraries, KICAD_VERSIONS))
+    older = _single(_older_symbols().get(f"{library}:{name}", ""))
+    return older.union(*(listed.fingerprints("symbols", library, name) for listed in lists))

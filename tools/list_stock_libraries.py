@@ -15,6 +15,11 @@ models are listed by name only, so their clones need no files. ``named`` has the
 KiCad doesn't ship, but that its footprints ask for or that KiCad 5 to 9 had, and ``kicad_4``
 the folders that only KiCad 4 had, which called nearly all of its libraries differently. After
 a change in ``core/fingerprints.py`` all lists have to be written again.
+
+A sheet keeps the symbol that KiCad had when somebody placed it. With ``older`` instead of the
+releases, this writes the pins of KiCad 8 and 9 where they differ from those in the lists:
+
+    .venv/bin/python tools/list_stock_libraries.py . older
 """
 
 import gzip
@@ -22,7 +27,7 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from io import BytesIO
 from itertools import repeat
@@ -31,6 +36,7 @@ from typing import Any
 
 from kicad_terrarium.core.extract import extends_closure, symbol_blocks
 from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fingerprint
+from kicad_terrarium.core.stock import KICAD_VERSIONS, OLDER_SYMBOLS, stock_libraries
 
 Part = tuple[str, str]
 
@@ -80,11 +86,50 @@ def fingerprints(kind: str, repository: Path, folder: str) -> dict[str, str]:
     files = texts(repository, listing(repository, folder, KINDS[kind][2]))
     if kind == "footprints":
         return {name: footprint_fingerprint(text) for name, text in files.items()}
-    blocks = {name: block for text in files.values() for name, block in symbol_blocks(text).items()}
+    return pins_of(files.values())
+
+
+def pins_of(files: Iterable[str]) -> dict[str, str]:
+    """The fingerprint of every symbol in a library, which is one file or several."""
+    blocks = {name: block for text in files for name, block in symbol_blocks(text).items()}
     return {
         name: symbol_fingerprint(blocks[item] for item in extends_closure({name}, blocks)[0])
         for name in blocks
     }
+
+
+def older_pins(repository: Path, library: str, file: str) -> set[tuple[str, str]]:
+    """The symbols of one library file that have other pins than in KiCad 10 and 11."""
+    lists = [listed for kicad in KICAD_VERSIONS if (listed := stock_libraries(kicad))]
+    found = pins_of([git(repository, "cat-file", "blob", file).decode()])
+    return {
+        (f"{library}:{name}", pins)
+        for name, pins in found.items()
+        if all(pins not in listed.fingerprints("symbols", library, name) for listed in lists)
+    }
+
+
+def write_older(clones: Path) -> None:
+    """The pins that symbols had in KiCad 8 and 9, which had one file for each library."""
+    repository = clones / KINDS["symbols"][0]
+    tags = git(repository, "tag", "--list", "[89].*").decode().split()
+    releases = [tag for tag in tags if re.fullmatch(r"\d+\.\d+\.\d+", tag)]
+    files = {item for tag in releases for item in listing(repository, tag, ".kicad_sym").items()}
+    libraries, blobs = zip(*sorted(files), strict=True)
+    with ProcessPoolExecutor() as pool:
+        found = set().union(*pool.map(older_pins, repeat(repository), libraries, blobs))
+    pins: dict[str, str] = {}
+    for symbol, fingerprint in sorted(found):
+        pins[symbol] = pins.get(symbol, "") + fingerprint
+    print(", ".join(releases), "have other pins for", len(pins), "symbols")
+    write(OLDER_SYMBOLS, pins)
+
+
+def write(name: str, content: dict[str, Any]) -> None:
+    text = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    target = DATA / name
+    target.write_bytes(gzip.compress(text.encode(), mtime=0))
+    print(target.name, target.stat().st_size, "bytes")
 
 
 def parts_by_release(kind: str, clones: Path, releases: list[str]) -> list[dict[Part, str]]:
@@ -213,11 +258,11 @@ def main(clones: Path, releases: list[str]) -> None:
         print(kind, len(always), "in every release,", len(changed), "in some,", end=" ")
         print(len(others.keys() - changed.keys()), "with other pins or pads in some")
     major = releases[-1].partition(".")[0]
-    text = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    target = DATA / f"kicad-{major}.json.gz"
-    target.write_bytes(gzip.compress(text.encode(), mtime=0))
-    print(target.name, target.stat().st_size, "bytes")
+    write(f"kicad-{major}.json.gz", content)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), sys.argv[2:])
+    if sys.argv[2:] == ["older"]:
+        write_older(Path(sys.argv[1]))
+    else:
+        main(Path(sys.argv[1]), sys.argv[2:])

@@ -32,9 +32,9 @@ def test_board_discovery_and_rewrite_are_scoped_to_footprint_forms():
     output = rewrite_board_assets(
         text,
         {"Parts": "Terrarium__Parts"},
-        lambda library, model: (
+        lambda footprint, model: (
             "${KIPRJMOD}/library/widget.step"
-            if library == "Parts" and model == "/models/widget.step"
+            if footprint == "Parts:Widget" and model == "/models/widget.step"
             else model
         ),
     )
