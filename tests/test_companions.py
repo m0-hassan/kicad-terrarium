@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from kicad_terrarium.cli import app
 from kicad_terrarium.core.companions import Companion, State
 from kicad_terrarium.core.config import Config
-from kicad_terrarium.core.library import find_symbol_sources
+from kicad_terrarium.core.library import choose_source, find_symbol_sources
 from kicad_terrarium.core.sources import WorkflowError
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import plan_pluck, plan_seal, plan_sprout
@@ -117,6 +117,26 @@ def test_the_users_own_list_of_libraries_is_the_last_place(workspace, vault, ena
     second = workspace.machine / "second"
     _sprout(source, second)
     assert OTHER_PAD in (second / "Parts.pretty/SOT.kicad_mod").read_text()
+
+
+def test_a_borrowed_part_brings_what_only_the_project_knows_about(workspace, vault):
+    """Its table says where the footprint is, and the path to the 3D model starts there."""
+    outside = workspace.machine / "lib/Parts.kicad_sym"
+    workspace.library(outside, _part("A", "Pads:SOT"))
+    workspace.table(("Parts", "${KIPRJMOD}/../machine/lib/Parts.kicad_sym", ""))
+    folder = workspace.machine / "far/away.pretty"
+    workspace.footprint(folder, "SOT", _model("${KIPRJMOD}/3d/SOT.step"))
+    workspace.table(("Pads", folder, ""), kind="fp")
+    (workspace.project / "3d").mkdir()
+    (workspace.project / "3d/SOT.step").write_text("a model")
+    workspace.sheet("Parts:A", footprint="Pads:SOT")
+
+    plan_sprout(choose_source(workspace.root, "A"), vault).plan.apply()
+
+    assert _part("A", "Parts:SOT") in (vault / "Parts.kicad_sym").read_text()
+    [module] = (vault / "Parts.pretty").iterdir()
+    assert _model("../Parts.3dshapes/SOT.step") in module.read_text()
+    assert (vault / "Parts.3dshapes/SOT.step").read_text() == "a model"
 
 
 @pytest.mark.parametrize(

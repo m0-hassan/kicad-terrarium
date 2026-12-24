@@ -94,8 +94,9 @@ class FootprintFinder:
         self.library = library
         self.folder = file.parent.parent if library.unpacked else file.parent
         project = _project_around(self.folder)
-        sheet = root_sheet_of(project) if project is not None else self.folder / "none.kicad_sch"
-        self.origin = Origin(find_setup(sheet), in_project=project is not None)
+        sheet = library.used_in or (root_sheet_of(project) if project is not None else None)
+        setup = find_setup(sheet or self.folder / "none.kicad_sch")
+        self.origin = Origin(setup, in_project=sheet is not None)
         self.tables = resolve_library_details(self.origin.setup, table_name=FOOTPRINTS.table_name)
         plan.expect(self.tables.inputs)
         self.kicad = kicad or self.origin.setup.version.major

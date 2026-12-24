@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from kicad_terrarium.core.extract import (
@@ -12,23 +12,34 @@ from kicad_terrarium.core.extract import (
     symbol_definitions,
 )
 from kicad_terrarium.core.io import read_utf8
-from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup, KicadVersion
+from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup, KicadVersion, find_setup
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, terrarium_library_nickname
-from kicad_terrarium.core.models import Diagnostic
+from kicad_terrarium.core.models import Diagnostic, SymbolId
 from kicad_terrarium.core.portable import existing_spelling
-from kicad_terrarium.core.project import own_entries
+from kicad_terrarium.core.project import (
+    ProjectError,
+    find_root,
+    locate_root,
+    own_entries,
+    placed_ids,
+    read_sheet_tree,
+)
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.tables import validate_library_nickname
 
 
 @dataclass(frozen=True)
 class LibrarySource:
-    """One logical KiCad library, backed by one packed file or many files."""
+    """One logical KiCad library, backed by one packed file or many files.
+
+    ``used_in`` is the root sheet of the project that led to a library outside its folder.
+    """
 
     nickname: str
     files: tuple[Path, ...]
     group: tuple[str, ...] = ()
     unpacked: bool = False
+    used_in: Path | None = None
 
     @property
     def label(self) -> str:
@@ -275,15 +286,42 @@ def find_symbol_sources(
     ]
 
 
+def _borrowed(source: Path, symbol: str, library: str | None) -> list[SymbolSource]:
+    """Where the design of a project takes a symbol from, if the project doesn't have it itself.
+
+    These are the user's own libraries, which KiCad finds through the library tables.
+    """
+    if _project_folder(source) is None:
+        return []
+    try:
+        sheet = locate_root(find_root(source))
+    except ProjectError:
+        return []
+    placed = {SymbolId.parse(item) for item in placed_ids(read_sheet_tree(sheet).sheets)}
+    used = {
+        item.library for item in placed if item.name == symbol and library in {None, item.library}
+    }
+    known = resolve_library_details(find_setup(sheet)).libraries
+    places = [
+        replace(registered_library(name, known[name].path), used_in=sheet)
+        for name in sorted(used & known.keys())
+    ]
+    return [SymbolSource(symbol, place) for place in places if symbol in source_definitions(place)]
+
+
 def choose_source(
     source: Path,
     symbol: str,
     library: str | None = None,
     problems: list[Diagnostic] | None = None,
 ) -> SymbolSource:
-    """The one place a symbol comes from. Raises when there is none or more than one."""
+    """The one place a symbol comes from. Raises when there is none or more than one.
+
+    A project offers its own libraries first, and then the parts that its design borrows.
+    """
     skipped = problems if problems is not None else []
     matches = find_symbol_sources(source, symbol, skipped, library=library)
+    matches = matches or _borrowed(source, symbol, library)
     if not matches:
         qualifier = f" in library {library!r}" if library else ""
         raise ValueError(f"symbol {symbol!r} was not found{qualifier} under {source}")

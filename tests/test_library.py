@@ -1,6 +1,10 @@
 import pytest
 
-from kicad_terrarium.core.library import discover_libraries, find_symbol_sources
+from kicad_terrarium.core.library import (
+    choose_source,
+    discover_libraries,
+    find_symbol_sources,
+)
 
 LIB = '(kicad_symbol_lib (version 20251024) (symbol "{name}"))'
 
@@ -64,6 +68,33 @@ def test_a_project_offers_registered_libraries_outside_its_library_folder(worksp
     for source in (workspace.project, workspace.root, workspace.root.with_suffix(".kicad_pro")):
         found = [library.selector for library in discover_libraries(source)]
         assert found == ["Main", "symbols/Custom"]
+
+
+def test_a_part_that_the_design_borrows_is_found_where_kicad_finds_it(workspace):
+    """The project has no library of its own. Its table and the user's lead to the parts."""
+    sensors = workspace.library(workspace.machine / "sensors-v2.kicad_sym", "A", "B")
+    shared = workspace.library(workspace.machine / "other/Shared.kicad_sym", "B", "C")
+    workspace.table(("Sensors", sensors, ""))
+    workspace.table(("Shared", shared, ""), where="machine")
+    workspace.sheet("Sensors:A", "Sensors:B", "Shared:B", "Gone:D")
+
+    for source in (workspace.project, workspace.root, workspace.root.with_suffix(".kicad_pro")):
+        found = choose_source(source, "A").library
+        assert (found.nickname, found.files) == ("Sensors", (sensors,))
+        assert found.used_in == workspace.root
+    with pytest.raises(ValueError, match=r"ambiguous \(Sensors, Shared\)"):
+        choose_source(workspace.root, "B")
+    assert choose_source(workspace.root, "B", "Shared").library.files == (shared,)
+    for unused_or_lost in ("C", "D"):
+        with pytest.raises(ValueError, match="was not found"):
+            choose_source(workspace.root, unused_or_lost)
+
+    workspace.library(workspace.project / "library/Own.kicad_sym", "B")
+    assert choose_source(workspace.root, "B").library.nickname == "Own"
+    (workspace.project / "second.kicad_pro").write_text("{}")
+    (workspace.project / "second.kicad_sch").write_bytes(workspace.root.read_bytes())
+    with pytest.raises(ValueError, match="was not found"):
+        choose_source(workspace.project, "A")
 
 
 def test_a_library_folder_in_another_spelling_is_offered_once(workspace):

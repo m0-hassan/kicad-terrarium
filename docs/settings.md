@@ -19,8 +19,8 @@ Device.kicad_symdir/                 one of KiCad's unpacked libraries
 ```
 
 Each file in an ordinary folder is a library of its own, named after its path, such as
-`sensors/environmental`. A `.kicad_symdir` folder is one library. If several libraries have a
-symbol with the same name, kt doesn't guess, and you choose:
+`sensors/environmental`. A `.kicad_symdir` folder is one library. If several libraries have a symbol
+with the same name, kt doesn't guess, and you choose:
 
 ```bash
 kt pluck SharedPart --from-library sensors/environmental
@@ -38,8 +38,10 @@ kt sprout MySensor --library sensors/environmental
 kt can read an unpacked `.kicad_symdir` library but can't add to one, so use a file or an ordinary
 folder as the vault you `sprout` into. A library file that doesn't exist yet is created.
 
-The project side of `browse` shows the libraries that are inside a project. Run `seal` first when
-an older project still uses only libraries outside.
+`sprout` takes a part from the project that you are in, or from the place that you name with
+`--from`: another project, a library, or a download. If a project borrows the part from a library
+elsewhere on your computer, `sprout` finds it there, as KiCad does. `browse` only lists the
+libraries that are inside your projects.
 
 ## What a part brings along
 
@@ -54,8 +56,8 @@ terrarium-vault/
     environmental.3dshapes/          and the 3D models of these
 ```
 
-These are ordinary KiCad libraries, and the paths to the 3D models are relative, so you can move
-the vault or keep it in Git. To use a library in KiCad without kt, add the `.kicad_sym` file and the
+These are ordinary KiCad libraries, and the paths to the 3D models are relative, so you can move the
+vault or keep it in Git. To use a library in KiCad without kt, add the `.kicad_sym` file and the
 `.pretty` folder to KiCad's library lists, both under the name `environmental`. In a project the
 copies go into `library/terrarium/`, as with `seal`.
 
@@ -78,18 +80,18 @@ kt sprout RTL8211F-CG --library ethernet \
   --from ~/Downloads/ul_RTL8211F-CG/KiCADv6/2026-05-31_13-21-40.kicad_sym
 ```
 
-kt never replaces another footprint that has the same name. It stops, and you choose another
-library or rename one of the two.
+kt never replaces another footprint that has the same name. It stops, and you choose another library
+or rename one of the two.
 
 ## `fit` follows rules, it doesn't choose parts
 
-`fit` fills in empty footprints of resistors and of capacitors without polarity. It never
-overwrites one. It leaves inductors alone, because their size depends on the current, and polarized
-capacitors, because the value doesn't tell the type or the package.
+`fit` fills in empty footprints of resistors and of capacitors without polarity. It never overwrites
+one. It leaves inductors alone, because their size depends on the current, and polarized capacitors,
+because the value doesn't tell the type or the package.
 
-The built-in profile `hand-solder` uses 0603 for resistors, 0603 for capacitors up to 1 µF, and
-0805 above. That is convenient to solder by hand. It says **nothing** about voltage, dielectric,
-DC bias, power, tolerance, or whether you can buy the part. Every run prints which rules it used.
+The built-in profile `hand-solder` uses 0603 for resistors, 0603 for capacitors up to 1 µF, and 0805
+above. That is convenient to solder by hand. It says **nothing** about voltage, dielectric, DC bias,
+power, tolerance, or whether you can buy the part. Every run prints which rules it used.
 
 `fit` only trusts a plain value: `4k7`, `3,3K`, `100nF`, `1µF`. A part whose value says more, such
 as `10;2W`, says less, such as `0.1` on a capacitor, or says `DNP` is left alone. So are R and C
@@ -144,10 +146,10 @@ supported. These variables choose another KiCad:
 | `KICAD_TERRARIUM_SHARE` | the folder that holds KiCad's own `symbols` and `footprints` |
 | `KICAD_CONFIG_HOME` | KiCad's settings folder, as for KiCad itself |
 
-Path variables such as `KICAD10_SYMBOL_DIR` work too, but what they lead to doesn't count as
-KiCad's own library, because kt can't tell whether it was changed. For a Flatpak or Snap of KiCad,
-kt looks for the settings in the usual places, but you have to set `KICAD_TERRARIUM_SHARE` yourself.
-Neither package has been tested yet.
+Path variables such as `KICAD10_SYMBOL_DIR` work too, but what they lead to doesn't count as KiCad's
+own library, because kt can't tell whether it was changed. For a Flatpak or Snap of KiCad, kt looks
+for the settings in the usual places, but you have to set `KICAD_TERRARIUM_SHARE` yourself. Neither
+package has been tested yet.
 
 ## Colours
 

@@ -40,6 +40,8 @@ can use it.
   as converters and part websites write them, or in the libraries that you added to KiCad. If a
   footprint isn't there, the symbol comes alone as before, and kt says so. `docs/settings.md` has
   the details.
+- `sprout` finds a part that a project borrows from a library elsewhere on your computer. Before, it
+  only looked at the libraries inside the project. The same goes for `pluck --from PROJECT`.
 - After `seal` the copied symbols ask for the footprints in the project, so a part that somebody
   places again still has its footprint.
 - `kt audit` compares parts with their datasheets. The tool `prepare_audit` names the parts that
