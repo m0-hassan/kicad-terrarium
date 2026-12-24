@@ -17,9 +17,11 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from types import MappingProxyType
 
 from kicad_terrarium.core.discover import (
     FIRST_LITERAL_TILDE,
+    Places,
     cached_symbols,
     file_version,
     lib_id_word,
@@ -105,8 +107,8 @@ def _count(placement: Node, *heads: str) -> int:
 class SymbolCopies:
     """The copies of library symbols that a project's sheets keep."""
 
-    def __init__(self, sheets: Mapping[Path, str]) -> None:
-        self.sheets = sheets
+    def __init__(self, sheets: Mapping[Path, str], places: Places = MappingProxyType({})) -> None:
+        self.sheets, self.places = sheets, places
 
     @cached_property
     def _used(self) -> dict[str, list[_SheetCopy]]:
@@ -115,7 +117,8 @@ class SymbolCopies:
         for sheet, text in self.sheets.items():
             copies = dict(cached_symbols(text))
             placements = read_schematic(text).all("symbol")
-            for placement, part in zip(placements, placed_symbols(text), strict=True):
+            parts = placed_symbols(text, self.places.get(sheet, ()))
+            for placement, part in zip(placements, parts, strict=True):
                 symbol = copies.get(part.definition)
                 if symbol is not None:
                     name = lib_id_word(placement).text.partition(":")[2]

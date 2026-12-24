@@ -418,6 +418,7 @@ def test_only_pads_that_really_differ_from_kicads_are_noted(show, tmp_path, monk
         return show(part, board=_board(board)).notes.get("U1", "")
 
     assert "footprint" not in note(*(pad.replace("roundrect", "rect") for pad in pads))
+    assert "footprint" not in note(*(pad.replace("(size 1 1)", "(size 1 0.4)") for pad in pads))
     assert note(pads[0]).endswith("footprint with other pads than KiCad's: pad 2 is missing")
     swapped = [pads[0].replace('"1"', '"2"'), pads[1].replace('"2"', '"1"'), pads[0]]
     assert "footprint" not in note(*swapped[:2])

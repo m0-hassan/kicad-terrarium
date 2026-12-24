@@ -9,7 +9,9 @@ KiCad's reader, ``sch_io_kicad_sexpr_parser.cpp``.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
+from pathlib import Path
+from types import MappingProxyType
 
 from kicad_terrarium.core.models import FootprintId, PlacedSymbol, SymbolId
 from kicad_terrarium.core.sexpr import (
@@ -18,8 +20,11 @@ from kicad_terrarium.core.sexpr import (
     SExprError,
     Word,
     apply_replacements,
+    outline,
     parse,
 )
+
+Places = Mapping[Path, Collection[str]]
 
 FIRST_LITERAL_TILDE = 20250318
 _SHEET_FILE_FIELDS = {"sheetfile", "sheet file"}
@@ -116,17 +121,33 @@ def sheet_files(text: str) -> list[str]:
     return names
 
 
-def parts_by_field(texts: Iterable[str], field: str) -> dict[str, list[str]]:
+def child_sheet_ids(text: str) -> list[str]:
+    """The identifier of every child sheet, in the same order as ``sheet_files``."""
+    return [
+        parse(text[sheet.start : sheet.end], everything=True).value_of("uuid") or ""
+        for sheet in read_schematic(text).all("sheet")
+    ]
+
+
+def document_id(text: str) -> str:
+    """The identifier of a schematic file."""
+    return outline(text, "kicad_sch", frozenset({"uuid"})).value_of("uuid") or ""
+
+
+def parts_by_field(
+    sheets: Mapping[Path, str], field: str, places: Places = MappingProxyType({})
+) -> dict[str, list[str]]:
     """What the parts have in one field, and the references of those that have it.
 
-    Symbols for power and ground are no parts.
+    ``places`` are the paths by which a project reaches each sheet, as KiCad writes them beside a
+    reference. Symbols for power and ground are no parts.
     """
     found: dict[str, set[str]] = {}
-    for text in texts:
+    for sheet, text in sheets.items():
         for placement in read_schematic(text).all("symbol"):
             fields = _fields(placement)
             if (value := fields.get(field)) and not _is_virtual(placement):
-                found.setdefault(value, set()).add(fields.get("reference", "?"))
+                found.setdefault(value, set()).add(_reference(placement, places.get(sheet, ())))
     return {value: sorted(parts) for value, parts in sorted(found.items())}
 
 
@@ -143,6 +164,21 @@ def _instance_paths(placement: Node) -> Iterator[Node]:
     for instances in placement.all("instances"):
         for project in instances.all("project"):
             yield from project.all("path")
+
+
+def _reference(placement: Node, places: Collection[str]) -> str:
+    """What this project calls a part.
+
+    A sheet can belong to several projects, or lie in one of them several times. Each place has a
+    reference of its own, and the field has the one that KiCad showed last.
+    """
+    shown = _fields(placement).get("reference", "?")
+    here = [
+        path.value_of("reference") or "?"
+        for path in _instance_paths(placement)
+        if path.text() in places
+    ]
+    return shown if shown in here or not here else here[0]
 
 
 def _own_footprints(placement: Node) -> Iterator[Word]:
@@ -215,7 +251,7 @@ def _switched_on(placement: Node, head: str, default: bool) -> bool:
     return field.text() in {None, "yes", "true"}
 
 
-def _placed_symbol(placement: Node, blank: set[str]) -> PlacedSymbol:
+def _placed_symbol(placement: Node, blank: set[str], places: Collection[str] = ()) -> PlacedSymbol:
     try:
         symbol_id = SymbolId.parse(symbol_name(lib_id_word(placement).text))
     except SExprError:
@@ -226,7 +262,7 @@ def _placed_symbol(placement: Node, blank: set[str]) -> PlacedSymbol:
     footprints = [word.text for word in _own_footprints(placement)]
     footprint = footprints[-1] if footprints else ""
     return PlacedSymbol(
-        reference=fields.get("reference", "?"),
+        reference=_reference(placement, places),
         symbol_id=symbol_id,
         value=fields.get("value", ""),
         footprint="" if footprint in blank else footprint,
@@ -238,11 +274,15 @@ def _placed_symbol(placement: Node, blank: set[str]) -> PlacedSymbol:
     )
 
 
-def placed_symbols(text: str) -> list[PlacedSymbol]:
-    """Read placed symbols, excluding definitions in ``lib_symbols``."""
+def placed_symbols(text: str, places: Collection[str] = ()) -> list[PlacedSymbol]:
+    """Read placed symbols, excluding definitions in ``lib_symbols``.
+
+    ``places`` are those where the project has this sheet. Without them each part has the name in
+    its field.
+    """
     root = read_schematic(text)
     blank = _means_blank(root)
-    return [_placed_symbol(placement, blank) for placement in root.all("symbol")]
+    return [_placed_symbol(placement, blank, places) for placement in root.all("symbol")]
 
 
 Decider = Callable[[PlacedSymbol], str | None]

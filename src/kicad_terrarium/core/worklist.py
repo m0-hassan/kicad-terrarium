@@ -173,7 +173,7 @@ def datasheet_worklist(root: Path) -> Worklist:
     units = (
         unit
         for sheet, text in texts.items()
-        for unit in soldered_units(sheet, text, read_definitions(text))
+        for unit in soldered_units(sheet, text, read_definitions(text), tree.places.get(sheet, ()))
     )
     placed = [
         part

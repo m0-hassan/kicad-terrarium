@@ -1,5 +1,10 @@
+from pathlib import Path
+
+import pytest
+
 from kicad_terrarium.core.discover import (
     find_lib_ids,
+    parts_by_field,
     placed_symbols,
     reassign_footprints,
     sheet_files,
@@ -44,3 +49,31 @@ def test_sheet_files_only_reads_hierarchical_sheet_properties():
       (symbol (property "Sheetfile" "not-a-sheet.kicad_sch"))
       (sheet (property "Sheetfile" "real-sheet.kicad_sch")))"""
     assert sheet_files(text) == ["real-sheet.kicad_sch"]
+
+
+SHARED = """(kicad_sch (lib_symbols)
+  (symbol (lib_id "Device:R") (property "Reference" "R9") (property "Footprint" "Lib:R")
+    (instances
+      (project "old" (path "/a/s" (reference "R9") (unit 1)))
+      (project "new" (path "/b/s" (reference "R1") (unit 1)) (path "/b/t" (reference "R2"))))))
+"""
+
+
+@pytest.mark.parametrize(
+    ("places", "name"),
+    [
+        ((), "R9"),
+        (["/a/s"], "R9"),
+        (["/b/t"], "R2"),
+        (["/b/s", "/b/t"], "R1"),
+        (["/a/s", "/b/s"], "R9"),
+        (["/c/s"], "R9"),
+    ],
+)
+def test_a_part_has_the_name_that_this_project_gives_it(places, name):
+    """Its field has the name from the last project that somebody opened."""
+    assert placed_symbols(SHARED, places)[0].reference == name
+    later = SHARED.replace('"Reference" "R9"', '"Reference" "R2"')
+    assert placed_symbols(later, ["/b/s", "/b/t"])[0].reference == "R2"
+    sheet = Path("s.kicad_sch")
+    assert parts_by_field({sheet: SHARED}, "footprint", {sheet: places}) == {"Lib:R": [name]}

@@ -53,7 +53,7 @@ def _used_footprints(sheets: Mapping[Path, str], board: str | None) -> dict[str,
             advice = "take that footprint from a library without characters like / in its name"
             validate_library_nickname(library)
         except ValueError as error:
-            parts = parts_by_field(sheets.values(), "footprint").get(value, [])
+            parts = parts_by_field(sheets, "footprint").get(value, [])
             named = shortened(sorted(parts, key=number_order)) if parts else "the board"
             raise WorkflowError(
                 f"{named} {'have' if len(parts) > 1 else 'has'} an {error}. In KiCad, {advice}, "
@@ -322,7 +322,7 @@ class FootprintSeal:
             ) from error
         if text is not None:
             return text
-        used = parts_by_field(self.sheets.values(), "footprint")
+        used = parts_by_field(self.sheets, "footprint")
         parts = [part for footprint in footprints for part in used.get(footprint, [])]
         named = shortened(sorted(parts, key=number_order)) if parts else "its parts"
         raise WorkflowError(

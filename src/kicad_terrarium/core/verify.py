@@ -131,6 +131,7 @@ class _Verifier:
     def run(self) -> None:
         tree = read_sheet_tree(self.root)
         self.report.diagnostics += tree.problems
+        self.places = tree.places
         sheets = [sheet for sheet in tree.sheets if self._is_readable_format(sheet)]
         texts = {sheet: read_utf8(sheet) for sheet in sheets}
         self.models = ModelChecker(self.files, find_setup(self.root), self.kicad)
@@ -144,7 +145,7 @@ class _Verifier:
         if board is not None:
             words += board_footprint_ids(board)
             placed = list(board_models(read_board(board)))
-        owners = parts_by_field(texts.values(), "footprint")
+        owners = parts_by_field(texts, "footprint", self.places)
         self._check_footprints(
             self._valid_ids(words, FootprintId.parse, "invalid-footprint-id", owners)
         )
@@ -185,7 +186,7 @@ class _Verifier:
             copies = {name for name, _symbol in cached_symbols(text)}
             lost: dict[str, set[str]] = {}
             try:
-                for item in placed_symbols(text):
+                for item in placed_symbols(text, self.places.get(sheet, ())):
                     if item.definition not in copies:
                         lost.setdefault(item.definition, set()).add(item.reference)
             except ValueError:
@@ -216,7 +217,7 @@ class _Verifier:
         self.note(code, f"{what} {problem}: {written}", path, "warning")
 
     def _check_other_files(self, texts: Mapping[Path, str]) -> None:
-        for written, parts in parts_by_field(texts.values(), "sim.library").items():
+        for written, parts in parts_by_field(texts, "sim.library", self.places).items():
             what = f"the simulation model of {', '.join(parts)}"
             self._check_companion(written, what, "external-simulation-model", self.root)
         for written in drawing_sheets(self.project_file):

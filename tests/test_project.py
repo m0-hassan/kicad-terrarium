@@ -235,3 +235,41 @@ def test_kt_never_looks_through_the_home_folder(tmp_path, monkeypatch):
     for folder in (tmp_path, tmp_path.parent):
         with pytest.raises(ProjectError, match="has no KiCad project$"):
             find_root(folder)
+
+
+def test_every_place_of_a_sheet_is_known(workspace):
+    """A path has the identifiers of the root and of each child sheet on the way."""
+
+    def child(identifier, name):
+        return CHILD.format(name).replace("(sheet", f'(sheet (uuid "{identifier}")', 1)
+
+    def sheet(name, identifier, *children):
+        (workspace.project / name).write_text(
+            f'(kicad_sch (uuid "{identifier}") (lib_symbols) {" ".join(children)})'
+        )
+
+    twice = child("p", "power.kicad_sch"), child("q", "power.kicad_sch")
+    sheet("board.kicad_sch", "root", *twice)
+    sheet("power.kicad_sch", "other", child("f", "filter.kicad_sch"))
+    sheet("filter.kicad_sch", "third", child("x", "power.kicad_sch"))
+    places = read_sheet_tree(workspace.root).places
+    assert {path.name: found for path, found in places.items()} == {
+        "board.kicad_sch": ["/root"],
+        "power.kicad_sch": ["/root/p", "/root/q"],
+        "filter.kicad_sch": ["/root/p/f", "/root/q/f"],
+    }
+
+
+def test_messages_have_the_names_of_this_project(workspace):
+    """Two projects share a sheet, and the other one was saved last."""
+    shared = """(kicad_sch (lib_symbols) (symbol (lib_id "Gone:X") (property "Reference" "U9")
+        (property "Value" "X") (property "Footprint" "Bad")
+        (instances (project "a" (path "/other/s" (reference "U9")))
+          (project "board" (path "/root/s" (reference "U1"))))))"""
+    (workspace.project / "shared.kicad_sch").write_text(shared)
+    child = CHILD.format("shared.kicad_sch").replace("(sheet", '(sheet (uuid "s")', 1)
+    workspace.root.write_text(f'(kicad_sch (uuid "root") (lib_symbols) {child})')
+    messages = [item.message for item in verify_project(workspace.root).diagnostics]
+    messages += [item.message for item in audit_project(workspace.root).findings]
+    assert any("U1" in message for message in messages)
+    assert not any("U9" in message for message in messages)

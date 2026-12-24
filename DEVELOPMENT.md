@@ -656,6 +656,13 @@ report what is wrong for nearly every part:
 on another, and an edited unit has a symbol copy of its own. KiCad joins them by their reference
 and takes the footprint from any unit that has one, so kt does the same.
 
+**What a part is called.** A sheet can belong to two projects, or lie in one project several times,
+and each place has references of its own. They are in `instances`, beside the path that leads to the
+place, while the field `Reference` has whatever KiCad showed last. So kt follows the paths from the
+root sheet. If a sheet lies in several places, it takes the name in the field, or else the first one.
+In 241 public projects every name is one that KiCad's own netlist has too. The field alone was wrong
+in 8 of them.
+
 **The footprint a symbol asks for** when somebody places it again comes from its library, not from
 the older copy in the sheet. That copy only counts while the library isn't here, because `seal`
 takes the symbol from there. KiCad's own symbols are left out: a new KiCad has new names for some

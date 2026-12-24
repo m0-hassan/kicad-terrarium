@@ -6,14 +6,19 @@ import json
 import os
 import re
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
-from kicad_terrarium.core.discover import find_lib_ids, sheet_files
+from kicad_terrarium.core.discover import (
+    child_sheet_ids,
+    document_id,
+    find_lib_ids,
+    sheet_files,
+)
 from kicad_terrarium.core.formats import check_sheet
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.models import Diagnostic
@@ -24,6 +29,7 @@ ReadText = Callable[[Path], str]
 
 _EARLIER = re.compile(r"back.?up|archive|history|(?<![a-z])(?:old|draft)s?(?![a-z])", re.IGNORECASE)
 _MOST_FOLDERS = 300
+_MOST_PLACES = 10_000
 
 
 class ProjectError(ValueError):
@@ -365,13 +371,34 @@ class SheetTree:
     """Every schematic file a project opens, and every link between them that is unsafe.
 
     ``complete`` is false when a sheet couldn't be read, so whatever it uses is
-    unknown. ``links`` are file-system links on the way to a sheet.
+    unknown. ``links`` are file-system links on the way to a sheet. ``places`` has the path of
+    identifiers that leads to each use of a sheet.
     """
 
     sheets: list[Path] = field(default_factory=list)
     problems: list[Diagnostic] = field(default_factory=list)
     links: list[Path] = field(default_factory=list)
+    places: dict[Path, list[str]] = field(default_factory=dict)
     complete: bool = True
+
+
+def _places(
+    root: Path, start: str, children: Mapping[Path, list[tuple[str, Path]]]
+) -> dict[Path, list[str]]:
+    """Every place of every sheet. No sheet can be inside itself, and KiCad refuses that too."""
+    found: dict[Path, list[str]] = {}
+    worklist = [(root, f"/{start}", frozenset({root}))]
+    for _place in range(_MOST_PLACES):
+        if not worklist:
+            break
+        sheet, path, above = worklist.pop()
+        found.setdefault(sheet, []).append(path)
+        worklist += (
+            (child, f"{path}/{identifier}", above | {child})
+            for identifier, child in reversed(children.get(sheet, []))
+            if child not in above
+        )
+    return found
 
 
 def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
@@ -384,6 +411,7 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
     tree = SheetTree(links=files.links)
     seen: set[Path] = set()
     worklist = [root.resolve()]
+    inside: dict[Path, list[tuple[str, Path]]] = {}
 
     def problem(message: str, path: Path, code: str) -> None:
         tree.problems.append(Diagnostic("error", message, path, code))
@@ -395,16 +423,18 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
         seen.add(current)
         try:
             text = read_text(current)
-            children = sheet_files(text)
+            children = [*zip(child_sheet_ids(text), sheet_files(text), strict=True)]
             check_sheet(text)
         except (SExprError, UnicodeError) as error:
             problem(f"invalid schematic {current.name}: {error}", current, "invalid-schematic")
             tree.complete = False
             continue
         tree.sheets.append(current)
-        for name in children:
+        for identifier, name in children:
             try:
-                worklist.append(files.find(name, current.parent))
+                child = files.find(name, current.parent)
+                worklist.append(child)
+                inside.setdefault(current, []).append((identifier, child))
             except PathError as error:
                 problem(
                     f"{current.name} opens a sub-sheet by a path that is unsafe: {error}",
@@ -414,8 +444,12 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
                 nearby = (current.parent / name).resolve()
                 if nearby.is_file() and nearby.is_relative_to(folder):
                     worklist.append(nearby)
+                    inside.setdefault(current, []).append((identifier, nearby))
                 else:
                     tree.complete = False
+    if tree.sheets:
+        start = document_id(read_text(root.resolve()))
+        tree.places = _places(root.resolve(), start, inside)
     return tree
 
 

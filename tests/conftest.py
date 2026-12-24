@@ -158,6 +158,15 @@ class Terminal:
         return os.waitstatus_to_exitcode(status)
 
 
+def name_part_here(sheet: Path, shown: str, name: str) -> None:
+    """The root sheet calls a part ``name``. Its field has what another project calls it."""
+    text = sheet.read_text().replace("(kicad_sch", '(kicad_sch (uuid "root")', 1)
+    field = f'(property "Reference" "{shown}"'
+    assert text.count(field) == 1
+    here = f'(instances (project "board" (path "/root" (reference "{name}") (unit 1)))) '
+    sheet.write_text(text.replace(field, here + field))
+
+
 @pytest.fixture(autouse=True)
 def new_run() -> None:
     """Every test starts like a new run of kt, whatever the test before it printed."""

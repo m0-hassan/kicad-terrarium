@@ -239,8 +239,9 @@ class _Auditor:
     def _placements(self, sheet: Path, known: dict[str, Definition]) -> Iterator[Part]:
         """The symbols of a sheet that end up on the board."""
         text = read_utf8(sheet)
-        self.items += placed_symbols(text)
-        yield from soldered_units(sheet, text, known)
+        places = self.tree.places.get(sheet, ())
+        self.items += placed_symbols(text, places)
+        yield from soldered_units(sheet, text, known, places)
 
     def _folder(self, name: str) -> Path | None:
         """The folder of a footprint library, if everybody who gets the project has it."""
@@ -317,7 +318,8 @@ class _Auditor:
         KiCad's own libraries are large. While a design has the pins of the KiCad here, they
         aren't read.
         """
-        copies = SymbolCopies({sheet: read_utf8(sheet) for sheet in self.tree.sheets})
+        texts = {sheet: read_utf8(sheet) for sheet in self.tree.sheets}
+        copies = SymbolCopies(texts, self.tree.places)
         here = stock_libraries(self.setup.version.major) or self.stock
         for symbol in copies:
             nickname, _colon, name = symbol.partition(":")

@@ -9,6 +9,7 @@ import json
 import os
 
 import pytest
+from conftest import name_part_here
 from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
@@ -105,6 +106,8 @@ def test_the_default_leaves_the_part_to_kicad_and_audit_warns(kicad):
     )
     [finding] = _found(kicad, Level.SEALED)
     assert finding.message.endswith("so an update would disconnect them")
+    name_part_here(kicad.root, "R1", "R5")
+    assert _found(kicad)[0].message.startswith("R5: pins 1 and 2 of R are at another place")
     assert CliRunner().invoke(app, ["audit", str(kicad.root)]).exit_code == 1
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -29,9 +29,11 @@ def is_soldered(item: PlacedSymbol) -> bool:
     return item.on_board and not item.dnp and not item.reference.startswith("#")
 
 
-def soldered_units(sheet: Path, text: str, known: Mapping[str, Definition]) -> Iterator[Part]:
+def soldered_units(
+    sheet: Path, text: str, known: Mapping[str, Definition], places: Collection[str] = ()
+) -> Iterator[Part]:
     """What one sheet puts on the board. A part with several units comes once for each."""
-    for item in placed_symbols(text):
+    for item in placed_symbols(text, places):
         if is_soldered(item):
             copy = frozenset({(sheet, item.definition)})
             yield Part(sheet, item, known.get(item.definition), copy)

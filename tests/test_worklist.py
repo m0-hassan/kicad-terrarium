@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import name_part_here
 
 from kicad_terrarium.core import worklist
 from kicad_terrarium.core.fingerprints import symbol_fingerprint
@@ -58,6 +59,12 @@ def test_a_part_of_the_users_own_is_on_the_list(workspace):
     assert found.link == DATASHEET and found.numbers == {"mpn": "OPA320AIDBVR"}
     assert found.file == workspace.project.resolve() / "datasheets/OPA320AIDBVR.json"
     assert not found.exists and work.left_out == 0 and work.problems == []
+
+
+def test_the_list_has_the_names_of_this_project(workspace):
+    one(workspace, "U3", "Amps:OPA320", "OPA320AIDBVR", MPN="OPA320AIDBVR")
+    name_part_here(workspace.root, "U3", "U7")
+    assert datasheet_worklist(workspace.root).candidates[0].references == ("U7",)
 
 
 def test_the_list_never_tells_what_the_symbol_has_for_pins(workspace):

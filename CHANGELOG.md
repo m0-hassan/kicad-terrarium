@@ -144,6 +144,8 @@ can use it.
 
 ### Fixed
 
+- Messages have the name that a part has in this project, also if its sheet belongs to another one
+  as well.
 - One broken library in a vault no longer stops `list`, `browse`, `pluck` or `sprout`.
 - Ctrl-C during a write puts everything back. Undoing a write never overwrites a newer edit.
 - A `seal` that a power cut or `kill -9` stopped halfway is finished by the next one.
