@@ -64,19 +64,49 @@ agent without a terminal asks you to run it.
 
 ## What it saves
 
-In December 2026 we asked Claude Opus 5.6 the same question eight times, four times with kt and four
-times without: does every symbol of this board match its footprint, and will somebody else have all
-its parts? The board has 127 parts and two op-amps with a wrong footprint.
+In December 2026 we gave two tasks to Claude Haiku 5.5, a small model, and to Claude Opus 5.6, a
+large one, with kt and without it. Without kt they had KiCad's own command line and Python.
 
-| Median of four | with kt | without |
-|---|---|---|
-| time | 42 s | 85 s |
-| tokens written | 3,800 | 8,700 |
-| tokens read | 107,000 | 188,000 |
-| cost | $0.36 | $0.54 |
+**Make a project complete.** We took ten public projects that are complete as published, and moved
+their own symbols, footprints and 3D models to a folder that only KiCad on this computer knew. The
+agent had to prepare each one for a colleague who has nothing but KiCad.
 
-All eight answers named the wrong footprint. Without kt, the agent wrote its own scripts to read
-KiCad's files, each time anew. This is one board and one model, so take it as an example.
+| Median of ten projects | small model with kt | without | large model with kt | without |
+|---|---|---|---|---|
+| time | 37 s | 166 s | 87 s | 114 s |
+| tokens read | 213,000 | 758,000 | 299,000 | 418,000 |
+| tokens written | 7,200 | 29,700 | 8,100 | 10,200 |
+| cost | $0.010 | $0.034 | $0.72 | $0.75 |
+
+All 40 results were complete: KiCad found every part, and no connection and no copper had changed.
+In 19 of the 20 runs without kt, the agent wrote its own scripts to read and change KiCad's files.
+With kt, the small model hardly wrote any. The large one still did, to check what kt had done. `kt
+seal` alone needs less than a second for each of these projects.
+
+**Find the mistakes in a design.** We planted two mistakes in each of ten other boards, such as
+swapped pins, a wrong package or a diode the wrong way round, and gave the agents the datasheets.
+With kt they named every one, and without kt all but one, which they called worth checking. It took
+about the same time, and with kt it cost 10 to 20 % more. So kt doesn't make an agent see more. It
+keeps what the agent has read: the notes stay in the project, and after every change `kt audit`
+compares them again in half a second, without an agent.
+
+<details>
+<summary>The ten projects that were made complete, each at the version that was used</summary>
+
+Each has one sheet, 15 to 114 parts, and symbols, footprints and 3D models of its own.
+
+[jandros/Urkel](https://github.com/jandros/Urkel/tree/4d43c416b24c),
+[KabukiFlux/Duplicanator-Scart-Duplicator](https://github.com/KabukiFlux/Duplicanator-Scart-Duplicator/tree/6ba5ec0b55c7),
+[MouaadO/synchronous-buck-converter](https://github.com/MouaadO/synchronous-buck-converter/tree/0cbd8d325a71),
+[myles-parfeniuk/wsen_hids_breakout](https://github.com/myles-parfeniuk/wsen_hids_breakout/tree/924afcb3a51f),
+[orz-style/KiCad-RailcomDisplay](https://github.com/orz-style/KiCad-RailcomDisplay/tree/32074d1b983d),
+[rabbits-robotics/gamma_turret_p4x_pcb](https://github.com/rabbits-robotics/gamma_turret_p4x_pcb/tree/20e895400953),
+[RemiFM/ACDC_TUNS700F](https://github.com/RemiFM/ACDC_TUNS700F/tree/bcd815de7035),
+[Searn-1007/ME4169-ViXuLy](https://github.com/Searn-1007/ME4169-ViXuLy/tree/dd6b2fdca50c),
+[sideburn/fujinet-xebook-kicad](https://github.com/sideburn/fujinet-xebook-kicad/tree/109895804517),
+[silicium-org/occitel_mini](https://github.com/silicium-org/occitel_mini/tree/e899ab8286d1)
+
+</details>
 
 ## All tools
 

@@ -52,9 +52,10 @@ and fix a mistake once for everyone.
 **AI agents are starting to design hardware.** They draw symbols, footprints and 3D models, and
 somebody has to make sure that these are right, open in KiCad, and end up in the repository. That is
 what the MCP server is for. It knows what a healthy hardware project looks like, so your agent
-doesn't have to work that out from megabytes of KiCad files. [In a
-test](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves) it needed
-about half the time and half the tokens for the same answer.
+doesn't have to work that out from megabytes of KiCad files. [In a test with ten
+projects](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves), a
+small model made a project complete in 37 seconds instead of 166, and a large one in 87 instead of
+114.
 
 **Libraries are the boring part.** Nobody designs boards to look for a footprint or repair the path
 of a 3D model. With kt you build your own library of parts that you trust, walk through it in the
@@ -134,9 +135,9 @@ kt pluck OPA320                          # from your vault into this one
 
 Its footprint and 3D model [come
 along](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md#what-a-part-brings-along),
-unless KiCad has them anyway. `sprout` also takes a part from a download or from somebody else's project. In your vault
-it belongs to your library, whatever its old one was called. So a good part has to be drawn only
-once.
+unless KiCad has them anyway. `sprout` also takes a part from a download or from somebody else's
+project. In your vault it belongs to your library, whatever its old one was called. So a good part
+has to be drawn only once.
 
 A project gets a copy of its own. If you change the part in your vault later, a finished project
 stays as it is.
