@@ -8,6 +8,8 @@ from pathlib import Path
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
+    model_words,
+    read_footprint,
     repoint_schematic_footprints,
     rewrite_board_assets,
     rewrite_model_paths,
@@ -16,14 +18,14 @@ from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import FOOTPRINTS
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX, first_name
 from kicad_terrarium.core.matching import number_order, shortened
 from kicad_terrarium.core.models import FootprintId, by_library
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
 from kicad_terrarium.core.repoint import RuleError, check_component_classes, repoint_rules
-from kicad_terrarium.core.seal_models import Origin, SealedModels
+from kicad_terrarium.core.seal_models import Origin, SealedModels, model_name
 from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
     SealedLibrary,
@@ -120,8 +122,9 @@ class FootprintSeal:
         boards = [self.board] if self.board is not None else []
         self.sources = plan_sources(self.tables, self.wanted, stock, boards)
         kicad = kicad_for_sheets(sheets.values())
-        self.models = SealedModels(setup.project_dir, Origin(setup), plan, kicad)
+        self.models = SealedModels(Origin(setup), plan, kicad)
         self.copies = FootprintCopies(self.board)
+        self._texts: dict[str, str] = {}
 
     def write_libraries(self) -> list[SealedLibrary]:
         """Plan every library that the project needs inside, sorted by name."""
@@ -151,6 +154,7 @@ class FootprintSeal:
                 recovered.append(name)
                 continue
             text = self._read(file, used.nickname, stays=True)
+            self._texts[f"{used.nickname}:{name}"] = text
             if text != self.plan.read_text(file):
                 self.plan.write(file, text, "make footprint 3D models portable")
                 changed = True
@@ -179,6 +183,7 @@ class FootprintSeal:
         changed = any(self.sources.renamed.get(name) == group.nickname for name in group.sources)
         for name in names:
             text, own = self._choose(group, name)
+            self._texts[f"{group.nickname}:{name}"] = text
             recovered += own
             file = group.destination / f"{name}.kicad_mod"
             before = self.plan.read_bytes(file) if file.is_file() else None
@@ -300,7 +305,10 @@ class FootprintSeal:
         for place in (moved,) if moved else (library, TERRARIUM_LIBRARY_PREFIX + source):
             if self._will_have(place, name):
                 return f"{place}:{name}"
-        return footprint if source == library else f"{source}:{name}"
+        if source == library:
+            return footprint
+        row = self.tables.row(library)
+        return f"{first_name(library, row.entry if row is not None else None)}:{name}"
 
     def _will_have(self, library: str, name: str) -> bool:
         """Whether a library in the project has a footprint after the seal.
@@ -331,18 +339,32 @@ class FootprintSeal:
         folders = {name: path for name, path in folders.items() if path.is_dir()}
         folders |= {used.nickname: used.path for used in self.sources.owned if used.path}
 
-        def portable_path(library: str, model: str) -> str:
+        def portable_path(footprint: str, model: str) -> str:
+            library, colon, part = footprint.partition(":")
+            library = library if colon else ""
             name = self.sources.renamed.get(library, library)
+            beside = folders.get(library, self.tables.project_dir)
+            if self.models.is_lost(model, beside):
+                found = self._found_again(f"{name}:{part}", model)
+                if found is not None:
+                    return found
             copied = name in self.sources.groups
             path = self.models.portable_path if copied else self.models.kept_path
-            return path(
-                model,
-                beside=folders.get(library, self.tables.project_dir),
-                group=name or "Board",
-            )
+            return path(model, beside=beside, group=name or "Board")
 
         text = rewrite_board_assets(self.board, self.sources.renamed, portable_path)
         self.plan.write(self.board_file, text, "use the copied footprints and 3D models")
+
+    def _found_again(self, footprint: str, lost: str) -> str | None:
+        """The path to a lost 3D model of the board in the library's copy of the same footprint.
+
+        The library can have got it after the part was placed. ``footprint`` is its new ID.
+        """
+        text = self._texts.get(footprint)
+        words = model_words(read_footprint(text)) if text is not None else []
+        paths = (word.text for word in words if model_name(word.text) == model_name(lost))
+        found = (path for path in paths if path != lost and path not in self.models.missing)
+        return next(found, None)
 
     def write_rules(self) -> None:
         """Let the design rules follow a library to its new name.

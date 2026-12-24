@@ -202,7 +202,7 @@ def test_a_part_comes_without_a_footprint_that_is_not_here(workspace, vault):
 def test_a_part_that_names_no_footprint_is_copied_as_it_is(workspace, vault, asked):
     workspace.footprint(workspace.machine / "lib/Parts.pretty", "SOT", PAD)
     source = workspace.library(workspace.machine / "lib/Parts.kicad_sym", _part("A", asked))
-    assert _sprout(source, vault).footprints == []
+    assert _sprout(source, vault).footprints == [Companion("A", asked or "", State.NONE, "")]
     assert _files(vault).keys() == {"Parts.kicad_sym"}
     assert _part("A", asked) in (vault / "Parts.kicad_sym").read_text()
 
@@ -528,8 +528,203 @@ def test_a_part_that_came_with_a_seal_is_recognised(workspace, asked):
     assert result.footprints == [Companion("A", asked, State.COPIED, f"Terrarium__Pads:{name}")]
 
     module.unlink()
-    with pytest.raises(ValueError, match="different definitions for: A"):
+    result = _pluck(source, workspace.root)
+    if asked == KICADS:
+        assert result.footprints == [Companion("A", asked, State.KICADS, asked)]
+        assert _part("A", asked) in (workspace.project / symbols).read_text()
+    else:
+        lost = Companion("A", asked, State.MISSING, f"Terrarium__Pads:{name}")
+        assert result.footprints == [lost]
+        assert result.plan.changes == []
+
+
+def _borrow(workspace, asked, folder):
+    """Let the design take the part from a library elsewhere on this computer."""
+    source = workspace.library(folder / "Parts.kicad_sym", _part("A", asked))
+    workspace.footprint(folder / "Pads.pretty", "SOT", PAD)
+    workspace.table(("Parts", source, ""), where="machine")
+    workspace.table(("Pads", folder / "Pads.pretty", ""), kind="fp", where="machine")
+    workspace.sheet("Parts:A", footprint="Pads:SOT")
+    return source
+
+
+def test_a_sealed_footprint_that_the_library_has_corrected_is_not_called_up_to_date(workspace):
+    source = _borrow(workspace, "Pads:SOT", workspace.machine)
+    plan_seal(workspace.root).plan.apply()
+    assert _pluck(source, workspace.root).plan.changes == []
+
+    workspace.footprint(workspace.machine / "Pads.pretty", "SOT", OTHER_PAD)
+    before = workspace.snapshot()
+    with pytest.raises(WorkflowError, match="is another footprint than"):
         _pluck(source, workspace.root)
+    assert workspace.snapshot() == before
+
+
+def test_a_part_that_the_design_takes_from_the_vault_is_there_already(workspace, vault):
+    _borrow(workspace, "Pads:SOT", vault)
+    result = plan_sprout(choose_source(workspace.root, "A"), vault)
+    assert result.plan.changes == []
+    assert result.footprints == [Companion("A", "Pads:SOT", State.COPIED, "Pads:SOT")]
+
+
+def test_a_vault_below_a_projects_folder_is_no_part_of_the_project(workspace, tmp_path):
+    vault = workspace.project / "vault"
+    workspace.library(vault / "Parts.kicad_sym", _part("A", "Parts:SOT"))
+    workspace.footprint(vault / "Parts.pretty", "SOT", PAD)
+    _pluck(vault, workspace.root)
+    workspace.footprint(vault / "Parts.pretty", "SOT", OTHER_PAD)
+
+    (tmp_path / "other").mkdir()
+    other = workspace.sheet(path=tmp_path / "other/other.kicad_sch")
+    other.with_suffix(".kicad_pro").write_text("{}")
+    _pluck(vault, other)
+    copy = other.parent / "library/terrarium/footprints/Parts.pretty/SOT.kicad_mod"
+    assert OTHER_PAD in copy.read_text()
+
+
+@pytest.mark.parametrize("newer", ["symbol", "footprint"])
+def test_a_part_that_the_kicad_there_cannot_read_stays_out(source, vault, workspace, newer):
+    if newer == "symbol":
+        source.write_text(source.read_text().replace("20251024", "20261130"))
+    else:
+        workspace.footprint(source.parent / "Parts.pretty", "SOT", f"(version 20261031) {PAD}")
+    before = workspace.snapshot()
+    said = r"needs KiCad 11, and KiCad 10 couldn't open the library {} any more with it{}$"
+    with pytest.raises(
+        WorkflowError,
+        match=said.format("Terrarium__Parts", "; save the project with KiCad 11 first"),
+    ):
+        _pluck(source, workspace.root)
+    with pytest.raises(WorkflowError, match=said.format("Parts", "")):
+        _sprout(source, vault)
+    assert workspace.snapshot() == before
+    assert _files(vault) == {}
+
+    workspace.root.write_text("(kicad_sch (version 20261130) (lib_symbols))")
+    assert _pluck(source, workspace.root).plan.changes
+
+
+def test_another_model_behind_the_same_path_is_never_replaced(source, vault, workspace):
+    _sprout(source, vault)
+    _pluck(source, workspace.root)
+    before = _files(vault), workspace.snapshot()
+    (source.parent / "Parts.3dshapes/SOT.step").write_text("another model")
+    for bring, place in ((_sprout, vault), (_pluck, workspace.root)):
+        with pytest.raises(WorkflowError, match="has another 3D model than"):
+            bring(source, place)
+    assert (_files(vault), workspace.snapshot()) == before
+
+
+def test_a_copy_keeps_the_model_that_its_source_has_lost(source, vault, workspace):
+    workspace.library(source, _part("A", "Parts:SOT"), _part("B", "Parts:SOT"))
+    _sprout(source, vault)
+    _pluck(source, workspace.root)
+    (source.parent / "Parts.3dshapes/SOT.step").unlink()
+    for bring, place in ((_sprout, vault), (_pluck, workspace.root)):
+        assert bring(source, place).plan.changes == []
+        [footprint] = bring(source, place, "B").footprints
+        assert len(footprint.models) == 1
+        assert footprint.missing_models == ()
+
+
+def test_a_seal_gives_the_board_a_model_that_came_later(source, workspace):
+    model = source.parent / "Parts.3dshapes/SOT.step"
+    model.rename(model.with_suffix(".away"))
+    _pluck(source, workspace.root)
+    lost = "../Parts.3dshapes/SOT.step"
+    workspace.sheet("Terrarium__Parts:A", footprint="Terrarium__Parts:SOT")
+    workspace.board.write_text(f'(kicad_pcb (footprint "Terrarium__Parts:SOT" {_model(lost)}))')
+    model.with_suffix(".away").rename(model)
+    _pluck(source, workspace.root)
+    assert not verify_project(workspace.root).ok
+
+    result = plan_seal(workspace.root)
+    result.plan.apply()
+    assert result.missing_models == ()
+    assert lost not in workspace.board.read_text()
+    assert verify_project(workspace.root).ok
+
+
+@pytest.mark.parametrize(
+    ("placed", "name"),
+    [
+        (["Pads:SOT", "", "Pads:SOT"], "Parts:SOT"),
+        (["Pads:SOT", "Pads:SO8"], ""),
+        ([KICADS], ""),
+        ([""], ""),
+    ],
+)
+def test_the_footprint_that_only_the_design_names_comes_along(workspace, vault, placed, name):
+    source = _borrow(workspace, "", workspace.machine)
+    workspace.footprint(workspace.machine / "Pads.pretty", "SO8", OTHER_PAD)
+    parts = "".join(
+        f'(symbol (lib_id "Parts:A") (property "Reference" "U{number}")'
+        f' (property "Footprint" "{footprint}"))'
+        for number, footprint in enumerate(placed, 1)
+    )
+    workspace.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:A")) {parts})')
+
+    result = plan_sprout(choose_source(workspace.root, "A"), vault)
+    result.plan.apply()
+    assert [(item.asked, item.name) for item in result.footprints] == [("", name)]
+    assert _part("A", name) in (vault / "Parts.kicad_sym").read_text()
+    assert (vault / "Parts.pretty/SOT.kicad_mod").is_file() == bool(name)
+    assert _part("A", "") in source.read_text()
+
+
+def test_a_part_from_a_subfolder_gets_the_first_name_of_its_library_back(workspace, vault):
+    workspace.library(vault / "sensors/Air.kicad_sym", _part("A", "Air:SOT"), _part("B", "Air:SO8"))
+    for name in ("SOT", "SO8"):
+        workspace.footprint(vault / "sensors/Air.pretty", name, PAD)
+    _pluck(vault, workspace.root)
+    _pluck(vault, workspace.root, "B")
+    copy = "Terrarium__sensors__Air"
+    workspace.root.write_text(
+        f'(kicad_sch (lib_symbols (symbol "{copy}:A") (symbol "{copy}:B"))'
+        f' (symbol (lib_id "{copy}:A") (property "Reference" "U1") (property "Footprint" ""))'
+        f' (symbol (lib_id "{copy}:B") (property "Reference" "U2")'
+        f' (property "Footprint" "{copy}:SO8")))'
+    )
+    plan_seal(workspace.root).plan.apply()
+    symbols = workspace.project / "library/terrarium/sensors/Air.kicad_sym"
+    assert _part("A", "Air:SOT") in symbols.read_text()
+
+    result = _pluck(vault, workspace.root)
+    assert result.completed
+    assert _part("A", f"{copy}:SOT") in symbols.read_text()
+
+
+def test_a_footprint_library_in_another_spelling_is_refused(source, vault, workspace):
+    workspace.footprint(vault / "parts.pretty", "X", PAD)
+    with pytest.raises(WorkflowError, match=r"parts\.pretty, and .* only in upper and lower case"):
+        _sprout(source, vault)
+    assert _files(vault).keys() == {"parts.pretty/X.kicad_mod"}
+
+
+@pytest.mark.parametrize(
+    ("place", "extra", "reason"),
+    [
+        ("${NOWHERE}/Parts.kicad_sym", "", "${NOWHERE} isn't defined on this computer"),
+        ("/gone/Parts.kicad_sym", "(disabled)", "it is switched off"),
+        (None, "", "Parts isn't registered in KiCad here"),
+    ],
+)
+def test_a_borrowed_part_that_is_not_found_comes_with_the_reason(workspace, place, extra, reason):
+    if place is not None:
+        workspace.table(("Parts", place, extra))
+    workspace.sheet("Parts:A")
+    with pytest.raises(ValueError, match=rf"'A' was not found .*{re.escape(reason)}$"):
+        choose_source(workspace.root, "A")
+
+
+def test_footprints_beside_a_link_to_the_library_are_found(source, vault, workspace):
+    link = workspace.machine / "links/Parts.kicad_sym"
+    link.parent.mkdir()
+    link.symlink_to(source)
+    assert [item.name for item in _sprout(link, vault).footprints] == ["Parts:SOT"]
+    workspace.footprint(link.parent / "Parts.pretty", "SOT", OTHER_PAD)
+    with pytest.raises(WorkflowError, match="is another footprint than"):
+        _sprout(link, vault)
 
 
 def test_a_footprint_folder_that_nobody_registered_is_left_alone(source, workspace):
@@ -622,7 +817,7 @@ def test_the_result_says_what_is_not_here_and_what_kicad_has(kt, workspace):
     both = said("C")
     assert "3D model SOT-23-6.step, which comes with KiCad" in both
     assert "3D model /gone/x.step isn't here" in both
-    assert "footprint" not in said("D")
+    assert "footprint none, because the symbol doesn't name one" in said("D")
 
 
 def test_the_same_facts_as_json(kt, source, workspace, vault):

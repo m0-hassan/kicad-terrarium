@@ -7,7 +7,7 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from kicad_terrarium.core.footprints import is_embedded_model_path, is_stock_model_path
 from kicad_terrarium.core.io import OperationPlan
@@ -27,6 +27,12 @@ from kicad_terrarium.core.tables import validate_library_nickname
 
 _FOLDER = TERRARIUM_LIBRARY_DIRECTORY / "models"
 _UNSAFE_IN_A_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_DIGEST = re.compile(r"-[0-9a-f]{12}$")
+
+
+def model_name(path: str) -> str:
+    """The name of a 3D model without its folder, its format, and the digest that a copy has."""
+    return _DIGEST.sub("", PurePosixPath(path.replace("\\", "/")).stem)
 
 
 @dataclass(frozen=True)
@@ -40,23 +46,31 @@ class Origin:
     setup: KicadSetup
     in_project: bool = True
 
+    def places(self, written: str, beside: Path) -> list[Path]:
+        """Where KiCad looks for a 3D model, the project folder before the footprint's library."""
+        folders = (self.setup.project_dir, beside) if self.in_project else (beside,)
+        path = written.replace("\\", "/")
+        return list(dict.fromkeys(self.setup.expand(path, folder).resolve() for folder in folders))
+
 
 class ModelCopies(ABC):
     """The 3D models of some footprints, each with a path that works at its new place.
 
-    ``inside`` are the models that are at the new place afterwards, and ``missing`` the paths
-    that lead to no file here.
+    ``home`` is where they go. ``inside`` are the models that are there afterwards, and
+    ``missing`` the paths that lead to no file here.
     """
 
     plain_names = False
 
-    def __init__(self, origin: Origin, plan: OperationPlan, kicad: int) -> None:
-        self.setup = origin.setup
+    def __init__(
+        self, origin: Origin, plan: OperationPlan, kicad: int, home: Origin | None = None
+    ) -> None:
+        self.origin = origin
+        self.home = home or origin
         self.plan = plan
         self.stock = StockModels(origin.setup, kicad)
         self.inside: set[Path] = set()
         self.missing: set[str] = set()
-        self._first = (origin.setup.project_dir,) if origin.in_project else ()
         self._copies: dict[Path, bytes] = {}
 
     @abstractmethod
@@ -83,7 +97,7 @@ class ModelCopies(ABC):
         kicads = self._kicads_own(written, beside)
         if kicads is not None:
             return kicads
-        model = self._find(written.replace("\\", "/"), beside)
+        model = self._find(written, beside)
         if model is None:
             self.missing.add(written)
             return written
@@ -91,6 +105,31 @@ class ModelCopies(ABC):
             model = self._copy(model, group)
         self.inside.add(model.resolve())
         return self._written(model)
+
+    def is_lost(self, written: str, beside: Path) -> bool:
+        """Whether a path leads to no file here, and KiCad doesn't bring the model either."""
+        return (
+            not is_embedded_model_path(written)
+            and self._kicads_own(written, beside) is None
+            and self._find(written, beside) is None
+        )
+
+    def content_at_source(self, written: str, beside: Path) -> bytes | None:
+        """The model behind a path of the original footprint, unless it is lost or KiCad's own."""
+        if self._kicads_own(written, beside) is not None:
+            return None
+        model = self._find(written, beside)
+        return self.plan.read_bytes(model) if model is not None else None
+
+    def content_at_home(self, written: str, beside: Path) -> bytes | None:
+        """The model that a path leads to at the new place, once the copies are there."""
+        copies = {place.resolve(): content for place, content in self._copies.items()}
+        for place in self.home.places(written, beside):
+            if place in copies:
+                return copies[place]
+            if place.is_file():
+                return self.plan.read_bytes(place)
+        return None
 
     def comes_with_kicad(self, path: str) -> bool:
         """Whether everybody who has KiCad has the model at this path below KiCad's folder."""
@@ -108,13 +147,13 @@ class ModelCopies(ABC):
 
         KiCad tries its own folder last of all for a relative path.
         """
-        path = fill_in(written, self.setup.text_variables.get)
+        path = fill_in(written, self.origin.setup.text_variables.get)
         if is_stock_model_path(path):
             return path if self.stock.classify(path) is not StockModel.CUSTOM else None
         path = path.replace("\\", "/")
         if path.startswith(("/", "$", "~")):
             return None
-        if any((folder / path).is_file() for folder in (*self._first, beside)):
+        if any(place.is_file() for place in self.origin.places(path, beside)):
             return None
         path = self.stock.below(path.removeprefix("./"))
         known = {StockModel.SHIPPED, StockModel.NAMED}
@@ -127,9 +166,7 @@ class ModelCopies(ABC):
         footprint's own library second. When both hold a different file, the
         footprint's author and this board disagree about which one is meant.
         """
-        folders = (*self._first, beside)
-        places = [self.setup.expand(written, folder).resolve() for folder in folders]
-        places = list(dict.fromkeys(places))
+        places = self.origin.places(written, beside)
         if unresolved_variables(places[0]):
             return None
         found = [place for place in places if place.is_file()]
@@ -190,13 +227,15 @@ class ModelCopies(ABC):
 class SealedModels(ModelCopies):
     """The 3D models of a project. What is in one is in its name, so a copy never changes.
 
-    ``project_dir`` is where they go, which is also where they come from in a seal.
+    In a seal they come from there as well.
     """
 
-    def __init__(self, project_dir: Path, origin: Origin, plan: OperationPlan, kicad: int) -> None:
-        super().__init__(origin, plan, kicad)
-        self.project_dir = project_dir
-        self.files = ProjectFiles(project_dir, origin.setup.text_variables)
+    def __init__(
+        self, origin: Origin, plan: OperationPlan, kicad: int, home: Origin | None = None
+    ) -> None:
+        super().__init__(origin, plan, kicad, home)
+        self.project_dir = self.home.setup.project_dir
+        self.files = ProjectFiles(self.project_dir, self.home.setup.text_variables)
 
     def kept_path(self, written: str, *, beside: Path, group: str) -> str:
         """The path for a footprint that stays in its library.
@@ -233,8 +272,10 @@ class VaultModels(ModelCopies):
 
     plain_names = True
 
-    def __init__(self, library: Path, origin: Origin, plan: OperationPlan, kicad: int) -> None:
-        super().__init__(origin, plan, kicad)
+    def __init__(
+        self, library: Path, origin: Origin, plan: OperationPlan, kicad: int, home: Origin
+    ) -> None:
+        super().__init__(origin, plan, kicad, home)
         self.folder = library.with_suffix(".3dshapes")
 
     def _stays(self, model: Path) -> bool:

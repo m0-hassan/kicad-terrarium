@@ -219,12 +219,22 @@ and beside the footprint's library second. In a project the files are laid out a
 next `seal` finds nothing to do.
 
 **Where kt looks.** `FootprintFinder` has the places in their order. A footprint that KiCad ships,
-in a library that means KiCad's here (`installed.kicads_own`), stays outside. For a symbol in a
-project, the project's own row comes first, as in KiCad, and then kt's copy of that library. Next
-are the folders beside the symbol library, where converters and part websites put the footprints,
-and last the user's own list. kt only takes the exact name, because a similar footprint is a wrong
-one. Of 446 symbols with a footprint in public projects, 233 bring it along like this, 78 ask for
-one of KiCad's, and for 135 it isn't in the repository.
+in a library that means KiCad's here (`installed.kicads_own`), stays outside, unless somebody
+changed it on this computer. For a symbol of a project, the project's own row comes first, as in
+KiCad, and then kt's copy of that library. Next are the folders beside the symbol library, where
+converters and part websites put the footprints, and last the user's own list. kt only takes the
+exact name, because a similar footprint is a wrong one. Of 446 symbols with a footprint in public
+projects, 233 bring it along like this, 78 ask for one of KiCad's, and for 135 it isn't in the
+repository.
+
+A symbol is the project's if the project's table or its `library` folder has its library. A vault
+that only lies somewhere below a project's folder doesn't belong to that project. kt's copy of a
+library can be older than the original, so for any other symbol it is the last place.
+
+**A symbol without a footprint.** In public projects, 254 of 1,439 symbols from a library of the
+project's own name no footprint, and only the design does. If the design gives such a symbol the
+same one everywhere, that one comes along, and the copied symbol asks for it. One of KiCad's stays
+away: nothing would be lost without it, and a general symbol is better off without a default size.
 
 **A borrowed part.** `choose_source` looks through the libraries inside a project first. If the
 symbol isn't there, it looks where the design takes a symbol of this name from, through KiCad's
@@ -238,12 +248,20 @@ them with the setup of the destination.
 
 **The same part or another one.** People copy a part twice, or on a second computer that doesn't
 have its footprint. So a symbol counts as the same if it equals the source with the old or with the
-new name of the footprint, and one that was copied before kt 0.3 gets the new name. The same goes
-for a footprint and the paths to its models. Everything else is a conflict and is never replaced.
+new name of the footprint, and one that came without its footprint gets the new name later. A
+footprint is the same if only the paths to its 3D models differ, and none of them leads to another
+file. Then the copy stays as it is, and only gets a model that it couldn't bring along before
+(`Companions._compare`). Everything else is a conflict and is never replaced.
+
 Two copies of one part can also ask for the same footprint in two libraries, because `seal` keeps
-footprints in the libraries that they came from. That isn't a conflict either
-(`definitions.same_part`), and the copy that the project has already stays, unless the footprint
-that it asks for leaves the project.
+footprints in the libraries that they came from, and many people keep them apart in their own
+collection. That isn't a conflict either (`definitions.same_part`). The copy that is there already
+stays, unless its footprint is gone. kt still compares the two footprints. It once called a part up
+to date although its library had a corrected footprint.
+
+**Which KiCad.** KiCad drops a whole library because of one part in a newer format, or because of
+one footprint that it can't read. So every copy has to be readable at its new place: in a project
+for the oldest KiCad that opens its sheets, in the vault for the one whose settings kt uses.
 
 **Names of models.** In a project a name has a digest of the content, so a copy never changes. In
 the vault a file keeps its plain name, and gets the digest only if another model has the name
@@ -515,7 +533,8 @@ same list of paths.
 
 `seal` leaves a path that works for everybody as it is, as long as the footprint stays in its
 library. A copy gets a path from `${KIPRJMOD}`: the folder of its library is another one, and two
-sources of one footprint have to be comparable.
+sources of one footprint have to be comparable. If the board has lost a model that the library's
+copy of the footprint has, it gets that path, as from "Update Footprints from Library" in KiCad.
 
 Never fall back to a global library when a project row with the same nickname is
 broken or switched off. KiCad doesn't, and `seal` once copied the wrong symbol

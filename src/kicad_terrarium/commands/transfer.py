@@ -148,11 +148,14 @@ def _show_footprint(page: Layout, footprint: Companion) -> None:
     """Which footprint the symbol asks for, and whether it came along with its 3D models."""
     if footprint.state is State.KICADS:
         page.rows({"footprint": f"{footprint.name}, which comes with KiCad"})
+    elif footprint.state is State.NONE:
+        page.rows({"footprint": "none, because the symbol doesn't name one"}, value="dim")
     elif footprint.state is State.MISSING:
-        words = f"{footprint.asked} isn't here, so the symbol comes without it"
+        words = f"{footprint.name} isn't here, so the symbol comes without it"
         page.rows({"footprint": words}, value=ATTENTION)
     else:
-        page.rows({"footprint": footprint.name.partition(":")[2]})
+        name = footprint.name.partition(":")[2]
+        page.rows({"footprint": name if footprint.asked else f"{name}, as in the design"})
     if footprint.models:
         names = [_DIGEST.sub("", PurePosixPath(path).name) for path in footprint.models]
         page.rows({"3D model": ", ".join(names)})
@@ -190,6 +193,8 @@ def execute_pluck(source: SymbolSource, root: Path, *, dry_run: bool = False) ->
     page = _show_transfer(source.symbol, project_name(root), result, dry_run=dry_run)
     if not dry_run:
         page.rows({"in KiCad": f"{result.nickname}:{source.symbol}"})
+        if result.completed:
+            page.rows({"on sheets": "kt seal gives placed copies of it the footprint as well"})
         page.gap()
         show_backups(page, result.plan.changes)
     page.show()

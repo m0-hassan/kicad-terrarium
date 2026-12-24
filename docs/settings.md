@@ -64,13 +64,18 @@ copies go into `library/terrarium/`, as with `seal`.
 kt looks for the footprint that the symbol names
 
 1. in the project's own libraries, if the symbol comes from a project;
-2. beside the symbol library or one folder above it, where converters and part websites put it: in a
-   folder with the footprint library's name, with or without `.pretty`, in `footprints.pretty`, or
-   as a loose file;
-3. in the libraries that you added to KiCad.
+2. in a folder with the footprint library's name, with or without `.pretty`, beside the symbol
+   library or one folder above it;
+3. as a loose file beside the symbol library, as part websites offer it, and in a folder
+   `footprints.pretty` there if the symbol doesn't name a library;
+4. in the libraries that you added to KiCad.
 
 Only the exact name counts. If the footprint isn't there, the symbol comes alone, and kt says so.
 What comes with KiCad stays with KiCad, because everybody has it.
+
+Some symbols name no footprint, and you choose it in each design. If the project that you take the
+part from gives it the same one everywhere, that footprint comes along, and the copied symbol names
+it.
 
 A part takes the name of the library that it goes into, whatever its own was called. So give a
 download a better name than its own:
@@ -80,8 +85,8 @@ kt sprout RTL8211F-CG --library ethernet \
   --from ~/Downloads/ul_RTL8211F-CG/KiCADv6/2026-05-31_13-21-40.kicad_sym
 ```
 
-kt never replaces another footprint that has the same name. It stops, and you choose another library
-or rename one of the two.
+kt never replaces another footprint that has the same name, nor its 3D model. It stops, and you
+choose another library or rename one of the two.
 
 ## `fit` follows rules, it doesn't choose parts
 

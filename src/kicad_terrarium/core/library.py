@@ -286,27 +286,34 @@ def find_symbol_sources(
     ]
 
 
-def _borrowed(source: Path, symbol: str, library: str | None) -> list[SymbolSource]:
+def _borrowed(source: Path, symbol: str, library: str | None) -> tuple[list[SymbolSource], str]:
     """Where the design of a project takes a symbol from, if the project doesn't have it itself.
 
-    These are the user's own libraries, which KiCad finds through the library tables.
+    These are the user's own libraries, which KiCad finds through the library tables. The second
+    result says why one of them can't be found.
     """
     if _project_folder(source) is None:
-        return []
+        return [], ""
     try:
         sheet = locate_root(find_root(source))
     except ProjectError:
-        return []
+        return [], ""
     placed = {SymbolId.parse(item) for item in placed_ids(read_sheet_tree(sheet).sheets)}
     used = {
         item.library for item in placed if item.name == symbol and library in {None, item.library}
     }
-    known = resolve_library_details(find_setup(sheet)).libraries
+    resolved = resolve_library_details(find_setup(sheet))
+    known, problems = resolved.libraries, resolved.problems
     places = [
         replace(registered_library(name, known[name].path), used_in=sheet)
         for name in sorted(used & known.keys())
     ]
-    return [SymbolSource(symbol, place) for place in places if symbol in source_definitions(place)]
+    found = [SymbolSource(symbol, item) for item in places if symbol in source_definitions(item)]
+    reasons = [
+        problems[name].message if name in problems else f"{name} isn't registered in KiCad here"
+        for name in sorted(used - known.keys())
+    ]
+    return found, "; ".join(["", *reasons])
 
 
 def choose_source(
@@ -321,10 +328,12 @@ def choose_source(
     """
     skipped = problems if problems is not None else []
     matches = find_symbol_sources(source, symbol, skipped, library=library)
-    matches = matches or _borrowed(source, symbol, library)
+    reason = ""
+    if not matches:
+        matches, reason = _borrowed(source, symbol, library)
     if not matches:
         qualifier = f" in library {library!r}" if library else ""
-        raise ValueError(f"symbol {symbol!r} was not found{qualifier} under {source}")
+        raise ValueError(f"symbol {symbol!r} was not found{qualifier} under {source}{reason}")
     if len(matches) > 1:
         choices = ", ".join(match.library.selector for match in matches)
         raise ValueError(f"symbol {symbol!r} is ambiguous ({choices}); choose one of the libraries")

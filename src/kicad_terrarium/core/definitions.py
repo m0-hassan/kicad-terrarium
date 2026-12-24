@@ -91,6 +91,15 @@ def asking_for(definition: SymbolDefinition, footprint: str) -> SymbolDefinition
     return replace(definition, block=block)
 
 
+def stands_alone(definition: SymbolDefinition) -> bool:
+    """Whether a symbol is a part that no other symbol can name a footprint for.
+
+    Symbols for power and ground are no parts, and a derived one takes what its parent names.
+    """
+    symbol = parse(definition.block, "symbol")
+    return symbol.first("power") is None and symbol.first("extends") is None
+
+
 def footprint_name(footprint: str) -> str:
     """A footprint's own name, without its library."""
     return footprint.rpartition(":")[2]

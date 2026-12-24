@@ -193,8 +193,8 @@ def rewrite_model_paths(text: str, decide: Callable[[str], str]) -> str:
 def rewrite_board_assets(
     text: str, library_mapping: dict[str, str], decide: Callable[[str, str], str]
 ) -> str:
-    """Move a board's footprint links, and give each 3D model a path by its library."""
+    """Move a board's footprint links, and give each 3D model a path by its footprint's ID."""
     replacements = _repoint(board_footprint_words(text), library_mapping)
     for footprint in board_footprints(read_board(text)):
-        replacements += _new_models(footprint, partial(decide, linked_library(footprint)))
+        replacements += _new_models(footprint, partial(decide, footprint.text() or ""))
     return apply_replacements(text, replacements)

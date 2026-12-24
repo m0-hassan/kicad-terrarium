@@ -35,9 +35,10 @@ project are relative to it.
 - **`pluck`** and **`sprout`**: `symbol` as it is called at its destination, `library`,
   `parents`, `footprints`, `dry_run`, `changes`. For `sprout` the paths in `changes` are relative
   to the vault.
-  `footprints` has an entry for each copied symbol that names a footprint. `asked_for` is the name
-  at the source and `name` the one that it has now. `state` is `copied` if the footprint is in the
-  new place, `kicad` if it comes with KiCad, and `missing` if it isn't here. `models` are the paths
+  `footprints` has an entry for each copied symbol that can have a footprint. `asked_for` is the
+  name at the source, which is empty if only the design names one, and `name` the one that it has
+  now. `state` is `copied` if the footprint is in the new place, `kicad` if it comes with KiCad,
+  `missing` if it isn't here, and `none` if the symbol names none. `models` are the paths
   of the 3D models that came along, `kicad_models` those that come with KiCad, and
   `missing_models` those that lead to no file.
 - **`fit`**: `project`, `policy`, `assigned`, `left_unassigned` with `reference`, `value`, and

@@ -57,14 +57,14 @@ def test_a_child_sheet_cannot_be_sealed_on_its_own(workspace):
 def test_board_and_lock_go_by_the_name_of_the_project_and_not_of_its_sheet(workspace):
     source = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
     workspace.table(("Foo", source, ""))
-    workspace.footprint(workspace.machine / "Parts.pretty", "Pad", '(pad "1" smd)')
+    workspace.footprint(workspace.machine / "Parts.pretty", "Pad", '(pad "1" smd rect)')
     workspace.table(("Parts", workspace.machine / "Parts.pretty", ""), kind="fp")
     main = workspace.sheet("Foo:A", path=workspace.project / "main.kicad_sch")
     workspace.root.unlink()
     (workspace.project / "board.kicad_pro").write_text(
         '{"schematic": {"top_level_sheets": [{"filename": "main.kicad_sch"}]}}'
     )
-    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad" (pad "1" smd)))')
+    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad" (pad "1" smd rect)))')
     rules = workspace.project / "board.kicad_dru"
     rules.write_text("(version 1)\n(rule r (condition \"A.Library_Link == 'Parts:Pad'\"))")
 

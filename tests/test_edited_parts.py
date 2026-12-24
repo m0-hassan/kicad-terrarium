@@ -11,11 +11,13 @@ from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.companions import State
 from kicad_terrarium.core.fingerprints import symbol_fingerprint
+from kicad_terrarium.core.library import find_symbol_sources
 from kicad_terrarium.core.models import Level
 from kicad_terrarium.core.stock import StockLibraries
 from kicad_terrarium.core.verify import verify_project
-from kicad_terrarium.core.workflows import plan_seal
+from kicad_terrarium.core.workflows import plan_seal, plan_sprout
 
 FOOTPRINT = "R_0603_1608Metric"
 UPPER, LOWER = "(at 0 3.81 270)", "(at 0 -3.81 90)"
@@ -70,6 +72,21 @@ def _place(workspace, *copies, head='(layer "F.Cu") (at 10 20)'):
     name = f"Resistor_SMD:{FOOTPRINT}"
     placed = [f'(footprint "{name}" {head} (property "Reference" "R1") {pads})' for pads in copies]
     workspace.board.write_text(f"(kicad_pcb {' '.join(placed)})")
+
+
+def test_a_footprint_that_was_changed_in_kicads_folder_comes_along(kicad):
+    part = f'(symbol "A" (property "Footprint" "Resistor_SMD:{FOOTPRINT}"))'
+    library = kicad.library(kicad.machine / "lib/Parts.kicad_sym", part)
+    vault = kicad.machine / "vault"
+    vault.mkdir()
+    [source] = find_symbol_sources(library, "A")
+    assert plan_sprout(source, vault).footprints[0].state is State.KICADS
+
+    kicad.footprint(kicad.footprints, FOOTPRINT, CHANGED_PADS)
+    result = plan_sprout(source, vault)
+    result.plan.apply()
+    assert result.footprints[0].name == f"Parts:{FOOTPRINT}"
+    assert CHANGED_PADS in (vault / f"Parts.pretty/{FOOTPRINT}.kicad_mod").read_text()
 
 
 def _found(workspace, level=Level.PORTABLE):

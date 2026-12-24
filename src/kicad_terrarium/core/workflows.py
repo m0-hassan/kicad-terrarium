@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kicad_terrarium.core.companions import Companion, Companions, FootprintFinder
+from kicad_terrarium.core.definitions import default_footprint
 from kicad_terrarium.core.discover import reassign_footprints
 from kicad_terrarium.core.extract import (
     SymbolDefinition,
@@ -15,7 +16,12 @@ from kicad_terrarium.core.extract import (
     pluck_symbols,
     replace_symbols,
 )
-from kicad_terrarium.core.formats import kicad_for_schematic, kicad_for_sheets
+from kicad_terrarium.core.formats import (
+    SYMBOL_LIBRARY_VERSIONS,
+    kicad_for_schematic,
+    kicad_for_sheets,
+    kicad_needed,
+)
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
@@ -28,7 +34,7 @@ from kicad_terrarium.core.library import (
 )
 from kicad_terrarium.core.managed import managed_description
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol
-from kicad_terrarium.core.portable import existing_spelling
+from kicad_terrarium.core.portable import are_twins, existing_spelling
 from kicad_terrarium.core.project import (
     ProjectRoot,
     locate_root,
@@ -39,7 +45,7 @@ from kicad_terrarium.core.project import (
 )
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.seal_footprints import FootprintSeal
-from kicad_terrarium.core.seal_models import SealedModels, VaultModels
+from kicad_terrarium.core.seal_models import Origin, SealedModels, VaultModels
 from kicad_terrarium.core.seal_symbols import SymbolSeal, refuse_unsupported, used_symbols
 from kicad_terrarium.core.sizing import Rules, choose_footprint
 from kicad_terrarium.core.sources import (
@@ -58,6 +64,7 @@ class TransferResult:
     """``folder`` is the project or the vault that the symbol goes into.
 
     ``footprints`` says what became of the footprint that each copied symbol asks for.
+    ``completed`` says whether the symbol was there before without its footprint.
     """
 
     nickname: str
@@ -65,6 +72,7 @@ class TransferResult:
     destination: Path
     parents: list[str]
     footprints: list[Companion]
+    completed: bool
     plan: OperationPlan
 
 
@@ -113,29 +121,38 @@ def _symbol_additions(source: SymbolSource) -> dict[str, SymbolDefinition]:
 
 def _write_symbols(
     source: SymbolSource, destination: Path, companions: Companions, plan: OperationPlan
-) -> list[str]:
-    """Plan the library with the chosen symbol in it. Returns the names of its parents.
+) -> tuple[list[str], bool]:
+    """Plan the library with the chosen symbol in it.
 
-    A symbol that is there word for word as in its source came without its footprint, so it
-    gets the new name of that. Any other text is another symbol.
+    Returns the names of its parents, and whether one was there before without its footprint.
+    That one gets the new name of it. Any other text for a name is another symbol.
     """
     originals = _symbol_additions(source)
+    for name, definition in originals.items():
+        needed = kicad_needed(int(definition.version), SYMBOL_LIBRARY_VERSIONS)
+        companions.refuse_newer(f"the symbol {name}", needed)
+    chosen = ""
+    if default_footprint(originals, source.symbol) in {None, "~"}:
+        chosen = companions.finder.chosen_for(source.symbol)
     text = plan.read_text(destination) if destination.is_file() else None
     held = held_definitions(text, destination) if text is not None else {}
     additions = {
-        name: companions.bring(name, definition, held.get(name))
+        name: companions.bring(
+            name, definition, held.get(name), chosen if name == source.symbol else ""
+        )
         for name, definition in originals.items()
     }
     older = {
         name: additions[name]
         for name in held.keys() & originals.keys()
-        if held[name].same_as(originals[name]) and not held[name].same_as(additions[name])
+        if not held[name].same_as(additions[name])
+        and companions.came_without(held[name], originals[name])
     }
     if text is not None and older:
         text = replace_symbols(text, older)
     output = merge_symbols(text, additions, destination)
     plan.write(destination, output, f"add {source.symbol} to {companions.nickname}")
-    return sorted(additions.keys() - {source.symbol})
+    return sorted(additions.keys() - {source.symbol}), bool(older)
 
 
 def _place_in_project(kind: LibraryKind, library: LibrarySource, project_dir: Path) -> Path:
@@ -157,7 +174,7 @@ class _Workbench:
         self.nickname = library.project_nickname
         self.place = _place_in_project(kind, library, setup.project_dir)
         self.tables = SourceTables(kind, setup, plan)
-        claimed, _entry = self.tables.claim(self.nickname, self.place)
+        claimed, self.entry = self.tables.claim(self.nickname, self.place)
         if claimed.resolve() != self.place.resolve():
             raise WorkflowError(
                 f"{self.nickname!r} already points at a different project-local library: {claimed}"
@@ -170,6 +187,8 @@ class _Workbench:
         if changed:
             others = self.tables.other_users(self.place, ignoring={self.nickname})
             refuse_shared_change(self.place, others)
+        if self.entry is not None and not self.entry.hidden:
+            return
         table = self.project_dir / self.kind.table_name
         text = self.plan.read_text(table) if table.is_file() else None
         row = NewRow(
@@ -197,19 +216,39 @@ def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
     workbench = _Workbench(SYMBOLS, source.library, setup, plan)
     kicad = kicad_for_sheets([plan.read_text(project.sheet)])
     finder = FootprintFinder(source.library, plan, kicad)
-    models = SealedModels(setup.project_dir, finder.origin, plan, kicad)
+    models = SealedModels(finder.origin, plan, kicad, Origin(setup))
     beside = _place_in_project(FOOTPRINTS, source.library, setup.project_dir)
     registered = _registered_footprints(setup, plan)
-    companions = Companions(workbench.nickname, beside, finder, models, plan, registered=registered)
 
-    parents = _write_symbols(source, workbench.place, companions, plan)
+    def at_home(library: str, name: str) -> Path | None:
+        file = registered.get(library, setup.project_dir) / f"{name}.kicad_mod"
+        return file if library in registered and file.is_file() else None
+
+    companions = Companions(
+        workbench.nickname,
+        beside,
+        finder,
+        models,
+        plan,
+        kicad=kicad,
+        at_home=at_home,
+        newer_first="save the project with KiCad {kicad} first",
+    )
+
+    parents, completed = _write_symbols(source, workbench.place, companions, plan)
     workbench.register(changed=bool(plan.changes))
     companions.write()
     if companions.needed:
         footprints = _Workbench(FOOTPRINTS, source.library, setup, plan)
         footprints.register(changed=companions.changed)
     return TransferResult(
-        workbench.nickname, setup.project_dir, workbench.place, parents, companions.found, plan
+        workbench.nickname,
+        setup.project_dir,
+        workbench.place,
+        parents,
+        companions.found,
+        completed,
+        plan,
     )
 
 
@@ -263,6 +302,17 @@ def _file_in_vault(vault: Path, library: str) -> Path:
     return vault.joinpath(*parts[:-1], f"{parts[-1]}.kicad_sym")
 
 
+def _refuse_other_spelling(beside: Path, way_out: str) -> None:
+    """Raise if the vault has this folder in another spelling, which only Linux keeps apart."""
+    there = beside.parent.iterdir() if beside.parent.is_dir() else ()
+    twin = next((path for path in there if are_twins(path.name, beside.name)), None)
+    if twin is not None:
+        raise WorkflowError(
+            f"the vault already has {twin}, and {beside.name} would differ from it only in upper "
+            f"and lower case; {way_out}"
+        )
+
+
 def plan_sprout(
     source: SymbolSource,
     vault: Path,
@@ -292,12 +342,26 @@ def plan_sprout(
     for file in source.library.files:
         plan.guard(file)
     finder = FootprintFinder(source.library, plan)
-    models = VaultModels(destination, finder.origin, plan, finder.kicad)
+    home = FootprintFinder(LibrarySource(nickname, (destination,)), plan)
+    models = VaultModels(destination, finder.origin, plan, finder.kicad, home.origin)
     beside = destination.with_suffix(FOOTPRINTS.suffix)
-    companions = Companions(nickname, beside, finder, models, plan, way_out=way_out)
-    parents = _write_symbols(source, destination, companions, plan)
+    for folder_of_kt in (beside, models.folder):
+        _refuse_other_spelling(folder_of_kt, way_out)
+    companions = Companions(
+        nickname,
+        beside,
+        finder,
+        models,
+        plan,
+        kicad=home.kicad,
+        at_home=home.find,
+        way_out=way_out,
+    )
+    parents, completed = _write_symbols(source, destination, companions, plan)
     companions.write()
-    return TransferResult(nickname, folder.resolve(), destination, parents, companions.found, plan)
+    return TransferResult(
+        nickname, folder.resolve(), destination, parents, companions.found, completed, plan
+    )
 
 
 def _refuse_shared_folder(project: ProjectRoot, plan: OperationPlan) -> None:

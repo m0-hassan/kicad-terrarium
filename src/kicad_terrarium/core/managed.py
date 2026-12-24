@@ -26,6 +26,19 @@ def managed_description(mode: str, sources: set[str] | list[str]) -> str:
     return f"{MANAGED_DESCRIPTION}; mode={mode}; source={origin}"
 
 
+def first_name(nickname: str, entry: LibraryEntry | None) -> str:
+    """What a library was called before kt copied it.
+
+    A copy also has the folders of the vault in its name, and only the description of its row
+    says where they end.
+    """
+    name = nickname.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+    if entry is None or not is_terrarium_managed(entry):
+        return name
+    last = entry.description.partition("source=")[2].rpartition("/")[2]
+    return last if last and name.endswith(f"__{last}") else name
+
+
 def is_terrarium_managed(entry: LibraryEntry | None) -> bool:
     """Whether a table entry explicitly gives Terrarium ownership."""
     return entry is not None and entry.description.casefold().partition(";")[0] in _OWNED

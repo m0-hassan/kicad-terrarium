@@ -7,44 +7,56 @@ The copied symbol then asks for it there, and nothing else in the symbol changes
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
-from kicad_terrarium.core.definitions import asking_for, own_footprint, same_part
+from kicad_terrarium.core.definitions import asking_for, own_footprint, same_part, stands_alone
+from kicad_terrarium.core.discover import placed_symbols
 from kicad_terrarium.core.extract import SymbolDefinition
-from kicad_terrarium.core.footprints import is_stock_model_path, rewrite_model_paths
-from kicad_terrarium.core.installed import kicads_own
-from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.footprints import (
+    is_embedded_model_path,
+    is_stock_model_path,
+    model_words,
+    read_footprint,
+    rewrite_model_paths,
+)
+from kicad_terrarium.core.formats import BOARD_VERSIONS, kicad_needed, read_module
+from kicad_terrarium.core.installed import edited_parts, kicads_own
+from kicad_terrarium.core.io import OperationPlan, read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
-from kicad_terrarium.core.kinds import FOOTPRINTS
+from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS
 from kicad_terrarium.core.library import LibrarySource
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
-from kicad_terrarium.core.portable import are_twins
-from kicad_terrarium.core.project import root_sheet_of
+from kicad_terrarium.core.portable import are_twins, existing_spelling
+from kicad_terrarium.core.project import read_sheet_tree, root_sheet_of
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.seal_models import ModelCopies, Origin
-from kicad_terrarium.core.sexpr import SExprError
+from kicad_terrarium.core.sexpr import SExprError, apply_replacements
 from kicad_terrarium.core.sources import WorkflowError
 from kicad_terrarium.core.stock import stock_libraries
 from kicad_terrarium.core.tables import validate_library_nickname
 
+FindFootprint = Callable[[str, str], Path | None]
+
 
 class State(str, Enum):
-    """What became of a footprint that a copied symbol asks for."""
+    """What became of the footprint of a copied symbol. ``NONE`` if the symbol names none."""
 
     COPIED = "copied"
     KICADS = "kicad"
     MISSING = "missing"
+    NONE = "none"
 
 
 @dataclass(frozen=True)
 class Companion:
     """The footprint of one copied symbol, which asks for ``name`` afterwards.
 
-    ``models`` are the paths to the 3D models that came along, as the footprint has them now.
-    ``kicad_models`` come with KiCad, and ``missing_models`` lead to no file here.
+    ``asked`` is what the symbol asked for before. It is empty if only the design named the
+    footprint. ``models`` are the paths to the 3D models that came along, as the footprint has
+    them now. ``kicad_models`` come with KiCad, and ``missing_models`` lead to no file here.
     """
 
     symbol: str
@@ -90,27 +102,66 @@ class FootprintFinder:
     def __init__(
         self, library: LibrarySource, plan: OperationPlan, kicad: int | None = None
     ) -> None:
-        file = library.files[0].resolve()
+        files = (library.files[0].absolute(), library.files[0].resolve())
         self.library = library
-        self.folder = file.parent.parent if library.unpacked else file.parent
-        project = _project_around(self.folder)
-        sheet = library.used_in or (root_sheet_of(project) if project is not None else None)
-        setup = find_setup(sheet or self.folder / "none.kicad_sch")
-        self.origin = Origin(setup, in_project=sheet is not None)
-        self.tables = resolve_library_details(self.origin.setup, table_name=FOOTPRINTS.table_name)
+        self.path = files[1].parent if library.unpacked else files[1]
+        folders = (file.parent.parent if library.unpacked else file.parent for file in files)
+        self.places = tuple(dict.fromkeys(folders))
+        project = _project_around(self.places[-1])
+        self.sheet = library.used_in or (root_sheet_of(project) if project is not None else None)
+        setup = find_setup(self.sheet or self.places[-1] / "none.kicad_sch")
+        self.origin = Origin(setup, in_project=self.sheet is not None)
+        self.tables = resolve_library_details(setup, table_name=FOOTPRINTS.table_name)
         plan.expect(self.tables.inputs)
-        self.kicad = kicad or self.origin.setup.version.major
+        self.kicad = kicad or setup.version.major
+        self.names = self._names()
+        self.inside = library.used_in is None and self.path.is_relative_to(setup.project_dir)
+
+    def _names(self) -> set[str]:
+        """What the project calls the library, or nothing if it isn't part of the project.
+
+        It can be a vault that only lies somewhere below the project's folder.
+        """
+        setup = self.origin.setup
+        if self.library.used_in is not None:
+            return {self.library.nickname}
+        if self.sheet is None:
+            return set()
+        rows = resolve_library_details(setup, table_name=SYMBOLS.table_name).libraries
+        names = {name for name, row in rows.items() if row.path.resolve() == self.path}
+        folder = existing_spelling(setup.project_dir, setup.project_dir / "library")
+        return names or ({self.library.nickname} if self.path.is_relative_to(folder) else set())
+
+    def chosen_for(self, symbol: str) -> str:
+        """The footprint that the project gives a symbol wherever it places it, or nothing.
+
+        One that comes with KiCad is no part of the symbol, and everybody has it.
+        """
+        if self.sheet is None or not self.names or not self.sheet.is_file():
+            return ""
+        texts = [read_utf8(sheet) for sheet in read_sheet_tree(self.sheet).sheets]
+        chosen = {
+            item.footprint
+            for text in texts
+            for item in placed_symbols(text)
+            if item.footprint
+            and item.symbol_id.name == symbol
+            and item.symbol_id.library in self.names
+        }
+        named = _named(chosen.pop()) if len(chosen) == 1 else None
+        return ":".join(named) if named and not self.comes_with_kicad(*named) else ""
 
     def comes_with_kicad(self, library: str, name: str) -> bool:
-        """Whether everybody who has KiCad has this footprint already."""
+        """Whether everybody who has KiCad has this footprint already, and has the same one."""
         stock = stock_libraries(self.kicad) or stock_libraries(OLDEST_SUPPORTED)
         row = self.tables.rows.get(library)
         original = kicads_own(self.origin.setup, FOOTPRINTS, library, row) if library else None
-        return (
-            stock is not None
-            and original is not None
-            and stock.releases_with(FOOTPRINTS.stock, original, name) is not None
-        )
+        if stock is None or original is None:
+            return False
+        if stock.releases_with(FOOTPRINTS.stock, original, name) is None:
+            return False
+        wanted = {library: {name}}
+        return not edited_parts(self.origin.setup, FOOTPRINTS, self.tables, wanted, stock, ())
 
     def find(self, library: str, name: str) -> Path | None:
         """The file of a footprint, or None if it isn't here. Only its exact name counts."""
@@ -120,23 +171,31 @@ class FootprintFinder:
     def _folders(self, library: str) -> Iterator[Path]:
         """Where a footprint library can be, the best place first.
 
-        A project says so itself, or has kt's copy of the library. In a vault, and in what
-        converters write, the footprints are beside the symbols, or one folder up. Part
-        websites offer loose files, or a folder with this name. The user's own list comes last.
+        A project says so itself. In a vault, and in what converters write, the footprints are
+        beside the symbols, or one folder up. Part websites offer loose files, or a folder with
+        this name. Then comes the user's own list. kt's copy of a library is what the project
+        uses, but it can be older than the original. So it only comes first for a symbol of the
+        project's own.
         """
-        known = self.tables.libraries
-        if library and self.origin.in_project:
-            rows = [known.get(name) for name in (library, TERRARIUM_LIBRARY_PREFIX + library)]
-            yield from (row.path for row in rows if row and row.entry.scope == "project")
+        known = self.tables.libraries if library else {}
+        copy = known.get(TERRARIUM_LIBRARY_PREFIX + library) if self.names else None
+        registered = known.get(library)
+        if registered and registered.entry.scope == "project" and self.names:
+            yield registered.path
+        if copy and self.inside:
+            yield copy.path
         name = library or self.library.nickname
-        for folder in (self.folder, self.folder.parent):
-            yield folder / f"{name}.pretty"
-            yield folder / name
-        yield self.folder
-        if not library:
-            yield self.folder / "footprints.pretty"
-        if library in known:
-            yield known[library].path
+        for place in self.places:
+            for folder in (place, place.parent):
+                yield folder / f"{name}.pretty"
+                yield folder / name
+            yield place
+            if not library:
+                yield place / "footprints.pretty"
+        if registered:
+            yield registered.path
+        if copy:
+            yield copy.path
 
 
 def _alike(first: str, second: str) -> bool:
@@ -144,13 +203,19 @@ def _alike(first: str, second: str) -> bool:
     return first.replace("\r\n", "\n") == second.replace("\r\n", "\n")
 
 
+def _without_models(text: str) -> str:
+    """A footprint with nothing in the paths to its 3D models."""
+    return rewrite_model_paths(text, lambda _path: "")
+
+
 class Companions:
     """Brings the footprints of copied symbols into one library at their new place.
 
-    ``nickname`` is what this library is called there, and ``folder`` is its ``.pretty``
-    folder. ``registered`` are the footprint libraries that a project has already, and
-    ``way_out`` says what helps if another footprint has the name. ``found`` says for each
-    symbol what became of its footprint.
+    ``nickname`` is what this library is called there, ``folder`` is its ``.pretty`` folder, and
+    ``kicad`` the version that has to read it. ``at_home`` finds the footprints that the symbols
+    there ask for already. ``way_out`` says what helps if another footprint has the name, and
+    ``newer_first`` what helps if a part needs a newer version. ``found`` says for each symbol
+    what became of its footprint.
     """
 
     def __init__(
@@ -161,16 +226,20 @@ class Companions:
         models: ModelCopies,
         plan: OperationPlan,
         *,
-        registered: Mapping[str, Path] | None = None,
+        kicad: int,
+        at_home: FindFootprint,
         way_out: str = "rename one of the two, or delete the one that nothing needs",
+        newer_first: str = "",
     ) -> None:
         self.nickname = nickname
         self.folder = folder
         self.finder = finder
         self.models = models
         self.plan = plan
-        self.registered = registered or {}
+        self.kicad = kicad
+        self.at_home = at_home
         self.way_out = way_out
+        self.newer_first = newer_first
         self.found: list[Companion] = []
         self._texts: dict[Path, str] = {}
 
@@ -186,92 +255,161 @@ class Companions:
         return bool(self._texts)
 
     def bring(
-        self, symbol: str, definition: SymbolDefinition, held: SymbolDefinition | None
+        self,
+        symbol: str,
+        definition: SymbolDefinition,
+        held: SymbolDefinition | None,
+        chosen: str = "",
     ) -> SymbolDefinition:
         """The symbol as it goes into its new library, with its footprint beside it.
 
         ``held`` is what that library has under this name. It can have the footprint already,
-        from a computer where it could still be found.
+        from a computer where it could still be found. ``chosen`` is the footprint that the
+        design gives the symbol, if the symbol names none.
         """
         asked = own_footprint(definition)
-        named = _named(asked)
+        wanted = asking_for(definition, chosen) if chosen else definition
+        named = _named(own_footprint(wanted))
         if named is None:
+            if asked not in {"", "~"} or stands_alone(definition):
+                self.found.append(Companion(symbol, asked, State.NONE, ""))
             return definition
         library, name = named
-        new = f"{self.nickname}:{name}"
-        here = asking_for(definition, new)
-        if held is not None and self._sealed(held, definition):
-            self.found.append(Companion(symbol, asked, State.COPIED, own_footprint(held)))
+        kicads = self.finder.comes_with_kicad(library, name)
+        file = None if kicads else self.finder.find(library, name)
+        elsewhere = self._elsewhere(held, wanted)
+        if held is not None and elsewhere is not None:
+            text = self.plan.read_text(elsewhere)
+            if file is not None:
+                self._compare(elsewhere, text, file)
+            brought = Companion(symbol, asked, State.COPIED, own_footprint(held))
+            self.found.append(self._with_models(brought, text, elsewhere))
             return held
-        if self.finder.comes_with_kicad(library, name):
+        if kicads:
             self.found.append(Companion(symbol, asked, State.KICADS, asked))
             return definition
-        file = self.finder.find(library, name)
+        new = f"{self.nickname}:{name}"
+        here = asking_for(wanted, new)
         if file is not None:
             self.found.append(self._copy(file, Companion(symbol, asked, State.COPIED, new)))
             return here
-        if held is not None and held.same_as(here):
-            there = (self.folder / f"{name}.kicad_mod").is_file()
-            state = State.COPIED if there else State.MISSING
-            self.found.append(Companion(symbol, asked, state, new))
-            return here
-        self.found.append(Companion(symbol, asked, State.MISSING, asked))
+        if held is not None and (held.same_as(here) or self.came_without(held, wanted)):
+            there = own_footprint(held)
+            is_here = there == new and (self.folder / f"{name}.kicad_mod").is_file()
+            state = State.COPIED if is_here else State.MISSING
+            self.found.append(Companion(symbol, asked, state, there))
+            return held
+        self.found.append(Companion(symbol, asked, State.MISSING, chosen or asked))
         return definition
 
-    def _sealed(self, held: SymbolDefinition, definition: SymbolDefinition) -> bool:
-        """Whether the project has this very symbol, and its footprint in another library.
+    def came_without(self, held: SymbolDefinition, original: SymbolDefinition) -> bool:
+        """Whether a symbol is there already, but its footprint isn't.
 
-        ``seal`` keeps the libraries of footprints apart as they were before.
+        It can still ask for the footprint where the original does, or in a copy of kt's that
+        the project doesn't have any more.
         """
-        library, _colon, name = own_footprint(held).partition(":")
+        if held.same_as(original):
+            return True
+        named = _named(own_footprint(held))
         return (
-            library != self.nickname
-            and library in self.registered
-            and (self.registered[library] / f"{name}.kicad_mod").is_file()
-            and same_part(held, definition)
+            named is not None
+            and named[0].startswith(TERRARIUM_LIBRARY_PREFIX)
+            and same_part(held, original)
+            and self.at_home(*named) is None
         )
+
+    def _elsewhere(self, held: SymbolDefinition | None, wanted: SymbolDefinition) -> Path | None:
+        """The footprint of the very same symbol, if it has one in another library there.
+
+        ``seal`` keeps the libraries of footprints apart as they were before, and so do many
+        people in their own collection.
+        """
+        named = _named(own_footprint(held)) if held is not None else None
+        if held is None or named is None or named[0] == self.nickname:
+            return None
+        return self.at_home(*named) if same_part(held, wanted) else None
 
     def _copy(self, file: Path, footprint: Companion) -> Companion:
         """Get one footprint ready, and say what becomes of its 3D models."""
-        paths: dict[str, str] = {}
-
-        def portable(model: str) -> str:
-            paths[model] = self.models.portable_path(model, beside=file.parent, group=self.nickname)
-            return paths[model]
-
         original = self.plan.read_text(file)
+        place = self.folder / file.name
         try:
-            text = rewrite_model_paths(original, portable)
+            _module, version = read_module(original)
         except SExprError as error:
             raise WorkflowError(f"cannot read the footprint {file}: {error}") from error
-        self._put(self.folder / file.name, original, text, file)
-        missing = tuple(old for old in paths if old in self.models.missing)
-        found = [new for old, new in paths.items() if old not in missing]
-        kicads = [path for path in found if is_stock_model_path(path)]
-        return replace(
-            footprint,
-            models=tuple(path for path in found if path not in kicads),
-            kicad_models=tuple(path for path in kicads if self.models.comes_with_kicad(path)),
-            missing_models=missing,
-        )
-
-    def _put(self, place: Path, original: str, text: str, file: Path) -> None:
-        """Remember a footprint for its new place, unless it is there already.
-
-        One that is there word for word as at its source came without its 3D models, so it
-        gets the new paths. Any other text is another footprint.
-        """
+        self.refuse_newer(file.name, kicad_needed(version, BOARD_VERSIONS))
         others = [*self.plan.list_folder(self.folder, "*.kicad_mod"), *self._texts]
         twin = next((path for path in others if are_twins(path.name, place.name)), None)
+        if twin is not None:
+            raise self._conflict(twin, file, "is another footprint")
         before = self._texts.get(place)
         if before is None and place.is_file():
             before = self.plan.read_text(place)
-        if twin or not (before is None or _alike(before, text) or _alike(before, original)):
-            raise WorkflowError(
-                f"{twin or place} is another footprint than {file}; {self.way_out}, and try again"
-            )
+        if before is None:
+            text = rewrite_model_paths(original, lambda model: self._path_for(model, file))
+        else:
+            text = self._compare(place, before, file, repair=True)
         if before is None or not _alike(before, text):
             self._texts[place] = text
+        return self._with_models(footprint, text, place)
+
+    def refuse_newer(self, part: str, needed: int) -> None:
+        """Raise for a part that the KiCad at the new place can't read."""
+        if needed > self.kicad:
+            advice = f"; {self.newer_first.format(kicad=needed)}" if self.newer_first else ""
+            raise WorkflowError(
+                f"{part} needs KiCad {needed}, and KiCad {self.kicad} couldn't open the library "
+                f"{self.nickname} any more with it{advice}"
+            )
+
+    def _path_for(self, model: str, file: Path) -> str:
+        return self.models.portable_path(model, beside=file.parent, group=self.nickname)
+
+    def _conflict(self, place: Path, file: Path, what: str) -> WorkflowError:
+        return WorkflowError(f"{place} {what} than {file}; {self.way_out}, and try again")
+
+    def _compare(self, place: Path, before: str, file: Path, *, repair: bool = False) -> str:
+        """The footprint that is there already, now that it comes from its source again.
+
+        It stays as it is. With ``repair``, it gets the 3D models that it couldn't bring along
+        the first time. Raises if the source has another footprint, or another 3D model for it.
+        """
+        original = self.plan.read_text(file)
+        if not _alike(_without_models(before), _without_models(original)):
+            raise self._conflict(place, file, "is another footprint")
+        repaired = []
+        both = zip(
+            model_words(read_footprint(before)), model_words(read_footprint(original)), strict=True
+        )
+        for there, source in both:
+            kept = self.models.content_at_home(there.text, place.parent)
+            if kept is None and repair:
+                path = self._path_for(source.text, file)
+                if source.text not in self.models.missing:
+                    repaired.append(there.replaced_by(path))
+            elif kept is not None:
+                model = self.models.content_at_source(source.text, file.parent)
+                if model not in {None, kept}:
+                    raise self._conflict(place, file, "has another 3D model")
+        return apply_replacements(before, repaired)
+
+    def _with_models(self, footprint: Companion, text: str, place: Path) -> Companion:
+        """The same with the 3D models that the footprint has at its new place."""
+        paths = [word.text for word in model_words(read_footprint(text))]
+        kicads = [path for path in paths if is_stock_model_path(path)]
+        missing = [
+            path
+            for path in paths
+            if path not in kicads
+            and not is_embedded_model_path(path)
+            and self.models.content_at_home(path, place.parent) is None
+        ]
+        return replace(
+            footprint,
+            models=tuple(path for path in paths if path not in {*kicads, *missing}),
+            kicad_models=tuple(path for path in kicads if self.models.comes_with_kicad(path)),
+            missing_models=tuple(missing),
+        )
 
     def write(self) -> None:
         """Plan the new footprints and their 3D models."""
