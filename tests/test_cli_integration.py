@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 
 from kicad_terrarium import __version__
 from kicad_terrarium.cli import app
+from kicad_terrarium.commands.common import short_path
 from kicad_terrarium.core.config import Config, ConfigError, Theme
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.verify import verify_project
@@ -326,7 +327,7 @@ def test_init_dry_run_describes_folder_without_creating_it(tmp_path, monkeypatch
         ["init", "--vault", str(vault), "--dry-run"],
     )
     assert result.exit_code == 0
-    assert f"new            {vault}, config.json" in result.stdout
+    assert f"new            {short_path(vault)}, config.json" in result.stdout
     assert "Nothing is written yet." in result.stdout
     assert not vault.exists()
     assert not config_path.exists()
@@ -657,7 +658,7 @@ def test_the_seal_preview_shows_where_everything_comes_from(workspace):
     workspace.sheet("Foo:A", "Mine:B", footprint="Pads:Pad")
     result = runner.invoke(app, ["seal", str(workspace.root), "--dry-run"])
     assert result.exit_code == 0
-    assert f"copied from\n    Foo          {source.parent}\n" in result.stdout
+    assert f"copied from\n    Foo          {short_path(source.parent)}\n" in result.stdout
     assert "kt read the settings of KiCad 10.0 in " in result.stdout
     listed = "in no library table until now\n    Mine         library/Mine.kicad_sym\n"
     assert listed in result.stdout

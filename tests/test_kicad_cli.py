@@ -209,7 +209,10 @@ VARIABLES = {
 
 
 def test_kicad_and_verify_follow_a_path_to_a_3d_model_in_the_same_way(kicad, wired, tmp_path):
-    """One footprint for each path. KiCad runs in another folder, so nothing is found by chance."""
+    """One footprint for each path. KiCad runs in another folder, so nothing is found by chance.
+
+    KiCad can be installed without its own 3D models. Then it finds none of them.
+    """
     project = tmp_path / "models"
     for place in ("3d/box", "libs/Own.pretty/inside", "libs/Own.3dshapes/beside"):
         (project / place).parent.mkdir(parents=True, exist_ok=True)
@@ -243,7 +246,10 @@ def test_kicad_and_verify_follow_a_path_to_a_3d_model_in_the_same_way(kicad, wir
     lost = set(re.findall(r"Could not add 3D model for (\w+)\.", said))
     reported = [item.message for item in verify_project(root).diagnostics]
 
-    assert {paths[name] for name in lost} == set(LOST)
+    stock = {path for path in FOUND if "R_0603_1608Metric" in path}
+    missing = {paths[name] for name in lost}
+    assert missing & stock in (set(), stock)
+    assert missing - stock == set(LOST)
     assert len(reported) == len(LOST)
     for path in LOST:
         assert any(message.endswith(f": {path}") for message in reported)

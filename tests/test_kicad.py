@@ -143,9 +143,10 @@ def test_paths_are_expanded_like_in_kicad(workspace, monkeypatch):
     monkeypatch.setenv("LOOP", "x${LOOP}")
     (workspace.project / "board.kicad_pro").write_text('{"text_variables": {"FAMILY": "rf"}}')
     setup = find_setup(workspace.root)
+    drive = Path(workspace.project.anchor)
     assert (
         setup.expand("${ROOT}/${FAMILY}/$PROJECTNAME.kicad_sym")
-        == Path("/users/me/libs/rf/board.kicad_sym").absolute()
+        == drive / "users/me/libs/rf/board.kicad_sym"
     )
     assert setup.expand("${KIPRJMOD}/a.kicad_sym") == workspace.project / "a.kicad_sym"
     assert setup.expand("a.kicad_sym", Path("/base")) == Path("/base/a.kicad_sym")

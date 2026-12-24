@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from kicad_terrarium import server
 from kicad_terrarium.core import circuit, kicad, netlist
 from kicad_terrarium.core.circuit import describe_circuit
 from kicad_terrarium.core.netlist import parse_netlist
@@ -573,6 +572,9 @@ def test_an_escaped_slash_in_a_net_name_is_the_same_net():
 
 
 def test_the_server_names_what_makes_its_answer_too_long(show, tmp_path, monkeypatch):
+    pytest.importorskip("mcp")
+    from kicad_terrarium import server
+
     chips = [_chip({"1": "A", "2": "+5V"}, f"U{number}") for number in (1, 2, 3)]
     whole = show(*chips, _resistor("R1", "1k", "B", "C")).text()
     root = str(tmp_path / "board.kicad_sch")
