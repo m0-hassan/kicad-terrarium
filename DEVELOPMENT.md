@@ -730,6 +730,10 @@ Colour never says anything that the words don't say. There are no emoji and no c
 public behaviour. `row` and `name` of a `Diagnostic` only serve the lists; the JSON output has the
 whole message instead.
 
+The help pages have the same shape. `Explained` in `commands/overview.py` writes the usage line and
+the arguments itself, because each version of Typer writes them in another way, and a new user gets
+the newest one.
+
 When `seal` has copied something and nothing is left to fix, a fern grows beside the result for
 1.4 seconds. Any key ends the movement and still reaches the shell. A file, a window without room
 for a whole fern and `"fern": false` get the words alone.
@@ -747,6 +751,8 @@ a terminal. The curses loop only paints pages and passes keys on.
 - Only Enter copies. The right arrow opens folders, and Enter while typing a search goes to the
   list first, so nobody copies a part that they haven't seen selected.
 - A symbol that can't be drawn leaves out the picture and never stops the browser.
+- Without a project around, the browser opens all the same, and Enter on a part asks for the project
+  that it goes into. A row that leads nowhere doesn't offer Enter.
 
 Drawings of parts follow one set of rules, so that all parts look like one family. They are the
 same for every symbol, and `tests/test_sketch.py` and `tests/test_strokes.py` hold them:

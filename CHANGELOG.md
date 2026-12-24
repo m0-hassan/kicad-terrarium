@@ -28,7 +28,8 @@ can use it.
 - **Backups** are called `<file>.bak`, `<file>.1.bak`, and so on, so one ignore rule for `*.bak`
   covers them all.
 - **`init`** saves full paths, refuses a vault that kt couldn't use later, and leaves it to
-  the first `sprout` to create a vault file.
+  the first `sprout` to create a vault file. Enter takes the folder that it suggests, and you can
+  drag a folder into the terminal.
 
 ### New
 
@@ -65,6 +66,7 @@ can use it.
 - Projects saved by KiCad 11 can be sealed and checked. This was tested with 11.0.0-rc1.
 - `docs/ci.md` has a GitHub Actions workflow that checks a project on every push, and
   `docs/jlc2kicad.md` shows how to use parts from JLC2KiCad.
+- `kt browse` works in any folder. Outside a project you choose which one a part goes into.
 - `kt browse` has a new look. It draws the selected part with its pin names and numbers, and
   says what the library says about it and whether its footprint and 3D model come along. The
   search shows results while you type. A fern moves in the wind beside the list; `"fern": false`

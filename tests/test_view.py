@@ -64,6 +64,19 @@ def test_the_first_page_names_the_project_and_the_keys(browser, view):
     assert sum(style >= LEAF for _char, style in page.cells.values()) > 150
 
 
+def test_without_a_project_nothing_says_where_a_part_would_go(workspace, tmp_path):
+    source = LibrarySource("s", (workspace.library(tmp_path / "s.kicad_sym", "A", "B"),))
+    places = [Item("Pluck into board", action=nothing)]
+    parts = [Item(name, places, part=SymbolSource(name, source)) for name in "AB"]
+    parts[1].children = None
+    browser, view = Browser(Screen("", parts)), View("", breeze=Breeze(1), time=9.0)
+    lines = compose(browser, view, 100, 30).text().splitlines()
+    assert "into" not in lines[0] and lines[-1] == "  enter open   / search   q quit"
+    press(browser, view, "down")
+    assert compose(browser, view, 100, 30).text().splitlines()[-1] == "  / search   q quit"
+    assert press(browser, view, "enter") == (False, None)
+
+
 def test_a_part_is_shown_with_its_picture_and_what_the_library_says(browser, view):
     press(browser, view, "enter", "enter")
     text = compose(browser, view, 80, 24).text()
@@ -314,6 +327,23 @@ def test_browsing_in_a_real_terminal_copies_the_part(workspace, tmp_path, termin
     kt = terminal(command, workspace.project, {**extra, "KICAD_TERRARIUM_CONFIG": str(config)})
     kt.wait_for(b"Vault")
     for text, keys in ((b"/ ", b"/"), (b"DFN-4", b"sht"), (b"copy", b"\r"), (b" now", b"\r")):
+        kt.type(keys)
+        kt.wait_for(text)
+    assert kt.finish() == 0
+    assert '"SHT41"' in (workspace.project / "library/terrarium/sensors.kicad_sym").read_text()
+
+
+def test_browsing_works_from_any_folder(workspace, tmp_path, terminal):
+    vault = workspace.library(tmp_path / "vault/sensors.kicad_sym", CHIP)
+    config = tmp_path / "config.json"
+    folders = {"vault": str(vault.parent), "project_roots": [str(workspace.project)]}
+    config.write_text(json.dumps(folders))
+    run = "from kicad_terrarium.cli import app; app(prog_name='kt')"
+    kt = terminal(
+        [sys.executable, "-c", run, "browse"], tmp_path, {"KICAD_TERRARIUM_CONFIG": str(config)}
+    )
+    kt.wait_for(b"Vault")
+    for text, keys in ((b"DFN-4", b"/sht"), (b"open", b"\r"), (b"Pluck", b"\r"), (b" now", b"\r")):
         kt.type(keys)
         kt.wait_for(text)
     assert kt.finish() == 0

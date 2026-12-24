@@ -344,6 +344,25 @@ def test_the_sample_in_the_readme_behaves_as_described(tmp_path):
     assert after.exit_code == 0 and after.stdout.strip("\n") in readme
 
 
+@pytest.mark.parametrize(
+    ("command", "usage"),
+    [
+        ("seal", "kt seal [PROJECT]"),
+        ("pluck", "kt pluck SYMBOL"),
+        ("list", "kt list [TARGET]"),
+        ("init", "kt init"),
+    ],
+)
+def test_the_help_of_a_command_starts_with_what_to_type(command, usage):
+    """The versions of Typer write an argument in different ways, some of them with its type."""
+    result = runner.invoke(app, [command, "--help"], prog_name="kt")
+    assert result.exit_code == 0
+    first, *others = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    assert first == usage
+    argument = usage.partition(f"{command} ")[2]
+    assert not argument or any(line.startswith(f"{argument} ") for line in others)
+
+
 def test_verify_offers_to_list_a_library_that_is_there(workspace):
     workspace.library(workspace.project / "library/Mine.kicad_sym", "A")
     workspace.sheet("Mine:A")

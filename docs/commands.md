@@ -20,7 +20,8 @@ A part is a symbol [with its footprint and its 3D model](settings.md#what-a-part
 ## Options that several commands share
 
 - **The project.** `scan`, `fit`, `audit`, `seal` and `verify` take the project's folder or its top
-  `.kicad_sch` file. Without it they use the project in the current folder.
+  `.kicad_sch` file. Without it they use the project in the current folder. `browse` works in any
+  folder, and outside a project it asks which one a part goes into.
 - **`--dry-run`** shows what would change and writes nothing. Every command that writes has it,
   except `browse`, where Enter copies the part at once.
 - **`--level`** says how much has to be inside the project, for `audit`, `seal` and `verify`. See

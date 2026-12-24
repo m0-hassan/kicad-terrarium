@@ -161,6 +161,27 @@ def test_browsing_offers_the_vault_and_the_other_projects(workspace, tmp_path):
     assert [len(widget.children) for widget in amplifier.children] == [1]
 
 
+def test_without_a_project_here_the_user_chooses_one(workspace, tmp_path):
+    vault = workspace.library(tmp_path / "vault.kicad_sym", "MyPart")
+    workspace.library(workspace.project / "library/extras.kicad_sym", "Widget")
+    config = Config(vault, [workspace.project])
+    in_vault, in_projects = _build_browse_tree(config, None, []).items
+    [part] = in_vault.children
+    assert _labels(part) == ["Pluck into board"]
+    [widget] = in_projects.children[0].children
+    assert _labels(widget) == ["Sprout into vault"]
+    part.children[0].action()
+    copy = workspace.project / "library/terrarium/vault.kicad_sym"
+    assert '"MyPart"' in copy.read_text()
+
+
+def test_a_vault_can_be_looked_at_when_there_is_no_project_at_all(workspace, tmp_path):
+    vault = workspace.library(tmp_path / "vault.kicad_sym", "MyPart")
+    [in_vault] = _build_browse_tree(Config(vault), None, []).items
+    [part] = in_vault.children
+    assert (part.children, part.action) == (None, None)
+
+
 def test_a_nested_vault_library_keeps_its_place_in_the_name(workspace, tmp_path):
     vault = tmp_path / "vault"
     workspace.library(vault / "sensors/environmental.kicad_sym", "SHT41")

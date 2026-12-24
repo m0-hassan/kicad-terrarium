@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import shlex
 import sys
 from collections import Counter
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,6 +41,8 @@ from kicad_terrarium.core.sizing import chosen_rules
 from kicad_terrarium.core.workflows import plan_fit
 from kicad_terrarium.presentation import ATTENTION, GOOD, WARNING, counted
 
+_NONE = "none"
+
 
 def _full_path(value: str | Path) -> Path:
     """A path that means the same folder wherever kt is run from later."""
@@ -49,26 +54,29 @@ def _parse_roots(value: str) -> list[Path]:
     return [_full_path(item.strip()) for item in value.split(",") if item.strip()]
 
 
+def _typed(value: str) -> str:
+    """What somebody typed. A folder that is dragged into a terminal arrives quoted for a shell."""
+    if os.sep == "/":
+        with suppress(ValueError):
+            words = shlex.split(value)
+            return words[0] if len(words) == 1 else value
+    return value
+
+
 def _ask(saved: Config) -> Config:
     """The settings with the vault and the project folders that the user types."""
-    suggestion = saved.vault or Path.home() / "Documents/KiCad/libraries"
-    qualifier = "keep current" if saved.vault else "skip"
-    vault = typer.prompt(
-        f"Vault file/folder (suggested: {suggestion}; Enter to {qualifier})",
-        default="",
-        show_default=False,
-    ).strip()
-    current = ", ".join(str(path) for path in saved.project_roots) or "none"
-    roots = typer.prompt(
-        f"Project folders, comma-separated (current: {current}; Enter to keep)",
-        default="",
-        show_default=False,
-    ).strip()
-    return replace(
-        saved,
-        vault=_full_path(vault) if vault else saved.vault,
-        project_roots=_parse_roots(roots) if roots else saved.project_roots,
-    )
+    vault = saved.vault or Path.home() / "Documents/KiCad/libraries"
+    folder = typer.prompt("Your vault, a folder for the parts that you trust", short_path(vault))
+    known = ", ".join(map(short_path, saved.project_roots)) or _NONE
+    folders = typer.prompt("The folders with your projects, separated by commas", known)
+    if folder != short_path(vault):
+        config = replace(saved, vault=None if folder == _NONE else _full_path(_typed(folder)))
+    else:
+        config = replace(saved, vault=vault)
+    if folders == known:
+        return config
+    typed = "" if folders == _NONE else ",".join(map(_typed, folders.split(",")))
+    return replace(config, project_roots=_parse_roots(typed))
 
 
 def _chosen(saved: Config, vault: Path | None, projects: str | None) -> Config:

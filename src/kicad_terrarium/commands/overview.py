@@ -48,16 +48,25 @@ def _print_help(page: Layout) -> None:
 class Explained(TyperCommand):
     """The help of one command: what it is for, and every option with its choices.
 
-    Older versions of Typer put a backslash before the bracket of a default.
+    The versions of Typer write arguments in different ways, so kt does that itself. Some of
+    them put a backslash before the bracket of a default.
     """
 
     def format_help(self, ctx: Any, formatter: Any) -> None:
         page = Layout(console())
-        found = filter(None, (param.get_help_record(ctx) for param in self.get_params(ctx)))
-        records = [(name, words.replace("\\[", "[")) for name, words in found]
-        options = [record for record in records if record[0].startswith("-")]
-        arguments = [record for record in records if record not in options]
-        page.headline(ctx.command_path, " ".join(name for name, _words in arguments), "dim")
+        arguments: dict[str, str] = {}
+        options: dict[str, str] = {}
+        for param in self.get_params(ctx):
+            record = param.get_help_record(ctx)
+            if record is None:
+                continue
+            words = record[1].replace("\\[", "[")
+            if param.param_type_name == "option":
+                options[record[0]] = words
+            else:
+                name = param.metavar or str(param.name).upper()
+                arguments[name if param.required else f"[{name}]"] = words
+        page.headline(ctx.command_path, " ".join(arguments), "dim")
         page.text(self.help or "")
         page.gap()
         page.rows(arguments)

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import sys
+
 import typer
 
-from kicad_terrarium.commands.common import fail
+from kicad_terrarium.commands.common import console, fail
+from kicad_terrarium.commands.layout import Layout
 from kicad_terrarium.commands.overview import Explained
+
+_GUIDE = "https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md"
 
 
 def mcp() -> None:
@@ -19,6 +24,13 @@ def mcp() -> None:
             "the MCP server needs an extra package and Python 3.11 or newer; install "
             "'kicad-terrarium[mcp]'"
         )
+    if sys.stdin.isatty():
+        page = Layout(console(stderr=True))
+        page.text("This is for an AI agent, which starts it itself. How to set that up:")
+        page.text(_GUIDE)
+        page.gap()
+        page.text("Ctrl+C stops it.", "dim")
+        page.show()
     build_server().run()
 
 

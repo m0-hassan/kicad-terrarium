@@ -38,8 +38,9 @@ kt works on your computer and uploads nothing: no account, no cloud.
 ## Why kicad-terrarium?
 
 **KiCad can't warn you.** On your computer all your libraries are there, so KiCad finds everything.
-The next person who opens the project gets the errors. `kt verify` shows them to you first. You can
-then export the parts by hand, one editor at a time, or let `kt seal` do it in one step.
+The next person who opens the project gets the warnings, can't update those parts, and sees a board
+without some of its 3D models. `kt verify` shows you what is missing first. You can then export the
+parts by hand, one editor at a time, or let `kt seal` do it in one step.
 
 **Open-source hardware can work like open-source software.** Find a board, clone it, change it, and
 send the improvement back. That needs every part in the repository, and today a library or a 3D
@@ -56,8 +57,8 @@ test](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what
 about half the time and half the tokens for the same answer.
 
 **Libraries are the boring part.** Nobody designs boards to look for a footprint or repair the path
-of a 3D model. So kt isn't only an MCP server: in the terminal you build your own library of parts
-that you trust, walk through it, and get back to the interesting work.
+of a 3D model. With kt you build your own library of parts that you trust, walk through it in the
+terminal, and get back to the interesting work.
 
 **A wrong footprint costs a new board.** KiCad checks your wiring and your layout, and a part with
 the wrong footprint can pass both. kt compares every symbol with its footprint, on your computer or
@@ -126,12 +127,13 @@ browse` walks through it, shows you each part, and puts it into your project:
 ```bash
 kt init                                  # choose a folder for your vault
 kt sprout OPA320 --library amplifiers    # from this project into your vault
-kt pluck OPA320                          # from your vault into another project
+cd path/to/another/project
+kt pluck OPA320                          # from your vault into this one
 ```
 
-The footprint and the 3D model [come
-along](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md#what-a-part-brings-along)
-each time. `sprout` also takes a part from a download or from somebody else's project. In your vault
+Its footprint and 3D model [come
+along](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md#what-a-part-brings-along),
+unless KiCad has them anyway. `sprout` also takes a part from a download or from somebody else's project. In your vault
 it belongs to your library, whatever its old one was called. So a good part has to be drawn only
 once.
 
@@ -202,8 +204,7 @@ has the details.
 
 kt is for KiCad 10 and 11. Sealed projects are checked with KiCad itself: same nets, and no missing
 library in its reports. For KiCad 11 this was done with its first release candidate, on a Mac; the
-final version isn't out yet. kt refuses to copy or seal symbols that use KiCad 11's new pin maps,
-because their pins would connect to other pads.
+final version isn't out yet.
 
 ## Try it on a sample
 

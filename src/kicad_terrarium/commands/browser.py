@@ -15,6 +15,7 @@ from kicad_terrarium.commands.common import (
     console,
     fail,
     fail_on_error,
+    find_sheet,
     load_user_config,
     resolve_root,
     runtime,
@@ -27,7 +28,7 @@ from kicad_terrarium.core.browse import Item, Screen
 from kicad_terrarium.core.config import Config
 from kicad_terrarium.core.library import LibrarySource, SymbolSource, read_libraries
 from kicad_terrarium.core.models import Diagnostic
-from kicad_terrarium.core.project import find_projects
+from kicad_terrarium.core.project import ProjectError, find_projects, root_sheet_of
 
 
 def _symbols(
@@ -37,26 +38,41 @@ def _symbols(
         yield library, [SymbolSource(name, library) for name in sorted(definitions)]
 
 
-def _vault_items(symbols: list[SymbolSource], root: Path) -> list[Item]:
-    """A row for each symbol of a vault library, which brings it into the project."""
+def _pluck(item: SymbolSource, root: Path, project: str, note: str = "") -> Item:
+    """A row that copies a part into a project."""
+    action = partial(execute_pluck, item, root)
+    return Item(f"Pluck into {project}", action=action, note=note, part=item)
+
+
+def _vault_items(
+    symbols: list[SymbolSource], root: Path | None, others: Iterable[Path]
+) -> list[Item]:
+    """A row for each symbol of a vault library, which brings it into the project.
+
+    Without a project here, the user chooses one of the ``others``.
+    """
+    if root is not None:
+        return [
+            Item(item.symbol, action=partial(execute_pluck, item, root), part=item)
+            for item in symbols
+        ]
+    targets = [(root_sheet_of(project), project.stem) for project in others]
     return [
-        Item(item.symbol, action=partial(execute_pluck, item, root), part=item) for item in symbols
+        Item(item.symbol, [_pluck(item, *target) for target in targets] or None, part=item)
+        for item in symbols
     ]
 
 
-def _project_items(symbols: list[SymbolSource], root: Path, vault: Path | None) -> list[Item]:
+def _project_items(
+    symbols: list[SymbolSource], root: Path | None, vault: Path | None
+) -> list[Item]:
     """A row for each symbol of another project, with the places it can go to."""
     items: list[Item] = []
     for item in symbols:
         library = item.library
-        choices = [
-            Item(
-                f"Pluck into {root.parent.name}",
-                action=partial(execute_pluck, item, root),
-                note=library.project_nickname,
-                part=item,
-            )
-        ]
+        choices = []
+        if root is not None:
+            choices.append(_pluck(item, root, root.parent.name, library.project_nickname))
         if vault is not None:
             choices.append(
                 Item(
@@ -66,7 +82,7 @@ def _project_items(symbols: list[SymbolSource], root: Path, vault: Path | None) 
                     part=item,
                 )
             )
-        items.append(Item(item.symbol, choices, note=library.selector, part=item))
+        items.append(Item(item.symbol, choices or None, note=library.selector, part=item))
     return items
 
 
@@ -112,22 +128,25 @@ def _nest_vault_libraries(libraries: Iterable[tuple[LibrarySource, list[Item]]])
     return root.items()
 
 
-def _build_browse_tree(config: Config, root: Path, problems: list[Diagnostic]) -> Screen:
+def _build_browse_tree(config: Config, root: Path | None, problems: list[Diagnostic]) -> Screen:
     """The vault and the user's other projects, as screens that end in something to do."""
     top: list[Item] = []
     vault = config.vault
+    found_projects = find_projects(config.project_roots, ignore=config.project_ignore)[0]
     if vault is not None and vault.exists():
-        libraries = [(item, _vault_items(found, root)) for item, found in _symbols(vault, problems)]
+        libraries = [
+            (item, _vault_items(found, root, found_projects))
+            for item, found in _symbols(vault, problems)
+        ]
         single = vault.is_file() and len(libraries) == 1
         items = libraries[0][1] if single else _nest_vault_libraries(libraries)
         if items:
             top.append(_folder("Vault", items))
 
     projects: list[Item] = []
-    found_projects = find_projects(config.project_roots, ignore=config.project_ignore)[0]
     names = Counter(project.stem for project in found_projects)
     for project in found_projects:
-        if project.parent.resolve() == root.parent.resolve():
+        if root is not None and project.parent.resolve() == root.parent.resolve():
             continue
         symbols: list[Item] = []
         for library, found in _symbols(project.parent, problems):
@@ -144,17 +163,27 @@ def _build_browse_tree(config: Config, root: Path, problems: list[Diagnostic]) -
     return Screen("", top)
 
 
+def _project_to_fill(into: Path | None) -> Path | None:
+    """Where the parts go, or None if no project is named and there isn't one here."""
+    if into is None:
+        try:
+            find_sheet(None)
+        except ProjectError:
+            return None
+    return resolve_root(into, writing=True)
+
+
 def browse(
     into: Path | None = typer.Option(
         None,
         "--into",
-        help="The project to copy into; defaults to the project here.",
+        help="The project to copy into; defaults to the one here. Without one, you choose it.",
     ),
 ) -> None:
     """Walk through the vault and your projects, look at a part, and copy it with a few keys."""
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         fail("browse needs an interactive input/output terminal; use list/pluck/sprout")
-    root = resolve_root(into, writing=True)
+    root = _project_to_fill(into)
     config = load_user_config()
     problems: list[Diagnostic] = []
     with fail_on_error("build browser catalog"):
@@ -164,7 +193,7 @@ def browse(
     try:
         action = run_browser(
             tree,
-            root.parent.name,
+            root.parent.name if root is not None else "",
             theme=runtime.theme or config.theme,
             colors=console().is_terminal,
             fern=config.fern,

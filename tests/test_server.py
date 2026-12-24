@@ -178,6 +178,14 @@ def test_the_installed_command_serves_old_and_new_clients(sample, mode):
     assert not failed and data["command"] == "verify" and data["ok"] is False
 
 
+def test_somebody_who_starts_the_server_by_hand_learns_what_it_is_for(tmp_path, terminal):
+    kt = terminal([shutil.which("kt", path=str(Path(sys.executable).parent)), "mcp"], tmp_path, {})
+    kt.wait_for(b"docs/agents.md")
+    assert b"for an AI agent" in kt.shown
+    kt.type(b"\x04")
+    kt.finish()
+
+
 def test_without_the_extra_package_the_command_says_what_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "kicad_terrarium.server", None)
     monkeypatch.setitem(sys.modules, "mcp", None)

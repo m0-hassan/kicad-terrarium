@@ -1,5 +1,6 @@
 """What `kt init` asks for when it is run without options."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -43,5 +44,27 @@ def test_enter_keeps_what_was_saved(init, tmp_path):
     assert init("", "", saved=saved) == saved
 
 
-def test_enter_leaves_the_vault_out_when_there_was_none(init):
-    assert init("", "") == Config()
+def test_enter_takes_the_vault_that_kt_suggests(init):
+    config = init("", "")
+    assert config.vault == Path.home() / "Documents/KiCad/libraries"
+    assert config.vault.is_dir() and config.project_roots == []
+
+
+def test_none_leaves_the_vault_and_the_projects_out(init, tmp_path):
+    saved = Config(vault=tmp_path / "vault", project_roots=[tmp_path])
+    assert init("none", "none", saved=saved) == Config()
+
+
+@pytest.mark.parametrize("dragged", ["{0}/My\\ Parts", "'{0}/My Parts'", "{0}/My Parts"])
+def test_a_folder_can_be_dragged_into_the_terminal(init, tmp_path, dragged):
+    """The terminal writes its path the way a shell needs it."""
+    folder = tmp_path / "My Parts"
+    folder.mkdir()
+    typed = dragged.format(tmp_path)
+    config = init(typed, f"{typed} , {tmp_path}")
+    assert (config.vault, config.project_roots) == (folder, [folder, tmp_path])
+    assert [path.name for path in tmp_path.iterdir() if path.is_dir()] == ["My Parts"]
+
+
+def test_a_quote_in_the_name_of_a_folder_stays(init, tmp_path):
+    assert init(tmp_path / "Ann's parts", "").vault == tmp_path / "Ann's parts"

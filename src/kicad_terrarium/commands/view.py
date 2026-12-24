@@ -92,7 +92,7 @@ def _draw_header(page: Page, target: str) -> None:
     for offset, char in enumerate(name):
         page.put(2 + offset, 0, char, leaf(0.45 + 0.5 * offset / len(name)))
     start = page.columns - len(into) - len(target) - 2
-    if start > len(name) + 6:
+    if target and start > len(name) + 6:
         page.put(page.put(start, 0, into, QUIET), 0, target)
 
 
@@ -138,7 +138,7 @@ def _keys(browser: Browser, view: View) -> list[tuple[str, str]]:
     if view.typing:
         return [("enter", "to the list"), ("esc", "cancel")]
     keys, item = [], browser.selected
-    if item is not None:
+    if item is not None and (item.children is not None or item.action is not None):
         whole = item.part is not None and item.label == item.part.symbol
         copy = f"copy to {view.target}" if whole else "copy"
         keys.append(("enter", "open" if item.children is not None else copy))
