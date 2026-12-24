@@ -227,7 +227,8 @@ new name of the footprint, and one that was copied before kt 0.3 gets the new na
 for a footprint and the paths to its models. Everything else is a conflict and is never replaced.
 Two copies of one part can also ask for the same footprint in two libraries, because `seal` keeps
 footprints in the libraries that they came from. That isn't a conflict either
-(`definitions.same_part`), and the copy that the project has already stays.
+(`definitions.same_part`), and the copy that the project has already stays, unless the footprint
+that it asks for leaves the project.
 
 **Names of models.** In a project a name has a digest of the content, so a copy never changes. In
 the vault a file keeps its plain name, and gets the digest only if another model has the name
@@ -244,10 +245,11 @@ Sealing uses namespaced project-local dependencies:
 - write its used definition closure under
   `library/terrarium/Sensors.kicad_sym`;
 - rewrite only matching `lib_id` and cached-symbol identifiers, and the default footprint of the
-  copied symbols if the project has a copy of that footprint afterwards. KiCad compares this
-  field with the library, also for a copy that a placement uses through `lib_name`, and reports
-  `lib_symbol_mismatch`. So the copies in the sheets change with the library, and only those that
-  asked for a footprint of the same name;
+  copied symbols if the project has a copy of that footprint afterwards. If a part got another
+  footprint, the unused copy goes, and the symbol names the library it came from again. Otherwise it
+  would ask for a file that exists nowhere. KiCad compares this field with the library, also for a
+  copy that a placement uses through `lib_name`, and reports `lib_symbol_mismatch`. So the copies in
+  the sheets change with the library, and only those that asked for a footprint of the same name;
 - register the namespaced source with a portable `${KIPRJMOD}` URI;
 - write to the folders that are there, in the spelling they have (`portable.existing_spelling`).
   A Mac finds `Library` as `library`; on Linux the files would go to a second folder while the

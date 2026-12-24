@@ -288,19 +288,29 @@ class FootprintSeal:
     def name_after(self, footprint: str) -> str:
         """What a footprint is called after the seal.
 
-        That is a new name if the project gets a copy of it, or has one from an earlier seal.
+        That is the name of the project's copy, if it has one then. A copy that nothing uses any
+        more leaves the project, so the footprint has its first name again.
         """
         library, _colon, name = footprint.partition(":")
-        copy = self.sources.renamed.get(library)
-        if copy is None:
-            own = self.tables.visible.libraries.get(library)
-            if own is not None and own.path.resolve().is_relative_to(self.tables.project_dir):
-                return footprint
-            copy = TERRARIUM_LIBRARY_PREFIX + library
-        group = self.sources.groups.get(copy)
-        if group is None or not any(name in self.wanted[used.nickname] for used in group.members):
-            return footprint
-        return f"{copy}:{name}"
+        source = library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+        moved = self.sources.renamed.get(library)
+        for place in (moved,) if moved else (library, TERRARIUM_LIBRARY_PREFIX + source):
+            if self._will_have(place, name):
+                return f"{place}:{name}"
+        return footprint if source == library else f"{source}:{name}"
+
+    def _will_have(self, library: str, name: str) -> bool:
+        """Whether a library in the project has a footprint after the seal.
+
+        One of kt's own gets exactly the used footprints. If nothing uses it, it stays as it is.
+        """
+        group = self.sources.groups.get(library)
+        if group is not None:
+            return any(name in self.wanted[used.nickname] for used in group.members)
+        seen = self.tables.visible.libraries.get(library)
+        if seen is None or not seen.path.resolve().is_relative_to(self.tables.project_dir):
+            return False
+        return name in self.wanted.get(library, ()) or _file_of(seen.path, name) is not None
 
     def repointed_sheets(self, sheets: Mapping[Path, str]) -> dict[Path, str]:
         """These sheets with the new names of the footprint libraries."""

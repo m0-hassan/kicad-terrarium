@@ -25,6 +25,7 @@ from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.models import SymbolId, by_library
 from kicad_terrarium.core.recover import RecoveryError, SymbolCopies
 from kicad_terrarium.core.repoint import (
@@ -199,7 +200,7 @@ class SymbolSeal:
         that are left then. Their IDs are the second result. When two libraries are both asked
         for one name and define it differently, neither is right for every placement, so
         nothing is chosen. The library that a footprint is in makes no such difference: the
-        project's own copy keeps the one that it names.
+        project's own copy keeps the one that it names, as long as the project has it.
         """
         wanted = {member.nickname: self.wanted[member.nickname] for member in group.members}
         chosen: dict[str, SymbolDefinition] = {}
@@ -216,8 +217,7 @@ class SymbolSeal:
             recovered += [f"{member.nickname}:{name}" for name in own]
             missing |= absent
             for name, found in needed.items():
-                held = current.get(name, found)
-                definition = self._following(held if same_part(held, found) else found)
+                definition = self._for_project(found, current.get(name))
                 if not same_part(chosen.setdefault(name, definition), definition):
                     clashes.add(name)
         if missing:
@@ -235,10 +235,20 @@ class SymbolSeal:
         ordered, _ = extends_closure(everything, {name: d.block for name, d in chosen.items()})
         return {name: chosen[name] for name in ordered}, recovered
 
-    def _following(self, definition: SymbolDefinition) -> SymbolDefinition:
-        """A copied symbol that asks for its footprint by the name that this has after the seal."""
-        asked = own_footprint(definition)
-        return asking_for(definition, self.name_after(asked)) if asked else definition
+    def _for_project(
+        self, found: SymbolDefinition, held: SymbolDefinition | None
+    ) -> SymbolDefinition:
+        """A copied symbol that asks for its footprint by the name that this has after the seal.
+
+        ``held`` is the project's own copy. If it only names another library for the footprint,
+        it stays as it is, as long as the project has a copy of that footprint.
+        """
+        if held is not None and same_part(held, found):
+            asked = own_footprint(held)
+            if asked.startswith(TERRARIUM_LIBRARY_PREFIX) and self.name_after(asked) == asked:
+                return held
+        asked = own_footprint(found)
+        return asking_for(found, self.name_after(asked)) if asked else found
 
     def _read(self, nickname: str, library: Path) -> dict[str, SymbolDefinition]:
         """Every definition in a packed file or an unpacked library folder."""

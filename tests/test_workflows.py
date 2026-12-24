@@ -487,6 +487,70 @@ def test_a_plucked_part_and_the_same_from_its_first_library_become_one(default_f
     assert plan_seal(workspace.root).plan.changes == []
 
 
+def test_a_footprint_that_leaves_the_project_has_its_first_name_again(default_footprints):
+    """The part got another footprint, so the seal removes the copy of the old one."""
+    workspace = default_footprints
+    workspace.footprint(workspace.machine / "Pads.pretty", "SOT-5")
+    _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "Pads:SOT")])
+    plan_seal(workspace.root).plan.apply()
+    sealed = _asking("Terrarium__Foo:A", "Terrarium__Pads:SOT")
+    _sheet_of(workspace, [sealed], [_placed("Terrarium__Foo:A", "Pads:SOT-5")])
+
+    plan_seal(workspace.root).plan.apply()
+
+    [footprint] = workspace.project.rglob("*.kicad_mod")
+    assert footprint.name == "SOT-5.kicad_mod"
+    library = (workspace.project / "library/terrarium/Foo.kicad_sym").read_text()
+    assert _asking("A", "Pads:SOT") in library
+    assert _asking("Terrarium__Foo:A", "Pads:SOT") in workspace.root.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+def test_a_footprint_that_moved_to_another_library_is_found_there(default_footprints):
+    """The project's symbol still names the old library, whose copy leaves the project."""
+    workspace = default_footprints
+    _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "Pads:SOT")] * 2)
+    plan_seal(workspace.root).plan.apply()
+    moved = workspace.machine / "Moved.pretty"
+    workspace.footprint(moved, "SOT")
+    rows = [("Pads", workspace.machine / "Pads.pretty", ""), ("Moved", moved, "")]
+    workspace.table(*rows, kind="fp", where="machine")
+    symbols = workspace.machine / "Foo.kicad_sym"
+    symbols.write_text(symbols.read_text().replace("Pads:SOT", "Moved:SOT"))
+    _sheet_of(
+        workspace,
+        [_asking("Foo:A", "Moved:SOT"), _asking("Device:R", "")],
+        [_placed("Foo:A", "Moved:SOT"), _placed("Device:R", "Pads:QFN")],
+    )
+
+    plan_seal(workspace.root).plan.apply()
+
+    library = (workspace.project / "library/terrarium/Foo.kicad_sym").read_text()
+    assert _asking("A", "Terrarium__Moved:SOT") in library
+    assert _asking("Terrarium__Foo:A", "Terrarium__Moved:SOT") in workspace.root.read_text()
+
+
+@pytest.mark.parametrize("own_library", [False, True])
+def test_a_symbol_asks_for_a_copy_that_no_part_uses_right_now(default_footprints, own_library):
+    """The copy is in the project already, and a library of the user's own there lacks it."""
+    workspace = default_footprints
+    copies = workspace.project / "library/terrarium/footprints/Pads.pretty"
+    workspace.footprint(copies, "SOT")
+    managed = '(descr "Managed by kicad-terrarium; mode=sealed; source=Pads")'
+    folder = "${KIPRJMOD}/library/"
+    rows = [("Terrarium__Pads", folder + "terrarium/footprints/Pads.pretty", managed)]
+    if own_library:
+        workspace.footprint(workspace.project / "library/Pads.pretty", "TO")
+        rows.append(("Pads", folder + "Pads.pretty", ""))
+    workspace.table(*rows, kind="fp")
+    _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "")])
+
+    plan_seal(workspace.root).plan.apply()
+
+    assert _asking("Terrarium__Foo:A", "Terrarium__Pads:SOT") in workspace.root.read_text()
+    assert not [item for item in audit_project(workspace.root).findings if "lost" in item.code]
+
+
 def test_two_parts_with_another_footprint_each_stay_apart(default_footprints):
     workspace = default_footprints
     _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "Pads:SOT")])
