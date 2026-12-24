@@ -1,8 +1,8 @@
 """Whether a symbol, its footprint and its datasheet describe the same part.
 
 The checks without a datasheet only report what is wrong for nearly every part, because
-nothing in the files says which package was meant. ``DEVELOPMENT.md`` has the reasons for
-each one and what they were measured on.
+nothing in the files says which package was meant. ``DEVELOPMENT.md`` has the reason for
+each one.
 """
 
 from __future__ import annotations
