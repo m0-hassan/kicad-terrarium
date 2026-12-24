@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kicad-terrarium"
 version = "0.3.0"
-description = "Make KiCad projects self-contained: find, copy and check the symbols, footprints and 3D models that others don't have."
+description = "Your KiCad project, complete on any computer: a CLI and MCP server that verifies and seals PCB designs in one repository."
 readme = "README.md"
 requires-python = ">= 3.10"
 license = "MIT"
