@@ -129,7 +129,7 @@ def _of_symbol(pins: Sequence[str], pair: Pair) -> str:
     return f"{_counted('pin', pins)} of {pair.symbol} {'has' if len(pins) == 1 else 'have'}"
 
 
-def _compared(pins: Sequence[tuple[str, str, str]], place: str) -> str:
+def pins_in_words(pins: Sequence[tuple[str, str, str]], place: str) -> str:
     """The first pins with both of their names, and the numbers of the others."""
     told = [f"pin {number} ({name}) is {right}" for number, name, right in pins]
     if len(pins) <= _MOST_SPELLED_OUT + 1:
@@ -332,14 +332,14 @@ class Matcher:
                 "error",
                 "swapped-pins",
                 f"the symbol {pair.symbol} has the wrong pins: "
-                f"{_compared(found.swapped, f'in {datasheet.shown}')}",
+                f"{pins_in_words(found.swapped, f'in {datasheet.shown}')}",
             )
         if found.renamed:
             yield (
                 "warning",
                 "pin-name-differs",
                 f"the symbol {pair.symbol} has other names than {datasheet.shown}: "
-                f"{_compared(found.renamed, 'there')}; check that they mean the same",
+                f"{pins_in_words(found.renamed, 'there')}; check that they mean the same",
             )
         if found.unnamed:
             yield (

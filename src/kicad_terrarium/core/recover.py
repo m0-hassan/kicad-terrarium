@@ -137,6 +137,10 @@ class SymbolCopies:
     def _block(self, copy: _SheetCopy) -> str:
         return self.sheets[copy.sheet][copy.symbol.start : copy.symbol.end]
 
+    def blocks(self, symbol: str) -> list[str]:
+        """The text of each version of a library symbol that parts use."""
+        return [self._block(copy) for copy in self._used.get(symbol, [])]
+
     def fingerprints(self, symbol: str) -> set[str]:
         """The pins of each version of a library symbol that parts use."""
         return {symbol_fingerprint([self._block(copy)]) for copy in self._used.get(symbol, [])}

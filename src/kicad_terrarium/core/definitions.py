@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from kicad_terrarium.core.discover import cached_symbols
@@ -156,6 +156,14 @@ def _definition(symbol: Node) -> Definition:
         mapped=symbol.first("pin_maps") is not None,
         footprint=_asked_for(symbol),
     )
+
+
+def pins_of(blocks: Iterable[str]) -> dict[str, str]:
+    """The name of each pin of a symbol, by its number. The blocks are it and its parents."""
+    pins: dict[str, str] = {}
+    for block in blocks:
+        pins |= _definition(parse(block, "symbol")).pins
+    return pins
 
 
 def read_definitions(sheet_text: str) -> dict[str, Definition]:

@@ -12,16 +12,21 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from kicad_terrarium.core.definitions import pins_of
 from kicad_terrarium.core.discover import read_schematic
+from kicad_terrarium.core.extract import pluck_symbols
 from kicad_terrarium.core.fingerprints import fingerprints_on_board
 from kicad_terrarium.core.footprints import board_footprints, read_board
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import find_setup
-from kicad_terrarium.core.matching import number_order, pads_in_words
+from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS
+from kicad_terrarium.core.library import registered_library, source_definitions
+from kicad_terrarium.core.matching import number_order, pads_in_words, pins_in_words
 from kicad_terrarium.core.netlist import Netlist, NetPart, PinPlace, is_unnamed, read_netlist
 from kicad_terrarium.core.overlay import compare_pads
 from kicad_terrarium.core.pads import read_pads
 from kicad_terrarium.core.parity import board_differences
+from kicad_terrarium.core.pin_names import compare_pins
 from kicad_terrarium.core.placement import PlacedFootprint, board_facts
 from kicad_terrarium.core.project import read_sheet_tree
 from kicad_terrarium.core.recover import SymbolCopies
@@ -256,6 +261,30 @@ def _written(sheets: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(text for text in texts if len(text) > 2))
 
 
+def _other_pins(blocks: Iterable[str], folder: Path, symbol: str) -> str | None:
+    """What is different about the pins of one of KiCad's symbols, or None if KiCad lacks it here.
+
+    Older versions of KiCad had some pins under another name or of another type. That is no reason
+    to look at them again.
+    """
+    library, _colon, name = symbol.partition(":")
+    places = (folder / f"{library}{suffix}" for suffix in (SYMBOLS.suffix, SYMBOLS.unpacked_suffix))
+    file = next((place for place in places if place.exists()), None)
+    if file is None:
+        return None
+    needed, missing = pluck_symbols(source_definitions(registered_library(library, file)), {name})
+    if missing:
+        return None
+    kicads = pins_of(part.block for part in needed.values())
+    for block in blocks:
+        found = compare_pins(pins_of([block]), kicads)
+        if found.swapped:
+            return pins_in_words(found.swapped, "there")
+        if numbers := found.missing + found.extra:
+            return f"only one of the two has {', '.join(sorted(numbers, key=number_order))}"
+    return ""
+
+
 def _other_pads(board: str, footprint: str, kicads: Path) -> str:
     """What is different about the pads that a footprint of KiCad's has on this board.
 
@@ -278,12 +307,18 @@ def _not_kicads(
     copies = SymbolCopies(sheets)
     lists = [listed for version in KICAD_VERSIONS if (listed := stock_libraries(version))]
     symbols = {}
+    share = find_setup(root).share
     for symbol in copies:
         known = symbol_fingerprints(*symbol.split(":", 1))
-        if not copies.fingerprints(symbol) <= known:
-            symbols[symbol] = "symbol with other pins than KiCad's" if known else f"symbol {symbol}"
+        if not known:
+            symbols[symbol] = f"symbol {symbol}"
+        elif not copies.fingerprints(symbol) <= known:
+            pins = _other_pins(copies.blocks(symbol), share / SYMBOLS.stock, symbol)
+            if pins is None:
+                symbols[symbol] = "symbol perhaps with other pins than KiCad's"
+            elif pins:
+                symbols[symbol] = f"symbol with other pins than KiCad's: {pins}"
     footprints = {}
-    folder = find_setup(root).share / "footprints"
     for footprint in {part.footprint for part in netlist.parts.values() if part.footprint}:
         library, _colon, name = footprint.partition(":")
         known = set[str]().union(
@@ -293,7 +328,7 @@ def _not_kicads(
         if not known:
             footprints[footprint] = f"footprint from {library}"
         elif not placed <= known:
-            file = folder / f"{library}.pretty/{name}.kicad_mod"
+            file = share / FOOTPRINTS.stock / f"{library}.pretty/{name}.kicad_mod"
             if not file.is_file():
                 footprints[footprint] = "footprint perhaps with other pads than KiCad's"
             elif other := _other_pads(board, footprint, file):
@@ -321,7 +356,7 @@ def _facts(
         footprints = placed - sum("footprint " in note for note in notes.values())
         yield (
             f"Compared with KiCad's libraries: {symbols} of {len(netlist.parts)} symbols have"
-            f" exactly KiCad's pins, and {footprints} of {placed} footprints KiCad's pads. The"
+            f" KiCad's pins, and {footprints} of {placed} footprints KiCad's pads. The"
             " others have a note."
         )
     if differences is None:

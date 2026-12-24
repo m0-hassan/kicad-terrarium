@@ -717,8 +717,11 @@ every agent first wrote its own netlist reader. `circuit` replaces that:
 - The board is compared by the pads that belong together. KiCad makes up a name for each net
   without one, and older versions made up others.
 - It says what isn't KiCad's own, because that is where wrong pins are. It never says that a part is
-  right. A footprint of KiCad's gets a note only if a pad is missing or a lead would miss its pad.
-  Most boards have pads of an older shape, and in 241 public projects this left 8 boards with a note.
+  right.
+- An older version of KiCad had other pin types and other shapes of pads. That doesn't matter here, so
+  a symbol of KiCad's gets a note only if a pin has the name of another one or is missing, and a
+  footprint only if a pad is missing or a lead would miss it. In 241 public projects that left 26
+  symbols instead of 185, and footprints on 8 boards.
 
 **Pin names.** A name that belongs to another pin is an error. A name that isn't in the
 datasheet at all may be a synonym, so it is a warning and a person decides. Two grounds or

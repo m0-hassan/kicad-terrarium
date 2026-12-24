@@ -71,9 +71,9 @@ NO_FINDINGS = _rules()
 def show(tmp_path, monkeypatch):
     """The short form of a project whose netlist consists of these parts."""
 
-    def run(*parts, wanted=(), board="", sheet="", rules=NO_FINDINGS):
+    def run(*parts, wanted=(), board="", symbols="", sheet="", rules=NO_FINDINGS):
         root = tmp_path / "board.kicad_sch"
-        root.write_text(f"(kicad_sch (version 20250114) (lib_symbols) {sheet})")
+        root.write_text(f"(kicad_sch (version 20250114) (lib_symbols {symbols}) {sheet})")
         if board:
             root.with_suffix(".kicad_pcb").write_text(board)
         found = parse_netlist(_netlist(*parts), rules)
@@ -402,6 +402,35 @@ def _library(folder, monkeypatch, name, *pads):
     file.parent.mkdir(parents=True)
     file.write_text(f'(footprint "{name.partition(":")[2]}" (layer "F.Cu") {" ".join(pads)})')
     monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(folder / "share"))
+
+
+def test_only_pins_that_really_differ_from_kicads_are_noted(show, tmp_path, monkeypatch):
+    def symbol(name, *pins, kind="passive"):
+        drawn = " ".join(
+            f'(pin {kind} line (name "{pin}") (number "{number}"))'
+            for number, pin in enumerate(pins, 1)
+        )
+        return f'(symbol "{name}" (symbol "LED_1_1" {drawn}))'
+
+    placed = '(symbol (lib_id "Device:LED") (property "Reference" "D1"))'
+    led = _part("D1", "red", PASSIVE, {"1": "A", "2": "GND"}, symbol="Device:LED")
+    led = led[0].replace("LED-D1", "LED"), *led[1:]
+
+    def note(*pins, **others):
+        kept = symbol("Device:LED", *pins, **others)
+        return show(led, symbols=kept, sheet=placed).notes.get("D1")
+
+    share = tmp_path / "share"
+    (share / "symbols").mkdir(parents=True)
+    library = f"(kicad_symbol_lib (version 20251024) {symbol('LED', 'K', 'A')})"
+    (share / "symbols/Device.kicad_sym").write_text(library)
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(share))
+    assert note("K", "A", kind="input") is None
+    start = "symbol with other pins than KiCad's: "
+    assert note("A", "K") == f"{start}pin 1 (A) is K and pin 2 (K) is A there"
+    assert note("K", "A", "X", "Y") == f"{start}only one of the two has 3, 4"
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(tmp_path / "nothing"))
+    assert note("A", "K") == "symbol perhaps with other pins than KiCad's"
 
 
 def test_only_pads_that_really_differ_from_kicads_are_noted(show, tmp_path, monkeypatch):
