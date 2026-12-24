@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from contextlib import suppress
 from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
@@ -180,11 +181,13 @@ class FootprintSeal:
         _refuse_case_twins(names, current)
         replaced: list[str] = []
         recovered: list[str] = []
+        older: list[str] = []
         changed = any(self.sources.renamed.get(name) == group.nickname for name in group.sources)
         for name in names:
-            text, own = self._choose(group, name)
+            text, lost, outdated = self._choose(group, name)
             self._texts[f"{group.nickname}:{name}"] = text
-            recovered += own
+            recovered += lost
+            older += outdated
             file = group.destination / f"{name}.kicad_mod"
             before = self.plan.read_bytes(file) if file.is_file() else None
             if before == text.encode("utf-8"):
@@ -212,19 +215,22 @@ class FootprintSeal:
             dropped=tuple(sorted(group.dropped)),
             edited=tuple(group.edited),
             recovered=tuple(recovered),
+            older=tuple(older),
             removed=tuple(removed),
             replaced=tuple(replaced),
         )
 
-    def _choose(self, group: SealGroup, name: str) -> tuple[str, list[str]]:
+    def _choose(self, group: SealGroup, name: str) -> tuple[str, list[str], list[str]]:
         """One footprint's sealed text, taken from the library that was asked for it.
 
         The group's other sources only fill gaps, and the board's own copy the last one. Then
-        the second result has the footprint's IDs. Two libraries that are both asked for one
-        name have to agree on it, once their model paths are comparable.
+        the second result has the footprint's IDs. The third has them if KiCad's version has
+        lost a pad since then, so that the board's was taken. Two libraries that are both asked
+        for one name have to agree on it, once their model paths are comparable.
         """
         texts: dict[str, str] = {}
         without: list[str] = []
+        outdated: list[str] = []
         for member in group.members:
             if name not in self.wanted[member.nickname]:
                 continue
@@ -232,7 +238,11 @@ class FootprintSeal:
             files = (_file_of(place, name) for place in places)
             file = next((file for file in files if file is not None), None)
             if file is not None:
-                texts[member.nickname] = self._read(file, group.nickname)
+                text = self._read(file, group.nickname)
+                older = self._older(group, member.nickname, name, text)
+                texts[member.nickname] = older or text
+                if older:
+                    outdated.append(f"{member.nickname}:{name}")
             elif member.switched_off:
                 raise WorkflowError(
                     f"{', '.join(group.sources)}: cannot seal missing footprint {name}; "
@@ -251,7 +261,35 @@ class FootprintSeal:
                 "check the Footprint field in the schematic so that only one is used, then seal "
                 "again"
             )
-        return next(iter(texts.values())), [f"{library}:{name}" for library in without]
+        return next(iter(texts.values())), [f"{library}:{name}" for library in without], outdated
+
+    def _older(self, group: SealGroup, nickname: str, name: str, text: str) -> str | None:
+        """The design's version of one of KiCad's own footprints that has lost a pad by now.
+
+        With KiCad's version, the next update from the library would take that pad off its net.
+        The project's own copy comes first, and then the board's. A footprint that somebody
+        changed in KiCad's library stays as it is there, and so does one that the board itself
+        has with different pads.
+        """
+        installed = self.tables.installed
+        if installed.original(nickname) is None:
+            return None
+        used = [
+            f"{member.nickname}:{name}"
+            for member in group.members
+            if name in self.wanted[member.nickname]
+        ]
+        if not self.copies.lost_pads(used, text) or installed.was_edited(nickname, name):
+            return None
+        held = _file_of(group.destination, name)
+        kept = self._read(held, group.nickname) if held is not None else ""
+        if kept and not self.copies.lost_pads(used, kept):
+            return kept
+        with suppress(RecoveryError):
+            copy = self.copies.library_part(name, used)
+            if copy is not None and not self.copies.lost_pads(used, copy):
+                return self._with_portable_models(copy, self.tables.project_dir, group.nickname)
+        return None
 
     def _read(self, file: Path, group: str, *, stays: bool = False) -> str:
         """A library's footprint, with model paths that work for everybody."""

@@ -207,15 +207,17 @@ def test_a_part_with_two_stored_copies_is_one_finding(workspace, second, asks_fo
 
 
 def test_a_default_footprint_comes_from_the_library_and_not_from_the_old_copy(workspace):
-    def asked(written, footprint="Parts:Pad"):
-        return f'(symbol "{written}" (property "Footprint" "{footprint}"))'
+    drawn = '(pin passive line (number "1")) (pin passive line (number "2"))'
+
+    def asked(written, footprint="Parts:Pad", pins=drawn):
+        return f'(symbol "{written}" (property "Footprint" "{footprint}") {pins})'
 
     def codes(*library, used="Parts:R", old="Mine:Old"):
         workspace.library(workspace.project / "library/Parts.kicad_sym", *library)
         text = placed.replace("Parts:R", used)
         stored = f'(symbol "{used}" '
         assert text.count(stored) == 1
-        text = text.replace(stored, f"{asked(used, old)[:-1]} ")
+        text = text.replace(stored, f"{asked(used, old, '')[:-1]} ")
         workspace.root.write_text(text.replace('"R_1_1"', f'"{used.partition(":")[2]}_1_1"'))
         return _codes(workspace)
 

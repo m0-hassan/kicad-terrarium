@@ -70,6 +70,7 @@ TITLES = {
     "reversed-diode": "diodes the wrong way round",
     "skipped-library": "libraries that were left out",
     "swapped-pins": "swapped pins",
+    "symbol-changed": "symbols that an update would change",
     "table-cycle": "library tables that include each other",
     "unassigned-footprint": "parts without a footprint",
     "unchecked-footprints": "footprints that weren't compared",

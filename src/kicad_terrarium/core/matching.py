@@ -112,6 +112,18 @@ def _counted(noun: str, names: Sequence[str]) -> str:
     return f"{noun}{'s' if len(names) > 1 else ''} {listed(short)}"
 
 
+def lost_wires(symbol: str, library: str, moved: Sequence[str], gone: Sequence[str]) -> str:
+    """What an update from the library would do to pins that are elsewhere or missing there."""
+    whose, where, told = f" of {symbol}", f" in {library}", []
+    for pins, what in ((moved, "at another place"), (gone, "missing")):
+        if pins:
+            be = "is" if len(pins) == 1 else "are"
+            told.append(f"{_counted('pin', pins)}{whose} {be} {what}{where}")
+            whose = where = ""
+    lost = "it" if len(moved) + len(gone) == 1 else "them"
+    return f"{' and '.join(told)}, so an update would disconnect {lost}"
+
+
 def _of_symbol(pins: Sequence[str], pair: Pair) -> str:
     """The start of a sentence about what some pins of the symbol have."""
     return f"{_counted('pin', pins)} of {pair.symbol} {'has' if len(pins) == 1 else 'have'}"

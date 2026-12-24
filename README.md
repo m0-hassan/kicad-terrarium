@@ -68,7 +68,10 @@ on every push.
 **KiCad's libraries change.** New versions rename and remove parts, and 39 of the same 100 projects
 ask for one that is gone. kt tells you which, and [brings it
 back](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#parts-that-no-library-here-has)
-if your schematic or board still has a copy.
+if your schematic or board still has a copy. Other parts got new pin positions or numbers. In 45 of
+the 100, updating the symbols takes at least one pin off its net, and `kt audit` tells you [which
+ones](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#parts-that-kicad-has-changed)
+before you do it.
 
 Why the name? A terrarium has everything it needs inside its glass.
 

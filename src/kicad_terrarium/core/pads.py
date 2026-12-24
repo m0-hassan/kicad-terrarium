@@ -192,19 +192,19 @@ def thermal_pad(pads: Sequence[Pad]) -> str | None:
     return largest.name if inside else None
 
 
-def connected_pads(text: str, copies: list[Node], names: Collection[str]) -> frozenset[str]:
-    """Those of some pads that lead somewhere on the board, which ``text`` is the file of.
+def pad_nets(text: str, copies: list[Node], names: Collection[str]) -> dict[str, set[str]]:
+    """The nets of some pads that lead somewhere on the board, which ``text`` is the file of.
 
     KiCad also gives a pad a net of its own while nothing is connected to its pin.
     """
     pads = (pad for footprint in copies for pad in footprint.all("pad") if pad.text() in names)
-    found = set()
+    found: dict[str, set[str]] = {}
     for pad in pads:
         net = parse(text[pad.start : pad.end], "pad", everything=True).first("net")
         name = net.words[-1].text if net is not None and net.words else ""
         if name and not name.startswith(_NOTHING_CONNECTED):
-            found.add(pad.text() or "")
-    return frozenset(found)
+            found.setdefault(pad.text() or "", set()).add(name)
+    return found
 
 
 def runs_clockwise(pads: Sequence[Pad]) -> bool:

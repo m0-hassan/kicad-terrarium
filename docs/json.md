@@ -46,8 +46,9 @@ project are relative to it.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
   stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
   `missing_models`, `recovered` (parts that no library here has, taken from the project's own
-  sheets and board, with `kind`, `library` and `name`), `dry_run`, `changes`, and `problems`,
-  which lists what `seal` couldn't fix.
+  sheets and board, with `kind`, `library` and `name`), `older` (the same for parts that KiCad
+  has with other pins or pads now), `dry_run`, `changes`, and `problems`, which lists what `seal`
+  couldn't fix.
   In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
   this computer, and `no_longer_registered` the libraries that leave the project's table.
 
@@ -116,6 +117,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `reversed-diode` | a diode or LED with its anode on the pad for the cathode |
 | `skipped-library` | a library that `list` or a search left out |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
+| `symbol-changed` | the library has moved or renamed pins of a symbol since the part was placed, so updating the symbol would disconnect them |
 | `table-cycle` | library tables that include each other |
 | `unassigned-footprint` | a part without a footprint |
 | `unchecked-footprints` | parts that aren't on the board yet and use KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |

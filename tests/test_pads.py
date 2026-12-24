@@ -5,7 +5,7 @@ import pytest
 from kicad_terrarium.core.footprints import placed_parts, read_board
 from kicad_terrarium.core.pads import (
     Pad,
-    connected_pads,
+    pad_nets,
     read_pads,
     runs_clockwise,
     thermal_pad,
@@ -87,8 +87,8 @@ def test_a_pad_is_connected_once_any_copy_of_the_part_has_a_net_on_it():
             (pad "5" smd (net "unconnected-(J1-Pad5)")))
         (footprint "Parts:Plug" (property "Reference" "J1") (pad "4" smd (net "+3V3"))))"""
     [placed] = placed_parts(read_board(copies)).values()
-    assert connected_pads(copies, placed, set("12345")) == {"1", "4"}
-    assert connected_pads(copies, placed, {"2", "4"}) == {"4"}
+    assert pad_nets(copies, placed, set("12345")) == {"1": {"GND"}, "4": {"+3V3"}}
+    assert pad_nets(copies, placed, {"2", "4"}) == {"4": {"+3V3"}}
 
 
 def test_numbering_direction_needs_one_ring_of_numbered_pads():

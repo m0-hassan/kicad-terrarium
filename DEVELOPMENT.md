@@ -608,6 +608,30 @@ the warning `footprint-changed`, because updating the footprint would disconnect
 that need the positions of pads read the library's file, because the board's copy is moved, turned
 and sometimes flipped.
 
+**KiCad's symbols change too.** An update from the library replaces the sheet's copy of a symbol and
+leaves the wires where they are. A pin that has moved, or that has another number, is then
+disconnected. `fingerprints.disconnected` compares the two versions, for the units and body styles
+that are placed, and `audit` reports `symbol-changed`. It is a warning, because the design is right
+until somebody updates it. KiCad's libraries are large, so they are only read if the design has pins
+that the release here doesn't have.
+
+The board says which of these pins matter. One without a net has nothing to lose. One that now lies
+on another pin of the same net keeps its connection, such as the ground pins of KiCad's crystals.
+To check the warnings, the 100 most-starred KiCad projects and 150 others were updated the way
+KiCad does it, and KiCad wrote their netlists before and after. 141 of 153 warnings came true, and
+wherever kt was silent although a pin lost its net, the board had no pad for that pin.
+
+At the level `sealed`, `seal` takes such a part from the design: from the project's own copy if that
+fits, and else from the sheets or the board. The rule is the same for both kinds, because a socket
+whose symbol has the pin `S1` needs a footprint with the pad `S1`. It has three limits:
+
+- If the design has two versions of the part, neither fits both, so KiCad's stays.
+- What somebody changed in KiCad's library here stays too, and so does every library of the user's
+  own. It may be a correction that the design doesn't have yet.
+- For footprints only the names of the pads count. KiCad renamed pads on 15 of 135 public boards.
+  Pads with the same name were elsewhere on 12 at most, mostly because somebody had changed the
+  footprint on the board.
+
 **Without a datasheet file** nothing says which package was meant, so a check may only
 report what is wrong for nearly every part:
 

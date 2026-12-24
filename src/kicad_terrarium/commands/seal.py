@@ -32,6 +32,7 @@ from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
 from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.io import PlannedChange
+from kicad_terrarium.core.kinds import LibraryKind
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.model_files import MODELS
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
@@ -61,6 +62,10 @@ def _joined(
     return {name: in_a_row(all_names) for name, all_names in found.items() if all_names}
 
 
+def _taken_from(kinds: Iterable[LibraryKind]) -> str:
+    return f"taken from the project's own {' and '.join(kind.home for kind in kinds)}"
+
+
 def _show_details(page: Layout, folder: Path, libraries: Sequence[SealedLibrary]) -> None:
     """What somebody wouldn't expect from a plain copy."""
 
@@ -70,11 +75,21 @@ def _show_details(page: Layout, folder: Path, libraries: Sequence[SealedLibrary]
     def name(library: SealedLibrary) -> str:
         return _plain(library.nickname)
 
-    homes = dict.fromkeys(item.kind.home for item in libraries if item.recovered)
+    def replaced(library: SealedLibrary) -> list[str]:
+        older = {part.partition(":")[2] for part in library.older}
+        return [name for name in library.replaced if name not in older]
+
+    lost = dict.fromkeys(item.kind for item in libraries if item.recovered)
+    older = dict.fromkeys(item.kind for item in libraries if item.older)
     for words, rows in (
         (
-            f"in no library here, so taken from the project's own {' and '.join(homes)}",
+            f"in no library here, so {_taken_from(lost)}",
             _joined(libraries, kind, lambda item: item.recovered),
+        ),
+        (
+            f"with other {' and '.join(item.contacts for item in older)} in KiCad now, so "
+            f"{_taken_from(older)}",
+            _joined(libraries, kind, lambda item: item.older),
         ),
         (
             "changed in KiCad's own library here, so others have different ones",
@@ -83,7 +98,7 @@ def _show_details(page: Layout, folder: Path, libraries: Sequence[SealedLibrary]
         ("no longer used, so removed", _joined(libraries, name, lambda item: item.removed)),
         (
             "replaced by what the library has now",
-            _joined(libraries, name, lambda item: item.replaced),
+            _joined(libraries, name, replaced),
         ),
         (
             "in no library table until now",

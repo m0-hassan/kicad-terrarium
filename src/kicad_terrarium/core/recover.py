@@ -27,12 +27,14 @@ from kicad_terrarium.core.discover import (
     read_schematic,
 )
 from kicad_terrarium.core.extract import SymbolDefinition
-from kicad_terrarium.core.fingerprints import connections
+from kicad_terrarium.core.fingerprints import connections, disconnected, symbol_fingerprint
 from kicad_terrarium.core.footprints import (
     board_footprints,
     linked_copies,
+    pad_names,
     placed_reference,
     read_board,
+    read_footprint,
 )
 from kicad_terrarium.core.formats import BOARD_VERSIONS, library_version_for
 from kicad_terrarium.core.matching import number_order, shortened
@@ -51,6 +53,7 @@ from kicad_terrarium.core.placement import (
 from kicad_terrarium.core.sexpr import Node, apply_replacements, parse, simple_forms
 
 _FORMAT_OF_KICAD_6 = 20211014
+_STYLES = ("body_style", "convert")
 _WITH_IDENTIFIERS = IDENTIFIERS | {"id", "members"}
 _SIMPLE_FORMS_OF_ONE_PART = re.compile(simple_forms(*sorted(OF_ONE_PART | IDENTIFIERS)))
 _PLACE = re.compile(r"\(at\s+[^\s()]+\s+[^\s()]+\s*(?P<angle>[^()]*)\)")
@@ -68,13 +71,35 @@ class RecoveryError(ValueError):
 class _SheetCopy:
     """One copy of a symbol in a sheet, and the references of the parts that use it.
 
-    ``name`` is the library's name for the symbol, as the sheet writes it.
+    ``name`` is the library's name for the symbol, as the sheet writes it. ``placed`` has the
+    units that these parts use, each with its body style.
     """
 
     sheet: Path
     symbol: Node
     name: str
     parts: list[str] = field(default_factory=list)
+    placed: set[tuple[int, int]] = field(default_factory=set)
+
+
+@dataclass(frozen=True)
+class Outdated:
+    """Parts whose symbol has other pins in its library than in the design.
+
+    An update from the library would disconnect the ``moved`` pins, which are elsewhere there,
+    and those that are ``gone``. ``parts`` has the references, each with its sheet. See
+    ``disconnected`` for what belongs to each moved pin.
+    """
+
+    parts: dict[str, Path]
+    moved: dict[str, set[str]]
+    gone: set[str]
+
+
+def _count(placement: Node, *heads: str) -> int:
+    """The unit or the body style of a placement. KiCad may leave out the first one."""
+    written = next(filter(None, map(placement.value_of, heads)), "1")
+    return int(written) if written.isdecimal() else 1
 
 
 class SymbolCopies:
@@ -94,10 +119,46 @@ class SymbolCopies:
                 symbol = copies.get(part.definition)
                 if symbol is not None:
                     name = lib_id_word(placement).text.partition(":")[2]
-                    found.setdefault(str(part.symbol_id), {}).setdefault(
+                    copy = found.setdefault(str(part.symbol_id), {}).setdefault(
                         (sheet, part.definition), _SheetCopy(sheet, symbol, name)
-                    ).parts.append(part.reference)
+                    )
+                    copy.parts.append(part.reference)
+                    unit, style = _count(placement, "unit"), _count(placement, *_STYLES)
+                    copy.placed.add((unit, style))
         return {symbol: list(copies.values()) for symbol, copies in found.items()}
+
+    def __iter__(self) -> Iterator[str]:
+        """The IDs of the library symbols that parts use."""
+        return iter(self._used)
+
+    def _block(self, copy: _SheetCopy) -> str:
+        return self.sheets[copy.sheet][copy.symbol.start : copy.symbol.end]
+
+    def fingerprints(self, symbol: str) -> set[str]:
+        """The pins of each version of a library symbol that parts use."""
+        return {symbol_fingerprint([self._block(copy)]) for copy in self._used.get(symbol, [])}
+
+    def outdated(self, symbols: Iterable[str], library: Collection[str]) -> Outdated | None:
+        """The parts that an update from the library would disconnect, or None if it's harmless.
+
+        ``symbols`` are the IDs of one symbol, and ``library`` is its definition there with all
+        of its parents.
+        """
+        moved: dict[str, set[str]] = {}
+        gone: set[str] = set()
+        copies: list[_SheetCopy] = []
+        for copy in (copy for symbol in symbols for copy in self._used.get(symbol, [])):
+            elsewhere, nowhere = disconnected(self._block(copy), library, copy.placed)
+            if elsewhere or nowhere:
+                copies.append(copy)
+                gone |= nowhere
+                for pin, others in elsewhere.items():
+                    moved.setdefault(pin, set()).update(others)
+        if not copies:
+            return None
+        parts = {part: copy.sheet for copy in copies for part in copy.parts}
+        ordered = {part: parts[part] for part in sorted(parts, key=number_order)}
+        return Outdated(ordered, moved, gone - moved.keys())
 
     def library_part(self, symbols: Collection[str]) -> SymbolDefinition | None:
         """The symbol the way a library would have it, or None if no sheet has a copy.
@@ -300,14 +361,27 @@ class FootprintCopies:
                 (count, count, len(usual)),
             )
 
+    def _copies(self, footprints: Iterable[str]) -> list[Node]:
+        """The placements of a footprint, given by its IDs."""
+        placements = [node for item in sorted(footprints) for node in self._placed.get(item, [])]
+        return linked_copies(placements)
+
+    def lost_pads(self, footprints: Iterable[str], library: str) -> set[str]:
+        """The pads of a footprint on the board that the library's version doesn't have.
+
+        An update from the library would take them off their nets. ``footprints`` are its IDs,
+        and ``library`` is the text of that version.
+        """
+        placed = {pad for copy in self._copies(footprints) for pad in pad_names(copy)}
+        return placed.difference(pad_names(read_footprint(library)))
+
     def library_part(self, name: str, footprints: Collection[str]) -> str | None:
         """The file that a library would have for a footprint, or None if it isn't on the board.
 
         ``footprints`` are its IDs. Of the version that most placements have, one that lies on
         the front and isn't turned is the closest to the original.
         """
-        placements = [node for item in sorted(footprints) for node in self._placed.get(item, [])]
-        twins = self._twins(name, linked_copies(placements))
+        twins = self._twins(name, self._copies(footprints))
         copies: list[_BoardCopy] = []
         problems: list[PlacementError] = []
         for group in sorted(twins, key=lambda group: group.effort):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from pathlib import Path
 
 from kicad_terrarium.core.definitions import (
@@ -70,6 +71,11 @@ def used_symbols(sheets: Mapping[Path, str]) -> dict[str, set[str]]:
         except ValueError as error:
             raise WorkflowError(str(error)) from error
     return by_library(ids)
+
+
+def _asked_for(name: str, wanted: Mapping[str, set[str]]) -> list[str]:
+    """The IDs of a symbol, from every library that the project takes it from."""
+    return sorted(f"{library}:{name}" for library, names in wanted.items() if name in names)
 
 
 class SymbolSeal:
@@ -151,7 +157,7 @@ class SymbolSeal:
             member.nickname: self._read(member.nickname, member.path) if member.path else {}
             for member in group.members
         }
-        chosen, recovered = self._choose(group, current, pools)
+        chosen, recovered, older = self._choose(group, current, pools)
         refuse_unsupported(chosen, "seal")
         for member in group.members:
             for name in self.wanted[member.nickname]:
@@ -187,24 +193,27 @@ class SymbolSeal:
             dropped=tuple(sorted(group.dropped)),
             edited=tuple(group.edited),
             recovered=tuple(recovered),
+            older=tuple(older),
             removed=tuple(sorted(held - set(chosen))),
             replaced=tuple(sorted(replaced)),
         )
 
     def _choose(
         self, group: SealGroup, current: Definitions, pools: Mapping[str, Definitions]
-    ) -> tuple[dict[str, SymbolDefinition], list[str]]:
+    ) -> tuple[dict[str, SymbolDefinition], list[str], list[str]]:
         """Take each used symbol from the library that was asked for it.
 
         The other sources of the group only fill gaps, and the sheets' own copies only those
-        that are left then. Their IDs are the second result. When two libraries are both asked
-        for one name and define it differently, neither is right for every placement, so
-        nothing is chosen. The library that a footprint is in makes no such difference: the
-        project's own copy keeps the one that it names, as long as the project has it.
+        that are left then. Their IDs are the second result. The third are KiCad's own symbols
+        that the design has in an older version. When two libraries are both asked for one name
+        and define it differently, neither is right for every placement, so nothing is chosen.
+        The library that a footprint is in makes no such difference: the project's own copy
+        keeps the one that it names, as long as the project has it.
         """
         wanted = {member.nickname: self.wanted[member.nickname] for member in group.members}
         chosen: dict[str, SymbolDefinition] = {}
         recovered: list[str] = []
+        outdated: list[str] = []
         missing: set[str] = set()
         clashes: set[str] = set()
         for member in group.members:
@@ -213,8 +222,14 @@ class SymbolSeal:
             for other in (current, *pools.values()):
                 available = {**other, **available}
             own = {} if member.switched_off else self._from_sheets(names, available, wanted)
-            needed, absent = pluck_symbols({**available, **own}, names)
+            available |= own
+            older = {}
+            if self.tables.installed.original(member.nickname) is not None:
+                asked = {name: _asked_for(name, wanted) for name in names - own.keys()}
+                older = self._older(member.nickname, asked, available, current)
+            needed, absent = pluck_symbols({**available, **older}, names)
             recovered += [f"{member.nickname}:{name}" for name in own]
+            outdated += [f"{member.nickname}:{name}" for name in older]
             missing |= absent
             for name, found in needed.items():
                 definition = self._for_project(found, current.get(name))
@@ -233,7 +248,51 @@ class SymbolSeal:
             )
         everything = {name for names in wanted.values() for name in names}
         ordered, _ = extends_closure(everything, {name: d.block for name, d in chosen.items()})
-        return {name: chosen[name] for name in ordered}, recovered
+        return {name: chosen[name] for name in ordered}, recovered, outdated
+
+    def _older(
+        self,
+        nickname: str,
+        asked: Mapping[str, list[str]],
+        available: Definitions,
+        current: Definitions,
+    ) -> dict[str, SymbolDefinition]:
+        """The design's versions of KiCad's own symbols that have other pins there by now.
+
+        With KiCad's version, the next update from the library would take wires off their pins.
+        One that somebody changed in KiCad's library stays as it is there, and so does one that
+        the sheets themselves have in several versions. ``asked`` has the IDs that the design
+        has for each symbol. A symbol can be derived from another one, so each version that is
+        taken can change what others are.
+        """
+        found: dict[str, SymbolDefinition] = {}
+        while True:
+            more: dict[str, SymbolDefinition] = {}
+            for name in sorted(asked.keys() - found.keys()):
+                needed, missing = pluck_symbols({**available, **found}, {name})
+                blocks = [definition.block for definition in needed.values()]
+                if (
+                    missing
+                    or self.copies.outdated(asked[name], blocks) is None
+                    or self.tables.installed.was_edited(nickname, name)
+                ):
+                    continue
+                copy = self._as_drawn(asked[name], current.get(name))
+                if copy is not None:
+                    more[name] = copy
+            if not more:
+                return found
+            found |= more
+
+    def _as_drawn(
+        self, symbols: list[str], held: SymbolDefinition | None
+    ) -> SymbolDefinition | None:
+        """The design's version of a symbol: the project's copy if it fits, or else the sheets'."""
+        if held is not None and self.copies.outdated(symbols, [held.block]) is None:
+            return held
+        with suppress(RecoveryError):
+            return self.copies.library_part(symbols)
+        return None
 
     def _for_project(
         self, found: SymbolDefinition, held: SymbolDefinition | None
@@ -267,13 +326,13 @@ class SymbolSeal:
             return {}
         found: dict[str, SymbolDefinition] = {}
         for name in sorted(name for name in names if pluck_symbols(available, {name})[1]):
-            libraries = sorted(library for library, asked in wanted.items() if name in asked)
+            symbols = _asked_for(name, wanted)
             try:
-                copy = self.copies.library_part([f"{library}:{name}" for library in libraries])
+                copy = self.copies.library_part(symbols)
             except RecoveryError as error:
+                libraries = ", ".join(symbol.partition(":")[0] for symbol in symbols)
                 raise WorkflowError(
-                    f"{', '.join(libraries)}: cannot seal {name}. No library here has it, and "
-                    f"{error}"
+                    f"{libraries}: cannot seal {name}. No library here has it, and {error}"
                 ) from error
             if copy is not None:
                 found[name] = copy

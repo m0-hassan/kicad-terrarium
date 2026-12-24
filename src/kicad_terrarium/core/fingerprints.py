@@ -11,8 +11,10 @@ import base64
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
+from typing import NamedTuple
 
+from kicad_terrarium.core.definitions import pin_numbers
 from kicad_terrarium.core.discover import cached_symbols, is_hidden, placed_symbols
 from kicad_terrarium.core.footprints import board_footprints, read_board, read_footprint
 from kicad_terrarium.core.measures import numbers
@@ -25,7 +27,20 @@ _STEPS_IN_A_DEGREE = 1000
 _UNIT_AND_STYLE = re.compile(r"_(\d+)_(\d+)$")
 _CORNERS = ("xy", "start", "mid", "end", "center")
 
-Trait = list[object]
+Trait = Sequence[object]
+
+
+class Pin(NamedTuple):
+    """What makes a pin the same one. ``supply`` says that it is a hidden supply pin."""
+
+    unit: int
+    style: int
+    number: str
+    name: str
+    kind: str | None
+    supply: bool
+    x: int
+    y: int
 
 
 def _shortened(traits: Iterable[Trait]) -> str:
@@ -45,19 +60,16 @@ def _label(pin: Node, head: str) -> str:
     return "" if written == "~" else written
 
 
-def _pins(symbol: Node) -> Iterator[Trait]:
+def _pins(symbol: Node) -> Iterator[Pin]:
     """Each pin with its unit and body style. A hidden supply pin connects by its name."""
-    for unit in (symbol, *symbol.all("symbol")):
-        place = _UNIT_AND_STYLE.search(unit.text() or "") if unit is not symbol else None
-        for pin in unit.all("pin"):
-            yield [
-                *(map(int, place.groups()) if place else (1, 1)),
-                _label(pin, "number"),
-                _label(pin, "name"),
-                pin.text(),
-                pin.text() == "power_in" and is_hidden(pin),
-                *_place(pin.first("at"), _STEPS_IN_A_SYMBOL),
-            ]
+    for part in (symbol, *symbol.all("symbol")):
+        place = _UNIT_AND_STYLE.search(part.text() or "") if part is not symbol else None
+        unit, style = map(int, place.groups()) if place else (1, 1)
+        for pin in part.all("pin"):
+            x, y = _place(pin.first("at"), _STEPS_IN_A_SYMBOL)
+            supply = pin.text() == "power_in" and is_hidden(pin)
+            number, name = _label(pin, "number"), _label(pin, "name")
+            yield Pin(unit, style, number, name, pin.text(), supply, x, y)
 
 
 def symbol_fingerprint(blocks: Iterable[str]) -> str:
@@ -76,7 +88,7 @@ def connections(block: str) -> str:
     """
     symbol = parse(block, "symbol", everything=True)
     power = symbol.first("power")
-    pins = ([*pin[:4], bool(pin[5]) and power is None, *pin[6:]] for pin in _pins(symbol))
+    pins = ([*pin[:4], pin.supply and power is None, *pin[6:]] for pin in _pins(symbol))
     jumpers = (
         sorted(word.text for word in group.words)
         for groups in symbol.all("jumper_pin_groups")
@@ -88,6 +100,48 @@ def connections(block: str) -> str:
         sorted(jumpers),
     ]
     return "\n".join([json.dumps(others), *sorted(map(json.dumps, pins))])
+
+
+def _contacts(symbols: Sequence[Node], unit: int, style: int) -> set[tuple[str, str, int, int]]:
+    """How a placed unit connects: each pad with the place of its pin.
+
+    A hidden supply pin connects by its name, wherever it is, so it has that instead of a place.
+    """
+    power = any(symbol.first("power") is not None for symbol in symbols)
+    return {
+        (number, pin.name, 0, 0) if pin.supply and not power else (number, "", pin.x, pin.y)
+        for symbol in symbols
+        for pin in _pins(symbol)
+        if pin.unit in (0, unit) and pin.style in (0, style)
+        for number in pin_numbers(pin.number)
+    }
+
+
+def disconnected(
+    copy: str, library: Iterable[str], placed: Iterable[tuple[int, int]]
+) -> tuple[dict[str, set[str]], set[str]]:
+    """The pins of a sheet's symbol that lose their wire when it is updated from the library.
+
+    KiCad leaves the wires where they are, so a pin has to stay at its place. ``library`` is
+    the symbol there with all of its parents, and ``placed`` has the units that parts use, each
+    with its body style. The first pins are elsewhere in the library's version. Each comes with
+    the other pins of the design that were at its new place, because it gets their wire. The
+    second ones aren't in the library's version of that unit at all.
+    """
+    before = [parse(copy, "symbol", everything=True)]
+    after = [parse(block, "symbol", everything=True) for block in library]
+    moved: dict[str, set[str]] = {}
+    gone: set[str] = set()
+    for unit, style in placed:
+        old, new = _contacts(before, unit, style), _contacts(after, unit, style)
+        for number in {contact[0] for contact in old - new}:
+            places = {contact[1:] for contact in new if contact[0] == number}
+            if places:
+                there = {contact[0] for contact in old if contact[1:] in places}
+                moved.setdefault(number, set()).update(there - {number})
+            else:
+                gone.add(number)
+    return moved, gone
 
 
 def _layers(pad: Node, side: int) -> list[str]:

@@ -7,7 +7,7 @@ describes the fields and the diagnostic codes.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -196,6 +196,15 @@ def _sealed_library(item: SealedLibrary) -> Data:
     }
 
 
+def _taken(result: SealResult, parts: Callable[[SealedLibrary], Iterable[str]]) -> list[Data]:
+    """Parts that come from the project's own sheets and board instead of a library."""
+    return [
+        {"kind": item.kind.stock, "library": library, "name": name}
+        for item in result.libraries
+        for library, _colon, name in (part.partition(":") for part in parts(item))
+    ]
+
+
 def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry_run: bool) -> Data:
     settings = result.setup.settings
     return {
@@ -214,11 +223,8 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         "libraries": [_sealed_library(item) for item in result.libraries],
         "custom_models": result.model_files,
         "missing_models": list(result.missing_models),
-        "recovered": [
-            {"kind": item.kind.stock, "library": library, "name": name}
-            for item in result.libraries
-            for library, _colon, name in (part.partition(":") for part in item.recovered)
-        ],
+        "recovered": _taken(result, lambda item: item.recovered),
+        "older": _taken(result, lambda item: item.older),
         **plan_data(result.plan, root.parent, dry_run=dry_run),
         "problems": diagnostics_data(left, root.parent),
     }

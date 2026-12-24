@@ -13,12 +13,18 @@ from kicad_terrarium.core.workflows import WorkflowError, plan_seal
 RESISTOR = "R_0603_1608Metric"
 
 
+def _symbol(name, pins=("1", "2")):
+    """A resistor's symbol under this name, with these pins."""
+    drawn = "".join(f'(pin line (name "P{number}") (number "{number}"))' for number in pins)
+    return f'(symbol "{name}" (symbol "R_1_1" {drawn}))'
+
+
 @pytest.fixture
 def kicad(workspace, monkeypatch):
     """A project that uses two of KiCad's own parts, on a computer that has KiCad."""
     workspace.share = workspace.machine / "share"
     monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(workspace.share))
-    workspace.library(workspace.share / "symbols/Device.kicad_sym", "R", "C", "Homemade")
+    workspace.library(workspace.share / "symbols/Device.kicad_sym", _symbol("R"), "C", "Homemade")
     workspace.library(workspace.machine / "Mine.kicad_sym", "Sensor")
     for name in (RESISTOR, "Homemade"):
         workspace.footprint(workspace.share / "footprints/Resistor_SMD.pretty", name)
@@ -51,10 +57,8 @@ def _found(report):
 
 def _resistor(workspace, pins=("1", "2"), footprint=f"Resistor_SMD:{RESISTOR}", version=""):
     """One placed resistor, drawn with these pins."""
-    drawn = "".join(f'(pin line (name "P{number}") (number "{number}"))' for number in pins)
     workspace.root.write_text(
-        f"(kicad_sch {version} (lib_symbols"
-        f' (symbol "Device:R" (symbol "R_1_1" {drawn})))'
+        f"(kicad_sch {version} (lib_symbols {_symbol('Device:R', pins)})"
         ' (symbol (lib_id "Device:R") (property "Reference" "R1") (property "Value" "R")'
         f' (property "Footprint" "{footprint}")))'
     )

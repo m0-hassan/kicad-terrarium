@@ -76,9 +76,10 @@ The level says whether it does:
 
 Take `sealed` for an archive, or for a product that somebody has to change years from now. KiCad's
 libraries change: a new major version removes some footprints and gives others new pads, and symbols
-move from one library to another. A sealed project keeps the parts it was made with. A portable one
-can get the full copy later: seal it again with `--level sealed`. Use the same level for `seal`,
-`verify` and `audit`.
+get other pins or move from one library to another. A sealed project keeps the parts it was made
+with, also [those that KiCad has changed](seal.md#parts-that-kicad-has-changed) since then. A
+portable one can get the full copy later: seal it again with `--level sealed`. Use the same level
+for `seal`, `verify` and `audit`.
 
 **How kt knows KiCad's own parts.** `portable` goes by the names in KiCad's official libraries:
 those of 10.0.0 to 10.0.9, or of the first release candidate for a project saved by KiCad 11. The

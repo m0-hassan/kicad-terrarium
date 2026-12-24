@@ -95,6 +95,11 @@ class InstalledLibraries:
                     edited.setdefault(nickname, []).append(name)
         return edited
 
+    def was_edited(self, nickname: str, name: str) -> bool:
+        """Whether somebody changed this part of KiCad's own library here."""
+        stock = stock_libraries(self.setup.version.major)
+        return stock is not None and bool(self.edited({nickname: {name}}, stock, ()))
+
     def _installation_time(self) -> float | None:
         """When KiCad was installed here. Its files are all about equally old."""
         suffixes = {self.kind.suffix, self.kind.unpacked_suffix}

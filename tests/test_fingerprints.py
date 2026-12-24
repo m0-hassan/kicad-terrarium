@@ -5,6 +5,7 @@ import pytest
 from kicad_terrarium.core.fingerprints import (
     FINGERPRINT_LENGTH,
     connections,
+    disconnected,
     fingerprints_in_sheet,
     fingerprints_on_board,
     footprint_fingerprint,
@@ -168,6 +169,64 @@ def test_a_hidden_supply_pin_connects_by_its_name_only_in_a_part():
         for scope in ("(power)", "(power global)", "(power local)")
     ]
     assert power[:3] == power[3:] and power[0] == power[1] != power[2]
+
+
+def _units(*pins, power=""):
+    """A symbol with pins given as (unit and style, number, height, name)."""
+    drawn = "".join(
+        f'(symbol "X_{part}" (pin {"power_in" if name else "passive"} line (at 0 {height} 90)'
+        f' (length 0) {"hide" if name else ""} (name "{name}") (number "{number}")))'
+        for part, number, height, name in pins
+    )
+    return f'(symbol "X" {power} {drawn})'
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "lost"),
+    [
+        ([("1_1", "1", 0, "")], [("1_1", "1", 0, "")], ("", "")),
+        ([("1_1", "1", 0, "")], [("1_1", "1", 1, "")], ("1", "")),
+        ([("1_1", "S1", 0, "")], [("1_1", "SH", 0, "")], ("", "S1")),
+        ([("1_1", "1", 0, "")], [("1_1", "1", 0, ""), ("1_1", "2", 1, "")], ("", "")),
+        ([("1_1", "1", 0, ""), ("1_1", "2", 0, "")], [("1_1", "[1-2]", 0, "")], ("", "")),
+        ([("1_1", "[1,2]", 0, "")], [("1_1", "1", 0, "")], ("", "2")),
+        ([("1_1", "1", 0, "")], [("0_1", "1", 0, "")], ("", "")),
+        ([("1_1", "1", 0, ""), ("2_1", "2", 0, "")], [("1_1", "1", 0, "")], ("", "")),
+        ([("1_1", "1", 0, ""), ("1_2", "1", 9, "")], [("1_1", "1", 0, "")], ("", "")),
+        ([("0_0", "1", 0, "VDD")], [("0_0", "1", 0, "VCC")], ("1", "")),
+        ([("0_0", "1", 0, "VDD")], [("0_0", "1", 1, "VDD")], ("", "")),
+        ([("1_1", "1", 0, "")], [("1_1", "1", 0, "VDD")], ("1", "")),
+    ],
+)
+def test_which_pins_an_update_from_the_library_would_disconnect(before, after, lost):
+    moved, gone = disconnected(_units(*before), [_units(*after)], [(1, 1)])
+    assert ("".join(sorted(moved)), "".join(sorted(gone))) == lost
+
+
+def test_only_the_units_and_body_styles_that_parts_use_count():
+    before = _units(("1_1", "1", 0, ""), ("2_1", "2", 0, ""), ("1_2", "1", 9, ""))
+    after = _units(("1_1", "1", 0, ""))
+    assert disconnected(before, [after], [(1, 1), (2, 1)]) == ({}, {"2"})
+    assert disconnected(before, [after], [(1, 2)]) == ({}, {"1"})
+
+
+def test_a_power_symbol_connects_by_its_value_and_not_by_its_pin():
+    before, after = (_units(("1_1", "1", 0, name), power="(power)") for name in ("GND", "Earth"))
+    assert disconnected(before, [after], [(1, 1)]) == ({}, set())
+
+
+def test_a_moved_pin_comes_with_those_that_were_at_its_new_place():
+    """KiCad put the two ground pins of its crystal on top of each other."""
+    before = _units(("1_1", "1", 0, ""), ("1_1", "2", 1, ""), ("1_1", "4", 2, ""))
+    after = _units(("1_1", "1", 0, ""), ("1_1", "2", 2, ""), ("1_1", "4", 2, ""))
+    assert disconnected(before, [after], [(1, 1)]) == ({"2": {"4"}}, set())
+    swapped = _units(("1_1", "1", 0, ""), ("1_1", "2", 2, ""), ("1_1", "4", 1, ""))
+    assert disconnected(before, [swapped], [(1, 1)]) == ({"2": {"4"}, "4": {"2"}}, set())
+
+
+def test_a_pin_that_was_drawn_twice_may_have_its_wire_at_the_lost_place():
+    before, after = _units(("1_1", "1", 0, ""), ("1_1", "1", 5, "")), _units(("1_1", "1", 5, ""))
+    assert disconnected(before, [after], [(1, 1)]) == ({"1": set()}, set())
 
 
 def test_a_derived_symbol_has_the_pins_of_its_parent():

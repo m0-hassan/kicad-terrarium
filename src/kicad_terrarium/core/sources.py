@@ -140,8 +140,9 @@ class SealedLibrary:
     ``removed`` and ``replaced`` name what the project's current copy loses or gets a
     different version of, so a preview can say so before anything happens. ``dropped``
     names the outside libraries that leave the project's table, with all their other parts.
-    ``edited`` names the parts that keep a library of KiCad's from being left out, and
-    ``recovered`` has the IDs of those that only the project's own copies still had.
+    ``edited`` names the parts that keep a library of KiCad's from being left out.
+    ``recovered`` has the IDs of those that only the project's own copies still had, and
+    ``older`` those that KiCad has with other pins than the design, whose version was taken.
     """
 
     kind: LibraryKind
@@ -156,6 +157,7 @@ class SealedLibrary:
     dropped: tuple[str, ...] = ()
     edited: tuple[str, ...] = ()
     recovered: tuple[str, ...] = ()
+    older: tuple[str, ...] = ()
     registered: Path | None = None
 
 

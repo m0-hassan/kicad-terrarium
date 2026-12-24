@@ -52,6 +52,26 @@ the library, that placement was different from the others before, too.
   board yet;
 - a footprint has something in it that kt can't turn back, such as a dimension.
 
+## Parts that KiCad has changed
+
+KiCad also moves and renames pins and pads in its own libraries. Your design doesn't notice,
+because it has copies of its own. But when somebody updates such a symbol from the library, the
+wires stay where they are, and a pin that has moved loses its wire. KiCad doesn't ask first; its
+electrical rules check shows the loose pins afterwards. This is common: with every symbol from
+KiCad's libraries updated to version 10.0.3, at least one pin lost its net in 45 of [the 100
+most-starred KiCad projects](#how-many-projects-have-this-problem). kt says it before:
+
+- `audit` warns about each part that an update would disconnect, and names the pins or pads.
+- `seal --level sealed` takes such a part from your sheets or your board, so the project keeps the
+  version that it was made with. The preview and the real run name these parts. All others come from
+  KiCad's library.
+- With the default level KiCad's parts stay outside. If KiCad's library has to come along anyway,
+  because one of its parts is gone, the parts from it are treated in the same way.
+
+If the design itself has a part in two versions, no copy fits both. Then KiCad's is taken, and
+`audit` names the parts that it doesn't fit. A library of your own counts as it is, because you may
+have corrected something there. `audit` warns about it too.
+
 ## New names for the copies
 
 KiCad knows a library by its nickname, and a project's library hides one with the same nickname on
@@ -147,6 +167,7 @@ that had only KiCad's own libraries:
 | **at least one of the two** | **67** |
 | KiCad's own libraries don't have a part that the project takes from them | 39 |
 | nothing is missing | 18 |
+| a pin loses its net when the symbols are updated from KiCad's libraries | 45 |
 
 One project can be in several rows. The part that is missing most often is KiCad's old symbol for a
 USB-C connector, `USB_C_Receptacle_USB2.0`: 10 of the projects still use it.
@@ -169,6 +190,9 @@ How it was counted:
   prototypes, panels and third-party code don't.
 - Submodules were fetched too. A part that names no library isn't counted, and neither is a 3D model
   from KiCad's own folders, because KiCad doesn't have all of those that its footprints ask for.
+- For the last row, a copy of each project got KiCad's current version of every symbol from its own
+  libraries, as "Update Symbols from Library" does it. KiCad wrote the netlist before and after. A
+  pin has lost its net if none of the pins that it was connected to is on its net any more.
 
 <details>
 <summary>The 100 projects, each at the version that was checked</summary>

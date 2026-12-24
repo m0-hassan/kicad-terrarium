@@ -24,7 +24,7 @@ from kicad_terrarium.core.discover import (
     placed_symbols,
     sheet_files,
 )
-from kicad_terrarium.core.extract import SymbolDefinition
+from kicad_terrarium.core.extract import SymbolDefinition, pluck_symbols
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     board_models,
@@ -37,7 +37,7 @@ from kicad_terrarium.core.footprints import (
     shared_pads,
 )
 from kicad_terrarium.core.formats import kicad_for_sheets
-from kicad_terrarium.core.installed import edited_parts, kicads_own
+from kicad_terrarium.core.installed import InstalledLibraries, edited_parts, kicads_own
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
@@ -48,6 +48,7 @@ from kicad_terrarium.core.matching import (
     Matcher,
     Pair,
     listed,
+    lost_wires,
     number_order,
     shortened,
 )
@@ -63,7 +64,7 @@ from kicad_terrarium.core.models import (
     ResolvedLibrary,
     by_library,
 )
-from kicad_terrarium.core.pads import connected_pads
+from kicad_terrarium.core.pads import pad_nets
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import (
@@ -75,6 +76,7 @@ from kicad_terrarium.core.project import (
     root_sheet_of,
     root_to_check,
 )
+from kicad_terrarium.core.recover import Outdated, SymbolCopies
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.sexpr import Node, SExprError
 from kicad_terrarium.core.stock import StockLibraries, stock_libraries
@@ -178,6 +180,7 @@ class _Auditor:
         for path, (library, footprint) in sorted(self.modules.items()):
             self._check_models(library, footprint, path, embedded_files(footprint))
         self._check_edited()
+        self._check_updates()
         self._check_board()
         self.report.findings += self.models.notes(self.root)
         self._check_orphans()
@@ -222,7 +225,7 @@ class _Auditor:
         Those that somebody connected there without a pin are fine, so they are left out.
         """
         pads = shared_pads(copies)
-        return pads - connected_pads(self.board_text, copies, pads - set(pins))
+        return pads.difference(pad_nets(self.board_text, copies, pads.difference(pins)))
 
     def _datasheet(self, item: PlacedSymbol) -> Datasheet | None:
         """The file for this part. See ``PartNames`` for its name.
@@ -307,6 +310,72 @@ class _Auditor:
                     "either; kt seal copies yours into the project",
                     libraries.libraries[library].path,
                 )
+
+    def _check_updates(self) -> None:
+        """Parts that would lose wires if somebody updated their symbols from the library.
+
+        KiCad's own libraries are large. While a design has the pins of the KiCad here, they
+        aren't read.
+        """
+        copies = SymbolCopies({sheet: read_utf8(sheet) for sheet in self.tree.sheets})
+        here = stock_libraries(self.setup.version.major) or self.stock
+        for symbol in copies:
+            nickname, _colon, name = symbol.partition(":")
+            shipped = self._kicads_own(SYMBOLS, nickname)
+            if shipped is not None and here is not None:
+                if copies.fingerprints(symbol) <= here.fingerprints(SYMBOLS.stock, shipped, name):
+                    continue
+            needed, missing = pluck_symbols(self._definitions(nickname), {name})
+            if missing:
+                continue
+            found = copies.outdated([symbol], [part.block for part in needed.values()])
+            if found is None:
+                continue
+            losing = {part: self._losing(part, found) for part in found.parts}
+            parts = [part for part, pins in losing.items() if pins]
+            if not parts:
+                continue
+            library = "KiCad's library" if shipped is not None else f"the library {nickname}"
+            pins = sorted({pin for lost in losing.values() for pin in lost}, key=number_order)
+            moved = [pin for pin in pins if pin in found.moved]
+            what = lost_wires(name, library, moved, [pin for pin in pins if pin in found.gone])
+            self.note(
+                "symbol-changed",
+                f"{shortened(parts)}: {what}{self._way_to_keep(SYMBOLS, nickname, name)}",
+                found.parts[parts[0]],
+                "warning",
+            )
+
+    def _losing(self, reference: str, found: Outdated) -> set[str]:
+        """The pins of a part that an update would take off their nets, going by the board.
+
+        One that isn't connected has nothing to lose. One that goes where another pin was gets
+        that pin's net, and this can be the same. All pins count if the part isn't there yet.
+        """
+        pins = found.moved.keys() | found.gone
+        copies = [
+            node for (part, _), nodes in self.placed.items() if part == reference for node in nodes
+        ]
+        if not copies:
+            return pins
+        nets = pad_nets(self.board_text, copies, pins.union(*found.moved.values()))
+        return {
+            pin
+            for pin in pins & nets.keys()
+            if not any(nets[pin] == nets.get(other) for other in found.moved.get(pin, ()))
+        }
+
+    def _way_to_keep(self, kind: LibraryKind, nickname: str, name: str) -> str:
+        """How to keep the design's version of one of KiCad's own parts, if KiCad changed it."""
+        libraries = self.symbols if kind is SYMBOLS else self.libraries
+        installed = InstalledLibraries(self.setup, kind, libraries)
+        if (
+            self.level is not Level.PORTABLE
+            or self._kicads_own(kind, nickname) is None
+            or installed.was_edited(nickname, name)
+        ):
+            return ""
+        return "; kt seal --level sealed keeps the design's version"
 
     def _others_have(self, footprint: FootprintId) -> bool:
         """Whether everyone who gets the project can find this footprint."""
@@ -523,6 +592,9 @@ class _Auditor:
                 continue
             for level, code, message in problems:
                 path = match.file
+                if code == "footprint-changed":
+                    used = match.pair.footprint
+                    message += self._way_to_keep(FOOTPRINTS, used.library, used.name)
                 if datasheet is not None and datasheet.shown in message:
                     path = datasheet.path
                 elif match.pair.placed is not None and code in _ABOUT_PLACED_PADS:

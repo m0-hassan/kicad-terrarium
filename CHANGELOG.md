@@ -54,6 +54,9 @@ can use it.
   unconnected may have no pad.
 - `audit` compares the pins of a placed part with the board's own copy of its footprint. It warns
   if the library's version has lost a pad since then, as KiCad's USB-C sockets did.
+- `audit` also warns if a symbol has other pins in its library by now, so that an update would take
+  a wire off its pin. KiCad has moved the pins of many of its symbols. `seal --level sealed` keeps
+  your design's version of such parts, symbols and footprints alike.
 - `verify` finds sheets that KiCad can't open and says what is wrong in them. Scripts and AI agents
   sometimes write such a sheet, for example with comments in it or with forms that KiCad doesn't
   know.
