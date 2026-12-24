@@ -588,8 +588,11 @@ class _Auditor:
     def _check_orphans(self) -> None:
         """Sheets that somebody may have forgotten to link.
 
-        Earlier versions, empty sheets and those of other projects aren't.
+        Earlier versions, empty sheets and those of other projects aren't. Nobody knows it as
+        long as a sheet can't be read, which may link others.
         """
+        if not self.tree.complete:
+            return
         folder = self.root.parent
         reached = {sheet.resolve() for sheet in self.tree.sheets}
         orphans = [

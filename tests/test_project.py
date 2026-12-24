@@ -1,5 +1,6 @@
 import pytest
 
+from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.project import (
     NotRootError,
     ProjectError,
@@ -13,6 +14,7 @@ from kicad_terrarium.core.project import (
     require_own_root,
     root_to_check,
 )
+from kicad_terrarium.core.verify import verify_project
 
 CHILD = '(sheet (property "Sheetfile" "{}"))'
 
@@ -50,6 +52,20 @@ def test_a_sheet_without_a_file_name_is_an_error(workspace):
 def test_project_walk_rejects_a_non_schematic_document(workspace):
     workspace.root.write_text("(not_kicad)")
     with pytest.raises(ProjectError, match="invalid schematic"):
+        project_schematics(workspace.root)
+
+
+def test_a_sheet_that_kicad_cannot_open_is_reported_and_never_sealed(workspace):
+    """An AI agent wrote it. KiCad only says that it failed to load the schematic."""
+    broken = '(symbol "Mine:ANNA-B112" (symbol "ANNA_1_1"))'
+    power = f"(kicad_sch (lib_symbols {broken}) {CHILD.format('deeper.kicad_sch')})"
+    (workspace.project / "power.kicad_sch").write_text(power)
+    _child(workspace, "deeper.kicad_sch", "Device:R")
+    workspace.sheet(extra=CHILD.format("power.kicad_sch"))
+    [problem] = verify_project(workspace.root).diagnostics
+    assert problem.code == "invalid-schematic" and "a unit called 'ANNA_1_1'" in problem.message
+    assert [item.code for item in audit_project(workspace.root).findings] == ["invalid-schematic"]
+    with pytest.raises(ProjectError, match="invalid schematic power.kicad_sch"):
         project_schematics(workspace.root)
 
 

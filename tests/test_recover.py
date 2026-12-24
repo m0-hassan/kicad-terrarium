@@ -361,7 +361,8 @@ def test_a_lost_footprint_that_only_a_design_variant_names_is_refused_too(lost):
 
 
 def test_a_symbol_without_a_copy_is_refused(lost):
-    lost.root.write_text(lost.root.read_text().replace('"Old:Sensor"\n', '"Old:Other"\n'))
+    text = lost.root.read_text().replace('"Old:Sensor"\n', '"Old:Other"\n')
+    lost.root.write_text(text.replace('"Sensor_', '"Other_'))
     _refused(lost, "cannot seal missing definition.*: Sensor")
 
 

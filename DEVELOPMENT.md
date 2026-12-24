@@ -153,6 +153,13 @@ source and were confirmed with `kicad-cli`:
 - KiCad draws and connects a placed part by the copy of its symbol in the same sheet, and
   finds it by the exact text of `lib_name`, or else of `lib_id`. KiCad 8 wrote the library
   into some `lib_name` fields as well. A part without its copy loses its pins.
+- One form that KiCad doesn't know, or a word between the forms, and it doesn't open a sheet at
+  all. `kicad-cli` only says "Failed to load schematic". KiCad's own editor never writes such a
+  sheet, but scripts and AI agents do: they invent forms, add comments after `;`, copy nets from a
+  board, or name the units of a symbol wrongly. `formats.check_sheet` has the lists of forms from
+  KiCad's parser. On the 2,265 sheets of 452 public repositories it accepts all 2,166 that KiCad
+  10.0.3 opens. Of the 99 others, 29 need KiCad 11, and it says what is wrong in 68 of the
+  remaining 70. Boards have no such check, because only 2 of 517 were broken.
 - KiCad doesn't look below the top level of either kind of folder. It does read
   hidden files there, including the `._` files that macOS leaves on some disks.
 - A symbol library must start with its version. Files newer than the installed

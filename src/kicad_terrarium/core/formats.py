@@ -18,7 +18,12 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 
-from kicad_terrarium.core.discover import file_version, own_name, read_schematic, symbol_name
+from kicad_terrarium.core.discover import (
+    file_version,
+    own_name,
+    read_schematic,
+    symbol_name,
+)
 from kicad_terrarium.core.footprints import read_footprint
 from kicad_terrarium.core.sexpr import Node, SExprError, parse
 
@@ -39,6 +44,24 @@ _SYMBOL_FORMS = _DRAWING | frozenset(
     "in_bom on_board in_pos_files duplicate_pin_numbers_are_jumpers jumper_pin_groups property "
     "extends symbol embedded_fonts embedded_files".split()
 )
+_SHEET_FORMS = frozenset(
+    "version generator host generator_version uuid paper page title_block lib_symbols symbol "
+    "image sheet junction no_connect bus_entry polyline bus wire arc circle rectangle bezier "
+    "ellipse ellipse_arc rule_area netclass_flag text label global_label hierarchical_label "
+    "directive_label net_chain text_box table group sheet_instances symbol_instances bus_alias "
+    "embedded_fonts embedded_files".split()
+)
+_PLACED_FORMS = {
+    "symbol": frozenset(
+        "lib_name lib_id at mirror unit convert body_style exclude_from_sim in_bom on_board "
+        "in_pos_files dnp pin_map_override locked passthrough fields_autoplaced uuid "
+        "default_instance instances property pin custom_property".split()
+    ),
+    "sheet": frozenset(
+        "at size exclude_from_sim in_bom on_board dnp locked fields_autoplaced stroke fill uuid "
+        "property pin instances custom_property".split()
+    ),
+}
 _FOOTPRINT_FORMS = frozenset(
     "version generator generator_version locked placed layer stackup tedit tstamp uuid at "
     "transform descr tags height property path sheetname sheetfile units autoplace_cost90 "
@@ -102,15 +125,23 @@ def _refuse_unknown_forms(owner: Node, known: frozenset[str], place: str) -> Non
         raise SExprError(f"KiCad can't read the ({unknown} ...) form in {place}")
 
 
+def _refuse_stray_words(owner: Node, known: int, place: str) -> None:
+    """Raise when more words than ``known`` stand between the forms, such as a comment."""
+    if len(owner.words) > known:
+        raise SExprError(f"KiCad can't read {owner.words[known].text!r} in {place}")
+
+
 def _check_symbol(symbol: Node) -> None:
-    """Raise when KiCad couldn't load a library because of this symbol.
+    """Raise when KiCad couldn't load a library or a sheet because of this symbol.
 
     KiCad takes the number of a unit and of its body style out of the unit's name, which has
     to start with the name of the symbol.
     """
     if symbol.text() is None:
-        raise SExprError("a symbol in the library has no name")
+        raise SExprError("a symbol has no name")
     name = own_name(symbol)
+    for part in (symbol, *symbol.all("symbol")):
+        _refuse_stray_words(part, 1, f"the symbol {name}")
     _refuse_unknown_forms(symbol, _SYMBOL_FORMS, f"the symbol {name}")
     for pins in symbol.all(*_PIN_FORMS):
         _refuse_unknown_forms(pins, _PIN_FORMS[pins.head], f"{pins.head} of the symbol {name}")
@@ -130,10 +161,31 @@ def read_symbol_library(text: str) -> Node:
     if not root.children or root.children[0].head != "version":
         raise SExprError("a symbol library has to start with its format version")
     kicad_needed(file_version(root), SYMBOL_LIBRARY_VERSIONS)
+    _refuse_stray_words(root, 0, "a symbol library")
     _refuse_unknown_forms(root, _LIBRARY_FORMS, "a symbol library")
     for symbol in root.all("symbol"):
         _check_symbol(symbol)
     return root
+
+
+def check_sheet(text: str) -> None:
+    """Raise when KiCad couldn't open a sheet because of what is in it.
+
+    Its editor never writes such a sheet, but scripts and AI agents do. The nets of a board are
+    a common mistake, and the tree leaves them out unless it is asked for everything.
+    """
+    root = parse(text, everything=True) if "(net " in text else read_schematic(text)
+    _refuse_stray_words(root, 0, "the schematic")
+    _refuse_unknown_forms(root, _SHEET_FORMS, "the schematic")
+    for cache in root.all("lib_symbols"):
+        _refuse_stray_words(cache, 0, "lib_symbols")
+        _refuse_unknown_forms(cache, frozenset({"symbol"}), "lib_symbols")
+        for symbol in cache.all("symbol"):
+            _check_symbol(symbol)
+    for item in root.all(*_PLACED_FORMS):
+        place = f"a placed {item.head}"
+        _refuse_stray_words(item, 0, place)
+        _refuse_unknown_forms(item, _PLACED_FORMS[item.head], place)
 
 
 def _check_pad(pad: Node) -> None:

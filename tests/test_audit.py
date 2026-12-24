@@ -8,7 +8,7 @@ def _part(workspace, *, cache, placed="Parts:R", extra="", body='(pad "1" smd) (
     workspace.footprint(library / "Parts.pretty", "Pad", body)
     workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
     pins = "".join(
-        f'(symbol "{name}" (symbol "{name}_1_1" '
+        f'(symbol "{name}" (symbol "{name.rpartition(":")[2]}_1_1" '
         + "".join(f'(pin passive line (number "{pin}"))' for pin in numbers)
         + "))"
         for name, numbers in cache.items()
@@ -215,7 +215,8 @@ def test_a_default_footprint_comes_from_the_library_and_not_from_the_old_copy(wo
         text = placed.replace("Parts:R", used)
         stored = f'(symbol "{used}" '
         assert text.count(stored) == 1
-        workspace.root.write_text(text.replace(stored, f"{asked(used, old)[:-1]} "))
+        text = text.replace(stored, f"{asked(used, old)[:-1]} ")
+        workspace.root.write_text(text.replace('"R_1_1"', f'"{used.partition(":")[2]}_1_1"'))
         return _codes(workspace)
 
     _part(workspace, cache={"Parts:R": "12"})

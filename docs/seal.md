@@ -115,6 +115,9 @@ all others:
   KiCad finds on every computer. Its path may start at `${KIPRJMOD}`, or be relative to the project
   folder or to the folder of the footprint's library.
 
+A sheet that was written by a script or an AI agent may not open in KiCad at all, and KiCad often
+doesn't say why. `verify` does: it names the form or the word that KiCad doesn't accept there.
+
 KiCad's own 3D models are a normal part of its installation, so kt leaves them there. They are on
 the list too, so a model of yours in KiCad's folder isn't taken for one of them. Nearly half of
 KiCad's footprints name a model that doesn't exist yet, and old boards name models that newer

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from kicad_terrarium.core.discover import find_lib_ids, sheet_files
+from kicad_terrarium.core.formats import check_sheet
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.portable import PathError, ProjectFiles
@@ -340,7 +341,9 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
             continue
         seen.add(current)
         try:
-            children = sheet_files(read_text(current))
+            text = read_text(current)
+            children = sheet_files(text)
+            check_sheet(text)
         except (SExprError, UnicodeError) as error:
             problem(f"invalid schematic {current.name}: {error}", current, "invalid-schematic")
             tree.complete = False

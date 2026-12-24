@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 import pytest
-from test_formats import READABLE, UNREADABLE
+from test_formats import READABLE, READABLE_SHEETS, UNREADABLE, UNREADABLE_SHEETS
 
 from kicad_terrarium.core.extract import extends_closure, symbol_blocks
 from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fingerprint
@@ -261,6 +261,19 @@ def test_kicad_and_kt_can_read_the_same_library_files(kicad, tmp_path):
             continue
         loaded.append(text)
     assert loaded == READABLE
+
+
+def test_kicad_and_kt_can_open_the_same_sheets(kicad, tmp_path):
+    opened = []
+    for number, text in enumerate([*READABLE_SHEETS, *UNREADABLE_SHEETS]):
+        sheet = tmp_path / f"{number}.kicad_sch"
+        sheet.write_text(text)
+        try:
+            kicad.run("sch", "export", "netlist", "-o", tmp_path / "nets.net", sheet)
+        except subprocess.CalledProcessError:
+            continue
+        opened.append(text)
+    assert opened == READABLE_SHEETS
 
 
 @pytest.mark.parametrize(

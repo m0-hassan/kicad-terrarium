@@ -49,9 +49,9 @@ GitHub](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#how-
 and fix a mistake once for everyone.
 
 **AI agents are starting to design hardware.** They draw symbols, footprints and 3D models, and
-somebody has to make sure that these are right and end up in the repository. That is what the MCP
-server is for. It knows what a healthy hardware project looks like, so your agent doesn't have to
-work that out from megabytes of KiCad files. [In a
+somebody has to make sure that these are right, open in KiCad, and end up in the repository. That is
+what the MCP server is for. It knows what a healthy hardware project looks like, so your agent
+doesn't have to work that out from megabytes of KiCad files. [In a
 test](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves) it needed
 about half the time and half the tokens for the same answer.
 

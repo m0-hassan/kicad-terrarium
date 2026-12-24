@@ -7,6 +7,7 @@ from kicad_terrarium.core.formats import (
     _RULES,
     BOARD_VERSIONS,
     changed_reading,
+    check_sheet,
     kicad_needed,
     library_version_for,
     read_module,
@@ -25,28 +26,52 @@ BOLD = '(symbol "A" (text "x" (effects (font (size 1 1) (thickness 0.2) (bold ye
 
 SYMBOLS = '(kicad_symbol_lib (version 20241209) (generator "a") {})'
 FOOTPRINT = '(footprint "F" (version 20241229) (generator "a") (layer "F.Cu") {})'
+SHEET = '(kicad_sch (version 20250114) (generator "a") (paper "A4") (lib_symbols {}) {})'
+PART = '(symbol {} (lib_id "A:A") (at 0 0 0) (unit 1) {})'
 PAD = "(pad {} (at 0 0) (size 1 1) (drill 1) (layers *.Cu))"
 MODEL = "(model {} (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))"
+READABLE_SYMBOLS = [
+    '(symbol "A" (symbol "A_0_1") (symbol "A_12_2"))',
+    '(symbol "old:A" (symbol "A_1_1"))',
+    '(symbol "A{slash}B" (symbol "A/B_1_1"))',
+    '(symbol "A" (pin_names (offset 1) hide) (pin_numbers (hide yes)))',
+]
+UNREADABLE_SYMBOLS = {
+    '(symbol "old:A" (symbol "old:A_1_1"))': "a unit called 'old:A_1_1'",
+    '(symbol "A" (symbol "A_1"))': "a unit called 'A_1'",
+    '(symbol "A" (symbol "B_1_1"))': "a unit called 'B_1_1'",
+    '(symbol "A" (pin_numbers (offset 1)))': "(offset ...) form in pin_numbers",
+    '(symbol "A" (stroke (width 0)))': "(stroke ...) form in the symbol A",
+}
 READABLE = [
-    SYMBOLS.format('(symbol "A" (symbol "A_0_1") (symbol "A_12_2"))'),
-    SYMBOLS.format('(symbol "old:A" (symbol "A_1_1"))'),
-    SYMBOLS.format('(symbol "A{slash}B" (symbol "A/B_1_1"))'),
-    SYMBOLS.format('(symbol "A" (pin_names (offset 1) hide) (pin_numbers (hide yes)))'),
+    *map(SYMBOLS.format, READABLE_SYMBOLS),
     SYMBOLS.format('(symbol "A")') + ' (symbol "B"))',
     FOOTPRINT.format(PAD.format('"" np_thru_hole circle') + PAD.format("A1 thru_hole custom")),
     FOOTPRINT.format(MODEL.format('"a.step"')) + "\n)",
     FOOTPRINT.replace("20241229", "2.02412e+07").format(""),
 ]
 UNREADABLE = {
-    SYMBOLS.format('(symbol "old:A" (symbol "old:A_1_1"))'): "a unit called 'old:A_1_1'",
-    SYMBOLS.format('(symbol "A" (symbol "A_1"))'): "a unit called 'A_1'",
-    SYMBOLS.format('(symbol "A" (symbol "B_1_1"))'): "a unit called 'B_1_1'",
-    SYMBOLS.format('(symbol "A" (pin_numbers (offset 1)))'): "(offset ...) form in pin_numbers",
+    **{SYMBOLS.format(symbol): reason for symbol, reason in UNREADABLE_SYMBOLS.items()},
     FOOTPRINT.format(PAD.format("smd rect")): "the pad (smd rect ...)",
     FOOTPRINT.format(PAD.format('"" smd')): 'the pad ("" smd ...)',
     FOOTPRINT.format(PAD.format("1 smd round")): "the pad (1 smd round ...)",
     FOOTPRINT.format(PAD.format('1 "smd" rect')): "the pad (1 smd rect ...)",
     FOOTPRINT.format(MODEL.format("")): "a 3D model without a path",
+}
+READABLE_SHEETS = [
+    *(SHEET.format(symbol, "") for symbol in READABLE_SYMBOLS),
+    SHEET.format("", PART.format("", "") + "(wire (pts (xy 0 0) (xy 5 0)))"),
+    SHEET.format("", "(bus_alias A (members B)) (text a (at 0 0 0))"),
+]
+UNREADABLE_SHEETS = {
+    **{SHEET.format(symbol, ""): reason for symbol, reason in UNREADABLE_SYMBOLS.items()},
+    SHEET.format("; the resistors", ""): "';' in lib_symbols",
+    SHEET.format("(in_bom yes)", ""): "(in_bom ...) form in lib_symbols",
+    SHEET.format("", "; the supply"): "';' in the schematic",
+    SHEET.format("", '(net 1 "GND")'): "(net ...) form in the schematic",
+    SHEET.format("", PART.format('"R1"', "")): "'R1' in a placed symbol",
+    SHEET.format("", PART.format("", '(lib_source "A")')): "(lib_source ...) form in a placed",
+    SHEET.format("", '(sheet (at 0 0) (size 9 9) (file "a"))'): "(file ...) form in a placed sheet",
 }
 
 
@@ -59,6 +84,17 @@ def test_a_library_file_that_kicad_loads_is_accepted(text):
 def test_a_library_file_that_kicad_refuses_is_refused_with_the_reason(text, reason):
     with pytest.raises(SExprError, match=re.escape(reason)):
         read_module(text) if text.startswith("(footprint") else read_symbol_library(text)
+
+
+@pytest.mark.parametrize("text", READABLE_SHEETS)
+def test_a_sheet_that_kicad_opens_is_accepted(text):
+    check_sheet(text)
+
+
+@pytest.mark.parametrize(("text", "reason"), UNREADABLE_SHEETS.items())
+def test_a_sheet_that_kicad_cannot_open_is_refused_with_the_reason(text, reason):
+    with pytest.raises(SExprError, match=re.escape(reason)):
+        check_sheet(text)
 
 
 def test_an_extruded_body_needs_kicad_11_whatever_version_the_file_gives():

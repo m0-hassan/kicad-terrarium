@@ -178,7 +178,7 @@ def test_a_footprint_that_is_only_on_the_board_counts_too(kicad):
 
 def test_a_part_that_was_added_here_is_not_called_changed(kicad):
     kicad.library(kicad.symbols, KICADS, CHANGED.replace('"R', '"Homemade'))
-    copy = CHANGED.replace('(symbol "R"', '(symbol "Device:Homemade"')
+    copy = CHANGED.replace('(symbol "R"', '(symbol "Device:Homemade"').replace('"R_', '"Homemade_')
     kicad.root.write_text(
         f'(kicad_sch (version 20260306) (lib_symbols {copy}) (symbol (lib_id "Device:Homemade")))'
     )

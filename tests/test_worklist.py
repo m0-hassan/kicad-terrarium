@@ -124,7 +124,8 @@ def test_small_parts_and_those_that_nobody_solders_are_left_out(workspace, refer
 
 def test_the_same_part_is_there_once_and_all_its_units_count(workspace):
     first, second = symbol("Amps:OPA2320", 2), symbol("Amps:Other", 3)
-    unit = first.replace("Amps:OPA2320", "OPA2320_1").replace('"1"', '"7"').replace('"2"', '"8"')
+    unit = first.replace("OPA2320_", "OPA2320_1_").replace("Amps:OPA2320", "OPA2320_1")
+    unit = unit.replace('"1"', '"7"').replace('"2"', '"8"')
     parts = [
         part("U10", "Amps:Other", "Other", Datasheet=DATASHEET),
         part("U2", "Amps:Other", "Other", Datasheet="~"),
