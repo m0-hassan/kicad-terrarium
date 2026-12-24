@@ -124,6 +124,7 @@ def circuit_data(report: CircuitReport) -> Data:
     netlist = report.netlist
     return {
         "project": str(report.root),
+        "remarks": list(report.remarks),
         "parts": [
             {
                 "reference": part.reference,
@@ -134,8 +135,13 @@ def circuit_data(report: CircuitReport) -> Data:
                 "fitted": part.fitted,
                 "not_kicads": report.notes.get(part.reference),
                 "pins": [
-                    {"number": number, "name": pin.name, "type": pin.kind, "net": pin.net or None}
-                    for number, pin in part.pins.items()
+                    {
+                        "number": pin.number,
+                        "name": pin.name,
+                        "type": pin.kind,
+                        "net": pin.net or None,
+                    }
+                    for pin in part.pins
                 ],
             }
             for part in netlist.parts.values()

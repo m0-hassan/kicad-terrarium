@@ -10,6 +10,7 @@ import re
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from kicad_terrarium.core.definitions import pins_of
@@ -22,20 +23,21 @@ from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.matching import number_order, pads_in_words, pins_in_words
-from kicad_terrarium.core.netlist import Netlist, NetPart, PinPlace, is_unnamed, read_netlist
+from kicad_terrarium.core.models import Diagnostic
+from kicad_terrarium.core.netlist import Netlist, NetPart, Pin, Place, is_unnamed, read_netlist
 from kicad_terrarium.core.overlay import compare_pads
 from kicad_terrarium.core.pads import read_pads
 from kicad_terrarium.core.parity import board_differences
 from kicad_terrarium.core.pin_names import compare_pins
 from kicad_terrarium.core.placement import PlacedFootprint, board_facts
-from kicad_terrarium.core.project import read_sheet_tree
+from kicad_terrarium.core.project import project_file_of, read_sheet_tree, root_to_check
 from kicad_terrarium.core.recover import SymbolCopies
 from kicad_terrarium.core.stock import KICAD_VERSIONS, stock_libraries, symbol_fingerprints
 
 _AN_END = re.compile(
     r"(J|P|X|CN|CON|CONN|BT|BAT|B|K|RLY|U|IC|Q|T|TP|H|MH|A|M|MOD)[\d_?]", re.IGNORECASE
 )
-_ONLY_A_NUMBER = re.compile(r"~?|(Pin_)?\w?\d+")
+_ONE_OF_TWO_ENDS = re.compile(r"\w?\d+")
 _A_SUPPLY = re.compile(r"(.*/)?([AD]?GND.*|\+?\d+V\d*.*|\+.+|VCC.*|VDD.*|VBUS|VSS.*|VEE.*|VBAT.*)")
 _EITHER_WAY_ROUND = re.compile(r"(R|C|L|F|FB|S|SW|JP|TH|RT|NT|Y)[\d_?]", re.IGNORECASE)
 _WITH_A_PLUS_SIDE = re.compile(r"CP_|C_Elec|.*Tantal")
@@ -49,35 +51,54 @@ _DIRECTIONS = {
 _A_LONG_NET = 9
 _SHOWN = 8
 _MOST_DIFFERENCES = 20
+_MOST_NAMES = 200
 _LONGEST_NOTES = 1500
 
 
 @dataclass(frozen=True)
 class Block:
-    """A few lines about one part, or about several with something in common."""
+    """A few lines about one part, or about several parts or nets with something in common.
+
+    With these ``names`` somebody can ask for them again.
+    """
 
     title: str
     note: str
     lines: tuple[str, ...]
+    names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class CircuitReport:
+    """``remarks`` say why this may not be the whole circuit."""
+
     root: Path
     netlist: Netlist
     notes: Mapping[str, str]
     written: tuple[str, ...]
     differences: tuple[str, ...] | None
+    remarks: tuple[str, ...]
     facts: tuple[str, ...]
     blocks: tuple[Block, ...]
 
-    def text(self) -> str:
-        """Everything as plain text, for an agent."""
-        lines = list(self.facts)
+    def text(self, longest: int | None = None) -> str:
+        """Everything as plain text, for an agent. The last line names what makes it too long."""
+        found = ["\n".join(self.facts)] if self.facts else []
+        left: list[str] = []
         for block in self.blocks:
-            lines.append(block.title + (f" ({block.note})" if block.note else ""))
-            lines += (f"  {line}" for line in block.lines)
-        return "\n".join(lines)
+            title = block.title + (f" ({block.note})" if block.note else "")
+            written = "\n".join((title, *(f"  {line}" for line in block.lines)))
+            fits = longest is None or len("\n".join((*found, written))) <= longest
+            if fits or not block.names:
+                found.append(written)
+            else:
+                left += block.names
+        if left:
+            found.append(
+                f"Left out, because the answer would be too long: {_some(left, _MOST_NAMES)}."
+                ' Ask for what you need of it with "parts".'
+            )
+        return "\n".join(found)
 
 
 def _some(items: Collection[str], most: int, between: str = ", ") -> str:
@@ -104,11 +125,11 @@ def _by_reference(references: Iterable[str]) -> list[str]:
     return sorted(references, key=number_order)
 
 
-def _pin_name(written: str) -> str:
+def _name(pin: Pin) -> str:
     """A pin's name without KiCad's markup, or nothing if it only repeats the number."""
-    if _ONLY_A_NUMBER.fullmatch(written):
+    if pin.name in {"", "~", pin.number, f"Pin_{pin.number}"}:
         return ""
-    lowered = re.sub(r"[_^]\{([^}]*)\}", r"\1", written.replace("{slash}", "/"))
+    lowered = re.sub(r"[_^]\{([^}]*)\}", r"\1", pin.name.replace("{slash}", "/"))
     return re.sub(r"~\{([^}]*)\}", r"~\1", lowered)
 
 
@@ -117,7 +138,7 @@ class _Drawing:
 
     def __init__(self, netlist: Netlist, notes: Mapping[str, str]) -> None:
         self.parts, self.nets, self.notes = netlist.parts, netlist.nets, notes
-        self.labels = netlist.labels
+        self.labels, self.doubled = netlist.labels, netlist.doubled
         self.supplies = {
             net
             for net, pins in self.nets.items()
@@ -125,44 +146,49 @@ class _Drawing:
         }
         self.told: set[str] = set()
 
-    @staticmethod
-    def leads_on(part: NetPart) -> bool:
+    def leads_on(self, part: NetPart) -> bool:
         """Whether a reader goes through this part to its other end, as through a resistor."""
-        return len(part.pins) == 2 and not (
-            _AN_END.match(part.reference) or part.symbol.startswith("Connector")
+        return (
+            len(part.pins) == 2
+            and part.reference not in self.doubled
+            and not (_AN_END.match(part.reference) or part.symbol.startswith("Connector"))
         )
 
-    def _side(self, part: NetPart, number: str) -> str:
+    @staticmethod
+    def _side(part: NetPart, pin: Pin) -> str:
         """Which end of a part this is, unless it doesn't matter."""
-        if name := _pin_name(part.pins[number].name):
+        name = _name(pin)
+        if name and not _ONE_OF_TWO_ENDS.fullmatch(name):
             return name
         if part.symbol.partition(":")[2].startswith(("C_Polarized", "CP")):
-            return "+" if number == "1" else "-"
+            return "+" if pin.number == "1" else "-"
         polarized = _WITH_A_PLUS_SIDE.match(part.footprint.rpartition(":")[2])
-        return "" if _EITHER_WAY_ROUND.match(part.reference) and not polarized else number
+        return "" if _EITHER_WAY_ROUND.match(part.reference) and not polarized else pin.number
 
     @staticmethod
     def titled(part: NetPart, side: str = "") -> str:
         words = f"{part.reference}{side and f'.{side}'} {part.value}".removesuffix("~").rstrip()
         return words if part.fitted else f"{words} (DNP)"
 
-    def _pin(self, place: PinPlace) -> str:
-        reference, number = place
-        part = self.parts[reference]
-        words = f"{reference}.{number} {_pin_name(part.pins[number].name)}".rstrip()
-        return words + _DIRECTIONS.get(part.pins[number].kind, "")
+    @staticmethod
+    def _pin(place: Place) -> str:
+        reference, pin = place
+        words = f"{reference}{pin.number and f'.{pin.number}'} {_name(pin)}".rstrip()
+        return words + _DIRECTIONS.get(pin.kind, "")
 
-    def _through(self, place: PinPlace, seen: frozenset[str] = frozenset()) -> str:
+    def _is_open(self, net: str) -> bool:
+        return not net or (is_unnamed(net) and len(self.nets[net]) < 2)
+
+    def _through(self, place: Place, seen: frozenset[str] = frozenset()) -> str:
         """A part with two pins, entered at one of them, and what it leads to."""
-        reference, number = place
+        reference, pin = place
         part = self.parts[reference]
         self.told.add(reference)
-        far = next(other for other in part.pins if other != number)
-        net = part.pins[far].net
-        words = self.titled(part, self._side(part, number))
-        others = [other for other in self.nets.get(net, ()) if other != (reference, far)]
-        if net and not is_unnamed(net):
-            return f"{words} > {self.labels[net]}"
+        far = next(other for other in part.pins if other != pin)
+        words = self.titled(part, self._side(part, pin))
+        others = [other for other in self.nets.get(far.net, ()) if other != (reference, far)]
+        if far.net and not is_unnamed(far.net):
+            return f"{words} > {self.labels[far.net]}"
         if not others:
             return f"{words} > open"
         if len(others) == 1 and others[0][0] not in seen:
@@ -185,11 +211,9 @@ class _Drawing:
     def part(self, part: NetPart) -> Block:
         joined: dict[str, list[str]] = defaultdict(list)
         unused = []
-        for number in _by_reference(part.pins):
-            pin = part.pins[number]
-            alone = is_unnamed(pin.net) and len(self.nets[pin.net]) < 2
-            words = f"{number} {_pin_name(pin.name)}".rstrip()
-            if not pin.net or alone:
+        for pin in part.pins:
+            words = f"{pin.number} {_name(pin)}".strip() or "?"
+            if self._is_open(pin.net):
                 unused.append(words)
             else:
                 joined[pin.net].append(words + _DIRECTIONS.get(pin.kind, ""))
@@ -200,18 +224,25 @@ class _Drawing:
         if unused:
             lines.append(f"open: {_alike(unused)}")
         footprint = part.footprint.rpartition(":")[2] or "no footprint"
-        return Block(
-            f"{self.titled(part)}, {footprint}", self.notes.get(part.reference, ""), tuple(lines)
-        )
+        title, note = f"{self.titled(part)}, {footprint}", self.notes.get(part.reference, "")
+        return Block(title, note, tuple(lines), (part.reference,))
 
-    def _supply(self, net: str) -> str:
-        """What is on a supply besides the supply pins of chips."""
+    def nets_with(self, name: str) -> list[str]:
+        """The nets that are shown with this name, or that have it on their label."""
+        return [
+            net
+            for net, label in self.labels.items()
+            if name in {net, label} or net.endswith(f"/{name}")
+        ]
+
+    def net(self, net: str, *, supply_inputs: bool = True) -> str:
+        """What is on a net. The supply pins of chips can be left out."""
         pins, small = [], []
         for place in sorted(self.nets[net], key=lambda place: number_order(place[0])):
             part = self.parts[place[0]]
             if self.leads_on(part):
                 small.append(self._through(place))
-            elif part.pins[place[1]].kind != "power_in":
+            elif supply_inputs or place[1].kind != "power_in":
                 pins.append(self._pin(place))
         return f"{self.labels[net]}: {_alike(pins + small) or 'only supply inputs'}"
 
@@ -219,13 +250,13 @@ class _Drawing:
         several = len({part.sheet for part in self.parts.values()}) > 1
         single = []
         ordered = sorted(
-            self.parts.values(), key=lambda part: (part.sheet, number_order(part.reference))
+            (part for part in self.parts.values() if part.reference not in self.doubled),
+            key=lambda part: (part.sheet, number_order(part.reference)),
         )
         sheet = None
         for part in ordered:
             if len(part.pins) == 1:
-                net = next(iter(part.pins.values())).net
-                single.append(f"{self.titled(part)} = {self.labels.get(net, 'open')}")
+                single.append(part)
             elif part.pins and not self.leads_on(part):
                 block = self.part(part)
                 if several and part.sheet != sheet:
@@ -233,21 +264,25 @@ class _Drawing:
                 sheet = part.sheet
                 yield block
         if supplies := sorted(net for net in self.supplies if "GND" not in net):
-            lines = tuple(map(self._supply, supplies))
-            yield Block("Supplies and other long nets", "", lines)
+            lines = tuple(self.net(net, supply_inputs=False) for net in supplies)
+            names = tuple(self.labels[net] for net in supplies)
+            yield Block("Supplies and other long nets", "", lines, names)
         if rest := [part for part in ordered if self._is_left(part)]:
-            yield Block("Parts between two other nets", "", tuple(map(self._between, rest)))
+            lines, names = tuple(map(self._between, rest)), tuple(part.reference for part in rest)
+            yield Block("Parts between two other nets", "", lines, names)
         if single:
-            yield Block("Parts with one pin", "", (", ".join(single),))
+            words = (f"{self.titled(part)} = {self._where(part.pins[0])}" for part in single)
+            names = tuple(part.reference for part in single)
+            yield Block("Parts with one pin", "", (", ".join(words),), names)
 
     def _is_left(self, part: NetPart) -> bool:
         return self.leads_on(part) and part.reference not in self.told
 
+    def _where(self, pin: Pin) -> str:
+        return "open" if self._is_open(pin.net) else self.labels[pin.net]
+
     def _between(self, part: NetPart) -> str:
-        ends = (
-            f"{self._side(part, number)} {self.labels.get(pin.net, 'open')}".strip()
-            for number, pin in part.pins.items()
-        )
+        ends = (f"{self._side(part, pin)} {self._where(pin)}".strip() for pin in part.pins)
         return f"{self.titled(part)}: {', '.join(ends)}"
 
 
@@ -340,14 +375,32 @@ def _not_kicads(
     return notes
 
 
+def _counted(count: int, thing: str) -> str:
+    return f"{count} {thing}{'s' * (count != 1)}"
+
+
+def _remarks(netlist: Netlist, about_the_root: Iterable[Diagnostic]) -> Iterator[str]:
+    for remark in about_the_root:
+        yield f"{remark.message[:1].upper()}{remark.message[1:]}."
+    if doubled := _by_reference(name for name in netlist.doubled if netlist.parts[name].pins):
+        yield (
+            f"These references stand for several parts: {_some(doubled, _SHOWN)}. KiCad's netlist"
+            " mixes them up, so those parts are left out, except where another part leads to them."
+            " Annotate the schematic in KiCad first."
+        )
+    if netlist.lost:
+        yield (
+            f"KiCad's netlist doesn't mention {_counted(len(netlist.lost), 'pin')}, so what is open"
+            f" here may be connected: {_some(netlist.lost, _SHOWN)}."
+        )
+
+
 def _facts(
     netlist: Netlist,
-    sheets: int,
     notes: Mapping[str, str] | str,
     differences: list[str] | None,
     written: tuple[str, ...],
 ) -> Iterator[str]:
-    yield f"{len(netlist.parts)} parts on {sheets} sheet{'s' * (sheets != 1)}."
     if isinstance(notes, str):
         yield f"Not compared with KiCad's libraries: {notes}."
     elif netlist.parts:
@@ -369,8 +422,8 @@ def _facts(
         yield f"Compared with the board, which differs: {found}."
     else:
         yield (
-            "Compared with the board: it has the same parts, and every pad is on the net of its"
-            " pin."
+            "Compared with the board: it has every part, and its pads are connected like the pins"
+            " in the schematic."
         )
     if netlist.findings is None:
         yield "KiCad's rule check (ERC) gave no result."
@@ -402,15 +455,17 @@ def _small_parts(drawing: _Drawing) -> Iterator[str]:
 
 
 def describe_circuit(root: Path, wanted: Collection[str] = ()) -> CircuitReport:
-    """The circuit of a project, or only the parts with these references."""
+    """The circuit of a project, or only the parts and nets with these names."""
+    root, about_the_root = root_to_check(root)
     tree = read_sheet_tree(root)
     if not tree.complete:
         raise ValueError(tree.problems[0].message)
     sheets = {sheet: read_utf8(sheet) for sheet in tree.sheets}
-    netlist = read_netlist(root, sheets, tree.links)
-    if unknown := [name for name in wanted if name not in netlist.parts]:
-        raise ValueError(f"{root.stem} has no part {' or '.join(unknown)}")
-    file = root.with_suffix(".kicad_pcb")
+    netlist = read_netlist(root, tree, sheets)
+    if doubled := [name for name in wanted if name in netlist.doubled]:
+        count = netlist.doubled[doubled[0]]
+        raise ValueError(f"{count} parts are called {doubled[0]}; annotate the schematic first")
+    file = project_file_of(root).with_suffix(".kicad_pcb")
     board = read_utf8(file) if file.is_file() else ""
     differences = board_differences(netlist, board) if board else None
     try:
@@ -420,13 +475,23 @@ def describe_circuit(root: Path, wanted: Collection[str] = ()) -> CircuitReport:
     known = {} if isinstance(notes, str) else notes
     written = _written(sheets.values())
     drawing = _Drawing(netlist, known)
+    nets = {name: drawing.nets_with(name) for name in wanted if name not in netlist.parts}
+    if unknown := [name for name, found in nets.items() if not found]:
+        raise ValueError(f"{root.stem} has no part or net called {' or '.join(unknown)}")
+    parts = len(netlist.parts) + sum(count - 1 for count in netlist.doubled.values())
+    remarks = tuple(_remarks(netlist, about_the_root))
+    facts = (f"{_counted(parts, 'part')} on {_counted(len(sheets), 'sheet')}.", *remarks)
     if wanted:
-        facts: tuple[str, ...] = ()
-        blocks = tuple(drawing.part(netlist.parts[name]) for name in _by_reference(wanted))
+        facts = facts if remarks else ()
+        parts_asked_for = _by_reference(name for name in wanted if name not in nets)
+        blocks = tuple(drawing.part(netlist.parts[name]) for name in parts_asked_for)
+        if nets:
+            lines = tuple(map(drawing.net, dict.fromkeys(chain(*nets.values()))))
+            blocks += (Block("Nets", "", lines, tuple(nets)),)
     else:
-        facts = tuple(_facts(netlist, len(sheets), notes, differences, written))
+        facts += tuple(_facts(netlist, notes, differences, written))
         blocks = tuple(drawing.blocks())
         if small := tuple(_small_parts(drawing)):
             blocks += (Block("Small parts that aren't exactly KiCad's own", "", small),)
     found = None if differences is None else tuple(differences)
-    return CircuitReport(root, netlist, known, written, found, facts, blocks)
+    return CircuitReport(root, netlist, known, written, found, remarks, facts, blocks)

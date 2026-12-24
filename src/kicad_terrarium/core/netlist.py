@@ -13,31 +13,38 @@ import re
 import shutil
 import subprocess
 import xml.etree.ElementTree as ElementTree
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
 
+from kicad_terrarium.core.discover import document_id, doubled_references
 from kicad_terrarium.core.kicad import kicad_program
+from kicad_terrarium.core.matching import number_order
+from kicad_terrarium.core.project import SheetTree, project_file_of
 
 _LONGEST_WAIT = 300
 _NOT_ABOUT_THE_CIRCUIT = re.compile(
     r"endpoint_off_grid|lib_symbol_.*|footprint_.*|unresolved_variable"
 )
 _PIN_IN_A_FINDING = re.compile(r"Symbol (\S+) Pin (\S+) \[.*\]")
-
-PinPlace = tuple[str, str]
+_NOT_ALLOWED_IN_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
 @dataclass(frozen=True)
 class Pin:
-    """``kind`` is KiCad's electrical type, such as ``input``."""
+    """``kind`` is KiCad's electrical type, such as ``input``. An open pin has no ``net``."""
 
+    number: str
     name: str
     kind: str
     net: str
+
+
+Place = tuple[str, Pin]
 
 
 @dataclass(frozen=True)
@@ -49,7 +56,7 @@ class NetPart:
     sheet: str
     fitted: bool
     on_board: bool
-    pins: Mapping[str, Pin]
+    pins: tuple[Pin, ...]
 
 
 @dataclass(frozen=True)
@@ -64,16 +71,20 @@ class RuleFinding:
 
 @dataclass(frozen=True)
 class Netlist:
-    """``nets`` has the reference and pin number of each pin. No findings: there was no check.
+    """``nets`` has the reference and the pin of everything on a net. No findings: no check.
 
     ``labels`` has each net's name as it's written on its sheet. If several nets have the same
-    one, it keeps the names of the sheets before it.
+    one, it keeps the names of the sheets before it. ``doubled`` counts the parts that have the
+    same reference. KiCad doesn't keep them apart, so their pins are those of all of them.
+    ``lost`` are pins that KiCad should mention and doesn't. Here they look open.
     """
 
     parts: dict[str, NetPart]
-    nets: dict[str, list[PinPlace]]
+    nets: dict[str, list[Place]]
     labels: dict[str, str]
     findings: tuple[RuleFinding, ...] | None
+    doubled: dict[str, int]
+    lost: tuple[str, ...]
 
 
 def plain_name(net: str) -> str:
@@ -83,7 +94,7 @@ def plain_name(net: str) -> str:
 
 def is_unnamed(net: str) -> bool:
     """Whether KiCad made up the name of this net."""
-    return net.startswith(("Net-(", "unconnected-("))
+    return net.startswith("Net-(")
 
 
 def _labels(nets: Iterable[str]) -> dict[str, str]:
@@ -96,11 +107,12 @@ def _labels(nets: Iterable[str]) -> dict[str, str]:
 
 
 @contextmanager
-def _copied(root: Path, sheets: Mapping[Path, str], links: Iterable[Path]) -> Iterator[Path]:
+def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator[Path]:
     """The root sheet in a temporary copy of the project that has only what KiCad needs.
 
     KiCad says nothing about a sheet that it doesn't find, so the links on the way to one have to
-    be there too.
+    be there too. ``kicad-cli`` only takes a project file with the name of the root sheet. If the
+    identifiers of the two differ, it goes by the sheet and loses every net without a name.
     """
     with TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True) as folder:
 
@@ -110,12 +122,14 @@ def _copied(root: Path, sheets: Mapping[Path, str], links: Iterable[Path]) -> It
             return copy
 
         for sheet, text in sheets.items():
+            if sheet == root and (own := document_id(text)):
+                text = text.replace(own, tree.start or own, 1)
             place(sheet).write_text(text, encoding="utf-8", newline="")
-        for link in dict.fromkeys(links):
+        for link in dict.fromkeys(tree.links):
             place(link).symlink_to(os.readlink(link))
-        project = root.with_suffix(".kicad_pro")
+        project = project_file_of(root)
         if project.is_file():
-            shutil.copyfile(project, place(project))
+            shutil.copyfile(project, place(root.with_suffix(".kicad_pro")))
         yield place(root)
 
 
@@ -141,15 +155,12 @@ def _run_all(program: Path, runs: Sequence[Sequence[str]]) -> list[str]:
             run.kill()
 
 
-def read_netlist(root: Path, sheets: Mapping[Path, str], links: Iterable[Path] = ()) -> Netlist:
-    """Ask KiCad for the netlist and its rule check.
-
-    ``sheets`` has the text of every sheet, and ``links`` are those that lead to a sheet.
-    """
+def read_netlist(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Netlist:
+    """Ask KiCad for the netlist and its rule check. ``sheets`` has the text of every sheet."""
     program = kicad_program()
     if program is None:
         raise ValueError("this needs KiCad's command line program, kicad-cli, and it wasn't found")
-    with _copied(root.resolve(), sheets, links) as copy:
+    with _copied(root.resolve(), tree, sheets) as copy:
         netlist, rules = copy.with_name("kt-netlist.xml"), copy.with_name("kt-rules.json")
         levels = ("--severity-error", "--severity-warning")
         said = _run_all(
@@ -163,38 +174,81 @@ def read_netlist(root: Path, sheets: Mapping[Path, str], links: Iterable[Path] =
             reason = said[0].splitlines()[-1] if said[0] else "it gave no reason"
             raise ValueError(f"KiCad can't make a netlist of {root.name}: {reason}")
         found = rules.read_text(encoding="utf-8") if rules.is_file() else ""
-        return parse_netlist(netlist.read_text(encoding="utf-8"), found)
+        doubled = doubled_references(sheets, tree.places)
+        return parse_netlist(netlist.read_text(encoding="utf-8"), found, doubled)
 
 
-def parse_netlist(netlist: str, rules: str = "") -> Netlist:
-    """Read KiCad's netlist in its XML form, and its rule check as JSON if there is one."""
-    tree = ElementTree.fromstring(netlist)
+def _pin_on(net: str, node: ElementTree.Element) -> Pin:
+    """A pin as it's connected. KiCad writes its number behind the name again."""
+    number = node.get("pin", "")
+    name = node.get("pinfunction", "").removesuffix(f"_{number}")
+    return Pin(number, name, node.get("pintype", "").removesuffix("+no_connect"), net)
+
+
+def _merged(pins: Iterable[Pin]) -> tuple[Pin, ...]:
+    """Each pin once for every net that it's on.
+
+    A symbol can have several pins with the same number, or without one. The number is connected
+    if one of them is.
+    """
+    alike: dict[str, dict[Pin, None]] = defaultdict(dict)
+    for pin in pins:
+        alike[pin.number or pin.name][pin] = None
+    found = [
+        pin for same in alike.values() for pin in [pin for pin in same if pin.net] or list(same)[:1]
+    ]
+    return tuple(sorted(found, key=lambda pin: number_order(pin.number or pin.name)))
+
+
+def _lost(part: ElementTree.Element, connected: Iterable[Pin]) -> Iterator[str]:
+    """The pins of a part that are on no net, not even on one for an open pin.
+
+    A unit without any pin on a net isn't placed, unless the part has no other one.
+    """
+    listed = {pin.number for pin in connected}
+    units = [[pin.get("num", "") for pin in unit.iter("pin")] for unit in part.iter("unit")]
+    for numbers in units:
+        if len(units) == 1 or listed.intersection(numbers):
+            yield from (f"{part.get('ref')}.{name}" for name in numbers if name not in listed)
+
+
+def parse_netlist(
+    netlist: str, rules: str = "", doubled: Mapping[str, int] = MappingProxyType({})
+) -> Netlist:
+    """Read KiCad's netlist in its XML form, and its rule check as JSON if there is one.
+
+    KiCad has one list of pins for every symbol, also if two sheets have different versions of it.
+    So the list only counts for pins that are on no net.
+    """
+    tree = ElementTree.fromstring(_NOT_ALLOWED_IN_XML.sub("", netlist))
     known = {
-        (part.get("lib"), part.get("part")): {
-            pin.get("num", ""): (pin.get("name", ""), pin.get("type", ""))
+        (part.get("lib"), part.get("part")): [
+            Pin(pin.get("num", ""), pin.get("name", ""), pin.get("type", ""), "")
             for pin in part.iter("pin")
-        }
+        ]
         for part in tree.iter("libpart")
     }
-    nets: dict[str, list[PinPlace]] = {}
-    pins: dict[str, dict[str, Pin]] = {}
-    named = {net.get("name", ""): net for net in tree.iter("net")}
-    for written, net in named.items():
-        name = plain_name(written)
+    names: dict[str, None] = {}
+    joined: dict[str, list[Pin]] = defaultdict(list)
+    for net in tree.iter("net"):
+        name = net.get("name", "")
+        if name.startswith("unconnected-("):
+            name = ""
+        else:
+            name += f" ({net.get('code')})" * (name in names)
+            names[name] = None
         for node in net.iter("node"):
-            reference, number = node.get("ref", ""), node.get("pin", "")
-            nets.setdefault(name, []).append((reference, number))
-            pins.setdefault(reference, {})[number] = Pin("", node.get("pintype", ""), name)
+            joined[node.get("ref", "")].append(_pin_on(plain_name(name), node))
     parts = {}
+    lost: list[str] = []
     for component in tree.iter("comp"):
         reference = component.get("ref", "")
+        lost += _lost(component, joined[reference])
         source, sheet = component.find("libsource"), component.find("sheetpath")
         key = (source.get("lib"), source.get("part")) if source is not None else (None, None)
-        connected = pins.get(reference, {})
-        for number, (called, kind) in known.get(key, {}).items():
-            joins = connected[number].net if number in connected else ""
-            connected[number] = Pin(called, kind, joins)
-        marks = {item.get("name") for item in component.findall("property")}
+        marks = {
+            item.get("name") for item in component.findall("property") if item.get("value") is None
+        }
         parts[reference] = NetPart(
             reference=reference,
             value=component.findtext("value") or "",
@@ -203,9 +257,21 @@ def parse_netlist(netlist: str, rules: str = "") -> Netlist:
             sheet=sheet.get("names", "/") if sheet is not None else "/",
             fitted="dnp" not in marks,
             on_board="exclude_from_board" not in marks,
-            pins=connected,
+            pins=_merged([*joined[reference], *known.get(key, [])]),
         )
-    return Netlist(parts, nets, _labels(named), tuple(_findings(rules)) if rules else None)
+    nets: dict[str, list[Place]] = {plain_name(name): [] for name in names}
+    for reference, part in parts.items():
+        for pin in part.pins:
+            if pin.net:
+                nets[pin.net].append((reference, pin))
+    return Netlist(
+        parts,
+        nets,
+        _labels(names),
+        tuple(_findings(rules)) if rules else None,
+        {reference: count for reference, count in doubled.items() if reference in parts},
+        tuple(lost),
+    )
 
 
 def _findings(rules: str) -> Iterator[RuleFinding]:

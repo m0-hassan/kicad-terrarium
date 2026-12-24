@@ -448,7 +448,7 @@ def test_verify_says_when_it_only_checked_part_of_a_project(workspace):
     child = workspace.sheet(path=workspace.project / "child.kicad_sch")
     result = runner.invoke(app, ["verify", str(child)])
     assert result.exit_code == 0
-    assert "only this part of the project was checked" in result.stdout.replace("\n", " ")
+    assert "this is only part of the project" in result.stdout.replace("\n", " ")
 
 
 def test_verify_says_that_it_cannot_check_a_project_it_would_only_partly_see(workspace):
@@ -670,7 +670,7 @@ def test_scan_says_what_it_leaves_out(workspace):
     child = workspace.project / "child.kicad_sch"
     child.write_text(workspace.root.read_text())
     result = runner.invoke(app, ["scan", str(child)])
-    assert result.exit_code == 0 and "only this part of the project" in result.stdout
+    assert result.exit_code == 0 and "this is only part of the project" in result.stdout
     [problem] = json.loads(runner.invoke(app, ["scan", str(child), "--json"]).stdout)["problems"]
     assert problem["code"] == "project-root" and problem["path"] == "child.kicad_sch"
     sheets = [{"filename": "board.kicad_sch"}, {"filename": "child.kicad_sch"}]

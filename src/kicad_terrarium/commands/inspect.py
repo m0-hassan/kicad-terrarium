@@ -71,7 +71,10 @@ def scan(
 def circuit(
     path: Path | None = PROJECT_ARGUMENT,
     parts: list[str] | None = typer.Argument(
-        None, metavar="PARTS...", help="Show only these parts, such as U3 Q1.", show_default=False
+        None,
+        metavar="PARTS...",
+        help="Show only these parts or nets, such as U3 +3V3.",
+        show_default=False,
     ),
     as_json: bool = JSON_OPTION,
 ) -> None:

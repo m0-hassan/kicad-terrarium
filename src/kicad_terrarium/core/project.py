@@ -133,17 +133,18 @@ def component_class_rules(project_file: Path) -> list[tuple[str, str]]:
     return rules
 
 
-def _top_level_sheets(project_file: Path) -> tuple[list[Path], list[str]]:
-    """Every root sheet KiCad opens for a project, each once, and remarks about the list.
+def _top_level_sheets(project_file: Path) -> tuple[dict[Path, str], list[str]]:
+    """Every root sheet KiCad opens for a project, and remarks about the list.
 
-    Older project files have no list and use ``<project>.kicad_sch``. KiCad also
-    uses that file in place of a listed sheet that doesn't exist.
+    Each sheet has the identifier that the project file gives it, if there is one. Older project
+    files have no list and use ``<project>.kicad_sch``. KiCad also uses that file in place of a
+    listed sheet that doesn't exist.
     """
     schematic = project_settings(project_file).get("schematic")
     entries = schematic.get("top_level_sheets") if isinstance(schematic, dict) else None
 
     default = project_file.with_suffix(".kicad_sch")
-    sheets: list[Path] = []
+    sheets: dict[Path, str] = {}
     notes: list[str] = []
     for entry in entries or []:
         filename = entry.get("filename") if isinstance(entry, dict) else None
@@ -158,14 +159,16 @@ def _top_level_sheets(project_file: Path) -> tuple[list[Path], list[str]]:
         if filename != sheet.name and filename.casefold() == sheet.name.casefold():
             notes.append(f"{project_file.name} lists {filename}, but the file is {sheet.name}")
         if not any(sheet.samefile(known) for known in sheets):
-            sheets.append(sheet)
-    return sheets or [default], notes
+            identifier = entry.get("uuid")
+            known = isinstance(identifier, str) and identifier.strip("0-")
+            sheets[sheet] = identifier if known else ""
+    return sheets or {default: ""}, notes
 
 
 def root_sheet_of(project_file: Path) -> Path:
     """The sheet that a project opens first. Since KiCad 10 it may have a name of its own."""
     with suppress(OSError, ProjectError):
-        return _top_level_sheets(project_file)[0][0]
+        return next(iter(_top_level_sheets(project_file)[0]))
     return project_file.with_suffix(".kicad_sch")
 
 
@@ -211,10 +214,10 @@ def require_own_root(root: Path) -> ProjectRoot:
             f"{project_file.name} has {len(sheets)} top-level sheets "
             f"({', '.join(path.name for path in sheets)}); kt can only handle one so far"
         )
-    if not sheets[0].samefile(sheet):
+    if not (opened := next(iter(sheets))).samefile(sheet):
         raise NotRootError(
             f"{sheet.name} isn't the root sheet of {project_file.name}, which opens "
-            f"{sheets[0].name}; run kt on that sheet or on the project folder"
+            f"{opened.name}; run kt on that sheet or on the project folder"
         )
     return ProjectRoot(sheet, project_file, tuple(notes))
 
@@ -296,7 +299,7 @@ def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:
     except NotRootError as error:
         if project_file.is_file():
             raise
-        notes = (f"only this part of the project was checked: {error}",)
+        notes = (f"this is only part of the project: {error}",)
         project_file = sheet
     return sheet, [Diagnostic("warning", note, project_file, "project-root") for note in notes]
 
@@ -372,14 +375,24 @@ class SheetTree:
 
     ``complete`` is false when a sheet couldn't be read, so whatever it uses is
     unknown. ``links`` are file-system links on the way to a sheet. ``places`` has the path of
-    identifiers that leads to each use of a sheet.
+    identifiers that leads to each use of a sheet, and ``start`` is the one of the root sheet.
     """
 
     sheets: list[Path] = field(default_factory=list)
     problems: list[Diagnostic] = field(default_factory=list)
     links: list[Path] = field(default_factory=list)
     places: dict[Path, list[str]] = field(default_factory=dict)
+    start: str = ""
     complete: bool = True
+
+
+def _root_id(root: Path, text: str) -> str:
+    """The identifier of a root sheet. The project file's one counts more than its own."""
+    with suppress(OSError, ProjectError):
+        for sheet, identifier in _top_level_sheets(project_file_of(root))[0].items():
+            if identifier and sheet.samefile(root):
+                return identifier
+    return document_id(text)
 
 
 def _places(
@@ -448,8 +461,8 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
                 else:
                     tree.complete = False
     if tree.sheets:
-        start = document_id(read_text(root.resolve()))
-        tree.places = _places(root.resolve(), start, inside)
+        tree.start = _root_id(root.resolve(), read_text(root.resolve()))
+        tree.places = _places(root.resolve(), tree.start, inside)
     return tree
 
 

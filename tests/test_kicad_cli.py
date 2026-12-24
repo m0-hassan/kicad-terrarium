@@ -27,6 +27,7 @@ from kicad_terrarium.core.footprints import (
 )
 from kicad_terrarium.core.library import choose_source
 from kicad_terrarium.core.netlist import parse_netlist, read_netlist
+from kicad_terrarium.core.project import SheetTree
 from kicad_terrarium.core.sexpr import apply_replacements
 from kicad_terrarium.core.stock import stock_libraries
 from kicad_terrarium.core.verify import verify_project
@@ -531,4 +532,35 @@ def test_the_circuit_is_kicads_and_the_project_stays_as_it_is(kicad, wired, behi
 def test_kicads_reason_is_passed_on_when_it_has_no_netlist(kicad, wired):
     sheet = wired / "board.kicad_sch"
     with pytest.raises(ValueError, match=r"netlist of board\.kicad_sch: Failed to load schematic"):
-        read_netlist(sheet, {sheet.resolve(): "(kicad_sch (version 20250114) (symbol"})
+        strange = "(kicad_sch (version 20250114) (something))"
+        read_netlist(sheet, SheetTree(), {sheet.resolve(): strange})
+
+
+def test_the_circuit_follows_a_project_file_with_another_name_and_identifier(kicad, wired):
+    """``kicad-cli`` takes only the project file with the name of the sheet.
+
+    With another identifier than the sheet's own it loses every net without a name.
+    """
+    listed, own = "10000000-0000-4000-8000-000000000001", "30000000-0000-4000-8000-000000000003"
+    drawn = (wired / "board.kicad_sch").read_text()
+    upper = "(at 111.76 97.79 0)"
+    assert drawn.count(f'(uuid "{listed}")') == drawn.count(upper) == 1
+    drawn = drawn.replace(f'(uuid "{listed}")', f'(uuid "{own}")').replace(upper, "(at 80 80 0)")
+    (wired / "board.kicad_sch").unlink()
+    (wired / "main.kicad_sch").write_text(drawn)
+
+    def circuit(level):
+        project = {
+            "schematic": {"top_level_sheets": [{"filename": "main.kicad_sch", "uuid": listed}]},
+            "erc": {"rule_severities": {"label_dangling": level}},
+        }
+        (wired / "board.kicad_pro").write_text(json.dumps(project))
+        return describe_circuit(wired / "main.kicad_sch").netlist
+
+    assert {
+        name: [f"{reference}.{pin.number}" for reference, pin in places]
+        for name, places in circuit("ignore").nets.items()
+    } == {"Net-(R1-Pad1)": ["R1.1", "R2.1"], "/LOWER": ["R1.2", "R2.2"]}
+    for level in ("ignore", "warning"):
+        found = [item.level for item in circuit(level).findings if item.kind == "label_dangling"]
+        assert found == [level] * (level != "ignore")

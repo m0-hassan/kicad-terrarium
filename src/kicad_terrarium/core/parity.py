@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Iterator, Mapping
 
 from kicad_terrarium.core.footprints import board_footprints, placed_reference, read_board
-from kicad_terrarium.core.matching import number_order
-from kicad_terrarium.core.netlist import Netlist, PinPlace, is_unnamed, plain_name
+from kicad_terrarium.core.matching import listed, number_order
+from kicad_terrarium.core.netlist import Netlist, NetPart, is_unnamed, plain_name
 from kicad_terrarium.core.sexpr import Node, parse
+
+_SHOWN = 6
+
+Pad = tuple[str, str]
+Pads = Mapping[Pad, Collection[str]]
 
 
 def board_differences(netlist: Netlist, board: str) -> list[str] | None:
@@ -21,53 +27,122 @@ def board_differences(netlist: Netlist, board: str) -> list[str] | None:
         placed.setdefault(placed_reference(footprint), []).append(footprint)
     if not placed.keys() & netlist.parts.keys():
         return None
+    pads = _pads(board, placed)
     found: list[str] = []
-    pads: dict[PinPlace, str] = {}
-    for reference in sorted(netlist.parts, key=number_order):
-        part = netlist.parts[reference]
-        if not part.on_board or not part.footprint:
-            continue
-        copies = placed.get(reference)
-        if copies is None:
-            found.append(f"{reference} isn't on the board")
-            continue
-        names = {(copy.text() or "").rpartition(":")[2] for copy in copies}
-        if (wanted := part.footprint.rpartition(":")[2]) not in names:
-            found.append(f"{reference} has the footprint {min(names)} on the board, not {wanted}")
+    for reference in sorted(netlist.parts.keys() - netlist.doubled.keys(), key=number_order):
+        found += _about_part(netlist, netlist.parts[reference], placed.get(reference, []), pads)
+    connected = {reference for (reference, _number), nets in pads.items() if nets}
+    if extra := [
+        reference or "a part without a reference"
+        for reference in sorted(connected - netlist.parts.keys(), key=number_order)
+        if not all(map(_is_meant_to_be_alone, placed[reference]))
+    ]:
+        found.append(f"only on the board: {_some(extra)}")
+    return [*found, *_apart(netlist, pads), *_joined(netlist, pads)]
+
+
+def _some(items: list[str]) -> str:
+    more = len(items) - _SHOWN
+    return listed([*items[:_SHOWN], f"{more} more"] if more > 0 else items)
+
+
+def _named(pads: Iterable[Pad]) -> list[str]:
+    return [".".join(pad) for pad in pads]
+
+
+def _is_meant_to_be_alone(footprint: Node) -> bool:
+    """Whether somebody said that this footprint, such as a hole, isn't in the schematic."""
+    marks = footprint.first("attr")
+    return marks is not None and any(word.text == "board_only" for word in marks.words)
+
+
+def _pads(board: str, placed: Mapping[str, list[Node]]) -> dict[Pad, list[str]]:
+    """The nets that connect every pad number on the board to others."""
+    found: dict[Pad, dict[str, None]] = {}
+    for reference, copies in placed.items():
         for pad in (pad for copy in copies for pad in copy.all("pad") if pad.text()):
+            nets = found.setdefault((reference, pad.text() or ""), {})
             net = parse(board[pad.start : pad.end], "pad", everything=True).first("net")
             name = net.words[-1].text if net is not None and net.words else ""
-            place = reference, pad.text() or ""
-            if not pads.get(place):
-                pads[place] = "" if name.startswith("unconnected-(") else plain_name(name)
-        missing = [
-            number
-            for number, pin in part.pins.items()
-            if (reference, number) not in pads and len(netlist.nets.get(pin.net, ())) > 1
-        ]
-        if missing:
-            numbers = ", ".join(sorted(missing, key=number_order))
-            found.append(f"{reference} has no pad {numbers} on the board")
-    return found + _other_nets(netlist, pads)
+            if name and not name.startswith("unconnected-("):
+                nets[plain_name(name)] = None
+    used = Counter(net for nets in found.values() for net in nets)
+    return {pad: [net for net in nets if used[net] > 1] for pad, nets in found.items()}
 
 
-def _other_nets(netlist: Netlist, pads: dict[PinPlace, str]) -> list[str]:
-    """Pads on another net than the rest of their schematic net, and nets that became one."""
-    found = []
-    joined: dict[str, list[str]] = defaultdict(list)
-    for net, pins in netlist.nets.items():
-        here = [pin for pin in pins if pin in pads]
-        names = Counter(pads[pin] for pin in here if pads[pin])
-        if len(here) < 2 and net not in names:
-            continue
-        twin = net if net in names else names.most_common(1)[0][0] if names else ""
-        joined[twin].append(net)
-        shown = f"with {'.'.join(here[0])}" if is_unnamed(net) else f"on {net}"
-        for pin in here:
-            if pads[pin] != twin:
-                where = f"is on {pads[pin]}" if pads[pin] else "is open"
-                found.append(f"{'.'.join(pin)} {where} on the board, not {shown}")
-    for twin, nets in joined.items():
-        if twin and len(nets) > 1:
-            found.append(f"{' and '.join(nets)} are one net on the board")
-    return found
+def _about_part(netlist: Netlist, part: NetPart, copies: list[Node], pads: Pads) -> Iterator[str]:
+    reference = part.reference
+    if not copies:
+        if part.on_board and (part.pins or part.footprint):
+            reason = "" if part.footprint else ", because it has no footprint"
+            yield f"{reference} isn't on the board{reason}"
+        return
+    names = {(copy.text() or "").rpartition(":")[2] for copy in copies}
+    wanted = part.footprint.rpartition(":")[2]
+    if wanted and wanted not in names:
+        yield f"{reference} has the footprint {min(names)} on the board, not {wanted}"
+    missing = {
+        pin.number: None
+        for pin in part.pins
+        if pin.number
+        and (reference, pin.number) not in pads
+        and len(netlist.nets.get(pin.net, ())) > 1
+    }
+    if missing:
+        yield f"{reference} has no pad {', '.join(missing)} on the board"
+
+
+def _apart(netlist: Netlist, pads: Pads) -> Iterator[str]:
+    """Pins of one net whose pads aren't together, and nets that became one.
+
+    A number can be on several nets, if the part has several pins and pads with it.
+    """
+    here: dict[str, list[Pad]] = {}
+    twins: dict[str, str] = {}
+    allowed: dict[Pad, set[str]] = defaultdict(set)
+    for net, places in netlist.nets.items():
+        numbers = dict.fromkeys((reference, pin.number) for reference, pin in places)
+        here[net] = [pad for pad in numbers if pad in pads]
+        counted = Counter(name for pad in here[net] for name in pads[pad])
+        if counted:
+            twins[net] = net if net in counted else counted.most_common(1)[0][0]
+            for pad in here[net]:
+                allowed[pad].add(twins[net])
+        elif len(here[net]) > 1:
+            wanted = "joined" if is_unnamed(net) else f"on {net}"
+            yield f"{_some(_named(here[net]))} are open on the board, not {wanted}"
+    for net, twin in twins.items():
+        first = next(pad for pad in here[net] if twin in pads[pad])
+        wanted = f"with {'.'.join(first)}" if is_unnamed(net) else f"on {net}"
+        for pad in here[net]:
+            others = [name for name in pads[pad] if name not in allowed[pad]]
+            if others or twin not in pads[pad]:
+                where = f"on {listed(others)}" if others else "open"
+                yield f"{'.'.join(pad)} is {where} on the board, not {wanted}"
+    shared = Counter(pad for joined in here.values() for pad in joined)
+    same: dict[str, list[str]] = defaultdict(list)
+    for net, twin in twins.items():
+        if any(twin in pads[pad] and shared[pad] == 1 for pad in here[net]):
+            same[twin].append(net)
+    for nets in same.values():
+        if len(nets) > 1:
+            yield f"{listed(nets)} are one net on the board"
+
+
+def _joined(netlist: Netlist, pads: Pads) -> Iterator[str]:
+    """Open pins whose pads are connected to others."""
+    unused = {
+        (part.reference, pin.number)
+        for part in netlist.parts.values()
+        for pin in part.pins
+        if not pin.net or (is_unnamed(pin.net) and len(netlist.nets[pin.net]) < 2)
+    }
+    together: dict[str, list[Pad]] = defaultdict(list)
+    for pad, nets in pads.items():
+        for net in nets:
+            together[net].append(pad)
+    for net, joined in together.items():
+        loose = _named(pad for pad in joined if pad in unused)
+        if loose:
+            verb = "is" if len(loose) == 1 else "are"
+            yield f"{_some(loose)} {verb} on {net} on the board, but open in the schematic"

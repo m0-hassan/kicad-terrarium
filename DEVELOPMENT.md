@@ -444,10 +444,22 @@ Run `tests/test_kicad_footprints.py` before and after you change one of these li
 - `kicad-cli` writes a `.kicad_prl` file even when it only exports, so it works on a temporary copy.
   It says nothing about a sheet that it can't find and leaves its parts out, so the copy needs the
   links that lead to sheets.
+- The copy has the project file under the name of the root sheet, because `kicad-cli` takes no other
+  one. The bus aliases are in it, and the levels of the rule check. It can also list another
+  identifier for the root sheet than the sheet has itself. KiCad 10.0.3 then loses every net without a
+  name, so the sheet gets the listed one in the copy.
+- If KiCad's netlist doesn't mention a pin at all, not even as an open one, `circuit` says so. In
+  tests with public projects that only happened where `kicad-cli` had lost nets.
+- KiCad's netlist lists the pins of a symbol once, also if two sheets have different versions of it.
+  So a pin's name and type come from the net that it's on.
+- A symbol can have several pins with the same number, on different nets. KiCad's netlist also has
+  parts with the same reference as one part. These are counted in the sheets and left out.
 - The board is compared by the pads that belong together, because KiCad makes up names for the nets
-  that have none.
+  that have none. A pad that is alone on its net is open.
 - A note says what isn't KiCad's own, because that is where wrong pins are. Older versions of KiCad
   had other types of pins and shapes of pads, which doesn't count. `circuit` shows and never judges.
+- Agents only take in answers up to a certain length. The server leaves out what is over 60,000
+  characters and names it, so an agent can ask for it.
 
 ## Sizes for resistors and capacitors
 

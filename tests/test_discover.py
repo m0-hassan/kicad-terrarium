@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from kicad_terrarium.core.discover import (
+    doubled_references,
     find_lib_ids,
     parts_by_field,
     placed_symbols,
@@ -77,3 +78,36 @@ def test_a_part_has_the_name_that_this_project_gives_it(places, name):
     assert placed_symbols(later, ["/b/s", "/b/t"])[0].reference == "R2"
     sheet = Path("s.kicad_sch")
     assert parts_by_field({sheet: SHARED}, "footprint", {sheet: places}) == {"Lib:R": [name]}
+
+
+def test_parts_that_share_a_reference_are_counted_but_not_the_units_of_one_part():
+    def placed(reference, unit, *places):
+        paths = "".join(
+            f'(path "{place}" (reference "{name}") (unit {unit}))' for place, name in places
+        )
+        return (
+            f'(symbol (lib_id "Lib:X") (unit {unit}) (property "Reference" "{reference}")'
+            f' (instances (project "p" {paths})))'
+        )
+
+    root, child = Path("root.kicad_sch"), Path("child.kicad_sch")
+    sheets = {
+        root: "(kicad_sch {})".format(
+            " ".join(
+                (
+                    placed("U1", 1, ("/a", "U1")),
+                    placed("U1", 2, ("/a", "U1")),
+                    placed("R1", 1, ("/a", "R1")),
+                    placed("#PWR1", 1, ("/a", "#PWR1")),
+                    placed("#PWR1", 1, ("/a", "#PWR1")),
+                    placed("R9", 1),
+                    placed("R9", 1),
+                    placed("C1", 1, ("/other", "C1")),
+                    placed("C1", 1, ("/a", "C1")),
+                )
+            )
+        ),
+        child: f"(kicad_sch {placed('R1', 1, ('/a/s', 'R1'), ('/a/t', 'R1'), ('/a/u', 'R2'))})",
+    }
+    places = {root: ["/a"], child: ["/a/s", "/a/t", "/a/u"]}
+    assert doubled_references(sheets, places) == {"R1": 3, "R9": 2, "C1": 2}

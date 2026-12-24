@@ -199,7 +199,8 @@ def test_no_code_looks_for_a_form_that_is_passed_over():
         for name in UNREAD
         if f'"{name}"' in texts[path]
     }
-    assert used == set()
+    in_a_project_file = ("core/project.py", "uuid")
+    assert used == {in_a_project_file}
 
 
 def test_reading_leaves_the_garbage_collector_as_it_was():

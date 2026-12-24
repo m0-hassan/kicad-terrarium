@@ -10,6 +10,7 @@ from kicad_terrarium.core import circuit, kicad, netlist
 from kicad_terrarium.core.circuit import describe_circuit
 from kicad_terrarium.core.netlist import parse_netlist
 from kicad_terrarium.core.parity import board_differences
+from kicad_terrarium.core.report import circuit_data
 
 PASSIVE = {"1": "", "2": ""}
 
@@ -17,9 +18,10 @@ PASSIVE = {"1": "", "2": ""}
 def _part(reference, value, pins, nets, *, symbol="Device:R", footprint="", sheet="/", marks=()):
     """A part with its pins, each written as "name" or "name/type", and the net of each."""
     source = 'lib="{}" part="{}"'.format(*(f"{symbol}-{reference}".split(":", 1)))
+    pins = {number: f"{name}/passive".split("/")[:2] for number, name in pins.items()}
     listed = "".join(
-        '<pin num="{}" name="{}" type="{}"/>'.format(number, *(f"{name}/passive".split("/")[:2]))
-        for number, name in pins.items()
+        f'<pin num="{number}" name="{name}" type="{kind}"/>'
+        for number, (name, kind) in pins.items()
     )
     component = (
         f'<comp ref="{reference}"><value>{value}</value><footprint>{footprint}</footprint>'
@@ -27,7 +29,13 @@ def _part(reference, value, pins, nets, *, symbol="Device:R", footprint="", shee
         + "".join(f'<property name="{mark}"/>' for mark in marks)
         + "</comp>"
     )
-    return component, f"<libpart {source}><pins>{listed}</pins></libpart>", reference, nets
+    nodes = {}
+    for number, net in nets.items():
+        name, kind = pins.get(number, ("", "passive"))
+        shown = f' pinfunction="{name}_{number}"' if name else ""
+        node = f'<node ref="{reference}" pin="{number}"{shown} pintype="{kind}"/>'
+        nodes.setdefault(net, []).append(node)
+    return component, f"<libpart {source}><pins>{listed}</pins></libpart>", nodes
 
 
 def _resistor(reference, value, one, two, **others):
@@ -36,9 +44,9 @@ def _resistor(reference, value, one, two, **others):
 
 def _netlist(*parts):
     nets: dict[str, list[str]] = {}
-    for _component, _library, reference, connected in parts:
-        for number, net in connected.items():
-            nets.setdefault(net, []).append(f'<node ref="{reference}" pin="{number}"/>')
+    for _component, _library, connected in parts:
+        for net, nodes in connected.items():
+            nets.setdefault(net, []).extend(nodes)
     return (
         f"<export><components>{''.join(part[0] for part in parts)}</components>"
         f"<libparts>{''.join(part[1] for part in parts)}</libparts><nets>"
@@ -71,13 +79,13 @@ NO_FINDINGS = _rules()
 def show(tmp_path, monkeypatch):
     """The short form of a project whose netlist consists of these parts."""
 
-    def run(*parts, wanted=(), board="", symbols="", sheet="", rules=NO_FINDINGS):
+    def run(*parts, wanted=(), board="", symbols="", sheet="", rules=NO_FINDINGS, doubled=None):
         root = tmp_path / "board.kicad_sch"
         root.write_text(f"(kicad_sch (version 20250114) (lib_symbols {symbols}) {sheet})")
         if board:
             root.with_suffix(".kicad_pcb").write_text(board)
-        found = parse_netlist(_netlist(*parts), rules)
-        monkeypatch.setattr(circuit, "read_netlist", lambda root, sheets, links: found)
+        found = parse_netlist(_netlist(*parts), rules, doubled or {})
+        monkeypatch.setattr(circuit, "read_netlist", lambda root, tree, sheets: found)
         return describe_circuit(root, wanted)
 
     return run
@@ -266,8 +274,20 @@ def test_only_the_wanted_parts(show):
     parts = (_chip({"1": "A", "2": "GND"}), _resistor("R1", "1k", "A", "B"))
     report = show(*parts, wanted=["R1"])
     assert report.text() == ("R1 1k, no footprint\n  1 = A: U1.1 P1X\n  2 = B: nothing else")
-    with pytest.raises(ValueError, match="board has no part U7 or X"):
+    with pytest.raises(ValueError, match="board has no part or net called U7 or X"):
         show(*parts, wanted=["U7", "R1", "X"])
+
+
+def test_a_net_can_be_asked_for_by_the_name_that_is_shown(show):
+    nets = {"1": "+3V3", "2": "/MCU/EN", "3": "/Power/EN", "4": "/MCU/SDA"}
+    chip = _chip(nets, "U1", {"1": "VDD/power_in", "2": "EN/input", "3": "ON", "4": "SDA"})
+    parts = (chip, _resistor("R1", "1k", "+3V3", "/MCU/SDA"), _resistor("R2", "2k", "A", "B"))
+    assert show(*parts, wanted=["+3V3"]).text() == "Nets\n  +3V3: U1.1 VDD, R1 1k > SDA"
+    for name in ("SDA", "/MCU/SDA"):
+        assert show(*parts, wanted=[name]).blocks[0].lines == ("SDA: U1.4 SDA, R1 1k > +3V3",)
+    report = show(*parts, wanted=["EN", "R2"])
+    assert [block.title for block in report.blocks] == ["R2 2k, no footprint", "Nets"]
+    assert _lines(report, "Nets") == ("/MCU/EN: U1.2 EN (in)", "/Power/EN: U1.3 ON")
 
 
 def test_the_rule_check_is_grouped_and_leaves_libraries_out(show):
@@ -310,36 +330,87 @@ def test_the_board_is_compared_by_its_connections_not_by_names():
     assert board_differences(parts, _board(_on_board("U1", "SO", *chip), good)) == []
 
 
-@pytest.mark.parametrize(
-    ("resistor", "chip", "expected"),
-    [
-        (None, ["VIN", "GND"], ["R1 isn't on the board"]),
-        (["GND", "VIN"], ["VIN", "GND"], ["U1.1 is on VIN on the board, not on VIN"]),
-        (["VIN", "GND"], ["VIN"], ["U1 has no pad 2 on the board"]),
-        (["VIN", ""], ["VIN", "GND"], ["R1.2 is open on the board, not on GND"]),
-        (["GND", "GND"], ["GND", "GND"], ["VIN and GND are one net on the board"]),
-    ],
-)
-def test_what_the_board_has_otherwise(resistor, chip, expected):
-    parts = parse_netlist(
-        _netlist(
-            _chip({"1": "VIN", "2": "GND"}),
-            _resistor("R1", "1k", "VIN", "GND", footprint="Lib:R"),
+def _placed(marks="", **parts):
+    """A board with these parts, each with the nets of its pads 1, 2 and so on."""
+    return _board(
+        *(
+            _on_board(
+                "" if reference == "nameless" else reference,
+                "Lib:SO" if reference.startswith("U") else "Lib:R",
+                *(_pad(str(number), net) for number, net in enumerate(nets, 1)),
+                f"(attr smd {marks})" if reference == "R9" else "",
+            )
+            for reference, nets in parts.items()
         )
     )
-    board = [_on_board("U1", "Lib:SO", *(_pad(str(n), net) for n, net in enumerate(chip, 1)))]
-    if resistor:
-        board.append(
-            _on_board("R1", "Lib:R", *(_pad(str(n), net) for n, net in enumerate(resistor, 1)))
+
+
+@pytest.mark.parametrize(
+    ("board", "expected"),
+    [
+        ({}, []),
+        ({"R1": None}, ["R1 isn't on the board"]),
+        ({"U1": ["VIN"]}, ["U1 has no pad 2 on the board"]),
+        ({"R1": ["VIN", ""]}, ["R1.2 is open on the board, not on GND"]),
+        ({"R1": ["VIN", "OLD"]}, ["R1.2 is open on the board, not on GND"]),
+        (
+            {"R1": ["GND", "VIN"]},
+            ["R1.1 is on GND on the board, not on VIN", "R1.2 is on VIN on the board, not on GND"],
+        ),
+        (
+            {"U1": ["GND", "GND"], "R1": ["GND", "GND"], "R2": ["GND", "GND"]},
+            ["VIN and GND are one net on the board"],
+        ),
+        (
+            {"U1": ["VIN", ""], "R1": ["VIN", ""], "R2": ["VIN", ""]},
+            ["U1.2, R1.2 and R2.2 are open on the board, not on GND"],
+        ),
+        (
+            {"U1": ["VIN", "GND", "VIN"]},
+            ["U1.3 is on VIN on the board, but open in the schematic"],
+        ),
+        ({"R9": ["VIN", "GND"]}, ["only on the board: R9"]),
+        ({"R9": ["VIN", "GND"], "marks": "board_only"}, []),
+        ({"R9": ["", "OLD"]}, []),
+        ({"nameless": ["GND"]}, ["only on the board: a part without a reference"]),
+    ],
+)
+def test_what_the_board_has_otherwise(board, expected):
+    chip = _chip({"1": "VIN", "2": "GND", "3": "unconnected-(U1-P3X-Pad3)"})
+    small = (_resistor(name, "1k", "VIN", "GND", footprint="Lib:R") for name in ("R1", "R2"))
+    parts = {"U1": ["VIN", "GND", ""], "R1": ["VIN", "GND"], "R2": ["VIN", "GND"], **board}
+    parts = {name: nets for name, nets in parts.items() if nets is not None}
+    assert board_differences(parse_netlist(_netlist(chip, *small)), _placed(**parts)) == expected
+
+
+def test_a_new_connection_without_a_name_is_missing_on_the_board():
+    ends = [("R1", "Net-(R1-Pad1)", "A"), ("R2", "Net-(R1-Pad1)", "A")]
+    parts = parse_netlist(_netlist(*(_resistor(name, "1k", *nets) for name, *nets in ends)))
+    board = _placed(R1=["", "A"], R2=["Net-(R2-Pad1)", "A"])
+    assert board_differences(parts, board) == ["R1.1 and R2.1 are open on the board, not joined"]
+    ends = [("R1", "Net-(R1-Pad1)", "A"), ("R2", "Net-(R1-Pad1)", "A"), ("R3", "Net-(R1-Pad1)", "")]
+    parts = parse_netlist(_netlist(*(_resistor(name, "1k", *nets) for name, *nets in ends)))
+    board = _placed(R1=["Net-(R1-Pad1)", "A"], R2=["Net-(R1-Pad1)", "A"], R3=["", ""])
+    assert board_differences(parts, board) == ["R3.1 is open on the board, not with R1.1"]
+
+
+def test_a_part_without_a_footprint_cannot_be_on_the_board():
+    parts = parse_netlist(
+        _netlist(
+            _chip({"1": "A", "2": "B"}), _resistor("R1", "1k", "A", "B"), _part("X1", "", {}, {})
         )
-    found = board_differences(parts, _board(*board))
-    if resistor == ["GND", "VIN"]:
-        assert found == [
-            "R1.1 is on GND on the board, not on VIN",
-            "R1.2 is on VIN on the board, not on GND",
-        ]
-    else:
-        assert found == expected
+    )
+    assert board_differences(parts, _placed(U1=["A", "B"])) == [
+        "R1 isn't on the board, because it has no footprint"
+    ]
+
+
+def test_open_pins_in_one_place_are_open_on_the_board_too():
+    """KiCad puts pins that lie on each other on one net, also if nothing else is on it."""
+    net = "unconnected-(U1-NC-Pad1)"
+    parts = parse_netlist(_netlist(_chip({"1": net, "2": net, "3": "A"}), _chip({"1": "A"}, "U2")))
+    assert [pin.net for pin in parts.parts["U1"].pins] == ["", "", "A"]
+    assert board_differences(parts, _placed(U1=[net, net, "A"], U2=["A"])) == []
 
 
 def test_another_footprint_and_an_empty_board():
@@ -351,6 +422,149 @@ def test_another_footprint_and_an_empty_board():
     assert board_differences(parts, _board(_on_board("H1", "Lib:Hole"))) is None
 
 
+def test_a_pin_number_can_be_on_several_nets(show):
+    """KiCad allows that, and a board can have a pad with this number for each of them."""
+    twice = [_chip({"1": net, "2": "GND"}) for net in ("A", "B")]
+    others = [_resistor("R1", "1k", "A", "GND"), _resistor("R2", "1k", "B", "GND")]
+    report = show(*twice, *others)
+    assert _lines(report, "U1") == (
+        "1 P1X = A: R1 1k > GND",
+        "1 P1X = B: R2 1k > GND",
+        "2 P2X = GND",
+    )
+    small = [_on_board("R1", "Lib:R", _pad("1", "A"), _pad("2", "GND"))]
+    small += [_on_board("R2", "Lib:R", _pad("1", "B"), _pad("2", "GND"))]
+
+    def differences(*nets):
+        chip = _on_board("U1", "Lib:SO", *(_pad("1", net) for net in nets), _pad("2", "GND"))
+        return board_differences(parse_netlist(_netlist(*twice, *others)), _board(chip, *small))
+
+    assert differences("A", "B") == []
+    assert differences("A") == ["R2.1 is open on the board, not on B"]
+
+
+def test_a_pin_number_is_connected_if_one_of_its_pins_is(show):
+    nets = ("unconnected-(U1-P1X-Pad1)", "A")
+    report = show(
+        *(_chip({"1": net, "2": "GND"}) for net in nets), _resistor("R1", "1k", "A", "GND")
+    )
+    assert _lines(report, "U1") == ("1 P1X = A: R1 1k > GND", "2 P2X = GND")
+
+
+def test_pins_without_a_number_are_told_apart_by_their_names(show):
+    chips = [_chip({"": net, "2": "GND"}, "U1", {"": name, "2": "G"}) for name, net in ("AX", "BY")]
+    assert _lines(show(*chips, _resistor("R1", "1k", "X", "Y")), "U1") == (
+        "2 G = GND",
+        "A = X: R1 1k > Y",
+        "B = Y: R1 1k > X",
+    )
+
+
+def test_a_name_is_only_left_out_if_it_says_no_more_than_the_number(show):
+    pins = {"1": "A1", "2": "2", "3": "Pin_3", "4": "~", "5": "4", "6": "D0"}
+    report = show(_chip(dict.fromkeys(pins, "A"), "U1", pins))
+    assert _lines(report, "U1") == ("1 A1, 2, 3, 4, 5 4, 6 D0 = A: nothing else",)
+
+
+def test_a_pin_has_the_name_and_type_of_its_own_symbol():
+    """KiCad lists the pins of each symbol once, also if two sheets have different versions."""
+    written = _netlist(_chip({"1": "A"}, "U1", {"1": "EN/input", "2": "NC/no_connect"}))
+    assert written.count('name="EN" type="input"') == 1
+    parts = parse_netlist(written.replace('name="EN" type="input"', 'name="VO" type="output"'))
+    assert [(pin.name, pin.kind) for pin in parts.parts["U1"].pins] == [
+        ("EN", "input"),
+        ("NC", "no_connect"),
+    ]
+
+
+def test_only_kicads_own_mark_says_that_a_part_is_not_fitted():
+    """A field that somebody called "dnp" has a value, and KiCad's mark has none."""
+    written = _netlist(_chip({"1": "A"}, marks=["dnp"]))
+    assert not parse_netlist(written).parts["U1"].fitted
+    assert parse_netlist(written.replace('"dnp"', '"dnp" value="no"')).parts["U1"].fitted
+
+
+def test_two_nets_with_the_same_name_stay_apart():
+    written = _netlist(_chip({"1": "A", "2": "B"}))
+    nets = parse_netlist(written.replace('<net name="B">', '<net name="A" code="7">')).nets
+    assert {name: [pin.number for _part, pin in places] for name, places in nets.items()} == {
+        "A": ["1"],
+        "A (7)": ["2"],
+    }
+
+
+def test_a_character_that_xml_forbids_is_left_out():
+    written = _netlist(_chip({"1": "A"})).replace("CHIP</value>", "CH\x0bIP</value>")
+    assert parse_netlist(written).parts["U1"].value == "CHIP"
+
+
+def test_parts_with_the_same_reference_are_left_out_and_named(show):
+    """KiCad has them as one part in its netlist, with the pins of all of them."""
+    parts = (_chip({"1": "A", "2": "GND"}), _resistor("R1", "1k", "A", "GND"))
+    report = show(*parts, doubled={"R1": 2, "R7": 3})
+    assert report.facts[0] == "3 parts on 1 sheet."
+    assert report.facts[1].startswith("These references stand for several parts: R1. ")
+    assert _lines(report, "U1") == ("1 P1X = A: R1.1", "2 P2X = GND")
+    assert not any("R1 1k" in line for block in report.blocks for line in block.lines)
+    assert show(*parts, wanted=["U1"], doubled={"R1": 2}).text().startswith("3 parts on 1 sheet.")
+    assert circuit_data(report)["remarks"] == [report.facts[1]]
+    with pytest.raises(ValueError, match="2 parts are called R1; annotate the schematic first"):
+        show(*parts, wanted=["R1"], doubled={"R1": 2})
+
+
+def test_pins_that_kicads_netlist_leaves_out_are_named(show):
+    """Then it lost a net, or a unit of the part isn't placed."""
+
+    def lost(*units):
+        pins = ("".join(f'<pin num="{number}"/>' for number in unit) for unit in units)
+        listed = "".join(f"<unit><pins>{numbers}</pins></unit>" for numbers in pins)
+        component, *others = _chip({"1": "A", "2": "GND"})
+        return component.replace("</comp>", f"<units>{listed}</units></comp>"), *others
+
+    for units in (["12"], ["1", "2"], ["12", "34"]):
+        assert parse_netlist(_netlist(lost(*units))).lost == ()
+    assert parse_netlist(_netlist(lost("13", "2", "45"))).lost == ("U1.3",)
+    assert parse_netlist(_netlist(lost("34"))).lost == ("U1.3", "U1.4")
+    assert show(lost("1234")).facts[1] == (
+        "KiCad's netlist doesn't mention 2 pins, so what is open here may be connected: U1.3, U1.4."
+    )
+
+
+def test_a_sheet_inside_another_project_is_only_a_part_of_it(show, tmp_path):
+    link = '(sheet (property "Sheetfile" "board.kicad_sch"))'
+    (tmp_path / "main.kicad_sch").write_text(f"(kicad_sch (version 20250114) (lib_symbols) {link})")
+    (tmp_path / "main.kicad_pro").write_text("{}")
+    report = show(_chip({"1": "A"}))
+    assert "This is only part of the project: board.kicad_sch isn't" in " ".join(report.facts)
+
+
+def test_kicad_gets_the_project_file_under_the_name_of_the_root_sheet(tmp_path, monkeypatch):
+    """``kicad-cli`` takes no other one, and it loses nets if the identifiers of the two differ."""
+    given = {}
+
+    def run_all(program, runs):
+        assert program == Path("kicad-cli")
+        written = Path(runs[0][runs[0].index("-o") + 1])
+        given.update({file.name: file.read_text() for file in Path(runs[0][-1]).parent.iterdir()})
+        written.write_text(_netlist(_chip({"1": "A"})))
+        return ["", ""]
+
+    monkeypatch.setattr(netlist, "kicad_program", lambda: Path("kicad-cli"))
+    monkeypatch.setattr(netlist, "_run_all", run_all)
+    listed = "10000000-0000-4000-8000-000000000001"
+    project = {"schematic": {"top_level_sheets": [{"filename": "main.kicad_sch", "uuid": listed}]}}
+    (tmp_path / "board.kicad_pro").write_text(json.dumps(project))
+    root = tmp_path / "main.kicad_sch"
+    text = '(kicad_sch (version 20250114) (uuid "{}") (lib_symbols))'
+    root.write_text(text.format("20000000-0000-4000-8000-000000000002"))
+    assert [*describe_circuit(root).netlist.parts] == ["U1"]
+    assert given == {"main.kicad_sch": text.format(listed), "main.kicad_pro": json.dumps(project)}
+    project["schematic"]["top_level_sheets"][0]["uuid"] = "00000000-0000-0000-0000-000000000000"
+    (tmp_path / "board.kicad_pro").write_text(json.dumps(project))
+    describe_circuit(root)
+    assert given["main.kicad_sch"] == root.read_text()
+
+
 def test_an_escaped_slash_in_a_net_name_is_the_same_net():
     parts = parse_netlist(_netlist(_chip({"1": "A{slash}B", "2": "GND"})))
     assert "A/B" in parts.nets
@@ -358,17 +572,23 @@ def test_an_escaped_slash_in_a_net_name_is_the_same_net():
     assert board_differences(parts, board) == []
 
 
-def test_the_answer_of_the_server_is_the_text_and_long_ones_are_cut(show, tmp_path, monkeypatch):
-    whole = show(_chip({"1": "A", "2": "GND"}), _resistor("R1", "1k", "A", "B")).text()
+def test_the_server_names_what_makes_its_answer_too_long(show, tmp_path, monkeypatch):
+    chips = [_chip({"1": "A", "2": "+5V"}, f"U{number}") for number in (1, 2, 3)]
+    whole = show(*chips, _resistor("R1", "1k", "B", "C")).text()
     root = str(tmp_path / "board.kicad_sch")
     assert server.circuit(root) == whole
     assert server.circuit(root, ["U1"]).startswith("U1 CHIP, SO")
-    monkeypatch.setattr(server, "LONGEST_CIRCUIT", len(whole) - 1)
+    monkeypatch.setattr(server, "LONGEST_CIRCUIT", whole.index("U2 CHIP"))
     first, _break, last = server.circuit(root).rpartition("\n")
-    assert whole.startswith(first) and len(first) < len(whole)
+    assert whole.startswith(first) and first.endswith("2 P2X = +5V")
     assert last == (
-        'This is only the first part of a long answer. Ask for the others with "parts".'
+        "Left out, because the answer would be too long: U2, U3, +5V, R1."
+        ' Ask for what you need of it with "parts".'
     )
+    monkeypatch.setattr(server, "LONGEST_CIRCUIT", len(whole) - 1)
+    assert "too long: R1. " in server.circuit(root)
+    monkeypatch.setattr(server, "LONGEST_CIRCUIT", len(whole))
+    assert server.circuit(root) == whole
 
 
 def test_without_kicad_the_reason_is_named(tmp_path, monkeypatch):

@@ -162,21 +162,15 @@ def circuit(project: str, parts: list[str] | None = None) -> str:
     capacitors to GND, the cathode of D1, whose other end is on +BATT, and pin 3 of U2. If a pin
     is on a supply, only the supply is named, and what else is on it comes at the end. A note in
     brackets says which symbol or footprint isn't exactly KiCad's own, so check those pins first.
-    "parts" limits the answer to some references, such as ["U6", "Q1"].
+    "parts" limits the answer to some parts and nets, such as ["U6", "Q1", "+3V3"].
     """
     with _one_at_a_time:
         try:
-            text = describe_circuit(_root(project), parts or ()).text()
+            return describe_circuit(_root(project), parts or ()).text(LONGEST_CIRCUIT)
         except (OSError, RuntimeError, ValueError) as error:
             raise ToolError(str(error)) from error
         finally:
             forget_parsed()
-    if len(text) <= LONGEST_CIRCUIT:
-        return text
-    return (
-        f"{text[:LONGEST_CIRCUIT].rpartition(chr(10))[0]}\n"
-        'This is only the first part of a long answer. Ask for the others with "parts".'
-    )
 
 
 def prepare_audit(project: str) -> Data:

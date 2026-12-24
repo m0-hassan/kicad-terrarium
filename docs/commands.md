@@ -73,11 +73,13 @@ U6 MP1584EN, SOIC-8_3.9x4.9mm_P1.27mm (symbol MP1584EN:MP1584EN)
 - A note in brackets says that the symbol or the footprint isn't exactly KiCad's own.
 - Long nets such as the supplies come at the end, each with everything on it. A net has the name of
   its label. If two nets have the same one, the name of the sheet comes before it.
+- KiCad's netlist mixes up parts that have the same reference, so kt names them and leaves them out
+  until you annotate the schematic.
 
 Above the parts are the results of KiCad's own rule check (ERC), what is different on the board, and
-the texts on the sheets. `kt circuit . U6 L1` shows only these two parts. This is the one command
-that needs KiCad itself, because only KiCad knows for certain which wires belong together. It gets a
-temporary copy, so your project stays as it is.
+the texts on the sheets. `kt circuit . U6 L1` shows only these two parts, and `kt circuit . +5V` what
+is on this net. This is the one command that needs KiCad itself, because only KiCad knows for certain
+which wires belong together. It gets a temporary copy, so your project stays as it is.
 
 ## Can `audit` be wrong?
 

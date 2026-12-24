@@ -9,6 +9,7 @@ KiCad's reader, ``sch_io_kicad_sexpr_parser.cpp``.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -179,6 +180,28 @@ def _reference(placement: Node, places: Collection[str]) -> str:
         if path.text() in places
     ]
     return shown if shown in here or not here else here[0]
+
+
+def doubled_references(sheets: Mapping[Path, str], places: Places) -> dict[str, int]:
+    """The references that several parts have, each with the number of these parts.
+
+    The units of one part share a reference too, but each of them has a number of its own.
+    """
+    uses: Counter[tuple[str, str]] = Counter()
+    for sheet, text in sheets.items():
+        for placement in read_schematic(text).all("symbol"):
+            unit = placement.value_of("unit") or "1"
+            here = [
+                (path.value_of("reference") or "?", path.value_of("unit") or unit)
+                for path in _instance_paths(placement)
+                if path.text() in places.get(sheet, ())
+            ]
+            uses.update(here or [(_fields(placement).get("reference", "?"), unit)])
+    found: dict[str, int] = {}
+    for (reference, _unit), count in uses.items():
+        if count > 1 and not reference.startswith("#"):
+            found[reference] = max(count, found.get(reference, 0))
+    return found
 
 
 def _own_footprints(placement: Node) -> Iterator[Word]:
