@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -22,6 +23,7 @@ from kicad_terrarium.core.sexpr import SExprError
 ReadText = Callable[[Path], str]
 
 _EARLIER = re.compile(r"back.?up|archive|history|(?<![a-z])(?:old|draft)s?(?![a-z])", re.IGNORECASE)
+_MOST_FOLDERS = 300
 
 
 class ProjectError(ValueError):
@@ -211,15 +213,66 @@ def require_own_root(root: Path) -> ProjectRoot:
     return ProjectRoot(sheet, project_file, tuple(notes))
 
 
-def find_root(path: Path) -> Path:
-    """The root sheet meant by a project folder, a project file, or a sheet."""
+def find_root(path: Path, called: str = "") -> Path:
+    """The root sheet meant by a project folder, a project file, or a sheet.
+
+    ``called`` is what an error message calls the folder instead of its path.
+    """
     if not path.is_dir():
         return root_sheet_of(path) if path.suffix == ".kicad_pro" else path
-    sheets = [root_sheet_of(project_file) for project_file in sorted(path.glob("*.kicad_pro"))]
-    roots = [sheet for sheet in sheets if sheet.is_file()]
+    projects = sorted(path.glob("*.kicad_pro"))
+    roots = [sheet for sheet in map(root_sheet_of, projects) if sheet.is_file()]
     if len(roots) != 1:
-        raise ProjectError(f"{path} does not contain exactly one KiCad project")
+        raise ProjectError(_why_not_one(path, called or str(path), projects, len(roots)))
     return roots[0]
+
+
+def _why_not_one(folder: Path, called: str, projects: list[Path], sheets: int) -> str:
+    """Why a folder doesn't stand for one project, and what there is instead."""
+    if sheets:
+        names = _some([Path(project.name) for project in projects])
+        return f"{called} has {len(projects)} KiCad projects, so name one: {names}"
+    if projects:
+        sheet = root_sheet_of(projects[0]).name
+        return f"{projects[0].name} has no schematic, kt looked for {sheet} beside it"
+    if any(folder.glob("*.kicad_sch")):
+        return f"{called} has schematics but no .kicad_pro, so name the top schematic"
+    below = [path.relative_to(folder) for path in _projects_below(folder)]
+    if below:
+        there = "there is" if len(below) == 1 else "there are"
+        return f"{called} has no KiCad project itself, but {there} {_some(below)}"
+    return f"{called} has no KiCad project"
+
+
+def _some(projects: list[Path]) -> str:
+    names = [project.as_posix() for project in projects]
+    more = f" and {len(names) - 4} more" if len(names) > 5 else ""
+    return ", ".join(names[:4] if more else names) + more
+
+
+def _projects_below(folder: Path) -> list[Path]:
+    """The projects in the folders below this one, the nearest first.
+
+    It's a short look for somebody who is one folder too high. From the home folder it would
+    go through everything that people have, and macOS would ask them about each part of that.
+    """
+    home = Path.home()
+    if folder == home or folder in home.parents:
+        return []
+    found: list[Path] = []
+    waiting = deque([folder])
+    for _ in range(_MOST_FOLDERS):
+        if not waiting:
+            break
+        with suppress(OSError):
+            entries = sorted(waiting.popleft().iterdir())
+            found += [path for path in entries if path.suffix == ".kicad_pro"]
+            waiting += [
+                path
+                for path in entries
+                if not is_side_copy(path.name) and path.is_dir() and not path.is_symlink()
+            ]
+    return [path for path in found if not is_side_copy(path.name)]
 
 
 def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:

@@ -27,7 +27,6 @@ from kicad_terrarium.core.config import (
 )
 from kicad_terrarium.core.io import MutationError, OperationPlan, PlannedChange, home_path
 from kicad_terrarium.core.project import (
-    ProjectError,
     find_root,
     locate_root,
     project_file_of,
@@ -160,19 +159,16 @@ def load_user_config(*, allow_relative: bool = False) -> Config:
     return config
 
 
-def _root_sheet(value: Path | None) -> Path:
-    try:
-        return find_root(full_home(value) if value is not None else Path.cwd())
-    except ProjectError as error:
-        if value is not None:
-            fail(str(error))
-        fail("give a root .kicad_sch, or run inside a directory with one KiCad project")
+def find_sheet(value: Path | None) -> Path:
+    """The root sheet of the project that is named, or of the one here."""
+    here = "this folder" if value is None else ""
+    return find_root(full_home(value) if value is not None else Path.cwd(), here)
 
 
 def resolve_root(value: Path | None, *, writing: bool = False) -> Path:
     """The sheet to work on. ``writing`` also checks that kt may change its project."""
-    sheet = _root_sheet(value)
     with fail_on_error():
+        sheet = find_sheet(value)
         return require_own_root(sheet).sheet if writing else locate_root(sheet)
 
 

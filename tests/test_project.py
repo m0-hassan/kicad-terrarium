@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from kicad_terrarium.core.audit import audit_project
@@ -180,3 +182,56 @@ def test_a_sheet_that_is_a_link_is_refused_but_a_linked_folder_is_fine(workspace
     (lone / "board.kicad_sch").symlink_to(workspace.root)
     with pytest.raises(ProjectError, match="is a link to"):
         locate_root(lone / "board.kicad_sch")
+
+
+def _projects(folder, *names):
+    for name in names:
+        path = folder / f"{name}.kicad_pro"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}")
+        path.with_suffix(".kicad_sch").write_text("(kicad_sch)")
+
+
+@pytest.mark.parametrize(
+    ("projects", "message"),
+    [
+        ([], "{} has no KiCad project"),
+        (["hw/a"], "{} has no KiCad project itself, but there is hw/a.kicad_pro"),
+        (["b/c/d", "a"], "a.kicad_sch"),
+        (["a", "b"], "{} has 2 KiCad projects, so name one: a.kicad_pro, b.kicad_pro"),
+        (
+            ["z/y/deep", *(f"{letter}/x" for letter in "abcdef"), "a-backups/x", ".git/x"],
+            "{} has no KiCad project itself, but there are a/x.kicad_pro, b/x.kicad_pro, "
+            "c/x.kicad_pro, d/x.kicad_pro and 3 more",
+        ),
+    ],
+)
+def test_a_folder_that_is_no_project_says_what_is_there(tmp_path, projects, message):
+    folder = tmp_path / "here"
+    folder.mkdir()
+    _projects(folder, *projects)
+    if message.endswith(".kicad_sch"):
+        assert find_root(folder) == folder / message
+        return
+    for called, name in (("", str(folder)), ("this folder", "this folder")):
+        with pytest.raises(ProjectError) as error:
+            find_root(folder, called)
+        assert str(error.value) == message.format(name)
+
+
+def test_a_folder_with_only_half_a_project_says_which_half(tmp_path):
+    (tmp_path / "main.kicad_sch").write_text("(kicad_sch)")
+    with pytest.raises(ProjectError, match="has schematics but no .kicad_pro, so name the top"):
+        find_root(tmp_path)
+    (tmp_path / "main.kicad_sch").unlink()
+    (tmp_path / "main.kicad_pro").write_text("{}")
+    with pytest.raises(ProjectError, match="main.kicad_pro has no schematic, kt looked for main"):
+        find_root(tmp_path)
+
+
+def test_kt_never_looks_through_the_home_folder(tmp_path, monkeypatch):
+    _projects(tmp_path / "Documents", "private")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    for folder in (tmp_path, tmp_path.parent):
+        with pytest.raises(ProjectError, match="has no KiCad project$"):
+            find_root(folder)
