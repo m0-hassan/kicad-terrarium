@@ -138,7 +138,7 @@ class ProjectFiles:
                 )
             if links > _MOST_LINKS:
                 raise PathError("missing-path", f"{written} goes through links in a circle")
-            steps = [*target.split("/"), *steps]
+            steps = [*Path(target).parts, *steps]
         return current
 
     def find_written(self, written: str, *starts: Path) -> Path:

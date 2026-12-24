@@ -36,6 +36,7 @@ from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
 from kicad_terrarium.core.config import CONFIG_PATH, Config, dump_config, relative_paths
 from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.kicad import documents_folder
 from kicad_terrarium.core.library import check_vault, discover_libraries
 from kicad_terrarium.core.sizing import chosen_rules
 from kicad_terrarium.core.workflows import plan_fit
@@ -68,7 +69,7 @@ def _typed(value: str) -> str:
 
 def _ask(saved: Config) -> Config:
     """The settings with the vault and the project folders that the user types."""
-    vault = saved.vault or Path.home() / "Documents/KiCad/libraries"
+    vault = saved.vault or documents_folder() / "KiCad/libraries"
     folder = typer.prompt("Your vault, a folder for the parts that you trust", short_path(vault))
     known = ", ".join(map(short_path, saved.project_roots)) or _NONE
     folders = typer.prompt("The folders with your projects, separated by commas", known)

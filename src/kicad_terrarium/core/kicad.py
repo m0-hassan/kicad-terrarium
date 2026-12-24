@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 from collections.abc import Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
@@ -23,6 +24,9 @@ from kicad_terrarium.core.io import content_digest, home_path, read_utf8
 from kicad_terrarium.core.portable import fill_in
 from kicad_terrarium.core.project import project_file_of, text_variables
 
+if sys.platform == "win32":
+    import winreg
+
 VERSION_VARIABLE = "KICAD_TERRARIUM_KICAD"
 SHARE_VARIABLE = "KICAD_TERRARIUM_SHARE"
 OLDEST_SUPPORTED = 10
@@ -31,6 +35,7 @@ _UNRESOLVED = re.compile(r"\$[{(]([^})]*)[})]")
 _LEGACY = re.compile(r"KICAD.*_(SYMBOL_DIR|FOOTPRINT_DIR|3DMODEL_DIR|3RD_PARTY)")
 _STOCK_VARIABLE = re.compile(r"\$\{KICAD(\d+)_SYMBOL_DIR\}")
 _TABLES = ("sym-lib-table", "fp-lib-table")
+_FOLDERS_OF_WINDOWS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
 _FOLDERS = {
     "SYMBOL_DIR": "symbols",
     "FOOTPRINT_DIR": "footprints",
@@ -149,14 +154,25 @@ def unresolved_variables(path: Path) -> list[str]:
     return _UNRESOLVED.findall(str(path))
 
 
+def documents_folder() -> Path:
+    """The user's folder Documents. On Windows it can be anywhere, and OneDrive moves it."""
+    if sys.platform == "win32":
+        with (
+            suppress(OSError),
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, _FOLDERS_OF_WINDOWS) as folders,
+        ):
+            return Path(os.path.expandvars(winreg.QueryValueEx(folders, "Personal")[0]))
+    return Path.home() / "Documents"
+
+
 def _homes() -> list[_Home]:
     """Settings and data folders of every kind of installation, most usual first."""
     home = Path.home()
     if sys.platform == "darwin":
-        found = [_Home(home / "Library/Preferences/kicad", home / "Documents/KiCad")]
+        found = [_Home(home / "Library/Preferences/kicad", documents_folder() / "KiCad")]
     elif sys.platform == "win32":
         roaming = Path(os.environ.get("APPDATA") or home / "AppData/Roaming")
-        found = [_Home(roaming / "kicad", home / "Documents/KiCad")]
+        found = [_Home(roaming / "kicad", documents_folder() / "KiCad")]
     else:
         config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
         data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")

@@ -14,7 +14,8 @@ import secrets
 import shutil
 import signal
 import stat
-from collections.abc import Iterable, Iterator, Mapping
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from itertools import count
@@ -31,6 +32,7 @@ class MutationError(RuntimeError):
 
 ChangeKind = Literal["write", "delete", "mkdir"]
 _STAGED_NAME = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
+_PAUSES = (0.01, 0.02, 0.05, 0.1, 0.2, 0.4) if os.name == "nt" else ()
 
 
 def home_path(value: str | Path) -> Path:
@@ -183,6 +185,28 @@ def _locked(folders: Iterable[Path]) -> Iterator[bool]:
                 os.close(descriptor)
 
 
+def _when_free(action: Callable[[], None]) -> None:
+    """Replace or delete a file. Windows refuses that while another program has it open.
+
+    A virus scanner or OneDrive only does for a moment, so it's worth another try.
+    """
+    for pause in _PAUSES:
+        try:
+            action()
+        except PermissionError:
+            time.sleep(pause)
+        else:
+            return
+    action()
+
+
+def _remove(file: Path) -> None:
+    """Delete a file that kt made. It may have been made read-only, which Windows protects."""
+    with suppress(OSError):
+        file.chmod(0o600)
+        file.unlink()
+
+
 class _Attempt:
     """One try at applying a plan, with enough memory to undo it.
 
@@ -252,9 +276,9 @@ class _Attempt:
     def commit(self, change: PlannedChange) -> None:
         self.started.append(change)
         if change.kind == "write":
-            os.replace(self.staged[change.path], change.path)
+            _when_free(lambda: os.replace(self.staged[change.path], change.path))
         elif change.kind == "delete":
-            change.path.unlink(missing_ok=True)
+            _when_free(lambda: change.path.unlink(missing_ok=True))
         else:
             self._make_folder(change.path)
 
@@ -269,9 +293,10 @@ class _Attempt:
             saved = f"; the version from before is in {backup.name}" if backup else ""
             raise MutationError(f"another program changed it, so kt left it alone{saved}")
         if original is None:
-            change.path.unlink()
+            _when_free(change.path.unlink)
         else:
-            os.replace(self._write_beside(change.path, original), change.path)
+            staged = self._write_beside(change.path, original)
+            _when_free(lambda: os.replace(staged, change.path))
 
     def undo(self) -> list[str]:
         """Restore every file this attempt touched; report the ones it could not."""
@@ -283,8 +308,7 @@ class _Attempt:
                 problems.append(f"{change.path}: {error}")
                 self.backups.pop(change.path, None)
         for backup in self.backups.values():
-            with suppress(OSError):
-                backup.unlink(missing_ok=True)
+            _remove(backup)
         self.clean_up()
         for folder in reversed(self.folders):
             with suppress(OSError):
@@ -293,8 +317,7 @@ class _Attempt:
 
     def clean_up(self) -> None:
         for path in self.temporary:
-            with suppress(OSError):
-                path.unlink(missing_ok=True)
+            _remove(path)
 
 
 class OperationPlan:

@@ -230,10 +230,14 @@ def test_a_stopped_operation_leaves_no_trace(tmp_path, monkeypatch, stop, where)
     assert not (root / "new").exists()
 
 
-def test_a_failed_replace_leaves_no_temporary_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", [0o644, 0o444])
+def test_a_failed_replace_leaves_no_temporary_file(tmp_path, monkeypatch, mode):
+    """The copies are as read-only as the original, and Windows protects them then."""
     root = tmp_path / "project"
     plan = _two_writes(root)
     before = _files(root)
+    for name in before:
+        (root / name).chmod(mode)
     real_replace = os.replace
     calls: list[Path] = []
 
@@ -247,6 +251,32 @@ def test_a_failed_replace_leaves_no_temporary_file(tmp_path, monkeypatch):
     with pytest.raises(MutationError, match="rolled back"):
         plan.apply()
     assert _files(root) == before
+
+
+@pytest.mark.parametrize(("refusals", "works"), [(2, True), (3, False)])
+def test_a_file_that_another_program_has_open_is_tried_again(
+    tmp_path, monkeypatch, refusals, works
+):
+    """Windows doesn't replace such a file. A virus scanner is through with it in a moment."""
+    root = tmp_path / "project"
+    plan = _two_writes(root)
+    real_replace, tries = os.replace, []
+
+    def refuse(source: Path, destination: Path) -> None:
+        tries.append(destination)
+        if len(tries) <= refusals:
+            raise PermissionError("in use")
+        real_replace(source, destination)
+
+    monkeypatch.setattr("kicad_terrarium.core.io.os.replace", refuse)
+    monkeypatch.setattr("kicad_terrarium.core.io._PAUSES", (0, 0))
+    if works:
+        plan.apply()
+        assert _files(root) == {"a": "a1", "a.bak": "a0", "b": "b1", "b.bak": "b0"}
+    else:
+        with pytest.raises(MutationError, match="rolled back: in use"):
+            plan.apply()
+        assert _files(root) == {"a": "a0", "b": "b0"}
 
 
 def test_rollback_keeps_a_newer_edit_and_says_where_the_old_version_is(tmp_path, monkeypatch):

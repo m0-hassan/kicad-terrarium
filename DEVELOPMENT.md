@@ -173,6 +173,10 @@ could change another project.
 - `Path` recognises a drive letter only on Windows, so `PureWindowsPath` has to answer whether a
   path leads out of the project.
 - `Path` ignores upper and lower case there. To check a spelling, compare text.
+- OneDrive moves the folder `Documents`, where KiCad keeps the libraries from its Plugin and Content
+  Manager. So kt asks Windows for it.
+- Windows doesn't replace a file that another program has open. A virus scanner is through with it in
+  a moment, so kt tries again for about a second.
 - Python for Windows has no `curses`. `browse` opens with the package `windows-curses`, but nobody
   has looked at it in a real Windows terminal, so kt doesn't depend on that package yet.
 
