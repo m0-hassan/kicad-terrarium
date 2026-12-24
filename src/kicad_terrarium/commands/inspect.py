@@ -23,6 +23,7 @@ from kicad_terrarium.core import report
 from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.model_files import MODELS
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
+from kicad_terrarium.core.project import ProjectError, require_own_root
 from kicad_terrarium.core.scan import scan_project
 from kicad_terrarium.core.verify import VerificationReport, verify_project
 from kicad_terrarium.presentation import ATTENTION, GOOD, counted
@@ -89,7 +90,7 @@ def audit(
     if result.symbols:
         checked += f", {result.datasheet_parts or 'none'} of them against a datasheet"
     page.text(f"{checked}.", "dim")
-    _show_steps(page, result.findings, "audit", level, cut)
+    _show_steps(page, project, result.findings, "audit", level, cut)
     page.show()
     emit(report.audit_data(project, result, level), ok=not failed)
     if failed:
@@ -114,7 +115,7 @@ def verify(
     else:
         page.headline(project_name(project), "isn't complete", ATTENTION)
     cut = show_findings(page, result.diagnostics, precise=precise, parts_first=False)
-    _show_steps(page, result.diagnostics, "verify", level, cut)
+    _show_steps(page, project, result.diagnostics, "verify", level, cut)
     page.show()
     emit(report.verify_data(project, result), ok=result.ok)
     if not result.ok:
@@ -133,13 +134,18 @@ def show_counts(page: Layout, result: VerificationReport) -> None:
         page.text("Every library is in the project.", "dim")
     elif result.stock_release is not None:
         stock = f"{result.stock_libraries} of the {counted(libraries, 'library')}"
-        page.text(f"{stock} come with KiCad {result.stock_release}.", "dim")
+        page.text(f"{stock} come with KiCad {result.stock_release.partition('.')[0]}.", "dim")
 
 
 def _show_steps(
-    page: Layout, findings: Iterable[Diagnostic], command: str, level: Level, cut: bool
+    page: Layout,
+    project: Path,
+    findings: Iterable[Diagnostic],
+    command: str,
+    level: Level,
+    cut: bool,
 ) -> None:
-    """The commands that help with what was found."""
+    """The commands that help with what was found. Sealing takes a whole project."""
     option = "" if level is DEFAULT_LEVEL else f" --level {level.value}"
     titles = {title_of(finding) for finding in findings}
     codes = {finding.code for finding in findings if finding.level == "error"}
@@ -152,6 +158,12 @@ def _show_steps(
         steps[f"kt seal{option}"] = "looks for lost parts in the project's own sheets and board"
     elif "unlisted-library" in codes:
         steps[f"kt seal{option}"] = "adds what is there to the table"
+    if steps:
+        try:
+            require_own_root(project)
+        except ProjectError as error:
+            steps.clear()
+            page.text(f"kt seal can't work here: {error}.", "dim")
     if any(item.code == "unassigned-footprint" and item.name[:1] in "RC" for item in findings):
         steps["kt fit"] = "gives resistors and capacitors a footprint"
     if cut:

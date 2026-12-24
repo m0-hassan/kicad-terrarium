@@ -373,6 +373,17 @@ def test_verify_offers_to_list_a_library_that_is_there(workspace):
     assert "kt seal        adds what is there to the table" in result.stdout
 
 
+def test_verify_offers_to_seal_only_a_whole_project(workspace):
+    """For a sheet alone ``kt seal`` would only say that it can't work on it."""
+    workspace.library(workspace.machine / "Mine.kicad_sym", "A")
+    workspace.sheet("Mine:A")
+    assert "kt seal        copies" in runner.invoke(app, ["verify", str(workspace.root)]).stdout
+    workspace.root.with_suffix(".kicad_pro").unlink()
+    result = runner.invoke(app, ["verify", str(workspace.root)])
+    assert result.exit_code == 1 and "missing on other computers" in result.stdout
+    assert "kt seal can't work here: board.kicad_sch has no board.kicad_pro" in result.stdout
+
+
 def test_help_exposes_only_the_focused_command_surface():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
