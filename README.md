@@ -54,10 +54,10 @@ and fix a mistake once for everyone.
 **AI agents are starting to design hardware.** They draw symbols, footprints and 3D models, and
 somebody has to make sure that these are right, open in KiCad, and end up in the repository. That is
 what the MCP server is for. It knows what a healthy hardware project looks like, so your agent
-doesn't have to work that out from megabytes of KiCad files. [In a test with ten
-projects](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves), a
-small model made a project complete in 37 seconds instead of 166, and a large one in 87 instead of
-114.
+doesn't have to work that out from megabytes of KiCad files. [In tests with ten projects
+each](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves), a small
+model made a project complete in a quarter of the time and checked a design in little more than
+half. A large one saved a quarter of the time on both. They found as many mistakes as without kt.
 
 **Libraries are the boring part.** Nobody designs boards to look for a footprint or repair the path
 of a 3D model. With kt you build your own library of parts that you trust, walk through it in the
@@ -115,9 +115,9 @@ kt seal --dry-run         # shows what will change, and where each part comes fr
 kt seal
 ```
 
-The parts that only you have are now in `library/terrarium/`, and the project uses these copies. This
-includes a footprint that you changed on the board, such as a display with its holes moved, so that
-the next update from KiCad's library can't move them back.
+The parts that only you have are now in `library/terrarium/`, and the project uses these copies.
+This includes a footprint that you changed on the board, such as a display with its holes moved, so
+that the next update from KiCad's library can't move them back.
 
 KiCad's own parts stay outside, because everyone who has KiCad has them. But a later KiCad version
 can change or drop them. For an archive, or a product that has to last for years, `kt seal --level
@@ -159,11 +159,12 @@ stays as it is.
 This is a real session, shortened. `kt mcp` gives an agent the checks as tools, and they lead it
 through the work:
 
-1. `prepare_audit` names the parts that need a look into the datasheet. The agent reads it and notes
-   the pins and the package.
-2. `audit` compares the symbol and the footprint with that.
-3. The agent fixes what is wrong and runs `audit` again.
-4. `verify` and `kt seal` make the project complete.
+1. `circuit` shows what every pin leads to. The agent compares that with the datasheets, because kt
+   doesn't judge the connections itself.
+2. `prepare_audit` names the parts that need a closer look. The agent notes their pins and package.
+3. `audit` compares the symbol and the footprint with these notes.
+4. The agent fixes what is wrong and checks again.
+5. `verify` and `kt seal` make the project complete.
 
 The notes stay in the project, so every later `kt audit` compares the parts again, with or without
 an agent.

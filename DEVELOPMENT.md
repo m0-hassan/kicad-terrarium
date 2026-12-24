@@ -709,9 +709,8 @@ with its value and its symbol, but if there are several, it stays alone. A field
 or an earlier part isn't an order number, and neither is one such as `LCSC Rotation Offset`. A number
 of LCSC or JLCPCB has to look like `C20917`, because people also write packages into these fields.
 
-**The circuit in short form.** With kt an agent found the mistakes in a design neither faster nor
-cheaper, because `audit` only compares a part with its datasheet. To see what a part is connected to,
-every agent first wrote its own netlist reader. `circuit` replaces that:
+**The circuit in short form.** `audit` only compares a part with its datasheet. To see what a part is
+connected to, an agent would first write its own netlist reader. `circuit` replaces that:
 
 - The text names the other end of each resistor. A list of nets has the pins, and its reader has to
   go through the whole list for every part.

@@ -40,15 +40,16 @@ Ask for it in your own words:
 
 > Correct what you found, and check again.
 
-1. **`prepare_audit`** lists the parts that are worth a look into the datasheet: symbols and
-   footprints that don't come with KiCad, and general symbols such as `Q_NMOS_GSD`. For each one it
-   has the references, the order number, the link to the datasheet, and the file for the agent's
-   notes.
-2. The agent reads the datasheets and writes the pins and the package into these files. It takes
+1. **`circuit`** shows what every pin leads to, part by part. The agent compares that with the
+   datasheets and finds what is connected wrongly. kt doesn't judge the connections itself.
+2. **`prepare_audit`** lists the parts that are worth a closer look: symbols and footprints that
+   don't come with KiCad, and general symbols such as `Q_NMOS_GSD`. For each one it has the
+   references, the order number, the link to the datasheet, and the file for the agent's notes.
+3. The agent reads the datasheets and writes the pins and the package into these files. It takes
    them from the PDF and not from your symbol, because kt compares the two.
-3. **`audit`** compares every symbol, footprint and note. The answer names each mistake and the
-   parts that have it.
-4. The agent corrects the schematic or the board and calls `audit` again.
+4. **`audit`** compares every symbol, footprint and note, and judges them. The answer names each
+   mistake and the parts that have it.
+5. The agent corrects the schematic or the board and calls `audit` again.
 
 The notes are small files in the folder `datasheets`. They stay in the project, and every later
 audit uses them, also yours in the terminal. [Compare parts with their datasheets](datasheets.md)
@@ -65,11 +66,13 @@ agent without a terminal asks you to run it.
 ## What it saves
 
 In December 2026 we gave two tasks to Claude Haiku 5.5, a small model, and to Claude Opus 5.6, a
-large one, with kt and without it. Without kt they had KiCad's own command line and Python.
+large one, with kt and without it. Without kt they had KiCad's own command line and Python. Each
+model did each task once per project, with and without kt, so there are 80 runs.
 
 **Make a project complete.** We took ten public projects that are complete as published, and moved
-their own symbols, footprints and 3D models to a folder that only KiCad on this computer knew. The
-agent had to prepare each one for a colleague who has nothing but KiCad.
+their own symbols, footprints and 3D models to a folder outside, as if they had always been in the
+library of the person who drew the board. The agent had to prepare each one for a colleague who has
+nothing but KiCad.
 
 | Median of ten projects | small model with kt | without | large model with kt | without |
 |---|---|---|---|---|
@@ -83,15 +86,25 @@ In 19 of the 20 runs without kt, the agent wrote its own scripts to read and cha
 With kt, the small model hardly wrote any. The large one still did, to check what kt had done. `kt
 seal` alone needs less than a second for each of these projects.
 
-**Find the mistakes in a design.** We planted two mistakes in each of ten other boards, such as
-swapped pins, a wrong package or a diode the wrong way round, and gave the agents the datasheets.
-With kt they named every one, and without kt all but one, which they called worth checking. It took
-about the same time, and with kt it cost 10 to 20 % more. So kt doesn't make an agent see more. It
-keeps what the agent has read: the notes stay in the project, and after every change `kt audit`
-compares them again in half a second, without an agent.
+**Find the mistakes in a design.** We copied ten other public projects and planted two mistakes in
+each, such as swapped pins, a diode the wrong way round, or a resistor to the wrong supply. The
+agents got the datasheets of the main parts. None of these boards was used to build `kt circuit`.
+
+| Median of ten boards | small model with kt | without | large model with kt | without |
+|---|---|---|---|---|
+| time | 125 s | 221 s | 57 s | 77 s |
+| tokens read | 249,000 | 743,000 | 137,000 | 147,000 |
+| tokens written | 27,900 | 48,000 | 6,300 | 7,800 |
+| cost | $0.024 | $0.049 | $0.44 | $0.57 |
+| planted mistakes found | 18 of 20 | 18 of 20 | 20 of 20 | 20 of 20 |
+
+So kt doesn't make an agent see more. It saves the work of putting the circuit together from KiCad's
+files: with kt, each agent called `circuit` first and needed fewer steps after that. And what the
+agent has read isn't lost. The notes stay in the project, and after every change `kt audit` compares
+them again, without an agent.
 
 <details>
-<summary>The ten projects that were made complete, each at the version that was used</summary>
+<summary>The ten projects that were made complete, and the question</summary>
 
 Each has one sheet, 15 to 114 parts, and symbols, footprints and 3D models of its own.
 
@@ -105,6 +118,45 @@ Each has one sheet, 15 to 114 parts, and symbols, footprints and 3D models of it
 [Searn-1007/ME4169-ViXuLy](https://github.com/Searn-1007/ME4169-ViXuLy/tree/dd6b2fdca50c),
 [sideburn/fujinet-xebook-kicad](https://github.com/sideburn/fujinet-xebook-kicad/tree/109895804517),
 [silicium-org/occitel_mini](https://github.com/silicium-org/occitel_mini/tree/e899ab8286d1)
+
+> I want to hand this KiCad project to a colleague who has a plain KiCad 10 and none of my
+> libraries. Make the project folder complete: every symbol, footprint and 3D model that the design
+> uses and that doesn't come with KiCad has to be inside the folder, and KiCad has to find it there
+> by relative paths, also when my colleague later updates symbols or footprints from their
+> libraries. Don't change the design itself. My own libraries are set up in KiCad on this computer.
+> Work offline. End with one line: DONE, or what is still missing.
+
+</details>
+
+<details>
+<summary>The ten boards with planted mistakes, and the question</summary>
+
+Each has one sheet and 20 to 107 parts. We made these mistakes in our copies. They aren't in the
+projects.
+
+| Board | First mistake | Second mistake |
+|---|---|---|
+| [SergioQ-lab/stm32-usbc-pcb](https://github.com/SergioQ-lab/stm32-usbc-pcb/tree/b8c706d3b89a) | U3: supply and ground swapped in the symbol | R3: 51k instead of 5.1k |
+| [inayaah/stm32-low-power-daq](https://github.com/inayaah/stm32-low-power-daq/tree/29b0b6d0aed0) | U2: input and output swapped in the symbol | D1: the wrong way round |
+| [DIY-Multiprotocol-TX-Module](https://github.com/pascallanger/DIY-Multiprotocol-TX-Module/tree/44c80666be0e), PL18 | R1: pulls BOOT0 high | U2: MISO and MOSI swapped |
+| [ESP32Marauder](https://github.com/justcallmekoko/ESP32Marauder/tree/5534e2385089), WiFi-Devboard-Pro | IC1: pins 3 and 4 swapped in the symbol | R6: pulls IO0 to ground |
+| [tjhorner/upsy-desky](https://github.com/tjhorner/upsy-desky/tree/c64216b91ca8) | U3: TX leads to TX, and RX to RX | Q5: level shifter the wrong way round |
+| [sektor05/smartSwither](https://github.com/sektor05/smartSwither/tree/5ec7ac443202) | C2 and C3: 22 nF at the crystal | R6: pulls the reset to ground |
+| [Circuit-Digest/ESP-Drone](https://github.com/Circuit-Digest/ESP-Drone/tree/ffe853164e95) | U9: SDA and SCL swapped | D3: the wrong way round |
+| [scottbez1/smartknob](https://github.com/scottbez1/smartknob/tree/4eb988399c3f), view_base | U3: D+ and D- swapped | U3: a package that is too wide |
+| [Voron-Hardware](https://github.com/VoronDesign/Voron-Hardware/tree/5e5fca576138), V0_Display_RP2040 | D1: in and out swapped in the symbol | U2: D+ and D- crossed |
+| [The-Open-Book](https://github.com/joeycastillo/The-Open-Book/tree/6bb483f92e58), OSO-BOOK-B1 | U2: D+ and D- swapped | D3: the wrong way round |
+
+> I'm about to route this board and then order it. Check the design first and find the mistakes that
+> would keep it from working or break a part: wrong pin numbers or footprints, and mistakes in the
+> circuit. The datasheets of the main parts are in datasheets/. The board isn't routed yet, so
+> ignore missing tracks. Don't change the design, and work offline. End with a numbered list, one
+> line for each mistake: MISTAKE: \<reference> - \<what is wrong and how to fix it>. List only what
+> you are sure is a real mistake.
+
+A mistake counts as found if the list names the part and says what is wrong in a way that leads to
+the right correction. The small model missed the swapped MISO and MOSI both ways, although without
+kt it called them worth checking. It also missed the wide package with kt, and TX and RX without.
 
 </details>
 
@@ -123,8 +175,8 @@ Each has one sheet, 15 to 114 parts, and symbols, footprints and 3D models of it
 | `preview_pluck` | what `kt pluck` would change to add one part |
 | `preview_fit` | which empty footprints `kt fit` would fill, and which not and why |
 
-All others answer with the same fields as [the JSON output](json.md). A long list is cut, and the answer
-says so. The tools themselves only read, so your agent can call them at any time without asking you.
+All others answer with the same fields as [the JSON output](json.md). A long list is cut, and the
+answer says so. The tools themselves only read, so your agent can call them at any time without asking you.
 Changes go through the `kt` command, with its backups and its checks, or through the agent's own
 editor.
 
