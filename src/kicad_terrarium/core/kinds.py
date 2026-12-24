@@ -8,6 +8,8 @@ from pathlib import Path
 
 from kicad_terrarium.core.fingerprints import fingerprints_in_sheet, fingerprints_on_board
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
+from kicad_terrarium.core.portable import existing_spelling
+from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.stock import StockKind
 
 
@@ -31,6 +33,20 @@ class LibraryKind:
     sealed_mode: str
     home: str
     copies: Callable[[str, str], set[str]]
+
+    def named(self, nickname: str, project_dir: Path) -> list[Path]:
+        """The user's own libraries in a project folder that have this name.
+
+        KiCad takes any folder with footprints as a library, so one without the usual ending
+        counts if there is none that has it.
+        """
+        managed = existing_spelling(project_dir, project_dir / TERRARIUM_LIBRARY_DIRECTORY)
+        entries = [path for path in own_entries(project_dir) if not path.is_relative_to(managed)]
+        names = {f"{nickname}{suffix}" for suffix in (self.suffix, self.unpacked_suffix)}
+        found = [path for path in entries if path.name in names]
+        if found or not self.is_folder:
+            return found
+        return [path for path in entries if path.name == nickname and any(path.glob("*.kicad_mod"))]
 
 
 SYMBOLS = LibraryKind(

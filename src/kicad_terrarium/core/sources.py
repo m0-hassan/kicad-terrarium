@@ -17,7 +17,6 @@ from kicad_terrarium.core.io import OperationPlan, refuse_link
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import LibraryKind
 from kicad_terrarium.core.managed import (
-    TERRARIUM_LIBRARY_DIRECTORY,
     TERRARIUM_LIBRARY_PREFIX,
     is_terrarium_managed,
     managed_description,
@@ -30,7 +29,6 @@ from kicad_terrarium.core.portable import (
     are_twins,
     existing_spelling,
 )
-from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.resolve import (
     project_rows,
     resolve_library_details,
@@ -301,18 +299,10 @@ class SourceTables:
         return library is not None and stock.always_has(self.kind.stock, library, names)
 
     def _unregistered(self, nickname: str) -> Path | None:
-        """The project's only library file with this name, which no table mentions."""
+        """The project's only library with this name, which no table mentions."""
         if nickname.startswith(TERRARIUM_LIBRARY_PREFIX):
             return None
-        names = {f"{nickname}{suffix}" for suffix in (self.kind.suffix, self.kind.unpacked_suffix)}
-        managed = existing_spelling(
-            self.project_dir, self.project_dir / TERRARIUM_LIBRARY_DIRECTORY
-        )
-        found = [
-            path
-            for path in own_entries(self.project_dir)
-            if path.name in names and not path.is_relative_to(managed)
-        ]
+        found = self.kind.named(nickname, self.project_dir)
         if len(found) > 1:
             places = ", ".join(str(path.relative_to(self.project_dir)) for path in found)
             raise WorkflowError(

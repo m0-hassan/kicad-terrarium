@@ -544,11 +544,18 @@ class _Auditor:
         """One line for each footprint library that this computer can't open."""
         for name, placements in sorted(self.unavailable.items()):
             references = {placement.item.reference for placement in placements}
-            reason = self.libraries.problems.get(name)
+            problem = self.libraries.problems.get(name)
+            code = "unknown-footprint-library"
+            what = f"footprint library {name!r} is unavailable"
+            if problem is not None:
+                what += f": {problem.message}"
+            elif inside := FOOTPRINTS.named(name, self.root.parent):
+                code = "unlisted-library"
+                place = " and ".join(str(path.relative_to(self.root.parent)) for path in inside)
+                what = f"{place} is in the project, but not in its {FOOTPRINTS.table_name}"
             self.note(
-                "unknown-footprint-library",
-                f"{shortened(sorted(references, key=number_order))}: footprint library {name!r} is "
-                "unavailable" + (f": {reason.message}" if reason is not None else ""),
+                code,
+                f"{shortened(sorted(references, key=number_order))}: {what}",
                 placements[0].sheet,
                 row=FOOTPRINTS.stock,
                 name=name,

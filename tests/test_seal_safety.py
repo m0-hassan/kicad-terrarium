@@ -8,6 +8,7 @@ from itertools import permutations
 
 import pytest
 
+from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.extract import SymbolConflictError, symbol_blocks
 from kicad_terrarium.core.io import MutationError
 from kicad_terrarium.core.library import find_symbol_sources
@@ -469,6 +470,36 @@ def test_sprout_follows_a_link_the_user_configured_as_the_vault(workspace):
     plan_sprout(chosen, link).plan.apply()
     assert set(symbol_blocks(real.read_text())) == {"R", "A"}
     assert link.is_symlink()
+
+
+@pytest.mark.parametrize(
+    ("folders", "found"),
+    [
+        (["footprints"], "footprints"),
+        (["kicad/footprints"], "kicad/footprints"),
+        (["footprints", "footprints.pretty"], "footprints.pretty"),
+        (["footprints", "old/footprints"], None),
+    ],
+)
+def test_a_footprint_folder_with_any_name_counts_as_a_library(workspace, folders, found):
+    """KiCad takes it as one, and then only the author's own library list knows about it."""
+    for folder in folders:
+        workspace.footprint(workspace.project / folder, "Pad")
+    workspace.sheet("Foo:A", footprint="footprints:Pad")
+    workspace.library(workspace.project / "library/Foo.kicad_sym", "A")
+    workspace.table(("Foo", "${KIPRJMOD}/library/Foo.kicad_sym", ""))
+    [problem] = verify_project(workspace.root).diagnostics
+    assert (problem.code, problem.row) == ("unlisted-library", "footprints")
+    if found is None:
+        return _refused(workspace, "footprints, old/footprints; register the right one in KiCad")
+    assert f"{found} is in the project, but not in its fp-lib-table" in problem.message
+    assert [item.code for item in audit_project(workspace.root).findings] == ["unlisted-library"]
+    plan = plan_seal(workspace.root).plan
+    assert [change.path.name for change in plan.changes] == ["fp-lib-table"]
+    plan.apply()
+    table = (workspace.project / "fp-lib-table").read_text()
+    assert f'(uri "${{KIPRJMOD}}/{found}")' in table
+    assert verify_project(workspace.root).ok
 
 
 def test_a_library_in_the_project_that_no_table_lists_gets_registered(workspace):

@@ -77,6 +77,7 @@ TITLES = {
     "unknown-footprint-library": NOWHERE,
     "unknown-format": "files that this version of kt can't check",
     "unknown-stock-library": "libraries that this version of kt doesn't know",
+    "unlisted-library": "in the project, but not in its library table",
     "unsupported-library-format": "libraries that KiCad can't read",
     "unsupported-library-type": "libraries that aren't files",
     "unused-datasheet-file": "datasheet files without a part",
@@ -86,7 +87,7 @@ TITLES = {
 
 def title_of(finding: Diagnostic) -> str:
     """The list that a finding belongs to."""
-    if finding.row in _KINDS:
+    if finding.row in _KINDS and finding.code != "unlisted-library":
         return NOWHERE if finding.code in _NOWHERE else ELSEWHERE
     code = finding.code or "other"
     return TITLES.get(code, code.replace("-", " "))

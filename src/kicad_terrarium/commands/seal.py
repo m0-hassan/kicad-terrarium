@@ -61,7 +61,7 @@ def _joined(
     return {name: in_a_row(all_names) for name, all_names in found.items() if all_names}
 
 
-def _show_details(page: Layout, libraries: Sequence[SealedLibrary]) -> None:
+def _show_details(page: Layout, folder: Path, libraries: Sequence[SealedLibrary]) -> None:
     """What somebody wouldn't expect from a plain copy."""
 
     def kind(library: SealedLibrary) -> str:
@@ -87,7 +87,11 @@ def _show_details(page: Layout, libraries: Sequence[SealedLibrary]) -> None:
         ),
         (
             "in no library table until now",
-            {name(item): short_path(item.registered) for item in libraries if item.registered},
+            {
+                name(item): path_from(folder, item.registered)
+                for item in libraries
+                if item.registered
+            },
         ),
     ):
         if rows:
@@ -209,7 +213,7 @@ def _show_outcome(
     elif not left:
         show_counts(page, found)
         return
-    _show_details(page, result.libraries)
+    _show_details(page, project.parent, result.libraries)
     page.gap()
     if any(change.path.is_relative_to(project.parent / _COPIES) for change in changes):
         page.text(f"The copies are in {_COPIES}.", "dim")
@@ -252,7 +256,7 @@ def seal(
     page, left = Layout(console()), []
     if dry_run:
         _show_preview(page, project, result)
-        _show_details(page, result.libraries)
+        _show_details(page, project.parent, result.libraries)
     else:
         carry_out(result.plan)
         found = verify_project(project, level)

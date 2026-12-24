@@ -557,8 +557,18 @@ broken or switched off. KiCad doesn't, and `seal` once copied the wrong symbol
 that way. `ResolutionResult.problems` holds the reason for each such nickname, and
 error messages must include it.
 
-A library file inside the project that no table mentions is registered by `seal`
-when exactly one file has the right name. Several are refused; kt doesn't guess.
+A library inside the project that no table mentions is registered by `seal`
+when exactly one has the right name. Several are refused; kt doesn't guess. Of 124
+public projects that use a library which nobody else has, 20 have it in their own
+folder, only not in the table. `verify` and `audit` therefore say where it is
+(`unlisted-library`) and not that it's missing. KiCad takes any folder with footprints
+as a library, so one without `.pretty` counts too, if there is none with it
+(`LibraryKind.named`).
+
+**Which project.** `find_root` takes a folder with one project. For any other folder it
+says what is there and what to name. It looks at 300 folders below at most, and never
+below the home folder: that would take long, and macOS would ask for permission to read
+the documents, the downloads and the desktop one after the other.
 
 Flatpak and Snap settings folders are searched, but neither package has been
 tested, and their stock libraries can't be found from outside. Windows isn't

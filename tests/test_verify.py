@@ -83,7 +83,7 @@ def test_a_table_kicad_ignores_is_an_error(complete, table):
         (ROW[:-1] + "(disabled))" + ROW, set()),
         (ROW + ROW, set()),
         (ROW + ROW.replace("Parts.kicad_sym", "More.kicad_sym"), {"duplicate-registration"}),
-        ("", {"external-library"}),
+        ("", {"unlisted-library"}),
     ],
 )
 def test_rows_count_the_way_kicad_counts_them(complete, rows, codes):
@@ -94,7 +94,7 @@ def test_rows_count_the_way_kicad_counts_them(complete, rows, codes):
 def test_rows_of_a_nested_project_table_count(complete):
     nested = '(lib (name "all")(type "Table")(uri "${KIPRJMOD}/tables/parts"))'
     _table(complete, f"(sym_lib_table {nested})")
-    assert _codes(complete) == {"missing-library", "external-library"}
+    assert _codes(complete) == {"missing-library", "unlisted-library"}
     (complete.project / "tables").mkdir()
     (complete.project / "tables/parts").write_text(f"(sym_lib_table {ROW})")
     assert _codes(complete) == set()

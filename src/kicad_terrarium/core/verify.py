@@ -303,6 +303,15 @@ class _Verifier:
         found = rows.get(name)
         return stock_name(name, found[-1].entry if found else None)
 
+    def _note_outside(self, kind: LibraryKind, name: str, reason: str) -> None:
+        """A library that the project's table doesn't have. It can still be in the project."""
+        folder, code = self.files.folder, "external-library"
+        if inside := kind.named(name, folder):
+            place = " and ".join(path.relative_to(folder).as_posix() for path in inside)
+            code = "unlisted-library"
+            reason = f"{place} is in the project, but not in its {kind.table_name}"
+        self.note(code, f"{name}: {reason}", folder / kind.table_name, row=kind.stock, name=name)
+
     def _check_stock(self, kind: LibraryKind, library: str, wanted: set[str]) -> None:
         """Parts that every recipient already has, because KiCad ships them."""
         table = self.files.folder / kind.table_name
@@ -316,13 +325,8 @@ class _Verifier:
             )
             return
         if not stock.has_library(kind.stock, library):
-            self.note(
-                "external-library",
-                f"{library}: not in the project, and not one of KiCad's own libraries",
-                table,
-                row=kind.stock,
-                name=library,
-            )
+            reason = "not in the project, and not one of KiCad's own libraries"
+            self._note_outside(kind, library, reason)
             return
         self.report.stock_libraries += 1
         self.report.stock_release = stock.newest
@@ -351,8 +355,7 @@ class _Verifier:
         table = self.files.folder / kind.table_name
         found = rows.get(name, [])
         if not found:
-            message = f"{name}: used but not registered in the project"
-            self.note("external-library", message, table, row=kind.stock, name=name)
+            self._note_outside(kind, name, "used but not registered in the project")
             return None
         places = {row.entry.uri: row.table for row in found if row.entry.enabled}
         if len(places) > 1:

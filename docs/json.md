@@ -75,7 +75,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `external-board` | the board file is a link that leaves the project |
 | `external-drawing-sheet` | the frame and title block come from a file outside the project |
 | `external-footprint-library` | a footprint library outside the project that others don't have |
-| `external-library` | a used library that isn't in the project's table |
+| `external-library` | a used library that is neither in the project nor in its table |
 | `external-model` | a 3D model outside the project |
 | `external-path` | a path or link that leaves the project |
 | `external-project-table` | the library table is a link that leaves the project |
@@ -123,6 +123,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `unknown-footprint-library` | the footprint library isn't available on this computer |
 | `unknown-format` | a file format that this version of kt doesn't know |
 | `unknown-stock-library` | kt has no list of this KiCad version's own libraries |
+| `unlisted-library` | a used library is in the project, but not in its library table |
 | `unsupported-library-format` | a library that isn't stored as KiCad files |
 | `unsupported-library-type` | a library of another program or service |
 | `unused-datasheet-file` | a datasheet file that belongs to no part |

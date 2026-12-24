@@ -86,8 +86,8 @@ def audit(
     cut = show_findings(page, result.findings, precise=precise)
     page.gap()
     checked = f"{counted(result.symbols, 'part')} checked"
-    if result.datasheet_parts:
-        checked += f", {result.datasheet_parts} of them against a datasheet"
+    if result.symbols:
+        checked += f", {result.datasheet_parts or 'none'} of them against a datasheet"
     page.text(f"{checked}.", "dim")
     _show_steps(page, result.findings, "audit", level, cut)
     page.show()
@@ -150,6 +150,8 @@ def _show_steps(
         steps[f"kt seal{option}"] = f"copies {what} into the project"
     elif codes & {"missing-library", "missing-symbol", "missing-footprint"}:
         steps[f"kt seal{option}"] = "looks for lost parts in the project's own sheets and board"
+    elif "unlisted-library" in codes:
+        steps[f"kt seal{option}"] = "adds what is there to the table"
     if any(item.code == "unassigned-footprint" and item.name[:1] in "RC" for item in findings):
         steps["kt fit"] = "gives resistors and capacitors a footprint"
     if cut:

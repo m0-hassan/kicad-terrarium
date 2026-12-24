@@ -127,7 +127,9 @@ can use it.
 - `verify` and `audit` follow the path to a 3D model as KiCad does. It can use the project's own text
   variables, or start in the project folder or beside the footprint's library. Such a path stays as
   it is when you seal. Library tables can use the project's variables too.
-- A library file in the project that no table lists is registered by `seal`.
+- A library that is in the project but not in its library table is named as such by `verify`, and
+  `seal` only adds it to the table. A folder with footprints doesn't need the ending `.pretty`.
+- In a folder without a KiCad project, or with several, kt says which ones are there or below it.
 - `browse`, `list` and `sprout` also offer a project's libraries outside its `library/` folder.
 
 ### Fixed

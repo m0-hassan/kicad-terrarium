@@ -21,7 +21,7 @@ Symbols and footprints are small, together mostly less than 100 kB. 3D models ta
 STEP file can have several megabytes.
 
 The preview names the KiCad version and the file each part comes from. A library that lies in the
-project but isn't in a library table is registered where it is. A 3D model that can't be found is
+project but isn't in its library table is only added to the table. A 3D model that can't be found is
 listed and left alone.
 
 ## Parts that no library here has

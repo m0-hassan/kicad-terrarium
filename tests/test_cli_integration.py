@@ -344,6 +344,16 @@ def test_the_sample_in_the_readme_behaves_as_described(tmp_path):
     assert after.exit_code == 0 and after.stdout.strip("\n") in readme
 
 
+def test_verify_offers_to_list_a_library_that_is_there(workspace):
+    workspace.library(workspace.project / "library/Mine.kicad_sym", "A")
+    workspace.sheet("Mine:A")
+    result = runner.invoke(app, ["verify", str(workspace.root)])
+    assert result.exit_code == 1
+    listed = "in the project, but not in its library table\n    symbols      Mine\n"
+    assert listed in result.stdout
+    assert "kt seal        adds what is there to the table" in result.stdout
+
+
 def test_help_exposes_only_the_focused_command_surface():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
@@ -618,8 +628,8 @@ def test_the_seal_preview_shows_where_everything_comes_from(workspace):
     assert result.exit_code == 0
     assert f"copied from\n    Foo          {source.parent}\n" in result.stdout
     assert "kt read the settings of KiCad 10.0 in " in result.stdout
-    listed = workspace.project / "library/Mine.kicad_sym"
-    assert f"in no library table until now\n    Mine         {listed}\n" in result.stdout
+    listed = "in no library table until now\n    Mine         library/Mine.kicad_sym\n"
+    assert listed in result.stdout
     assert "3D models that can't be found" in result.stdout and "/gone/part.step" in result.stdout
 
 
