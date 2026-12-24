@@ -580,10 +580,12 @@ Flatpak and Snap settings folders are searched, but neither package has been
 tested, and their stock libraries can't be found from outside.
 
 **Windows.** Every command but `browse` works there, and a project that kt seals on Windows
-has the same bytes as one that it seals on a Mac. Three things differ:
+has the same bytes as one that it seals on a Mac. Four things need care:
 
 - A path in a KiCad file has forward slashes, on Windows too. What kt writes into a file
   or prints about a place in the project goes through `as_posix()`.
+- A path with a drive letter leads out of the project on every system. `Path` knows that only
+  on Windows, so `KicadSetup.expand` asks `PureWindowsPath`.
 - Two spellings of a path that differ in upper and lower case are equal for `Path`. A check
   for the spelling has to compare text.
 - Python for Windows has no `curses`. With the package `windows-curses` the browser opens

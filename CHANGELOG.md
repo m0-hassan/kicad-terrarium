@@ -166,6 +166,8 @@ can use it.
   is no longer called "not a .kicad_sch file".
 - Output to a file or another program is no longer wrapped, and a character such as `Ω` no
   longer stops kt on Windows.
+- A library on somebody else's Windows computer, such as `C:/Users/…`, leaves the project's table
+  once `seal` has copied its parts, also on a Mac or Linux. Messages name the path as it is written.
 - `fit` shows the whole name of a footprint that has square brackets in it.
 
 ## 0.2.0 — 2026-08-27

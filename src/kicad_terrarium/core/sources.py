@@ -259,7 +259,9 @@ class SourceTables:
         """Whether a row of the project's own table can only work on some computers."""
         if row is None or row.entry.library_type == TABLE_TYPE:
             return False
-        return row.path is None or not row.path.resolve().is_relative_to(self.project_dir)
+        if row.path is None or not row.path.is_absolute():
+            return True
+        return not row.path.resolve().is_relative_to(self.project_dir)
 
     def classify(self, nickname: str) -> UsedLibrary:
         """Work out which case one used library is."""

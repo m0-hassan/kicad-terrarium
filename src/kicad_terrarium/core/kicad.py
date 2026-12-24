@@ -14,7 +14,7 @@ import re
 import sys
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
 
 from kicad_terrarium.core.discover import read_schematic
@@ -130,13 +130,15 @@ class KicadSetup:
 
         A relative path starts at ``base_dir``, by default the project folder. An
         unknown variable stays as it is written; ``unresolved_variables`` finds it.
+        So does a path with a drive letter, which leads nowhere outside Windows.
         """
         text = fill_in(written, self.lookup)
         try:
             path = home_path(text)
         except ValueError:
             path = Path(text)
-        if path.is_absolute() or unresolved_variables(path):
+        there = path.is_absolute() or PureWindowsPath(text).is_absolute()
+        if there or unresolved_variables(path):
             return path
         return (base_dir or self.project_dir) / path
 

@@ -767,6 +767,21 @@ def test_a_broken_footprint_file_is_named(workspace):
         plan_seal(workspace.root)
 
 
+@pytest.mark.parametrize("place", ["/Users/me", "C:/Users/me", "G:\\parts", "//server/parts"])
+def test_a_library_on_somebody_elses_computer_leaves_the_table(workspace, place):
+    """A path with a drive letter leads out of the project on every system, not only on Windows."""
+    workspace.table(("Mine", f"{place}/Mine.kicad_sym", ""))
+    workspace.sheet("Mine:A")
+    plan_seal(workspace.root).plan.apply()
+    table = (workspace.project / "sym-lib-table").read_text()
+    assert "Terrarium__Mine" in table and place not in table
+    assert verify_project(workspace.root).ok
+    workspace.table(("Pads", f"{place}/Pads.pretty", ""), kind="fp")
+    workspace.board.write_text("(kicad_pcb)")
+    workspace.sheet("Mine:A", footprint="Pads:SOT")
+    _refused(workspace, f"registers Pads at {re.escape(place)}.Pads.pretty, which doesn't exist")
+
+
 def test_a_library_that_leaves_the_projects_table_is_named(workspace):
     mine = workspace.library(workspace.machine / "Mine.kicad_sym", "A", "B")
     workspace.table(("Mine", mine, ""))
