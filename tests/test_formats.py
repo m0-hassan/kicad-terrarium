@@ -73,6 +73,8 @@ UNREADABLE_SHEETS = {
     SHEET.format("(in_bom yes)", ""): "(in_bom ...) form in lib_symbols",
     SHEET.format("", "; the supply"): "';' in the schematic",
     SHEET.format("", '(net 1 "GND")'): "(net ...) form in the schematic",
+    SHEET.format("", '(net\t1 "GND")'): "(net ...) form in the schematic",
+    SHEET.format("", PART.format("", '(layer "F.Cu")')): "(layer ...) form in a placed symbol",
     SHEET.format("", PART.format('"R1"', "")): "'R1' in a placed symbol",
     SHEET.format("", PART.format("", '(lib_source "A")')): "(lib_source ...) form in a placed",
     SHEET.format("", '(sheet (at 0 0) (size 9 9) (file "a"))'): "(file ...) form in a placed sheet",
@@ -99,6 +101,11 @@ def test_a_sheet_that_kicad_opens_is_accepted(text):
 def test_a_sheet_that_kicad_cannot_open_is_refused_with_the_reason(text, reason):
     with pytest.raises(SExprError, match=re.escape(reason)):
         check_sheet(text)
+
+
+def test_what_a_newer_format_allows_is_not_known():
+    form = '(net 1 "GND")'
+    check_sheet(SHEET.format("", form).replace("(version 20", "(version 21", 1))
 
 
 def test_an_extruded_body_needs_kicad_11_whatever_version_the_file_gives():

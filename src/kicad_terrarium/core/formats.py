@@ -77,6 +77,7 @@ _PIN_FORMS = {"pin_names": frozenset({"offset", "hide"}), "pin_numbers": frozens
 _CHECKED_FORMS = frozenset({"version", "symbol", *_PIN_FORMS})
 _PAD_KINDS = frozenset("thru_hole smd connect np_thru_hole non_component".split())
 _PAD_SHAPES = frozenset("circle rect oval trapezoid roundrect custom".split())
+_FROM_A_BOARD = re.compile(r'\((?:net|layer)[ \t\r\n")]')
 _UNIT_AND_BODY = re.compile(r"\d+_\d+")
 _ALTERNATE_BODY = re.compile(r"_\d+_([2-9]|\d\d+)$")
 
@@ -175,10 +176,13 @@ def read_symbol_library(text: str) -> Node:
 def check_sheet(text: str) -> None:
     """Raise when KiCad couldn't open a sheet because of what is in it.
 
-    Its editor never writes such a sheet, but scripts and AI agents do. The nets of a board are
-    a common mistake, and the tree leaves them out unless it is asked for everything.
+    Its editor never writes such a sheet, but scripts and AI agents do. Nets and layers from a
+    board are a common mistake, and the tree leaves them out unless it is asked for everything.
+    What a newer format allows isn't known, and whoever uses such a sheet refuses it.
     """
-    root = parse(text, everything=True) if "(net " in text else read_schematic(text)
+    root = parse(text, everything=True) if _FROM_A_BOARD.search(text) else read_schematic(text)
+    if file_version(root) > max(SCHEMATIC_VERSIONS.values()):
+        return
     _refuse_stray_words(root, 0, "the schematic")
     _refuse_unknown_forms(root, _SHEET_FORMS, "the schematic")
     for cache in root.all("lib_symbols"):
