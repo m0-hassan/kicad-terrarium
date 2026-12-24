@@ -18,14 +18,6 @@ from kicad_terrarium.presentation import ColorMode
 app = typer.Typer(
     name="kicad-terrarium",
     cls=Overview,
-    help=(
-        "Your KiCad project, complete on any computer. kt finds the parts that others don't "
-        "have, copies them into the project, and checks that pins, pads and datasheets match."
-    ),
-    epilog=(
-        "Exit codes: 0 done, or only warnings; 1 a check found a problem, or seal left one; "
-        "2 kt could not go on; 130 stopped with Ctrl-C."
-    ),
     no_args_is_help=False,
     pretty_exceptions_show_locals=False,
 )

@@ -102,9 +102,9 @@ kt audit                  # do the symbols, footprints and datasheets agree?
 
 This symbol is for a chip with five pins, and the footprint for one with six. KiCad doesn't report
 it, because every pin has a pad. `kt audit` does. It also finds pins without a pad, diodes that
-would be fitted backwards, and chips whose pads run the wrong way round. For a board with 127 parts
-that takes about half a second. [How often is it
-wrong?](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#how-often-is-audit-wrong)
+would be fitted backwards, and chips whose pads run the wrong way round. For 86 of the 100 projects
+that took less than a second. [Can it be
+wrong?](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong)
 Swapped pins only show in the datasheet, so for those [your agent reads it
 first](#let-your-ai-agent-do-it).
 

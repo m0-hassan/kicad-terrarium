@@ -79,16 +79,15 @@ the texts on the sheets. `kt circuit . U6 L1` shows only these two parts. This i
 that needs KiCad itself, because only KiCad knows for certain which wires belong together. It gets a
 temporary copy, so your project stays as it is.
 
-## How often is `audit` wrong?
+## Can `audit` be wrong?
 
-In December 2026, an AI agent reviewed 188 messages of an earlier version one by one, with the
-files, the board and the datasheets. They came from 150 public KiCad projects, picked to cover many
-sizes and every version since KiCad 6. Of the 188, 111 were right, 48 were true but didn't matter
-for that board, 25 were wrong, and 4 stayed unclear. A part of them was checked a second time.
+Yes. It compares names, numbers and positions, and your design can have a reason to differ. A pad
+without a pin, for example, can be a tab that is meant to stay open. So a message says what differs
+and where, and the decision is yours.
 
-kt was changed after that. It still gives one of the wrong messages and 15 of those that didn't
-matter. Other projects will have other cases. If you find one, please
-[open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
+An AI agent has checked messages from 150 public projects one by one, with the files, the board and
+the datasheets, and kt learned from those that were wrong. Other projects will have other cases. If
+you find one, please [open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
 
 ## The levels portable and sealed
 

@@ -104,8 +104,7 @@ and domain results into concise human output.
 the `kt` command in its terminal or with its own editor, and the server's instructions lead it from
 one step to the next. The tools themselves stay read-only until an approval can name the exact
 project and every input is checked again before the write: a plan that was approved for one project
-must never run on another. The README doesn't say "it can't write", because that sounds as if an
-agent couldn't correct anything.
+must never run on another.
 
 The command split is by workflow, not one tiny file per verb. Avoid rebuilding a
 single CLI wall, but also avoid fragmenting one operation across arbitrary

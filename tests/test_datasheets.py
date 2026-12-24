@@ -5,7 +5,7 @@ from itertools import combinations, product
 import pytest
 
 from kicad_terrarium.core import datasheets
-from kicad_terrarium.core.datasheets import PartNames, file_name
+from kicad_terrarium.core.datasheets import PartNames, written_name
 from kicad_terrarium.core.models import PlacedSymbol, SymbolId
 
 GOOD = {"source": "ds.pdf, page 4", "pins": {"1": "OUT", "2": "GND"}}
@@ -31,7 +31,7 @@ def test_files_are_found_by_part_in_any_letter_case(tmp_path):
     write(tmp_path, ".._Odd.json", GOOD)
     write(tmp_path, "opa320.pdf", "a PDF may be here too")
     found, problems = read_datasheets(tmp_path)
-    assert problems == [] and list(found) == [file_name("../Odd"), file_name("Opa320")]
+    assert problems == [] and list(found) == [".._odd", "opa320"]
     sheet = found["opa320"]
     assert sheet.pins == GOOD["pins"] and str(sheet.package) == "Package_TO_SOT_SMD:SOT-23-5"
     assert sheet.shown == "datasheets/OPA320.json"
@@ -129,7 +129,7 @@ def placed(symbol, value, **fields):
 def test_a_name_that_could_mean_two_parts_counts_for_neither(parts, files):
     names = PartNames(parts)
     assert [names.of(part) for part in parts] == files
-    assert [file_name(names.new(part)) for part in parts] == [best for best, *_others in files]
+    assert [names.new(part).casefold() for part in parts] == [best for best, *_others in files]
 
 
 @pytest.mark.parametrize(
@@ -170,7 +170,7 @@ def test_no_file_counts_for_parts_with_different_numbers_of_the_maker():
         parts = chooser.sample(known, 4)
         names = PartNames(parts)
         for part in parts:
-            assert file_name(names.new(part)) in names.of(part)
+            assert names.new(part).casefold() in names.of(part)
         for one, other in combinations(parts, 2):
             if set(names.of(one)) & set(names.of(other)):
                 numbers = {part.fields.get("mpn") for part in (one, other)} - {None}
@@ -178,7 +178,7 @@ def test_no_file_counts_for_parts_with_different_numbers_of_the_maker():
 
 
 def test_part_names_become_file_names():
-    assert file_name("LM358/NS:A") == "lm358_ns_a"
+    assert written_name("LM358/NS:A") == "LM358_NS_A"
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-"""The commands that only read a project: scan, audit, and verify."""
+"""The commands that only read a project: scan, circuit, audit, and verify."""
 
 from __future__ import annotations
 

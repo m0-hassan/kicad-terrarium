@@ -115,11 +115,6 @@ def written_name(part: str) -> str:
     return _NOT_IN_FILE_NAMES.sub("_", part).strip()
 
 
-def file_name(part: str) -> str:
-    """How a file for this part is called, whatever upper and lower case it is written in."""
-    return written_name(part).casefold()
-
-
 def is_general(symbol: str) -> bool:
     """Whether KiCad has a symbol for many parts, with a version for each order of their pins."""
     return _FOR_MANY_PARTS.match(symbol) is not None
@@ -269,7 +264,7 @@ class PartNames:
         return self._parts[_facts(item).folded()]
 
     def of(self, item: PlacedSymbol) -> list[str]:
-        """The names that count for a part, as ``file_name`` writes them, the best one first."""
+        """The names of files that count for a part, in lower case, the best one first."""
         part = self._parts[_facts(item).folded()]
         return [name for name in part.names if self._means(name, part)]
 

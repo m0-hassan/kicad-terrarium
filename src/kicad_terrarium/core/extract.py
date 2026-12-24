@@ -74,10 +74,10 @@ def _parent_name(block: str) -> str | None:
 
 
 def extends_closure(wanted: set[str], blocks: dict[str, str]) -> tuple[list[str], set[str]]:
-    """Names to vendor: `wanted` plus every transitive (extends ...) parent.
+    """Names to copy: `wanted` and every symbol that one of them extends, directly or not.
 
-    Stock libraries inherit heavily (OPA2197xD extends NCS2325D, ...); a
-    vendored library without the parents parses fine but cannot be drawn.
+    KiCad's libraries do this a lot (OPA2197xD extends NCS2325D, ...). KiCad reads a library
+    without the parents, but can't draw such a symbol.
 
     Returns (names ordered parents-first, wanted names absent from blocks).
     """

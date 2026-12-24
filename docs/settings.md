@@ -84,8 +84,8 @@ A part takes the name of the library that it goes into, whatever its own was cal
 download a better name than its own:
 
 ```bash
-kt sprout RTL8211F-CG --library ethernet \
-  --from ~/Downloads/ul_RTL8211F-CG/KiCADv6/2026-05-31_13-21-40.kicad_sym
+kt sprout DP83848C --library ethernet \
+  --from ~/Downloads/ul_DP83848C/KiCADv6/2026-01-15_09-30-00.kicad_sym
 ```
 
 kt never replaces another footprint that has the same name, nor its 3D model. It stops, and you
@@ -115,7 +115,7 @@ reason.
 {
   "vault": "~/Documents/KiCad/terrarium-vault",
   "project_roots": ["~/Documents/electronics"],
-  "project_ignore": ["*-recovery-*", "archive"],
+  "project_ignore": ["*-old", "archive"],
   "fit_profile": "custom",
   "sizing": {
     "resistor": "Resistor_SMD:R_0805_2012Metric",
