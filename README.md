@@ -122,17 +122,23 @@ A vault is a folder with the parts that you trust: symbols with their footprints
 browse` walks through it, shows you each part, and puts it into your project:
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/browse.webp" width="697" alt="kt shows its first commands while a fern grows over its name. Then a walk through kt browse. Folders of a vault on the left, a drawing of the selected part with its pins on the right, and a fern around it that moves in the wind. A search for opa finds an amplifier, and Enter copies it into the project.">
+  <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/browse.webp" width="697" alt="kt shows its first commands while a fern grows over its name. Then a walk through kt browse. Folders of a vault on the left, a drawing of the selected part with its pins on the right, and a fern around it that moves in the wind. A search for opa finds an amplifier, and Enter copies it into the project, with its footprint and its 3D model.">
 </p>
 
 ```bash
-kt init                   # choose a folder for your vault
-kt sprout OPA320          # from this project into your vault
-kt pluck OPA320           # from your vault into this project
+kt init                                  # choose a folder for your vault
+kt sprout OPA320 --library amplifiers    # from this project into your vault
+kt pluck OPA320                          # from your vault into another project
 ```
 
-The footprint and the 3D model come along each time. `sprout` works with a downloaded part and with
-other people's projects too, so a good part has to be drawn only once.
+The footprint and the 3D model [come
+along](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md#what-a-part-brings-along)
+each time. `sprout` also takes a part from a download or from somebody else's project. In your vault
+it belongs to your library, whatever its old one was called. So a good part has to be drawn only
+once.
+
+A project gets a copy of its own. If you change the part in your vault later, a finished project
+stays as it is.
 
 ## Let your AI agent do it
 
