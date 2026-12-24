@@ -41,6 +41,7 @@ Homepage = "https://github.com/m0-hassan/kicad-terrarium"
 Repository = "https://github.com/m0-hassan/kicad-terrarium"
 Issues = "https://github.com/m0-hassan/kicad-terrarium/issues"
 Changelog = "https://github.com/m0-hassan/kicad-terrarium/blob/main/CHANGELOG.md"
+Author = "https://m0hassan.xyz"
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.4,<3; python_version >= '3.11'"]

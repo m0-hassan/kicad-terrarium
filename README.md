@@ -266,4 +266,5 @@ If kt is wrong about your project, please [open an
 issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose). To work on kt itself, start
 with [CONTRIBUTING.md](https://github.com/m0-hassan/kicad-terrarium/blob/main/CONTRIBUTING.md).
 
-[MIT license](https://github.com/m0-hassan/kicad-terrarium/blob/main/LICENSE).
+[MIT license](https://github.com/m0-hassan/kicad-terrarium/blob/main/LICENSE). Made by
+[Mo Hassan](https://m0hassan.xyz).
