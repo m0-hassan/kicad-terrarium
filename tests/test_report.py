@@ -18,9 +18,12 @@ REPOSITORY = Path(__file__).parents[1]
 NOT_DIAGNOSTICS = {
     "disabled",
     "fp-lib-table",
+    "general-symbol",
     "hand-solder",
     "kicad-terrarium",
     "missing-table",
+    "own-footprint",
+    "own-symbol",
     "sealed-footprints",
     "sym-lib-table",
     "unresolved-variable",
