@@ -675,6 +675,42 @@ def test_the_footprint_that_only_the_design_names_comes_along(workspace, vault, 
     assert _part("A", "") in source.read_text()
 
 
+@pytest.mark.parametrize(
+    ("asked", "placed", "name", "other"),
+    [
+        (KICADS, "Pads:SOT", "Parts:SOT", "Pads:SOT"),
+        ("Lost:QFN", "Pads:SOT", "Parts:SOT", "Pads:SOT"),
+        ("Pads:SO8", "Pads:SOT", "Parts:SO8", "Pads:SOT"),
+        ("Pads:SOT", "Pads:SOT", "Parts:SOT", ""),
+        ("Pads:SOT", "Terrarium__Pads:SOT", "Parts:SOT", ""),
+        (KICADS, "Resistor_SMD:R_0603_1608Metric", KICADS, "Resistor_SMD:R_0603_1608Metric"),
+        (KICADS, "Terrarium__Resistor_SMD:R_0603_1608Metric", KICADS, None),
+        (KICADS, "Lost:QFN", KICADS, "Lost:QFN"),
+        ("", KICADS, "", KICADS),
+    ],
+)
+def test_a_footprint_that_only_this_project_has_never_stays_behind(
+    workspace, vault, asked, placed, name, other
+):
+    """The symbol's own choice comes first, unless KiCad has that one or it isn't here."""
+    source = _borrow(workspace, asked, workspace.machine)
+    workspace.footprint(workspace.machine / "Pads.pretty", "SO8", OTHER_PAD)
+    workspace.sheet("Parts:A", "Parts:A", footprint=placed)
+    chosen = choose_source(workspace.root, "A")
+    seen = Previews(chosen.library).look("A", asked)
+    assert seen.name == name.rpartition(":")[2]
+    for changes in (True, False):
+        result = plan_sprout(chosen, vault)
+        assert bool(result.plan.changes) == changes
+        [item] = result.footprints
+        assert (item.asked, item.name) == (asked, name)
+        assert item.in_design == (placed if other is None else other)
+        assert item.is_from_design == (name == "Parts:SOT" and other != "")
+        result.plan.apply()
+    assert _part("A", name) in (vault / "Parts.kicad_sym").read_text()
+    assert _part("A", asked) in source.read_text()
+
+
 SHIPPED = "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-6.step"
 NEVER_DRAWN = "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/Diodes_SOT-553.step"
 
@@ -888,6 +924,7 @@ def test_the_same_facts_as_json(kt, source, workspace, vault):
         {
             "symbol": "A",
             "asked_for": "Parts:SOT",
+            "in_design": "",
             "state": "copied",
             "name": "Parts:SOT",
             "models": ["../Parts.3dshapes/SOT.step"],

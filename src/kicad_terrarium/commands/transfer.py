@@ -155,13 +155,15 @@ def _show_footprint(page: Layout, footprint: Companion) -> None:
         page.rows({"footprint": words}, value=ATTENTION)
     else:
         name = footprint.name.partition(":")[2]
-        page.rows({"footprint": name if footprint.asked else f"{name}, as in the design"})
+        page.rows({"footprint": f"{name}, as in the design" if footprint.is_from_design else name})
+    if footprint.in_design and not footprint.is_from_design:
+        page.rows({"your design": f"uses {footprint.in_design}"})
     if footprint.models:
         names = [_DIGEST.sub("", PurePosixPath(path).name) for path in footprint.models]
-        page.rows({"3D model": ", ".join(names)})
-    for path in footprint.kicad_models:
+        page.rows({"3D model": ", ".join(dict.fromkeys(names))})
+    for path in dict.fromkeys(footprint.kicad_models):
         page.rows({"3D model": f"{PurePosixPath(path).name}, which comes with KiCad"})
-    for path in footprint.missing_models:
+    for path in dict.fromkeys(footprint.missing_models):
         page.rows({"3D model": f"{path} isn't here"}, value=ATTENTION)
 
 

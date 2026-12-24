@@ -242,10 +242,16 @@ A symbol is the project's if the project's table or its `library` folder has its
 that only lies somewhere below a project's folder doesn't belong to that project. kt's copy of a
 library can be older than the original, so for any other symbol it is the last place.
 
-**A symbol without a footprint.** In public projects, 254 of 1,439 symbols from a library of the
-project's own name no footprint, and only the design does. If the design gives such a symbol the
-same one everywhere, that one comes along, and the copied symbol asks for it. One of KiCad's stays
-away: nothing would be lost without it, and a general symbol is better off without a default size.
+**The footprint of the design.** In public projects, 254 of 1,439 symbols from a library of the
+project's own name no footprint, and only the design does. Others name one of KiCad's, or one that
+is gone, while the design uses one that somebody drew for the part. That one would stay behind. So
+if the design gives a symbol the same footprint everywhere, it comes along, and the copied symbol
+asks for it. Two things come first (`FootprintFinder.from_design`):
+
+- One of KiCad's stays away. Nothing would be lost without it, and a general symbol is better off
+  without a default size.
+- A footprint of its own that the symbol names and that is here stays the symbol's. kt then says
+  what the design uses instead, because a design can have a reason that only counts there.
 
 **A borrowed part.** `choose_source` looks through the libraries inside a project first. If the
 symbol isn't there, it looks where the design takes a symbol of this name from, through KiCad's

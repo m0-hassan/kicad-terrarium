@@ -131,9 +131,8 @@ def _write_symbols(
     for name, definition in originals.items():
         needed = kicad_needed(int(definition.version), SYMBOL_LIBRARY_VERSIONS)
         companions.refuse_newer(f"the symbol {name}", needed)
-    chosen = ""
-    if default_footprint(originals, source.symbol) in {None, "~"}:
-        chosen = companions.finder.chosen_for(source.symbol)
+    default = default_footprint(originals, source.symbol) or ""
+    chosen = companions.finder.from_design(source.symbol, default)
     text = plan.read_text(destination) if destination.is_file() else None
     held = held_definitions(text, destination) if text is not None else {}
     additions = {
@@ -142,6 +141,7 @@ def _write_symbols(
         )
         for name, definition in originals.items()
     }
+    companions.note_design(source.symbol)
     older = {
         name: additions[name]
         for name in held.keys() & originals.keys()

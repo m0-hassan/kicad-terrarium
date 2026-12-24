@@ -10,9 +10,16 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from enum import Enum
+from functools import cached_property
 from pathlib import Path
 
-from kicad_terrarium.core.definitions import asking_for, own_footprint, same_part, stands_alone
+from kicad_terrarium.core.definitions import (
+    asking_for,
+    footprint_name,
+    own_footprint,
+    same_part,
+    stands_alone,
+)
 from kicad_terrarium.core.discover import placed_symbols
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.footprints import (
@@ -56,9 +63,10 @@ class State(str, Enum):
 class Companion:
     """The footprint of one copied symbol, which asks for ``name`` afterwards.
 
-    ``asked`` is what the symbol asked for before. It is empty if only the design named the
-    footprint. ``models`` are the paths to the 3D models that came along, as the footprint has
-    them now. ``kicad_models`` come with KiCad, and ``missing_models`` lead to no file here.
+    ``asked`` is what the symbol asked for before. ``in_design`` is what its project gives it
+    everywhere, if that is something else. ``models`` are the paths to the 3D models that came
+    along, as the footprint has them now. ``kicad_models`` come with KiCad, and
+    ``missing_models`` lead to no file here.
     """
 
     symbol: str
@@ -68,6 +76,12 @@ class Companion:
     models: tuple[str, ...] = ()
     kicad_models: tuple[str, ...] = ()
     missing_models: tuple[str, ...] = ()
+    in_design: str = ""
+
+    @property
+    def is_from_design(self) -> bool:
+        """Whether the symbol asks for what its project uses, and not for what it named."""
+        return footprint_name(self.in_design) == footprint_name(self.name) != ""
 
 
 def _named(asked: str) -> tuple[str, str] | None:
@@ -84,6 +98,11 @@ def _named(asked: str) -> tuple[str, str] | None:
         return (validate_library_nickname(library) if colon else ""), name
     except ValueError:
         return None
+
+
+def _first_name(library: str) -> str:
+    """What a library was called before kt sealed it."""
+    return library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
 
 
 def _project_around(folder: Path) -> Path | None:
@@ -134,24 +153,38 @@ class FootprintFinder:
         folder = existing_spelling(setup.project_dir, setup.project_dir / "library")
         return names or ({self.library.nickname} if self.path.is_relative_to(folder) else set())
 
-    def chosen_for(self, symbol: str) -> str:
-        """The footprint that the project gives a symbol wherever it places it, or nothing.
+    @cached_property
+    def _in_design(self) -> dict[str, set[str]]:
+        """Which footprints the project gives the symbols of this library."""
+        found: dict[str, set[str]] = {}
+        if self.sheet is not None and self.names and self.sheet.is_file():
+            for sheet in read_sheet_tree(self.sheet).sheets:
+                for item in placed_symbols(read_utf8(sheet)):
+                    if item.footprint and item.symbol_id.library in self.names:
+                        found.setdefault(item.symbol_id.name, set()).add(item.footprint)
+        return found
 
-        One that comes with KiCad is no part of the symbol, and everybody has it.
+    def in_design(self, symbol: str) -> str:
+        """The footprint that the project gives a symbol wherever it places it, or nothing."""
+        used = self._in_design.get(symbol, set())
+        named = _named(next(iter(used))) if len(used) == 1 else None
+        return ":".join(named) if named else ""
+
+    def from_design(self, symbol: str, asked: str) -> str:
+        """The footprint of the design, if a copy of the symbol has to ask for that one.
+
+        Otherwise the one that somebody drew for this part would stay behind. One that comes
+        with KiCad is no part of the symbol, and everybody has it. One that the symbol names
+        itself comes first, unless KiCad has that one or it isn't here.
         """
-        if self.sheet is None or not self.names or not self.sheet.is_file():
+        used, named = _named(self.in_design(symbol)), _named(asked)
+        if used is None or self.comes_with_kicad(_first_name(used[0]), used[1]):
             return ""
-        texts = [read_utf8(sheet) for sheet in read_sheet_tree(self.sheet).sheets]
-        chosen = {
-            item.footprint
-            for text in texts
-            for item in placed_symbols(text)
-            if item.footprint
-            and item.symbol_id.name == symbol
-            and item.symbol_id.library in self.names
-        }
-        named = _named(chosen.pop()) if len(chosen) == 1 else None
-        return ":".join(named) if named and not self.comes_with_kicad(*named) else ""
+        if named is not None:
+            has_its_own = not self.comes_with_kicad(*named) and self.find(*named) is not None
+            if has_its_own or self.find(*used) is None:
+                return ""
+        return ":".join(used)
 
     def comes_with_kicad(self, library: str, name: str) -> bool:
         """Whether everybody who has KiCad has this footprint already, and has the same one."""
@@ -225,7 +258,7 @@ class Previews:
 
     def look(self, symbol: str, asked: str) -> Preview:
         """What is behind the footprint that a symbol or its parent asks for."""
-        named = _named(asked if asked not in {"", "~"} else self.finder.chosen_for(symbol))
+        named = _named(self.finder.from_design(symbol, asked) or asked)
         if named is None:
             return Preview(State.NONE)
         library, name = named
@@ -323,8 +356,8 @@ class Companions:
         """The symbol as it goes into its new library, with its footprint beside it.
 
         ``held`` is what that library has under this name. It can have the footprint already,
-        from a computer where it could still be found. ``chosen`` is the footprint that the
-        design gives the symbol, if the symbol names none.
+        from a computer where it could still be found. ``chosen`` is the footprint of the design
+        that the copy has to ask for, whatever the symbol names.
         """
         asked = own_footprint(definition)
         wanted = asking_for(definition, chosen) if chosen else definition
@@ -360,6 +393,16 @@ class Companions:
             return held
         self.found.append(Companion(symbol, asked, State.MISSING, chosen or asked))
         return definition
+
+    def note_design(self, symbol: str) -> None:
+        """Remember what the project uses for a copied symbol, if the symbol named another one."""
+        used = self.finder.in_design(symbol)
+        for number, item in enumerate(self.found):
+            asked = _named(item.asked) or ("", "")
+            if used and item.symbol == symbol and used != ":".join(asked):
+                library, _colon, name = used.partition(":")
+                if (_first_name(library), name) != asked:
+                    self.found[number] = replace(item, in_design=used)
 
     def came_without(self, held: SymbolDefinition, original: SymbolDefinition) -> bool:
         """Whether a symbol is there already, but its footprint isn't.

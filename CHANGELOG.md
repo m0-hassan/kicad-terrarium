@@ -38,8 +38,8 @@ can use it.
 - A part brings its footprint and its 3D model along when `sprout`, `pluck` or `browse` copies it,
   so your vault can hold complete parts. kt finds them in the project, beside the symbol library,
   as converters and part websites write them, or in the libraries that you added to KiCad. If a
-  footprint isn't there, the symbol comes alone as before, and kt says so. If only the design names
-  a footprint for the symbol, that one comes along. `docs/settings.md` has the details.
+  footprint isn't there, the symbol comes alone as before, and kt says so. If your design uses a
+  footprint of your own for the symbol, that one comes along. `docs/settings.md` has the details.
 - `sprout` finds a part that a project borrows from a library elsewhere on your computer. Before, it
   only looked at the libraries inside the project. The same goes for `pluck --from PROJECT`.
 - After `seal` the copied symbols ask for the footprints in the project, so a part that somebody

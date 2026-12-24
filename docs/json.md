@@ -36,11 +36,11 @@ project are relative to it.
   `parents`, `footprints`, `dry_run`, `changes`. For `sprout` the paths in `changes` are relative
   to the vault.
   `footprints` has an entry for each copied symbol that can have a footprint. `asked_for` is the
-  name at the source, which is empty if only the design names one, and `name` the one that it has
-  now. `state` is `copied` if the footprint is in the new place, `kicad` if it comes with KiCad,
-  `missing` if it isn't here, and `none` if the symbol names none. `models` are the paths
-  of the 3D models that came along, `kicad_models` those that come with KiCad, and
-  `missing_models` those that lead to no file.
+  name at the source, and `name` the one that it has now. `in_design` is the one that the project
+  gives the part everywhere, if that isn't `asked_for`. `state` is `copied` if the footprint is in
+  the new place, `kicad` if it comes with KiCad, `missing` if it isn't here, and `none` if the
+  symbol names none. `models` are the paths of the 3D models that came along, `kicad_models`
+  those that come with KiCad, and `missing_models` those that lead to no file.
 - **`fit`**: `project`, `policy`, `assigned`, `left_unassigned` with `reference`, `value`, and
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that

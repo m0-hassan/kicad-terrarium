@@ -73,9 +73,12 @@ kt looks for the footprint that the symbol names
 Only the exact name counts. If the footprint isn't there, the symbol comes alone, and kt says so.
 What comes with KiCad stays with KiCad, because everybody has it.
 
-Some symbols name no footprint, and you choose it in each design. If the project that you take the
-part from gives it the same one everywhere, that footprint comes along, and the copied symbol names
-it.
+Your project can use another footprint than the symbol names, or the symbol names none. If the
+project gives the part the same one everywhere, kt decides like this:
+
+- One that doesn't come with KiCad was drawn or downloaded for this part. It comes along, and the
+  copied symbol asks for it, unless the symbol names one of its own that is here.
+- Otherwise the symbol stays as it is, and kt says which footprint your design uses.
 
 A part takes the name of the library that it goes into, whatever its own was called. So give a
 download a better name than its own:

@@ -160,6 +160,7 @@ def _companion(item: Companion) -> Data:
     return {
         "symbol": item.symbol,
         "asked_for": item.asked,
+        "in_design": item.in_design,
         "state": item.state.value,
         "name": item.name,
         "models": list(item.models),
