@@ -217,6 +217,12 @@ and last the user's own list. kt only takes the exact name, because a similar fo
 one. Of 446 symbols with a footprint in public projects, 233 bring it along like this, 78 ask for
 one of KiCad's, and for 135 it isn't in the repository.
 
+**A borrowed part.** `choose_source` looks through the libraries inside a project first. If the
+symbol isn't there, it looks where the design takes a symbol of this name from, through KiCad's
+tables. `LibrarySource.used_in` remembers that project, because its tables and paths count for the
+footprint and the 3D models too. `list` and `browse` leave borrowed parts out: they would have to
+read every sheet of every project before they show anything.
+
 **Paths of the source.** The model paths in a footprint only have a meaning where the footprint
 comes from: with that project's folder and text variables. `Origin` carries this setup. Never expand
 them with the setup of the destination.
