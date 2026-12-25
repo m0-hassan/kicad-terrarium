@@ -500,6 +500,17 @@ Colour never says anything that the words don't say. There are no emoji and no c
 `Explained` in `commands/overview.py` writes the help pages itself, because each version of Typer
 writes them in another way.
 
+There is one palette for dark and one for light backgrounds, and in both every coloured word has a
+contrast of at least 4 to 1. Quiet words are dim, but grey on a light background, where dim ones are
+too weak. `terminal.py` asks the terminal for its background:
+
+- It also asks for the kind of terminal. Nearly all of them know that and answer in order, so kt
+  sees at once when the first question was unknown. One that says nothing at all costs a second.
+- GNU Screen answers the second question first. The colour would come too late and end up in the
+  shell, so kt doesn't ask there.
+- Keys that are waiting belong to the shell, so then kt doesn't ask. It doesn't ask from the
+  background either, or while another program uses the terminal.
+
 When `seal` has copied something and nothing is left to fix, a fern grows beside the result for 1.4
 seconds. It ends at any key, and the key still reaches the shell. A file, a small window and
 `"fern": false` get the words alone. The welcome page does the same.
@@ -509,8 +520,8 @@ seconds. It ends at any key, and the key still reaches the shell. A file, a smal
 `core/browse.py` knows where the user is, `compose` in `commands/view.py` makes a page as plain
 data, so that tests can read it, and the curses loop only paints it and passes keys on.
 
-- Text keeps the terminal's own colours, because kt can't always tell a dark background from a light
-  one. Only the fern, the marks and the pins of a drawing are coloured.
+- Text keeps the terminal's own colour, which suits every background. Only the fern, the marks and
+  the pins of a drawing are coloured, and quiet words are grey on a light background.
 - Only Enter copies. The right arrow opens folders, and Enter in a search goes to the list first, so
   nobody copies a part that they haven't seen selected.
 - The list and the drawing always cover the fern, and a window below 64 columns or 16 rows shows

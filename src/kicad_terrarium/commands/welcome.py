@@ -81,7 +81,7 @@ def render(page: Page, theme: Theme) -> Text:
 
 def welcome(console: Console, theme: Theme, *, fern: bool) -> None:
     """Greet somebody at a terminal. Any key ends the movement at once."""
-    shown = detect_theme(theme)
+    shown = detect_theme(theme, console)
     columns = min(console.width, COLUMNS)
     page = compose(columns, _calm, fern=fern and columns == COLUMNS)
     if fern and console.height < page.rows + 2:

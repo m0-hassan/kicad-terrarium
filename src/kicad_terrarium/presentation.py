@@ -11,12 +11,14 @@ from rich.console import Console
 from rich.theme import Theme as Styles
 
 from kicad_terrarium.core.config import Theme
+from kicad_terrarium.terminal import has_light_background
 
 GREENS = {
     Theme.DARK: (22, 65, 65, 71, 107, 114, 150, 193),
-    Theme.LIGHT: (151, 108, 71, 65, 65, 64, 28, 22),
+    Theme.LIGHT: (108, 108, 65, 65, 65, 28, 22, 22),
 }
-GOLD = {Theme.DARK: 179, Theme.LIGHT: 136}
+GOLD = {Theme.DARK: 179, Theme.LIGHT: 130}
+GREY = {Theme.LIGHT: 242}
 GOOD, ATTENTION, WRONG = "good", "attention", "wrong"
 _COLORS = {
     GOOD: {Theme.DARK: 114, Theme.LIGHT: 28},
@@ -31,16 +33,20 @@ class ColorMode(str, Enum):
     NEVER = "never"
 
 
-def detect_theme(requested: Theme) -> Theme:
-    """The theme that was asked for, or what the terminal says about its background."""
+def detect_theme(requested: Theme, console: Console) -> Theme:
+    """The theme that was asked for, or the one that fits the background of the terminal."""
     if requested is not Theme.AUTO:
         return requested
-    colorfgbg = os.environ.get("COLORFGBG", "")
-    try:
-        background = int(colorfgbg.split(";")[-1])
-    except ValueError:
-        background = -1
-    return Theme.LIGHT if 7 <= background <= 15 else Theme.DARK
+    light = console.color_system is not None and has_light_background()
+    return Theme.LIGHT if light else Theme.DARK
+
+
+def _styles(theme: Theme) -> Styles:
+    """What the names of styles look like. Dim text would be too weak on a light background."""
+    colors = {name: numbers[theme] for name, numbers in _COLORS.items()}
+    if theme in GREY:
+        colors["dim"] = GREY[theme]
+    return Styles({name: f"color({number})" for name, number in colors.items()})
 
 
 def make_console(mode: ColorMode, theme: Theme = Theme.AUTO, *, stderr: bool = False) -> Console:
@@ -51,14 +57,14 @@ def make_console(mode: ColorMode, theme: Theme = Theme.AUTO, *, stderr: bool = F
     elif mode is ColorMode.NEVER or "NO_COLOR" in os.environ:
         force_terminal = False
     stream = sys.stderr if stderr else sys.stdout
-    shown = detect_theme(theme)
-    return Console(
+    console = Console(
         force_terminal=force_terminal,
         highlight=False,
         stderr=stderr,
         soft_wrap=not stream.isatty(),
-        theme=Styles({name: f"color({numbers[shown]})" for name, numbers in _COLORS.items()}),
     )
+    console.push_theme(_styles(detect_theme(theme, console)))
+    return console
 
 
 @dataclass(frozen=True)

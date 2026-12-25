@@ -67,8 +67,11 @@ def test_a_plain_terminal_gets_a_still_picture(tmp_path, terminal, extra):
     assert kt.shown.count(b"kt --help") == 1 and b"\x1b" not in kt.shown
 
 
-def test_a_system_that_cannot_watch_the_keys_gets_the_finished_picture_at_once(monkeypatch):
+@pytest.mark.parametrize("screen", [True, False])
+def test_what_cannot_move_shows_the_finished_picture_at_once(monkeypatch, screen):
+    """Neither a file with forced colors nor a system where kt can't watch the keys."""
     monkeypatch.setitem(sys.modules, "termios", None)
     shown = io.StringIO()
+    monkeypatch.setattr(shown, "isatty", lambda: screen, raising=False)
     welcome(Console(file=shown, force_terminal=True, width=100, height=40), Theme.DARK, fern=True)
-    assert 1 <= shown.getvalue().count("kt --help") <= 3
+    assert 1 <= shown.getvalue().count("kt --help") <= (3 if screen else 1)

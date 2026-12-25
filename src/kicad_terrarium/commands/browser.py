@@ -29,6 +29,7 @@ from kicad_terrarium.core.config import Config
 from kicad_terrarium.core.library import LibrarySource, SymbolSource, read_libraries
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.project import ProjectError, find_projects, root_sheet_of
+from kicad_terrarium.presentation import detect_theme
 
 
 def _symbols(
@@ -194,7 +195,7 @@ def browse(
         action = run_browser(
             tree,
             root.parent.name if root is not None else "",
-            theme=runtime.theme or config.theme,
+            theme=detect_theme(runtime.theme or config.theme, console()),
             colors=console().is_terminal,
             fern=config.fern,
         )

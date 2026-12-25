@@ -333,6 +333,24 @@ def test_browsing_in_a_real_terminal_copies_the_part(workspace, tmp_path, termin
     assert '"SHT41"' in (workspace.project / "library/terrarium/sensors.kicad_sym").read_text()
 
 
+@pytest.mark.parametrize(("background", "grey"), [(b"ffff/ffff/ffff", True), (b"0/0/0", False)])
+def test_quiet_words_suit_the_background_of_the_terminal(
+    workspace, tmp_path, terminal, background, grey
+):
+    vault = workspace.library(tmp_path / "vault/sensors.kicad_sym", CHIP)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"vault": str(vault.parent)}))
+    run = "from kicad_terrarium.cli import app; app(prog_name='kt')"
+    command = [sys.executable, "-c", run, "browse"]
+    answer = b"\x1b]11;rgb:" + background + b"\x1b\\\x1b[?62;22c"
+    settings = {"KICAD_TERRARIUM_CONFIG": str(config)}
+    kt = terminal(command, workspace.project, settings, answer=answer)
+    kt.wait_for(b"quit")
+    kt.type(b"q")
+    assert kt.finish() == 0
+    assert (b"38;5;242m" in kt.shown) is grey
+
+
 def test_browsing_works_from_any_folder(workspace, tmp_path, terminal):
     vault = workspace.library(tmp_path / "vault/sensors.kicad_sym", CHIP)
     config = tmp_path / "config.json"

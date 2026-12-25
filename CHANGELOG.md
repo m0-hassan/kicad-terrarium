@@ -5,6 +5,9 @@
 - `seal` corrects paths to KiCad's own 3D models that no longer work, such as those from KiCad 7
   with `:KICAD7_3DMODEL_DIR:`.
 - A 3D model whose path names a folder from KiCad's settings as `:NAME:` is found and copied.
+- kt asks the terminal how light its background is and picks the colours that suit it. On a light
+  background all words are easy to read now. `--theme` and `"theme"` in the settings still decide.
+- With `--color always` a file gets the result of `seal` without the moving fern.
 
 ## 1.0.0 beta 1 — 24 December 2026
 

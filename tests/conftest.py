@@ -30,6 +30,9 @@ for _name in (
     "KICAD_TERRARIUM_CONFIG",
     "KICAD_TERRARIUM_KICAD",
     "KICAD_DOCUMENTS_HOME",
+    "COLORFGBG",
+    "NO_COLOR",
+    "STY",
 ):
     os.environ.pop(_name, None)
 
@@ -111,17 +114,25 @@ class Workspace:
 
 
 class Terminal:
-    """kt in a real terminal, for what only shows there."""
+    """kt in a real terminal, for what only shows there.
+
+    ``answer`` is what the terminal says when a program asks what kind it is.
+    """
 
     def __init__(
-        self, command: list[str], folder: Path, environment: Mapping[str, str], columns: int = 80
+        self,
+        command: list[str],
+        folder: Path,
+        environment: Mapping[str, str],
+        columns: int = 80,
+        answer: bytes = b"\x1b[?62;22c",
     ) -> None:
         import fcntl
         import pty
         import struct
         import termios
 
-        self.shown, self._limit = b"", time.monotonic() + 20
+        self.shown, self._answer, self._limit = b"", answer, time.monotonic() + 20
         self._child, self._screen = pty.fork()
         if self._child == 0:
             os.chdir(folder)
@@ -139,6 +150,9 @@ class Terminal:
         except OSError:
             return False
         self.shown += piece
+        if self._answer and b"\x1b[c" in self.shown:
+            self.type(self._answer)
+            self._answer = b""
         return bool(piece)
 
     def wait_for(self, text: bytes) -> None:
@@ -171,8 +185,10 @@ def name_part_here(sheet: Path, shown: str, name: str) -> None:
 def new_run() -> None:
     """Every test starts like a new run of kt, whatever the test before it printed."""
     from kicad_terrarium.commands.common import runtime
+    from kicad_terrarium.terminal import has_light_background
 
     runtime.json_command = runtime.console = runtime.error_console = None
+    has_light_background.cache_clear()
 
 
 @pytest.fixture

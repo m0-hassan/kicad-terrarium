@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import os
-import select
-import sys
 import time
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 
 from rich.console import Console
 from rich.live import Live
@@ -18,45 +14,21 @@ from kicad_terrarium.core.fern import GROWING, Breeze, draw_fern, stand
 from kicad_terrarium.core.page import SHADES
 from kicad_terrarium.core.strokes import Canvas
 from kicad_terrarium.presentation import GREENS
+from kicad_terrarium.terminal import watch_keys
 
 GROWN = 60.0
 _FRAMES, _CLEAR, _LEAST_ROWS = 20, 3, 12
 _LEAST_HEIGHT = 2.5
 
 
-@contextmanager
-def _keys() -> Iterator[Callable[[float], bool]]:
-    """Wait for a key without taking it, so that what somebody types meanwhile reaches the shell."""
-    try:
-        import termios
-    except ImportError:
-        yield lambda _seconds: True
-        return
-    try:
-        source = sys.stdin.fileno()
-        before = termios.tcgetattr(source)
-        ours = os.tcgetpgrp(source) == os.getpgrp()
-    except (OSError, ValueError, termios.error):
-        ours = False
-    if not ours:
-        yield lambda _seconds: True
-        return
-    quiet = [*before]
-    quiet[3] &= ~(termios.ICANON | termios.ECHO)
-    termios.tcsetattr(source, termios.TCSANOW, quiet)
-    try:
-        yield lambda seconds: bool(select.select([source], [], [], max(0.0, seconds))[0])
-    finally:
-        termios.tcsetattr(source, termios.TCSANOW, before)
-
-
 def can_move(console: Console) -> bool:
-    return console.is_terminal and not console.is_dumb_terminal
+    """Whether a picture can change in place. In a file it can't, even with forced colors."""
+    return console.is_terminal and not console.is_dumb_terminal and console.file.isatty()
 
 
 def play(console: Console, picture: Callable[[float], Text], seconds: float) -> None:
     """Show how a picture comes to be, and leave it there. Any key ends the movement at once."""
-    with _keys() as pressed, Live(console=console, auto_refresh=False) as live:
+    with watch_keys() as pressed, Live(console=console, auto_refresh=False) as live:
         began = time.monotonic()
         for frame in range(1, int(seconds * _FRAMES) + 1):
             live.update(picture(time.monotonic() - began), refresh=True)

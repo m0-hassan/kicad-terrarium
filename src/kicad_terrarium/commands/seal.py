@@ -258,7 +258,7 @@ def _show_outcome(
 def _celebrate(page: Layout) -> None:
     """The result with a fern that grows beside it, because the project is complete now."""
     settings, console = saved_settings(), page.console
-    theme = detect_theme(runtime.theme or settings.theme)
+    theme = detect_theme(runtime.theme or settings.theme, console)
     if not settings.fern or not can_move(console):
         page.show()
         return

@@ -20,7 +20,7 @@ from kicad_terrarium.core.library import SymbolSource, source_definitions
 from kicad_terrarium.core.page import MARK, PIN, PLAIN, QUIET, SHADES, STRONG, Page, leaf
 from kicad_terrarium.core.sketch import Sketch, draw_sketch, read_sketch
 from kicad_terrarium.core.strokes import Canvas
-from kicad_terrarium.presentation import GOLD, GREENS, counted, detect_theme
+from kicad_terrarium.presentation import GOLD, GREENS, GREY, counted
 
 SMALLEST = (38, 8)
 TWO_SIDES = 64
@@ -319,15 +319,15 @@ def _styles(curses: Any, theme: Theme, colors: bool) -> list[int]:
         curses.use_default_colors()
     if not colors or not curses.has_colors():
         return plain + greens
-    if curses.COLORS < 256 or curses.COLOR_PAIRS < SHADES + 3:
+    if curses.COLORS < 256 or curses.COLOR_PAIRS < SHADES + 4:
         curses.init_pair(1, curses.COLOR_GREEN, -1)
         green = curses.color_pair(1)
         return [*plain[:3], green | curses.A_BOLD, plain[4], *(green | style for style in greens)]
-    shown = detect_theme(theme)
-    for number, color in enumerate((*GREENS[shown], GOLD[shown]), 1):
+    for number, color in enumerate((*GREENS[theme], GOLD[theme], GREY.get(theme, -1)), 1):
         curses.init_pair(number, color, -1)
-    pairs = [curses.color_pair(number + 1) for number in range(SHADES + 1)]
-    return [*plain[:3], pairs[4] | curses.A_BOLD, pairs[SHADES], *pairs[:SHADES]]
+    *leaves, gold, grey = (curses.color_pair(number + 1) for number in range(SHADES + 2))
+    quiet = grey if theme in GREY else curses.A_DIM
+    return [*plain[:2], quiet, leaves[4] | curses.A_BOLD, gold, *leaves]
 
 
 def _type(browser: Browser, view: View, key: int | str) -> None:

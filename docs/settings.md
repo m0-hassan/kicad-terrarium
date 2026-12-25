@@ -161,11 +161,13 @@ package has been tested yet.
 
 ## Colours
 
-In results only the short labels such as `error` and `done` have a colour. There is a palette for
-dark and one for light backgrounds:
+In results only the short labels such as `error` and `done` have a colour. kt asks your terminal how
+light its background is and picks the colours that suit it. Where it can't ask, as on Windows and in
+GNU Screen, it takes the background for a dark one. You can also decide it yourself, with
+`"theme": "light"` in the file above, or for one run:
 
 ```bash
-kt --theme light          # beige, papyrus, or another light background
-kt --theme dark
+kt --theme light audit
+kt --theme dark audit
 NO_COLOR=1 kt audit       # no colours, as in other programs
 ```
