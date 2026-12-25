@@ -148,6 +148,7 @@ class PlacedSymbol:
 
     ``definition`` names its copy in the schematic's own ``lib_symbols``, which
     has a different name once a placement was edited away from its library.
+    ``unit`` says which part of a symbol this is that is drawn in several.
     ``remapped`` is true when the placement itself chooses or edits a KiCad 11 pin map.
     ``fields`` has everything written on the part, by the field's name in lower case.
     """
@@ -159,5 +160,6 @@ class PlacedSymbol:
     on_board: bool = True
     dnp: bool = False
     definition: str = ""
+    unit: int = 1
     remapped: bool = False
     fields: Mapping[str, str] = field(default_factory=dict, compare=False)

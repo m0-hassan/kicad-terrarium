@@ -16,12 +16,15 @@ class Part:
     """A placed symbol with the copy of its definition that its sheet keeps, if there is one.
 
     ``copies`` says for each unit in which sheet that copy is, and what it is called there.
+    ``drawn`` has the pins that are in a sheet. Those of a unit that nobody placed, such as the
+    second pole of a switch, are missing there.
     """
 
     sheet: Path
     item: PlacedSymbol
     definition: Definition | None
     copies: frozenset[tuple[Path, str]] = frozenset()
+    drawn: frozenset[str] = frozenset()
 
 
 def is_soldered(item: PlacedSymbol) -> bool:
@@ -36,7 +39,10 @@ def soldered_units(
     for item in placed_symbols(text, places):
         if is_soldered(item):
             copy = frozenset({(sheet, item.definition)})
-            yield Part(sheet, item, known.get(item.definition), copy)
+            definition = known.get(item.definition)
+            pins = definition.units.items() if definition is not None else ()
+            drawn = frozenset(number for number, units in pins if units & {0, item.unit})
+            yield Part(sheet, item, definition, copy, drawn)
 
 
 def whole_parts(units: Iterable[Part]) -> list[Part]:
@@ -58,8 +64,9 @@ def whole_parts(units: Iterable[Part]) -> list[Part]:
         definition = joined(known) if first.definition is not None else None
         remapped = any(unit.item.remapped for unit in part)
         copies = frozenset(copy for unit in part for copy in unit.copies)
+        drawn = frozenset(number for unit in part for number in unit.drawn)
         footprints = dict.fromkeys(unit.item.footprint for unit in part if unit.item.footprint)
         for footprint in footprints or [""]:
             item = replace(first.item, footprint=footprint, remapped=remapped)
-            found.append(Part(first.sheet, item, definition, copies))
+            found.append(Part(first.sheet, item, definition, copies, drawn))
     return found

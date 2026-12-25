@@ -52,7 +52,7 @@ class Pair:
     ``module`` is the footprint's text, or None when this computer doesn't have it.
     ``placed`` are the pads that the part has on the board, or None when it isn't there. Those
     without a pin that somebody has connected on the board aren't among them.
-    ``unconnected`` are the pins that lead nowhere inside the part, so they may have no pad.
+    ``unconnected`` are the pins that lead nowhere, so they may have no pad.
     """
 
     symbol: str
@@ -64,6 +64,11 @@ class Pair:
     placed: frozenset[str] | None = None
 
 
+def is_active(reference: str) -> bool:
+    """Whether a part is a chip, a transistor, a diode or a crystal, going by its reference."""
+    return _ACTIVE_PART.match(reference) is not None
+
+
 def _needs_every_pad(pair: Pair, references: Iterable[str]) -> bool:
     """Whether a pad without a pin is worth a look.
 
@@ -71,7 +76,7 @@ def _needs_every_pad(pair: Pair, references: Iterable[str]) -> bool:
     tabs and contacts that many designs leave open, so there only a symbol with fewer pins than
     the ``1x04`` in the footprint's name counts.
     """
-    if any(_ACTIVE_PART.match(reference) for reference in references):
+    if any(map(is_active, references)):
         return True
     row = _ROW_OF_CONTACTS.search(pair.footprint.name)
     return row is not None and int(row[1]) * int(row[2]) > len(pair.pins)

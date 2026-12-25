@@ -49,6 +49,7 @@ from kicad_terrarium.core.matching import (
     NO_FOOTPRINT,
     Matcher,
     Pair,
+    is_active,
     listed,
     lost_wires,
     number_order,
@@ -663,6 +664,8 @@ class _Auditor:
             return
         footprint = FootprintId.parse(item.footprint) if has_pads else NO_FOOTPRINT
         name, pins, unconnected = item.symbol_id.name, definition.pins, definition.unconnected
+        if not is_active(item.reference):
+            unconnected |= pins.keys() - placement.drawn
         placed = self._placed_pads(copies, pins) if copies is not None else None
         pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed)
         drawn = frozenset(pins.items()), unconnected

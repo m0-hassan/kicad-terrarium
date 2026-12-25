@@ -20,6 +20,7 @@ from kicad_terrarium.core.sexpr import (
 _STACKED = re.compile(r"\[(.+)\]")
 _RANGE = re.compile(r"(\D*)(\d+)-(\D*)(\d+)")
 _LONGEST_RANGE = 1000
+_UNIT_AND_STYLE = re.compile(r"_(\d+)_(\d+)$")
 
 
 @dataclass(frozen=True)
@@ -27,13 +28,14 @@ class Definition:
     """A symbol as one sheet keeps it.
 
     ``pins`` has the name of each pin by its number, or several names joined by a slash.
-    ``unconnected`` has the numbers of the pins that lead nowhere inside the part. ``mapped``
-    says whether it has KiCad 11 pin maps, and ``footprint`` is what it brings along when
-    somebody places it again.
+    ``unconnected`` has the numbers of the pins that lead nowhere inside the part, and ``units``
+    says where each pin is drawn. ``mapped`` says whether it has KiCad 11 pin maps, and
+    ``footprint`` is what it brings along when somebody places it again.
     """
 
     pins: dict[str, str]
     unconnected: frozenset[str]
+    units: dict[str, frozenset[int]]
     mapped: bool
     footprint: str | None
 
@@ -48,6 +50,10 @@ def joined(definitions: Sequence[Definition]) -> Definition:
             for number in pins
             if all(number in item.unconnected for item in definitions if number in item.pins)
         ),
+        units={
+            number: frozenset(unit for item in definitions for unit in item.units.get(number, ()))
+            for number in pins
+        },
         mapped=any(item.mapped for item in definitions),
         footprint=next((item.footprint for item in definitions if item.footprint), None),
     )
@@ -138,21 +144,31 @@ def default_footprint(library: Mapping[str, SymbolDefinition], name: str) -> str
     return next((name for name in reversed(asked) if name not in {None, "", "~"}), None)
 
 
+def unit_and_style(part: Node, symbol: Node) -> tuple[int, int]:
+    """Which unit and body style a part of a symbol is for. Zero means all of them."""
+    place = _UNIT_AND_STYLE.search(part.text() or "") if part is not symbol else None
+    return (int(place[1]), int(place[2])) if place else (1, 1)
+
+
 def _definition(symbol: Node) -> Definition:
     """One copy. A pin can be drawn in several units, with another name or type in each."""
     names: dict[str, dict[str, None]] = {}
     types: dict[str, set[str | None]] = {}
-    for pin in symbol.walk():
-        if pin.head == "pin":
+    units: dict[str, set[int]] = {}
+    for part in (symbol, *symbol.all("symbol")):
+        unit, _style = unit_and_style(part, symbol)
+        for pin in part.all("pin"):
             name = pin.value_of("name") or ""
             for number in pin_numbers(pin.value_of("number") or ""):
                 known = names.setdefault(number, {})
                 if name not in {"", "~"}:
                     known[name] = None
                 types.setdefault(number, set()).add(pin.text())
+                units.setdefault(number, set()).add(unit)
     return Definition(
         pins={number: "/".join(known) for number, known in names.items()},
         unconnected=frozenset(number for number, kinds in types.items() if kinds == {"no_connect"}),
+        units={number: frozenset(drawn) for number, drawn in units.items()},
         mapped=symbol.first("pin_maps") is not None,
         footprint=_asked_for(symbol),
     )

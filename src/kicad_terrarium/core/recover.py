@@ -26,6 +26,7 @@ from kicad_terrarium.core.discover import (
     cached_symbols,
     file_version,
     lib_id_word,
+    placed_number,
     placed_symbols,
     read_schematic,
 )
@@ -105,12 +106,6 @@ class Outdated:
     pins: LostPins
 
 
-def _count(placement: Node, *heads: str) -> int:
-    """The unit or the body style of a placement. KiCad may leave out the first one."""
-    written = next(filter(None, map(placement.value_of, heads)), "1")
-    return int(written) if written.isdecimal() else 1
-
-
 class SymbolCopies:
     """The copies of library symbols that a project's sheets keep."""
 
@@ -133,8 +128,7 @@ class SymbolCopies:
                         (sheet, part.definition), _SheetCopy(sheet, symbol, name)
                     )
                     copy.parts.append(part.reference)
-                    unit, style = _count(placement, "unit"), _count(placement, *_STYLES)
-                    copy.placed.add((unit, style))
+                    copy.placed.add((part.unit, placed_number(placement, *_STYLES)))
         return {symbol: list(copies.values()) for symbol, copies in found.items()}
 
     def __iter__(self) -> Iterator[str]:

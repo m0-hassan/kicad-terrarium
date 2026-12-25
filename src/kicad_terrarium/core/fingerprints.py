@@ -10,12 +10,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from kicad_terrarium.core.definitions import pin_numbers
+from kicad_terrarium.core.definitions import pin_numbers, unit_and_style
 from kicad_terrarium.core.discover import cached_symbols, is_hidden, placed_symbols
 from kicad_terrarium.core.footprints import board_footprints, read_board, read_footprint
 from kicad_terrarium.core.measures import numbers
@@ -26,7 +25,6 @@ _NEVER_CONNECTED = "no_connect"
 _STEPS_IN_A_SYMBOL = 10_000
 _STEPS_ON_A_BOARD = 100_000
 _STEPS_IN_A_DEGREE = 1000
-_UNIT_AND_STYLE = re.compile(r"_(\d+)_(\d+)$")
 _CORNERS = ("xy", "start", "mid", "end", "center")
 
 Trait = Sequence[object]
@@ -65,8 +63,7 @@ def _label(pin: Node, head: str) -> str:
 def _pins(symbol: Node) -> Iterator[Pin]:
     """Each pin with its unit and body style. A hidden supply pin connects by its name."""
     for part in (symbol, *symbol.all("symbol")):
-        place = _UNIT_AND_STYLE.search(part.text() or "") if part is not symbol else None
-        unit, style = map(int, place.groups()) if place else (1, 1)
+        unit, style = unit_and_style(part, symbol)
         for pin in part.all("pin"):
             x, y = _place(pin.first("at"), _STEPS_IN_A_SYMBOL)
             supply = pin.text() == "power_in" and is_hidden(pin)

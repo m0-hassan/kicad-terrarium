@@ -274,6 +274,12 @@ def _switched_on(placement: Node, head: str, default: bool) -> bool:
     return field.text() in {None, "yes", "true"}
 
 
+def placed_number(placement: Node, *heads: str) -> int:
+    """The unit or the body style of a placement. KiCad may leave out the first one."""
+    written = next(filter(None, map(placement.value_of, heads)), "1")
+    return int(written) if written.isdecimal() else 1
+
+
 def _placed_symbol(placement: Node, blank: set[str], places: Collection[str] = ()) -> PlacedSymbol:
     try:
         symbol_id = SymbolId.parse(symbol_name(lib_id_word(placement).text))
@@ -292,6 +298,7 @@ def _placed_symbol(placement: Node, blank: set[str], places: Collection[str] = (
         on_board=_switched_on(placement, "on_board", True),
         dnp=_switched_on(placement, "dnp", False),
         definition=symbol_name(placement.value_of("lib_name") or str(symbol_id)),
+        unit=placed_number(placement, "unit"),
         remapped=any(node.head == "pin_map_override" for node in placement.walk()),
         fields=fields,
     )

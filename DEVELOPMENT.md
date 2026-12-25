@@ -386,6 +386,8 @@ as `old`, `archive` or `backup`.
 Nothing in the files says which package was meant. So a check may only report what is wrong for
 nearly every part:
 
+- A pin of a unit that no sheet has needs no pad, because KiCad connects nothing there either. A
+  chip is the exception: it has all of its pins, whichever units the design uses.
 - `pad-without-pin` is a warning, because many symbols leave out pins that the maker doesn't
   connect. It only looks at active parts, and at pin headers with more contacts than their symbol.
   Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or

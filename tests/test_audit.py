@@ -23,6 +23,30 @@ def _codes(workspace):
     return [item.code for item in audit_project(workspace.root).findings]
 
 
+@pytest.mark.parametrize(
+    ("reference", "units", "expected"),
+    [
+        ("SW1", [1], []),
+        ("SW1", [1, 2], ["pin-pad-mismatch"]),
+        ("SW1", [2], ["pin-pad-mismatch"]),
+        ("U1", [1], ["pin-pad-mismatch"]),
+    ],
+)
+def test_a_second_pole_that_nobody_placed_needs_no_pads(workspace, reference, units, expected):
+    _part(workspace, cache={})
+    drawn = "".join(
+        f'(symbol "S_{unit}_1" {" ".join(f"(pin passive line (number {n!r}))" for n in numbers)})'
+        for unit, numbers in ((0, []), (1, "12"), (2, "34"))
+    ).replace("'", '"')
+    placed = "".join(
+        f'(symbol (lib_id "Parts:S") (unit {unit}) (property "Reference" "{reference}")'
+        ' (property "Footprint" "Parts:Pad"))'
+        for unit in units
+    )
+    workspace.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:S" {drawn})) {placed})')
+    assert _codes(workspace) == expected
+
+
 def test_a_placement_is_checked_against_the_definition_it_really_uses(workspace):
     cache = {"Parts:R": "12", "Parts:R_1": "123"}
     _part(workspace, cache=cache)
