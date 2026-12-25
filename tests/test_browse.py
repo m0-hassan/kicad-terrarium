@@ -177,6 +177,22 @@ def test_without_a_project_here_the_user_chooses_one(workspace, tmp_path):
     assert '"MyPart"' in copy.read_text()
 
 
+def test_projects_with_the_same_name_can_be_told_apart(tmp_path, workspace):
+    vault = workspace.library(tmp_path / "vault.kicad_sym", "MyPart")
+    for name in ("alpha", "bravo"):
+        folder = tmp_path / "jobs" / name
+        folder.mkdir(parents=True)
+        (folder / "board.kicad_pro").write_text("{}")
+        workspace.sheet(path=folder / "board.kicad_sch")
+    [in_vault] = _build_browse_tree(Config(vault, [tmp_path / "jobs"]), None, []).items
+    [part] = in_vault.children
+    assert _labels(part) == ["Pluck into alpha/board", "Pluck into bravo/board"]
+    assert len({choice.note for choice in part.children}) == 2
+    part.children[1].action()
+    assert not (tmp_path / "jobs/alpha/library").exists()
+    assert (tmp_path / "jobs/bravo/library/terrarium/vault.kicad_sym").is_file()
+
+
 def test_a_vault_can_be_looked_at_when_there_is_no_project_at_all(workspace, tmp_path):
     vault = workspace.library(tmp_path / "vault.kicad_sym", "MyPart")
     [in_vault] = _build_browse_tree(Config(vault), None, []).items

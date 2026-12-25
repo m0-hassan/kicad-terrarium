@@ -17,7 +17,14 @@ from kicad_terrarium.core.discover import (
 from kicad_terrarium.core.sexpr import Node, Replacement, apply_replacements
 
 _RULE_WORD = re.compile(r'^[ \t]*#.*$|"(?:[^"\\]|\\.)*"|[^\s()"]+', re.MULTILINE)
-_RULE_TEXT = re.compile(r"(Library_Link\s*[=!]=\s*)?'([^'\r\n]*)'")
+_LIBRARY_TEXT = re.compile(
+    r"""Library_Link\s*[=!]=\s*'(?P<right>[^'\r\n]*)'
+    | '(?P<left>[^'\r\n]*)'(?=\s*[=!]=\s*[AB]\.Library_Link)
+    | (?:memberOfFootprint|(?:inside|intersects)(?:Front|Back)?Courtyard)\s*\(\s*
+      '(?P<argument>[^'\r\n]*)'
+    | '[^'\r\n]*'""",
+    re.IGNORECASE | re.VERBOSE,
+)
 
 
 class CacheConflictError(ValueError):
@@ -101,6 +108,19 @@ def repoint_default_footprints(text: str, asked: Mapping[str, str]) -> str:
     return apply_replacements(text, replacements)
 
 
+def _named_library(match: re.Match[str]) -> tuple[str, str] | None:
+    """The group of a rule's text that names a footprint with its library, and what it says.
+
+    Only the property ``Library_Link`` and a few functions of KiCad compare with that name. A
+    function also takes a reference, which has no colon. The same text can be the name of a net
+    or of anything else, which keeps its name.
+    """
+    group = match.lastgroup
+    if group is None or (group == "argument" and ":" not in match[group]):
+        return None
+    return group, match[group]
+
+
 def _covers(pattern: str, footprint: str) -> bool:
     """Whether a rule's text means a footprint. ``*`` and ``?`` stand for any characters."""
     return fnmatchcase(footprint.casefold(), pattern.casefold().replace("[", "[[]"))
@@ -142,9 +162,9 @@ def check_component_classes(
     """
     used = list(used)
     for name, rule in rules:
-        for link, written in _RULE_TEXT.findall(rule):
-            library, separator, _name = written.partition(":")
-            if (not separator and not link) or library in mapping.values():
+        for named in filter(None, map(_named_library, _LIBRARY_TEXT.finditer(rule))):
+            written = named[1]
+            if written.partition(":")[0] in mapping.values():
                 continue
             if problem := _changed_cover(written, written, mapping, used, earlier):
                 raise RuleError(
@@ -175,9 +195,12 @@ def repoint_rules(
     names = {old: new for old, new in earlier.items() if old not in kept} | dict(mapping)
 
     def follow(match: re.Match[str]) -> str:
-        link, written = match[1] or "", match[2]
+        named = _named_library(match)
+        if named is None:
+            return match[0]
+        group, written = named
         library, separator, name = written.partition(":")
-        if (not separator and not link) or library in mapping.values():
+        if library in mapping.values():
             return match[0]
         new = f"{names[library]}:{name}" if separator and library in names else written
         if problem := _changed_cover(written, new, mapping, used, earlier):
@@ -185,10 +208,11 @@ def repoint_rules(
                 f"the rule for {problem}; write the library's full name in the rule, or * for "
                 "any library"
             )
-        return f"{link}'{new}'"
+        start, end = (place - match.start() for place in match.span(group))
+        return match[0][:start] + new + match[0][end:]
 
     def rewrite(match: re.Match[str]) -> str:
         word = match[0]
-        return word if word.lstrip().startswith("#") else _RULE_TEXT.sub(follow, word)
+        return word if word.lstrip().startswith("#") else _LIBRARY_TEXT.sub(follow, word)
 
     return _RULE_WORD.sub(rewrite, text)

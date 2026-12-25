@@ -91,13 +91,25 @@ def connections(block: str, units: Iterable[tuple[int, int]]) -> list[str]:
     """How a symbol connects, as a text for each of these units with their body styles.
 
     It is equal for two symbols that do it in the same way. What type a pin has only matters to
-    KiCad's rule check. That it is hidden matters for the supply pin of a part, which then
-    connects by its name, but not in a power symbol. Those reach all sheets or only their own,
-    and jumpers connect some pins with each other.
+    KiCad's rule check, except that one of the type ``no_connect`` never connects. That it is
+    hidden matters for the supply pin of a part, which then connects by its name, but not in a
+    power symbol. Those reach all sheets or only their own, and jumpers connect some pins with
+    each other.
     """
     symbol = parse(block, "symbol", everything=True)
     power = symbol.first("power")
-    pins = [(pin, [*pin[2:4], pin.supply and power is None, *pin[6:]]) for pin in _pins(symbol)]
+    pins = [
+        (
+            pin,
+            [
+                *pin[2:4],
+                pin.kind == _NEVER_CONNECTED,
+                pin.supply and power is None,
+                *pin[6:],
+            ],
+        )
+        for pin in _pins(symbol)
+    ]
     jumpers = (
         sorted(word.text for word in group.words)
         for groups in symbol.all("jumper_pin_groups")

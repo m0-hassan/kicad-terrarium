@@ -667,9 +667,11 @@ class _Auditor:
         if not is_active(item.reference):
             unconnected |= pins.keys() - placement.drawn
         placed = self._placed_pads(copies, pins) if copies is not None else None
-        pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed)
+        has_package = datasheet is not None and datasheet.package is not None
+        made = self.copies.as_library_parts(copies) if copies is not None and has_package else ()
+        pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed, made)
         drawn = frozenset(pins.items()), unconnected
-        same = (name, drawn, footprint, datasheet and datasheet.path, placed)
+        same = (name, drawn, footprint, datasheet and datasheet.path, placed, made)
         file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
         self.report.datasheet_parts += datasheet is not None

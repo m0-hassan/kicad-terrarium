@@ -70,7 +70,10 @@ class Block:
 
 @dataclass(frozen=True)
 class CircuitReport:
-    """``remarks`` say why this may not be the whole circuit."""
+    """``remarks`` say why this may not be the whole circuit.
+
+    ``shown`` has the parts that somebody asked for, also by the name of a net that they are on.
+    """
 
     root: Path
     netlist: Netlist
@@ -80,6 +83,7 @@ class CircuitReport:
     remarks: tuple[str, ...]
     facts: tuple[str, ...]
     blocks: tuple[Block, ...]
+    shown: frozenset[str] | None = None
 
     def text(self, longest: int | None = None) -> str:
         """Everything as plain text, for an agent. The last line names what makes it too long."""
@@ -481,6 +485,7 @@ def describe_circuit(root: Path, wanted: Collection[str] = ()) -> CircuitReport:
     parts = len(netlist.parts) + sum(count - 1 for count in netlist.doubled.values())
     remarks = tuple(_remarks(netlist, about_the_root))
     facts = (f"{_counted(parts, 'part')} on {_counted(len(sheets), 'sheet')}.", *remarks)
+    shown = None
     if wanted:
         facts = facts if remarks else ()
         parts_asked_for = _by_reference(name for name in wanted if name not in nets)
@@ -488,10 +493,12 @@ def describe_circuit(root: Path, wanted: Collection[str] = ()) -> CircuitReport:
         if nets:
             lines = tuple(map(drawing.net, dict.fromkeys(chain(*nets.values()))))
             blocks += (Block("Nets", "", lines, tuple(nets)),)
+        places = chain(*(drawing.nets[net] for net in chain(*nets.values())))
+        shown = frozenset(chain(parts_asked_for, (place[0] for place in places)))
     else:
         facts += tuple(_facts(netlist, notes, differences, written))
         blocks = tuple(drawing.blocks())
         if small := tuple(_small_parts(drawing)):
             blocks += (Block("Small parts that aren't exactly KiCad's own", "", small),)
     found = None if differences is None else tuple(differences)
-    return CircuitReport(root, netlist, known, written, found, remarks, facts, blocks)
+    return CircuitReport(root, netlist, known, written, found, remarks, facts, blocks, shown)

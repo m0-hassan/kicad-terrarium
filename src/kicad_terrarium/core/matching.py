@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,6 +54,8 @@ class Pair:
     ``placed`` are the pads that the part has on the board, or None when it isn't there. Those
     without a pin that somebody has connected on the board aren't among them.
     ``unconnected`` are the pins that lead nowhere, so they may have no pad.
+    ``made`` has each version of the pads that the part has on the board, as a library would have
+    it. It is only there if the datasheet names a package to compare it with.
     """
 
     symbol: str
@@ -62,6 +65,7 @@ class Pair:
     datasheet: Datasheet | None = None
     unconnected: frozenset[str] = frozenset()
     placed: frozenset[str] | None = None
+    made: tuple[str, ...] = ()
 
 
 def is_active(reference: str) -> bool:
@@ -119,7 +123,10 @@ def _counted(noun: str, names: Sequence[str]) -> str:
 
 
 def lost_wires(symbol: str, library: str, pins: Collection[str], lost: LostPins) -> str:
-    """What an update from the library would do to these pins."""
+    """What an update from the library would do to these pins.
+
+    A pin that is elsewhere there may still end on its wire, which kt doesn't follow.
+    """
     whose, where, told = f" of {symbol}", f" in {library}", []
     for group, what in (
         (lost.moved, "at another place"),
@@ -130,7 +137,8 @@ def lost_wires(symbol: str, library: str, pins: Collection[str], lost: LostPins)
             be = "is" if len(here) == 1 else "are"
             told.append(f"{_counted('pin', here)}{whose} {be} {what}{where}")
             whose = where = ""
-    return f"{listed(told)}, so an update would disconnect {'it' if len(pins) == 1 else 'them'}"
+    sure = "would" if any(pin in {*lost.closed, *lost.gone} for pin in pins) else "could"
+    return f"{listed(told)}, so an update {sure} disconnect {'it' if len(pins) == 1 else 'them'}"
 
 
 def _of_symbol(pins: Sequence[str], pair: Pair) -> str:
@@ -224,11 +232,9 @@ class Matcher:
         yield from self._reversed_diode(pair)
         if datasheet is not None:
             yield from self._pins(pair, datasheet)
-        if module is None:
-            return
         if datasheet is not None and datasheet.package is not None:
-            yield from self._package(pair, module, datasheet, datasheet.package)
-        elif any(_CHIP.match(reference) for reference in references):
+            yield from self._package(pair, datasheet, datasheet.package)
+        elif module is not None and any(_CHIP.match(reference) for reference in references):
             yield from self._mirrored(pair, module)
 
     def _ships(self, footprint: FootprintId, *libraries: str) -> bool:
@@ -302,12 +308,21 @@ class Matcher:
             return
         first, second = pair.pins["1"].upper(), pair.pins["2"].upper()
         named = first or second
-        if named and first in {*_ANODE, ""} and second in {*_CATHODE, ""}:
+        if not (named and first in {*_ANODE, ""} and second in {*_CATHODE, ""}):
+            return
+        if self._is_kicads_diode(pair):
             yield (
                 "error",
                 "reversed-diode",
                 f"pin 1 of {pair.symbol} is the anode, but pad 1 of {pair.footprint.name} is the "
                 "cathode, so the diode would be fitted backwards",
+            )
+        else:
+            yield (
+                "warning",
+                "reversed-diode",
+                f"pin 1 of {pair.symbol} is the anode, but in KiCad's own {pair.footprint.name} "
+                "pad 1 is the cathode; check which pad has the mark in this one",
             )
 
     def _mirrored(self, pair: Pair, module: str) -> Iterator[Problem]:
@@ -358,14 +373,18 @@ class Matcher:
                 f"they can't be compared with {datasheet.shown}",
             )
 
-    def _package(
-        self, pair: Pair, module: str, datasheet: Datasheet, package: FootprintId
-    ) -> Iterator[Problem]:
+    def _package(self, pair: Pair, datasheet: Datasheet, package: FootprintId) -> Iterator[Problem]:
+        """The pads that get made, against the package that the datasheet names.
+
+        That is the board's own copy. The library counts while there is none.
+        """
+        library = () if pair.module is None else (pair.module,)
+        if not (pair.made or library):
+            return
         file = self._file(package)
         wanted = _kicad_pads(file) if file is not None else None
         if wanted is None:
-            library = pair.footprint.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
-            if FootprintId(library, pair.footprint.name) != package:
+            if self._original(pair.footprint) != package:
                 reason = (
                     "this computer doesn't have KiCad's own footprint"
                     if file is None
@@ -377,18 +396,54 @@ class Matcher:
                     f"{pair.footprint.name} was not compared with {package.name}, because {reason}",
                 )
             return
-        found = compare_pads(read_pads(module), wanted)
+
+        def differences(modules: Iterable[str]) -> PadDifferences:
+            found = [compare_pads(read_pads(module), wanted) for module in modules]
+            worst = PadDifferences()
+            return max(found, key=lambda item: (item.wrong, item.doubtful), default=worst)
+
+        found, name = differences(pair.made or library), pair.footprint.name
+        in_library = differences(library) if pair.made else found
+        if pair.made and not in_library and library:
+            name = f"the board's copy of {name}"
         if found.wrong:
             yield (
                 "error",
                 "package-mismatch",
-                f"{pair.footprint.name} isn't {package.name}, the package in {datasheet.shown}: "
+                f"{name} isn't {package.name}, the package in {datasheet.shown}: "
                 f"{pads_in_words(found)}",
             )
         elif found:
             yield (
                 "warning",
                 "package-differs",
-                f"{pair.footprint.name} is drawn differently from {package.name}, the package in "
+                f"{name} is drawn differently from {package.name}, the package in "
                 f"{datasheet.shown}: {pads_in_words(found)}; check that the leads land on the pads",
             )
+        elif in_library.wrong:
+            yield (
+                "warning",
+                "package-differs",
+                f"{name} fits on the board, but the library's version isn't {package.name}, the "
+                f"package in {datasheet.shown}: {pads_in_words(in_library)}; updating the "
+                "footprint would bring that",
+            )
+
+    def _is_kicads_diode(self, pair: Pair) -> bool:
+        """Whether KiCad drew this footprint. A copy in another library keeps its description."""
+        if self.knows(self._original(pair.footprint)):
+            return True
+        if pair.module is None:
+            return False
+        described = read_footprint(pair.module).value_of("descr")
+        for library in _DIODE_LIBRARIES:
+            file = self._file(FootprintId(library, pair.footprint.name))
+            with suppress(OSError, ValueError):
+                if file is not None and described:
+                    return read_footprint(read_utf8(file)).value_of("descr") == described
+        return False
+
+    def _original(self, footprint: FootprintId) -> FootprintId:
+        """The footprint of KiCad's that kt has copied, or else the footprint itself."""
+        library = footprint.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+        return FootprintId(library, footprint.name)

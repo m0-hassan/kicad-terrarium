@@ -5,11 +5,13 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 import sys
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from subprocess import list2cmdline
 from typing import NoReturn
 
 import typer
@@ -26,6 +28,7 @@ from kicad_terrarium.core.config import (
     relative_paths,
 )
 from kicad_terrarium.core.io import MutationError, OperationPlan, PlannedChange, home_path
+from kicad_terrarium.core.models import DEFAULT_LEVEL, Level
 from kicad_terrarium.core.project import (
     find_root,
     locate_root,
@@ -170,6 +173,28 @@ def resolve_root(value: Path | None, *, writing: bool = False) -> Path:
     with fail_on_error():
         sheet = find_sheet(value)
         return require_own_root(sheet).sheet if writing else locate_root(sheet)
+
+
+def on_project(command: str, value: Path | None, level: Level = DEFAULT_LEVEL) -> str:
+    """A command to type next, for the same project and level that somebody has just named.
+
+    The project isn't named again if it is the one here, which every command takes anyway.
+    """
+    words = [command]
+    if value is not None and not _is_here(value):
+        written = str(value)
+        words.append(list2cmdline([written]) if os.name == "nt" else shlex.quote(written))
+    if level is not DEFAULT_LEVEL:
+        words.append(f"--level {level.value}")
+    return " ".join(words)
+
+
+def _is_here(value: Path) -> bool:
+    """Whether a command without a project would work on this one."""
+    try:
+        return locate_root(find_sheet(None)) == locate_root(find_sheet(value))
+    except (OSError, ValueError):
+        return False
 
 
 def short_path(path: Path) -> str:

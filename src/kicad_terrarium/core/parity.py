@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
 
-from kicad_terrarium.core.footprints import board_footprints, placed_reference, read_board
+from kicad_terrarium.core.footprints import (
+    board_footprints,
+    pad_names,
+    placed_reference,
+    read_board,
+)
 from kicad_terrarium.core.matching import listed, number_order
 from kicad_terrarium.core.netlist import Netlist, NetPart, is_unnamed, plain_name
 from kicad_terrarium.core.sexpr import Node, parse
@@ -25,13 +30,17 @@ def board_differences(netlist: Netlist, board: str) -> list[str] | None:
     placed: dict[str, list[Node]] = {}
     for footprint in board_footprints(read_board(board)):
         placed.setdefault(placed_reference(footprint), []).append(footprint)
-    if not placed.keys() & netlist.parts.keys():
+    if not placed.keys() & netlist.parts.keys() and not any(
+        pad_names(footprint) and not _is_meant_to_be_alone(footprint)
+        for footprints in placed.values()
+        for footprint in footprints
+    ):
         return None
     pads = _pads(board, placed)
+    connected = {reference for (reference, _number), nets in pads.items() if nets}
     found: list[str] = []
     for reference in sorted(netlist.parts.keys() - netlist.doubled.keys(), key=number_order):
         found += _about_part(netlist, netlist.parts[reference], placed.get(reference, []), pads)
-    connected = {reference for (reference, _number), nets in pads.items() if nets}
     if extra := [
         reference or "a part without a reference"
         for reference in sorted(connected - netlist.parts.keys(), key=number_order)

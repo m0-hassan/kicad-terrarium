@@ -162,7 +162,8 @@ def test_a_format_that_kicad_cannot_read_gets_no_false_advice(workspace):
         assert ADVICE not in said and "links 3D models" not in said
 
 
-def test_every_command_says_what_helps(lost):
+def test_every_command_says_what_helps(lost, monkeypatch):
+    monkeypatch.chdir(lost.project)
     for command in ("verify", "audit"):
         shown = _run(lost, command, code=1)
         assert "missing on this computer too\n    3D models    Part\n" in shown
@@ -182,6 +183,15 @@ def test_every_command_says_what_helps(lost):
     shown = _run(lost, "seal", code=0)
     assert "board is complete\n" in shown
     assert "because their paths lead nowhere\n    3D Models/   Part\n" in shown
+
+
+def test_the_preview_says_that_a_model_will_still_be_missing(lost):
+    """Somebody who only reads the last line would expect a complete project."""
+    lost.library(lost.machine / "Mine.kicad_sym", "A")
+    lost.table(("Mine", lost.machine / "Mine.kicad_sym", ""), where="machine")
+    lost.sheet("Mine:A")
+    preview = _run(lost, "seal", "--dry-run", code=0)
+    assert "writes it, but 1 3D model will still be missing\n" in preview
 
 
 @pytest.mark.parametrize("ending", ["step", "wrl"])
@@ -224,7 +234,8 @@ def test_a_folder_of_the_project_that_looks_like_kicads_comes_first(workspace):
     assert list(result.found_models.values()) == [f"${{KICAD10_3DMODEL_DIR}}/{KICADS}.step"]
 
 
-def test_kicads_own_model_is_shown_beside_those_of_the_project(workspace):
+def test_kicads_own_model_is_shown_beside_those_of_the_project(workspace, monkeypatch):
+    monkeypatch.chdir(workspace.project)
     _use(workspace, f":KICAD7_3DMODEL_DIR:{KICADS}.step")
     shown = _run(workspace, "verify", code=1)
     assert (

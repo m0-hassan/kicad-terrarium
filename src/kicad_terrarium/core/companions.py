@@ -188,15 +188,23 @@ class FootprintFinder:
 
     def comes_with_kicad(self, library: str, name: str) -> bool:
         """Whether everybody who has KiCad has this footprint already, and has the same one."""
+        return self.kicads_library(library, name) is not None
+
+    def kicads_library(self, library: str, name: str) -> str | None:
+        """What KiCad calls the library of a footprint that comes with it.
+
+        A project can have another name for it, which means nothing anywhere else.
+        """
         stock = stock_libraries(self.kicad) or stock_libraries(OLDEST_SUPPORTED)
         row = self.tables.rows.get(library)
         original = kicads_own(self.origin.setup, FOOTPRINTS, library, row) if library else None
         if stock is None or original is None:
-            return False
+            return None
         if stock.releases_with(FOOTPRINTS.stock, original, name) is None:
-            return False
+            return None
         wanted = {library: {name}}
-        return not edited_parts(self.origin.setup, FOOTPRINTS, self.tables, wanted, stock, ())
+        edited = edited_parts(self.origin.setup, FOOTPRINTS, self.tables, wanted, stock, ())
+        return None if edited else original
 
     def find(self, library: str, name: str) -> Path | None:
         """The file of a footprint, or None if it isn't here. Only its exact name counts."""
@@ -305,7 +313,8 @@ class Companions:
 
     ``nickname`` is what this library is called there, ``folder`` is its ``.pretty`` folder, and
     ``kicad`` the version that has to read it. ``at_home`` finds the footprints that the symbols
-    there ask for already. ``way_out`` says what helps if another footprint has the name, and
+    there ask for already, and ``is_kicads`` whether a library name means KiCad's own there.
+    ``way_out`` says what helps if another footprint has the name, and
     ``newer_first`` what helps if a part needs a newer version. ``found`` says for each symbol
     what became of its footprint.
     """
@@ -320,6 +329,7 @@ class Companions:
         *,
         kicad: int,
         at_home: FindFootprint,
+        is_kicads: Callable[[str], bool] = lambda _library: True,
         way_out: str = "rename one of the two, or delete the one that nothing needs",
         newer_first: str = "",
     ) -> None:
@@ -330,6 +340,7 @@ class Companions:
         self.plan = plan
         self.kicad = kicad
         self.at_home = at_home
+        self.is_kicads = is_kicads
         self.way_out = way_out
         self.newer_first = newer_first
         self.found: list[Companion] = []
@@ -367,8 +378,10 @@ class Companions:
                 self.found.append(Companion(symbol, asked, State.NONE, ""))
             return definition
         library, name = named
-        kicads = self.finder.comes_with_kicad(library, name)
-        file = None if kicads else self.finder.find(library, name)
+        kicads = self.finder.kicads_library(library, name)
+        if kicads is not None and not self.is_kicads(kicads):
+            kicads = None
+        file = self.finder.find(library, name) if kicads is None else None
         elsewhere = self._elsewhere(held, wanted)
         if held is not None and elsewhere is not None:
             text = self.plan.read_text(elsewhere)
@@ -377,9 +390,10 @@ class Companions:
             brought = Companion(symbol, asked, State.COPIED, own_footprint(held))
             self.found.append(self._with_models(brought, text, elsewhere))
             return held
-        if kicads:
-            self.found.append(Companion(symbol, asked, State.KICADS, asked))
-            return definition
+        if kicads is not None:
+            there = f"{kicads}:{name}"
+            self.found.append(Companion(symbol, asked, State.KICADS, there))
+            return definition if there == asked else asking_for(definition, there)
         new = f"{self.nickname}:{name}"
         here = asking_for(wanted, new)
         if file is not None:

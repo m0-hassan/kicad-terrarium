@@ -471,6 +471,17 @@ class FootprintCopies:
         placed = {pad for copy in self._copies(footprints) for pad in pad_names(copy)}
         return placed.difference(pad_names(read_footprint(library)))
 
+    def as_library_parts(self, placements: Iterable[Node]) -> tuple[str, ...]:
+        """What a library would have for some placements, each version of the pads once.
+
+        Only the pads are in it. A placement that kt can't turn back doesn't count.
+        """
+        parts: dict[str, None] = {}
+        for text in dict.fromkeys(map(self._only_pads, placements)):
+            with suppress(RecoveryError, PlacementError, SExprError):
+                parts[PlacedFootprint(text, "", self._facts).library_part()] = None
+        return tuple(parts)
+
     def drifts(self, footprints: Iterable[str], library: str) -> dict[Drift, list[str]]:
         """What the board has elsewhere than the library's version, and the parts that have it.
 

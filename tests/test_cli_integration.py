@@ -1,4 +1,5 @@
 import json
+import shlex
 import shutil
 from pathlib import Path
 
@@ -51,6 +52,23 @@ def test_version_is_a_stable_top_level_option():
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
     assert result.stdout.strip() == f"kicad-terrarium {__version__}"
+
+
+@pytest.mark.parametrize("folder", ["other", "my other board", "l'autre", "größer"])
+def test_the_next_command_is_for_the_project_that_was_named(tmp_path, monkeypatch, folder):
+    """Somebody who follows it from another project would change that one instead."""
+    monkeypatch.chdir(_project(tmp_path / "here").parent)
+    root = _project(tmp_path / folder, library="Other")
+    shutil.rmtree(root.parent / "library")
+    before = {path: path.read_bytes() for path in Path().rglob("*") if path.is_file()}
+    for command in (["verify"], ["seal", "--dry-run"]):
+        shown = runner.invoke(app, [*command, f"../{folder}", "--level", "sealed"]).stdout
+        [step] = [line for line in shown.splitlines() if line.strip().startswith("kt seal ")]
+        next_command = step.strip().partition("   ")[0]
+        assert shlex.split(next_command) == ["kt", "seal", f"../{folder}", "--level", "sealed"]
+    assert runner.invoke(app, shlex.split(next_command)[1:]).exit_code == 0
+    assert before == {path: path.read_bytes() for path in Path().rglob("*") if path.is_file()}
+    assert (root.parent / "library/terrarium").is_dir()
 
 
 def test_kt_alone_says_how_to_go_on():
@@ -335,15 +353,15 @@ def test_init_dry_run_describes_folder_without_creating_it(tmp_path, monkeypatch
     assert not config_path.exists()
 
 
-def test_the_sample_in_the_readme_behaves_as_described(tmp_path):
+def test_the_sample_in_the_readme_behaves_as_described(tmp_path, monkeypatch):
     repository = Path(__file__).parents[1]
     readme = (repository / "README.md").read_text()
     shutil.copytree(repository / "examples/borrowed-parts", tmp_path / "sample")
-    project = str(tmp_path / "sample/project")
-    before = runner.invoke(app, ["verify", project])
+    monkeypatch.chdir(tmp_path / "sample/project")
+    before = runner.invoke(app, ["verify"])
     assert before.exit_code == 1 and before.stdout.strip("\n") in readme
-    assert runner.invoke(app, ["seal", project]).exit_code == 0
-    after = runner.invoke(app, ["verify", project])
+    assert runner.invoke(app, ["seal"]).exit_code == 0
+    after = runner.invoke(app, ["verify"])
     assert after.exit_code == 0 and after.stdout.strip("\n") in readme
 
 
@@ -366,7 +384,8 @@ def test_the_help_of_a_command_starts_with_what_to_type(command, usage):
     assert not argument or any(line.startswith(f"{argument} ") for line in others)
 
 
-def test_verify_offers_to_list_a_library_that_is_there(workspace):
+def test_verify_offers_to_list_a_library_that_is_there(workspace, monkeypatch):
+    monkeypatch.chdir(workspace.project)
     workspace.library(workspace.project / "library/Mine.kicad_sym", "A")
     workspace.sheet("Mine:A")
     result = runner.invoke(app, ["verify", str(workspace.root)])
@@ -376,8 +395,9 @@ def test_verify_offers_to_list_a_library_that_is_there(workspace):
     assert "kt seal        adds what is there to the table" in result.stdout
 
 
-def test_verify_offers_to_seal_only_a_whole_project(workspace):
+def test_verify_offers_to_seal_only_a_whole_project(workspace, monkeypatch):
     """For a sheet alone ``kt seal`` would only say that it can't work on it."""
+    monkeypatch.chdir(workspace.project)
     workspace.library(workspace.machine / "Mine.kicad_sym", "A")
     workspace.sheet("Mine:A")
     assert "kt seal        copies" in runner.invoke(app, ["verify", str(workspace.root)]).stdout

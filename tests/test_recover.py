@@ -161,6 +161,15 @@ def test_symbols_with_different_pins_are_refused_with_the_parts_that_have_them()
         _symbol(_sheet(SENSOR, other, parts=parts))
 
 
+def test_a_pin_that_kicad_never_connects_makes_another_symbol():
+    """Otherwise the version of the first part would win, and take the others off their nets."""
+    closed = SENSOR.replace('"Old:Sensor"', '"Sensor_1"').replace("(pin passive", "(pin no_connect")
+    parts = [("U1", "Old:Sensor", "Sensor_1"), ("U2", "Old:Sensor", "Old:Sensor")]
+    for order in (parts, parts[::-1]):
+        with pytest.raises(RecoveryError, match="versions of it with different pins"):
+            _symbol(_sheet(SENSOR, closed, parts=order))
+
+
 def _two_units(name, *heights):
     """A copy of a symbol that is drawn in two units, with one pin each."""
     title = name.removeprefix("Old:")

@@ -22,6 +22,7 @@ from kicad_terrarium.core.formats import (
     kicad_for_sheets,
     kicad_needed,
 )
+from kicad_terrarium.core.installed import kicads_own
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
@@ -231,6 +232,11 @@ def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
         file = registered.get(library, setup.project_dir) / f"{name}.kicad_mod"
         return file if library in registered and file.is_file() else None
 
+    rows = resolve_library_details(setup, table_name=FOOTPRINTS.table_name).rows
+
+    def is_kicads(library: str) -> bool:
+        return kicads_own(setup, FOOTPRINTS, library, rows.get(library)) == library
+
     companions = Companions(
         workbench.nickname,
         beside,
@@ -239,6 +245,7 @@ def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
         plan,
         kicad=kicad,
         at_home=at_home,
+        is_kicads=is_kicads,
         newer_first="save the project with KiCad {kicad} first",
     )
 

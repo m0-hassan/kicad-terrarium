@@ -50,9 +50,30 @@ def board_footprints(board: Node) -> list[Node]:
     return board.all(*_FOOTPRINT_HEADS)
 
 
+def copper_layers(pad: Node) -> set[str]:
+    """The layers on which a pad has copper. Without a list of layers it has some on all."""
+    layers = pad.first("layers")
+    if layers is None:
+        return {"*.Cu"}
+    return {word.text for word in layers.words if word.text.endswith(".Cu")}
+
+
+def lead_pads(footprint: Node) -> list[Node]:
+    """The pads that a pin can connect to.
+
+    KiCad takes the number away from a pad without copper, such as an opening in the solder
+    paste, and from a hole without plating.
+    """
+    return [
+        pad
+        for pad in footprint.all("pad")
+        if pad.text() and pad.text(1) != "np_thru_hole" and copper_layers(pad)
+    ]
+
+
 def pad_names(footprint: Node) -> list[str]:
-    """Pad numbers or names in a footprint, each once; unnamed pads are left out."""
-    return list(dict.fromkeys(name for pad in footprint.all("pad") if (name := pad.text())))
+    """The numbers or names of the pads that a pin can connect to, each once."""
+    return list(dict.fromkeys(pad.text() or "" for pad in lead_pads(footprint)))
 
 
 def placed_reference(footprint: Node) -> str:

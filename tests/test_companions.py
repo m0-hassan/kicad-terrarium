@@ -173,6 +173,42 @@ def test_what_comes_with_kicad_stays_there(workspace, vault):
     assert not (workspace.project / "fp-lib-table").exists()
 
 
+@pytest.fixture
+def renamed(workspace, monkeypatch):
+    """Another project's own name for KiCad's library, and a part of it that uses the name."""
+    library, _colon, name = KICADS.partition(":")
+    shipped = workspace.machine / "share/footprints"
+    workspace.footprint(shipped / f"{library}.pretty", name, PAD)
+    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(shipped.parent))
+    monkeypatch.setattr("kicad_terrarium.core.companions.edited_parts", lambda *_: ())
+    folder = workspace.machine / "other"
+    folder.mkdir()
+    (folder / "other.kicad_pro").write_text("{}")
+    workspace.sheet(path=folder / "other.kicad_sch")
+    row = f'(name "Pinned")(type "KiCad")(uri "${{KICAD10_FOOTPRINT_DIR}}/{library}.pretty")'
+    (folder / "fp-lib-table").write_text(f"(fp_lib_table (version 7) (lib {row}))")
+    return workspace.library(folder / "Parts.kicad_sym", _part("A", f"Pinned:{name}"))
+
+
+def test_a_name_that_only_one_project_has_for_kicads_library_stays_there(renamed, workspace):
+    """The other project has never heard of it, so its part would have no footprint."""
+    [footprint] = _pluck(renamed, workspace.root).footprints
+    assert (footprint.state, footprint.name) == (State.KICADS, KICADS)
+    copy = workspace.project / "library/terrarium/Parts.kicad_sym"
+    assert _part("A", KICADS) in copy.read_text()
+    assert _pluck(renamed, workspace.root).plan.changes == []
+
+
+def test_where_kicads_name_means_another_library_the_footprint_comes_along(renamed, workspace):
+    library, _colon, name = KICADS.partition(":")
+    own = workspace.project / "own.pretty"
+    workspace.footprint(own, name, OTHER_PAD)
+    workspace.table((library, "${KIPRJMOD}/own.pretty", ""), kind="fp")
+    [footprint] = _pluck(renamed, workspace.root).footprints
+    assert footprint.state is State.COPIED
+    assert footprint.name.endswith(f"Parts:{name}")
+
+
 def test_a_library_that_only_has_the_name_of_kicads_is_somebodys_own(workspace, vault):
     library, _colon, name = KICADS.partition(":")
     source = workspace.library(workspace.machine / "lib/Parts.kicad_sym", _part("A", KICADS))

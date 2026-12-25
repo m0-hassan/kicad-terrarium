@@ -16,6 +16,7 @@ from kicad_terrarium.commands.common import (
     console,
     emit,
     fail_on_error,
+    on_project,
     path_from,
     project_name,
     resolve_root,
@@ -301,8 +302,10 @@ def seal(
     if dry_run:
         page.gap()
         page.text("Nothing is written yet.", "dim")
-        option = "" if level is DEFAULT_LEVEL else f" --level {level.value}"
-        page.steps({f"kt seal{option}": "writes it"} if result.plan.changes else {})
+        lost = counted(len(result.missing_models), "3D model")
+        still = f", but {lost} will still be missing" if result.missing_models else ""
+        written = {on_project("kt seal", root, level): f"writes it{still}"}
+        page.steps(written if result.plan.changes else {})
     if result.plan.changes and not dry_run and not left:
         _celebrate(page)
     else:

@@ -13,6 +13,7 @@ from kicad_terrarium.commands.common import (
     console,
     emit,
     fail_on_error,
+    on_project,
     project_name,
     resolve_root,
 )
@@ -123,7 +124,7 @@ def audit(
     if result.symbols:
         checked += f", {result.datasheet_parts or 'none'} of them against a datasheet"
     page.text(f"{checked}.", "dim")
-    _show_steps(page, project, result.findings, "audit", level, cut)
+    _show_steps(page, root, result.findings, "kt audit", level, cut)
     page.show()
     emit(report.audit_data(project, result, level), ok=not failed)
     if failed:
@@ -148,7 +149,7 @@ def verify(
     else:
         page.headline(project_name(project), "isn't complete", ATTENTION)
     cut = show_findings(page, result.diagnostics, precise=precise, parts_first=False)
-    _show_steps(page, project, result.diagnostics, "verify", level, cut)
+    _show_steps(page, root, result.diagnostics, "kt verify", level, cut)
     page.show()
     emit(report.verify_data(project, result), ok=result.ok)
     if not result.ok:
@@ -172,39 +173,39 @@ def show_counts(page: Layout, result: VerificationReport) -> None:
 
 def _show_steps(
     page: Layout,
-    project: Path,
+    root: Path | None,
     findings: Iterable[Diagnostic],
     command: str,
     level: Level,
     cut: bool,
 ) -> None:
     """The commands that help with what was found. Sealing takes a whole project."""
-    option = "" if level is DEFAULT_LEVEL else f" --level {level.value}"
+    seal = on_project("kt seal", root, level)
     titles = {title_of(finding) for finding in findings}
     codes = {finding.code for finding in findings if finding.level == "error"}
     steps = {}
     if ELSEWHERE in titles:
         others = "what you have" if NOWHERE in titles else "what is missing"
         what = "them" if len(titles) == 1 else others
-        steps[f"kt seal{option}"] = f"copies {what} into the project"
+        steps[seal] = f"copies {what} into the project"
     elif codes & {"missing-library", "missing-symbol", "missing-footprint"}:
-        steps[f"kt seal{option}"] = "looks for lost parts in the project's own sheets and board"
+        steps[seal] = "looks for lost parts in the project's own sheets and board"
     elif "misplaced-model" in codes:
-        steps[f"kt seal{option}"] = "links what is there"
+        steps[seal] = "links what is there"
     elif "unlisted-library" in codes:
-        steps[f"kt seal{option}"] = "adds what is there to the table"
+        steps[seal] = "adds what is there to the table"
     elif "missing-model" in codes:
-        steps[f"kt seal{option}"] = f"links 3D models {ONCE_THERE}"
+        steps[seal] = f"links 3D models {ONCE_THERE}"
     if steps:
         try:
-            require_own_root(project)
+            require_own_root(resolve_root(root))
         except ProjectError as error:
             steps.clear()
             page.text(f"kt seal can't work here: {error}.", "dim")
     if any(item.code == "unassigned-footprint" and item.name[:1] in "RC" for item in findings):
-        steps["kt fit"] = "gives resistors and capacitors a footprint"
+        steps[on_project("kt fit", root)] = "gives resistors and capacitors a footprint"
     if cut:
-        steps[f"kt {command} --precise"] = "shows everything"
+        steps[f"{on_project(command, root, level)} --precise"] = "shows everything"
     page.steps(steps)
 
 

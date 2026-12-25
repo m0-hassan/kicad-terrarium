@@ -277,6 +277,9 @@ def test_a_pad_that_the_datasheet_leaves_unconnected_is_fine(opamps):
 TWO = body([("1", -1, 0), ("2", 1, 0)])
 
 
+DESCRIBED = '(descr "Diode SMA (DO-214AC)")'
+
+
 @pytest.mark.parametrize(
     ("pins", "footprint", "reversed_"),
     [
@@ -293,7 +296,21 @@ TWO = body([("1", -1, 0), ("2", 1, 0)])
 )
 def test_a_diode_drawn_against_kicads_footprints_is_an_error(board, pins, footprint, reversed_):
     board.place("D1", symbol="D", pins=pins, footprint=footprint, pads=TWO)
+    assert board.codes() == ([("warning", "reversed-diode")] if reversed_ else [])
+    for kicads in ("Diode_SMD", "LED_SMD") if footprint != "My_Diode" else ():
+        board.workspace.footprint(board.kicad / f"{kicads}.pretty", footprint, DESCRIBED + TWO)
+    board.place("D1", symbol="D", pins=pins, footprint=footprint, pads=DESCRIBED + TWO)
     assert board.codes() == ([("error", "reversed-diode")] if reversed_ else [])
+
+
+def test_a_diode_that_only_has_the_name_of_kicads_may_have_its_mark_elsewhere(board):
+    """Somebody can have drawn it with the cathode on pad 2, which only the picture shows."""
+    board.workspace.footprint(board.kicad / "Diode_SMD.pretty", "D_SMA", DESCRIBED + TWO)
+    own = '(descr "cathode on pad 2")' + TWO
+    board.place("D1", symbol="D", pins={"1": "A", "2": "K"}, footprint="D_SMA", pads=own)
+    [finding] = board.audit().findings
+    assert (finding.level, finding.code) == ("warning", "reversed-diode")
+    assert "check which pad has the mark" in finding.message
 
 
 CLOCKWISE = [(name, -x, y) for name, x, y in SOT5]
@@ -496,6 +513,55 @@ def test_the_footprint_is_laid_on_the_package(five, places, codes, text):
     findings = five.audit().findings
     assert [item.code for item in findings] == codes
     assert all(text in item.message for item in findings)
+
+
+@pytest.mark.parametrize("turned", ["", " 90", " 37"])
+@pytest.mark.parametrize(
+    ("library", "made", "expected"),
+    [
+        (1.3, 1.3, None),
+        (1.3, 0.1, ("the board's copy of F is drawn differently from Five", "less than half as")),
+        (0.1, 0.1, ("F is drawn differently from Five", "less than half as")),
+        (0.1, 1.3, None),
+    ],
+)
+def test_the_boards_own_pads_are_laid_on_the_package(five, library, made, expected, turned):
+    """They get made, and somebody may have changed them since the part came from its library."""
+    five.place("U1", symbol="X", pins=AMPLIFIER, footprint="F", pads=body(SOT5, width=library))
+    pads = body(SOT5, width=made).replace(") (size", f"{turned}) (size")
+    five.workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:F" (layer "F.Cu") (at 20 30{turned})'
+        f' (property "Reference" "U1" (at 0 0)) {pads}))'
+    )
+    found = [item.message for item in five.audit().findings if item.code.startswith("package")]
+    assert len(found) == (expected is not None)
+    assert expected is None or all(words in found[0] for words in expected)
+
+
+def test_a_library_that_would_bring_another_package_is_only_a_warning(five):
+    five.place("U1", symbol="X", pins=AMPLIFIER, footprint="F", pads=body(CLOCKWISE))
+    assert ("error", "package-mismatch") in five.codes()
+    five.make(("U1", "F", SOT5))
+    found = [item for item in five.audit().findings if item.code.startswith("package")]
+    assert [item.level for item in found] == ["warning"]
+    assert "the library's version isn't Five" in found[0].message
+
+
+@pytest.mark.parametrize(
+    "pad",
+    [
+        '(pad "5" smd rect (at 1.1 -0.95) (size 1 1) (layers "F.Paste"))',
+        '(pad "5" smd rect (at 1.1 -0.95) (size 1 1) (layers "F.Mask" "F.Paste"))',
+        '(pad "5" np_thru_hole circle (at 1.1 -0.95) (size 1 1) (drill 1) (layers "*.Cu"))',
+    ],
+)
+def test_a_pad_without_copper_connects_no_pin(board, pad):
+    """KiCad takes its number away, so nothing would be soldered there."""
+    board.place("U1", symbol="X", pins=AMPLIFIER, footprint="F", pads=body(SOT5[:4]) + pad)
+    assert ("error", "pin-pad-mismatch") in board.codes()
+    board.place("U1", symbol="X", pins=AMPLIFIER, footprint="F", pads=body(SOT5) + pad)
+    board.placed.pop()
+    assert board.codes() == []
 
 
 def test_without_kicads_footprints_only_the_same_name_is_trusted(five, monkeypatch):

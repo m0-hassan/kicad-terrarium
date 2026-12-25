@@ -101,11 +101,11 @@ def test_the_default_leaves_the_part_to_kicad_and_audit_warns(kicad):
     [finding] = _found(kicad)
     assert (finding.level, finding.path) == ("warning", kicad.root)
     assert finding.message == (
-        "R1: pins 1 and 2 of R are at another place in KiCad's library, so an update would "
+        "R1: pins 1 and 2 of R are at another place in KiCad's library, so an update could "
         "disconnect them; kt seal --level sealed keeps the design's version"
     )
     [finding] = _found(kicad, Level.SEALED)
-    assert finding.message.endswith("so an update would disconnect them")
+    assert finding.message.endswith("so an update could disconnect them")
     name_part_here(kicad.root, "R1", "R5")
     assert _found(kicad)[0].message.startswith("R5: pins 1 and 2 of R are at another place")
     assert CliRunner().invoke(app, ["audit", str(kicad.root)]).exit_code == 1
@@ -147,7 +147,7 @@ def test_what_somebody_changed_in_kicads_library_counts_as_it_is(kicad, level):
     changed = _symbol((1, 5.08), (2, -5.08))
     kicad.library(kicad.symbols, changed)
     [finding] = _found(kicad)
-    assert finding.message.endswith("so an update would disconnect them")
+    assert finding.message.endswith("so an update could disconnect them")
     [library] = _seal(kicad, level).libraries
     assert library.different == () and _copies(kicad) == {"R": changed}
 
@@ -200,7 +200,7 @@ def test_only_the_units_that_parts_use_count(kicad, placed, warned):
     parts = [("U1", "Mine:R", "Mine:R", unit) for unit in placed]
     _draw(kicad, {"Mine:R": _in_units(_1_1=0, _2_1=0, _1_2=0)}, parts)
     moved = (
-        "U1: pin 5 of R is at another place in the library Mine, so an update would disconnect it"
+        "U1: pin 5 of R is at another place in the library Mine, so an update could disconnect it"
     )
     assert [item.message for item in _found(kicad)] == [moved] * warned
 
@@ -211,7 +211,7 @@ def test_a_pin_that_only_another_unit_still_has_is_named_once(kicad):
     parts = [("U1", "Mine:R", "R_1", "(unit 1)"), ("U2", "Mine:R", "R_2", "(unit 2)")]
     _draw(kicad, {"R_1": _in_units(_1_1=0), "R_2": _in_units(_2_1=0)}, parts)
     assert [item.message for item in _found(kicad)] == [
-        "U1 and U2: pin 5 of R is at another place in the library Mine, so an update would "
+        "U1 and U2: pin 5 of R is at another place in the library Mine, so an update could "
         "disconnect it"
     ]
 

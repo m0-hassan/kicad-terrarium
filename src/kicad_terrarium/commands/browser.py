@@ -45,6 +45,11 @@ def _pluck(item: SymbolSource, root: Path, project: str, note: str = "") -> Item
     return Item(f"Pluck into {project}", action=action, note=note, part=item)
 
 
+def _place(project: Path, names: Counter[str]) -> str:
+    """Where a project is, if another one has the same name."""
+    return short_path(project.parent) if names[project.stem] > 1 else ""
+
+
 def _vault_items(
     symbols: list[SymbolSource], root: Path | None, others: Iterable[Path]
 ) -> list[Item]:
@@ -57,7 +62,13 @@ def _vault_items(
             Item(item.symbol, action=partial(execute_pluck, item, root), part=item)
             for item in symbols
         ]
-    targets = [(root_sheet_of(project), project.stem) for project in others]
+    others = list(others)
+    names = Counter(project.stem for project in others)
+    targets = []
+    for project in others:
+        place = _place(project, names)
+        name = f"{project.parent.name}/{project.stem}" if place else project.stem
+        targets.append((root_sheet_of(project), name, place))
     return [
         Item(item.symbol, [_pluck(item, *target) for target in targets] or None, part=item)
         for item in symbols
@@ -157,8 +168,7 @@ def _build_browse_tree(config: Config, root: Path | None, problems: list[Diagnos
                 message = f"skipped {library.label}: {error}"
                 problems.append(Diagnostic("warning", message, library.files[0], "skipped-library"))
         if symbols:
-            place = short_path(project.parent) if names[project.stem] > 1 else ""
-            projects.append(_folder(project.stem, symbols, place))
+            projects.append(_folder(project.stem, symbols, _place(project, names)))
     if projects:
         top.append(_folder("Projects", projects))
     return Screen("", top)

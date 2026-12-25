@@ -44,6 +44,40 @@ def test_design_rules_follow_a_library_to_its_new_name(workspace):
     assert plan_seal(workspace.root).plan.changes == []
 
 
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "A.NetName == 'Parts:Pad'",
+        "A.NetName != 'Parts:Pad'",
+        "'Parts:Pad' == A.NetName",
+        "A.memberOfSheet('Parts:Pad') || A.memberOfGroup('Parts:Pad')",
+        "A.getField('Parts:Pad') == 'Parts:Pad'",
+    ],
+)
+def test_a_net_that_is_named_like_a_library_part_keeps_its_name(workspace, condition):
+    """Otherwise the rule is about another net, and KiCad stops reporting what breaks it."""
+    both = f"{condition} && A.memberOfFootprint('{{0}}:Pad')"
+    rules = _named_in_rules(workspace, both.format("Parts"))
+    plan_seal(workspace.root).plan.apply()
+    assert both.format("Terrarium__Parts") in rules.read_text()
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "A.Library_Link != '{0}:Pad'",
+        "'{0}:Pad' == A.Library_Link",
+        "A.intersectsCourtyard('{0}:Pad')",
+        "A.insideFrontCourtyard( '{0}:Pad' )",
+        "A.memberoffootprint('{0}:Pad') && !B.memberOfFootprint('{0}:Pad')",
+    ],
+)
+def test_everything_that_compares_with_a_library_follows_it(workspace, condition):
+    rules = _named_in_rules(workspace, condition.format("Parts"))
+    plan_seal(workspace.root).plan.apply()
+    assert condition.format("Terrarium__Parts") in rules.read_text()
+
+
 def test_an_apostrophe_in_a_rules_name_or_a_comment_opens_no_quote(workspace):
     """Otherwise the rule keeps the old library name, and stops working without a word."""
     rules = _named_in_rules(workspace, "")
@@ -72,6 +106,7 @@ def test_a_rule_that_would_cover_other_footprints_stops_the_seal(workspace, patt
         ("FOOTPRINT-1", "*:Pad", True),
         ("FOOTPRINT", "Terrarium__Parts:Pad", True),
         ("CUSTOM", "A.Reference == 'P*'", True),
+        ("CUSTOM", "A.getField('Net') == 'Parts:Pad'", True),
         ("FOOTPRINT_FIELD", "Parts:Pad", True),
     ],
 )

@@ -145,6 +145,7 @@ def test_hiding_a_supply_pin_connects_it_so_it_matters(hide):
     ("old", "new", "same"),
     [
         ("(pin passive", "(pin input", True),
+        ("(pin passive", "(pin no_connect", False),
         ("(length 1.27)", "(length 2.54) (hide yes)", True),
         ('"Value" "R"', '"Value" "Resistor"', True),
         ('"Value" "R")', '"Value" "R") (duplicate_pin_numbers_are_jumpers no)', True),

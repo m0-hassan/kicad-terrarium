@@ -423,6 +423,24 @@ def test_another_footprint_and_an_empty_board():
     assert board_differences(parts, _board(_on_board("H1", "Lib:Hole"))) is None
 
 
+def test_a_board_whose_parts_all_have_other_names_is_not_empty():
+    parts = parse_netlist(_netlist(_chip({"1": "A"}), _resistor("R1", "1k", "A", "B")))
+    found = board_differences(parts, _placed(U7=["A"], R7=["A", "B"]))
+    assert found is not None and "only on the board: R7 and U7" in found
+
+
+def test_the_json_output_has_only_the_parts_that_were_asked_for(show):
+    parts = _chip({"1": "A", "2": "GND"}), *(_resistor(f"R{n}", "1k", "B", "C") for n in (1, 2))
+
+    def references(*wanted):
+        return [part["reference"] for part in circuit_data(show(*parts, wanted=wanted))["parts"]]
+
+    assert references() == ["U1", "R1", "R2"]
+    assert references("R2") == ["R2"]
+    assert references("A") == ["U1"]
+    assert references("U1", "B") == ["U1", "R1", "R2"]
+
+
 def test_a_pin_number_can_be_on_several_nets(show):
     """KiCad allows that, and a board can have a pad with this number for each of them."""
     twice = [_chip({"1": net, "2": "GND"}) for net in ("A", "B")]

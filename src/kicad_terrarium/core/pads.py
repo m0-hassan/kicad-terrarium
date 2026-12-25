@@ -7,7 +7,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from statistics import median_low
 
-from kicad_terrarium.core.footprints import read_footprint
+from kicad_terrarium.core.footprints import copper_layers, lead_pads, read_footprint
 from kicad_terrarium.core.sexpr import Node, SExprError, Word, parse
 
 EXACT = 1e-6
@@ -160,11 +160,6 @@ def _read_pad(node: Node, name: str) -> Pad:
     return Pad(name, x, y, *_reach(width, height, angle), min(holes, default=0.0))
 
 
-def _sides(node: Node) -> set[str]:
-    layers = node.first("layers")
-    return {word.text for word in layers.words if word.text.endswith(".Cu")} if layers else {"*.Cu"}
-
-
 def read_pads(text: str) -> list[Pad]:
     """The named copper pads of a footprint file, as a part on the front meets them.
 
@@ -172,10 +167,9 @@ def read_pads(text: str) -> list[Pad]:
     """
     front: list[Pad] = []
     back: list[Pad] = []
-    for node in read_footprint(text, everything=True).all("pad"):
-        name, sides = node.text(), _sides(node)
-        if name and sides and node.text(1) != "np_thru_hole":
-            (back if sides == {"B.Cu"} else front).append(_read_pad(node, name))
+    for node in lead_pads(read_footprint(text, everything=True)):
+        pads = back if copper_layers(node) == {"B.Cu"} else front
+        pads.append(_read_pad(node, node.text() or ""))
     names = {pad.name for pad in front}
     return front + [pad for pad in back if pad.name not in names]
 

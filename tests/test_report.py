@@ -150,6 +150,9 @@ def test_only_paths_into_the_kicad_folder_count_as_stock_rows():
     assert stock_row_name("${KICAD10_SYMBOL_DIR}/Device.kicad_sym") == "Device"
     assert stock_row_name("${KICAD9_FOOTPRINT_DIR}/Resistor_SMD.pretty") == "Resistor_SMD"
     assert stock_row_name("${KIPRJMOD}/Device.kicad_sym") is None
+    assert stock_row_name("${KICAD10_SYMBOL_DIR}/Device.kicad_symdir") is None
+    assert stock_row_name("${KICAD10_FOOTPRINT_DIR}/Device.kicad_sym") is None
+    assert stock_row_name("${KICAD10_SYMBOL_DIR}/Resistor_SMD.pretty") is None
     assert stock_row_name("${KICAD10_SYMBOL_DIR}/../Device.kicad_sym") is None
 
 

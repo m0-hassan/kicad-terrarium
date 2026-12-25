@@ -146,6 +146,7 @@ def circuit_data(report: CircuitReport) -> Data:
                 ],
             }
             for part in netlist.parts.values()
+            if report.shown is None or part.reference in report.shown
         ],
         "board_differences": None if report.differences is None else list(report.differences),
         "rule_check": None

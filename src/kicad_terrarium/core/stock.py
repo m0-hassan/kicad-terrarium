@@ -28,14 +28,18 @@ OLDER_SYMBOLS = "symbols-before-10.json.gz"
 _MODEL = re.compile(r"([^/]+)\.3dshapes/([^/]+?)\.(?:step|stp|wrl|stpz|step\.gz|wrz)")
 
 _STOCK_ROW = re.compile(
-    r"\$\{KICAD\d+_(?:SYMBOL|FOOTPRINT)_DIR\}/([^/\\]+)\.(?:kicad_sym|kicad_symdir|pretty)"
+    r"\$\{KICAD\d+_(?:SYMBOL_DIR\}/(?P<symbols>[^/\\]+)\.kicad_sym"
+    r"|FOOTPRINT_DIR\}/(?P<footprints>[^/\\]+)\.pretty)"
 )
 
 
 def stock_row_name(uri: str) -> str | None:
-    """The library a table row means when it points into KiCad's own folder."""
+    """The library a table row means when it points into KiCad's own folder.
+
+    KiCad ships each symbol library as one file. A row with any other ending finds nothing there.
+    """
     match = _STOCK_ROW.fullmatch(uri)
-    return match[1] if match else None
+    return match[1] or match[2] if match else None
 
 
 def _model_name(path: str) -> tuple[str, str] | None:
