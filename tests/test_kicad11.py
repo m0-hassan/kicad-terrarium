@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.fingerprints import footprint_fingerprint
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import WorkflowError, plan_seal
 
@@ -60,18 +61,16 @@ def test_a_pin_map_saved_by_kicad_11_is_refused_and_named(saved):
     assert len(found) == 2
 
 
-def test_a_lost_symbol_can_be_taken_from_the_sheet_but_a_footprint_not_from_the_board(saved):
+def test_lost_parts_can_be_taken_from_the_sheet_and_the_board(saved):
     root = saved("plain")
-    parts = root.parents[1] / "parts"
-    (parts / "Parts.kicad_sym").unlink()
-    footprints = shutil.move(parts / "Parts.pretty", parts / "moved")
-    before = _files(root.parents[1])
-    with pytest.raises(WorkflowError, match=r"a board of KiCad 11 yet\. In KiCad, save the foot"):
-        plan_seal(root)
-    assert _files(root.parents[1]) == before
-    shutil.move(footprints, parts / "Parts.pretty")
-    symbols, footprints = plan_seal(root).libraries
-    assert (symbols.recovered, footprints.recovered) == (("Parts:R",), ())
-    plan_seal(root).plan.apply()
+    module = root.parents[1] / "parts/Parts.pretty/R_0603.kicad_mod"
+    original = footprint_fingerprint(module.read_text())
+    shutil.rmtree(root.parents[1] / "parts")
+    result = plan_seal(root)
+    symbols, footprints = result.libraries
+    assert (symbols.recovered, footprints.recovered) == (("Parts:R",), ("Parts:R_0603",))
+    result.plan.apply()
+    [taken] = root.parent.rglob("R_0603.kicad_mod")
+    assert footprint_fingerprint(taken.read_text()) == original
     assert verify_project(root).diagnostics == []
     assert plan_seal(root).plan.changes == []

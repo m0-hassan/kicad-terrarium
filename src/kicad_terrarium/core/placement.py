@@ -5,16 +5,16 @@ and identifiers of one part. Undoing that gives the same as KiCad's own export, 
 ``PCB_IO_KICAD_SEXPR::FootprintSave`` after ``FOOTPRINT::Flip`` in 10.0.3.
 
 A board file has most of a footprint just as its library has it, wherever it lies. The
-angles of pads and texts also count the footprint's own angle, and the corners of zones and
-reference points are places on the board. On the back, all of it is mirrored from top to
-bottom, and the layers of the two sides are exchanged.
+angles of pads and texts also count the footprint's own angle, and before KiCad 11 the corners
+of zones and reference points are places on the board. On the back, all of it is mirrored from
+top to bottom, and the layers of the two sides are exchanged.
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
 from kicad_terrarium.core.discover import file_version
@@ -33,24 +33,29 @@ _NM = 1_000_000
 LIBRARY_FIELDS = ("reference", "value", "datasheet", "description")
 OF_THE_PLACEMENT = frozenset(
     "at autoplace_cost180 autoplace_cost90 component_classes locked path placed sheetfile "
-    "sheetname tedit tstamp units uuid variant".split()
+    "sheetname tedit transform tstamp units uuid variant".split()
 )
 OF_ONE_PART = frozenset(
     "filled_polygon net net_name pinfunction pintype render_cache zone_layer_connections".split()
 )
+OF_THE_SCHEMATIC = frozenset({"dnp", "exclude_from_sim"})
 IDENTIFIERS = frozenset({"tstamp", "uuid"})
 _THE_SAME_EVERYWHERE = frozenset(
-    "clearance descr duplicate_pad_numbers_are_jumpers embedded_fonts group jumper_pad_groups "
+    "clearance constraint custom_property descr duplicate_pad_numbers_are_jumpers "
+    "embedded_fonts group height jumper_pad_groups "
     "model net_tie_pad_groups private_layers solder_mask_margin solder_paste_margin "
     "solder_paste_margin_ratio solder_paste_ratio stackup tags thermal_gap thermal_width "
     "zone_connect".split()
 )
 _ITEMS = frozenset(
-    "fp_arc fp_circle fp_curve fp_line fp_poly fp_rect fp_text fp_text_box pad".split()
+    "fp_arc fp_circle fp_curve fp_ellipse fp_ellipse_arc fp_line fp_poly fp_rect fp_text "
+    "fp_text_box pad".split()
 )
+_ONLY_FROM_THE_FRONT = frozenset({"constraint", "fp_ellipse", "fp_ellipse_arc"})
 _POINTS = frozenset("at center end mid offset rect_delta start xy".split())
 _DIFFERENT_ON_EACH_SIDE = frozenset(
-    "back_post_machining backdrill front_post_machining padstack tenting tertiary_drill".split()
+    "back_post_machining backdrill end_shape front_post_machining padstack start_shape tenting "
+    "tertiary_drill".split()
 )
 _ACROSS = {
     "top_left": "bottom_left",
@@ -101,6 +106,17 @@ def board_facts(text: str) -> BoardFacts:
     )
 
 
+def placed_angle(footprint: Node) -> float:
+    """How far a footprint is turned on its board. KiCad 11 says it in a ``transform`` form.
+
+    The footprint has to be read with ``everything``.
+    """
+    transform = footprint.first("transform")
+    if transform is not None:
+        return numbers(transform.first("rotate"), 1)[0]
+    return numbers(footprint.first("at"), 3)[2]
+
+
 def one_level_out(text: str) -> str:
     """A form with less indentation, for a file where it isn't inside another one."""
     return _ONE_LEVEL.sub("", text)
@@ -139,7 +155,8 @@ def _arc_ends(forms: Iterable[Node]) -> dict[int, Node]:
 class PlacedFootprint:
     """One footprint of a board, given as its text there, and the edits that undo its placement.
 
-    ``turned`` is its angle, and ``flipped`` says that it is on the back.
+    ``turned`` is its angle, and ``flipped`` says that it is on the back. Its zones and points
+    are measured from ``origin``, a place with an angle. Since KiCad 11 that is the footprint.
     """
 
     def __init__(self, text: str, name: str, board: BoardFacts) -> None:
@@ -147,15 +164,20 @@ class PlacedFootprint:
         self.name = name
         self.board = board
         self.root = parse(text, "footprint", everything=True)
-        self.x, self.y, self.turned = numbers(self.root.first("at"), 3)
+        self.origin = numbers(self.root.first("at"), 3)
+        self.turned = placed_angle(self.root)
         self.flipped = self.root.value_of("layer") == "B.Cu"
-        grouped = self.root.first("group") is not None
-        self.unwanted = OF_ONE_PART if grouped else OF_ONE_PART | IDENTIFIERS
+        named = self.root.all("constraint", "group")
+        self.unwanted = OF_ONE_PART if named else OF_ONE_PART | IDENTIFIERS
         self.fields = dict(zip(LIBRARY_FIELDS, ("REF**", name, "", ""), strict=True))
         self.edits: list[Replacement] = []
 
     def library_part(self) -> str:
         """The ``.kicad_mod`` file that a library would have of it."""
+        transform = self.root.first("transform")
+        scale = transform.first("scale") if transform is not None else None
+        if scale is not None and numbers(scale, 2) != [1, 1]:
+            raise PlacementError("it was scaled there")
         title, *flags = self.root.words
         newline = "\r\n" if "\r\n" in self.text else "\n"
         step = "\t" if "\n\t" in self.text else "  "
@@ -170,6 +192,9 @@ class PlacedFootprint:
 
     def _undo(self, form: Node) -> None:
         head = form.head
+        extruded = head == "model" and not form.words
+        if self.flipped and (extruded or head in _ONLY_FROM_THE_FRONT):
+            raise PlacementError(f"it is on the back and has a ({head} ...) form of KiCad 11")
         if head in OF_THE_PLACEMENT:
             self._drop(form)
         elif head == "property" or (head == "fp_text" and form.text() in {"reference", "value"}):
@@ -177,7 +202,7 @@ class PlacedFootprint:
         elif head == "layer":
             self._turn_over(form)
         elif head == "attr":
-            self._drop_word(form, "dnp")
+            self._drop_words(form, OF_THE_SCHEMATIC)
         elif head in _ITEMS:
             self._undo_item(form)
         elif head in {"point", "zone"}:
@@ -199,11 +224,14 @@ class PlacedFootprint:
             start -= 1
         self.edits.append((start, item.end, ""))
 
-    def _drop_word(self, form: Node, unwanted: str) -> None:
-        """Take a word out of a form, and the form with it if nothing else is in there."""
-        for word in form.words:
-            if word.text == unwanted:
-                self._drop(word if form.words[1:] or form.children else form)
+    def _drop_words(self, form: Node, unwanted: Collection[str]) -> None:
+        """Take words out of a form, and the form with them if nothing else is in there."""
+        found = [word for word in form.words if word.text in unwanted]
+        if found and len(found) == len(form.words) and not form.children:
+            self._drop(form)
+        else:
+            for word in found:
+                self._drop(word)
 
     def _kept(self, item: Node) -> list[Node]:
         """The forms in an item that stay, once those of one part are gone."""
@@ -285,7 +313,7 @@ class PlacedFootprint:
         if justify is None:
             self._insert(effects.end - 1, " (justify mirror)")
         elif any(word.text == "mirror" for word in justify.words):
-            self._drop_word(justify, "mirror")
+            self._drop_words(justify, {"mirror"})
         else:
             self._insert(justify.end - 1, " mirror")
 
@@ -311,7 +339,7 @@ class PlacedFootprint:
             if form.head in {"layer", "layers"}:
                 self._turn_over(form)
         for fill in item.all("fill"):
-            self._drop_word(fill, "yes")
+            self._drop_words(fill, {"yes"})
         outline = [form for polygon in item.all("polygon") for form in polygon.walk()]
         for form in (*item.all("at"), *outline):
             if form.head in _POINTS:
@@ -321,10 +349,10 @@ class PlacedFootprint:
         """Give a place on the board as seen from the footprint, before it was turned."""
         words = _coordinates(point)[:2]
         x, y = (
-            round(float(word.text) * _NM) - round(origin * _NM)
-            for word, origin in zip(words, (self.x, self.y), strict=True)
+            round(float(word.text) * _NM) - round(start * _NM)
+            for word, start in zip(words, self.origin[:2], strict=True)
         )
-        angle = math.radians(self.turned)
+        angle = math.radians(self.origin[2])
         right = round(x * math.cos(angle) - y * math.sin(angle))
         down = round(y * math.cos(angle) + x * math.sin(angle))
         for word, value in zip(words, (right, -down if self.flipped else down), strict=True):

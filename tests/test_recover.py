@@ -1,6 +1,7 @@
 """A part that no library here has comes from the project's own sheets and board."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from kicad_terrarium.core.recover import FootprintCopies, RecoveryError, SymbolC
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import plan_seal
 
-PLACED = Path(__file__).parent / "fixtures/kicad10/placed/board.kicad_pcb"
+FIXTURES = Path(__file__).parent / "fixtures"
 PIN = '(pin passive line (at 0 {} 90) (length 1.27) (name "{}") (number "{}"))'
 SENSOR = f"""\
 		(symbol "Old:Sensor"
@@ -55,6 +56,13 @@ def _placed(reference, body, name="Old:Pad", angle=0):
         f'\t(footprint "{name}" (layer "F.Cu") (at 20 10 {angle})'
         f' (property "Reference" "{reference}" (at 0 0 {angle}) (layer "F.Fab")) {body})'
     )
+
+
+def _by_kicad_11(board):
+    """The same board, with the place and the angle of each footprint as KiCad 11 writes them."""
+    place = r"(transform (translate 20 10) (rotate \1) (scale 1 1))"
+    board = re.sub(r"\(at 20 10 (\d+)\)", place, board)
+    return board.replace("(version 20260206)", "(version 20261031)")
 
 
 def _symbol(*sheets, symbols=("Old:Sensor",)):
@@ -188,8 +196,10 @@ def test_units_that_no_version_fits_are_refused_with_their_letters():
         _symbol(_half_updated((1, 2), (4, 5)))
 
 
-def test_the_placement_on_the_front_without_an_angle_stands_for_its_twins():
-    text = FootprintCopies(PLACED.read_text()).library_part("Everything", ["Parts:Everything"])
+@pytest.mark.parametrize("saved_by", ["kicad10", "kicad11"])
+def test_the_placement_on_the_front_without_an_angle_stands_for_its_twins(saved_by):
+    board = (FIXTURES / saved_by / "placed/board.kicad_pcb").read_text()
+    text = FootprintCopies(board).library_part("Everything", ["Parts:Everything"])
     assert '(property "Reference" "REF**"\n\t\t(at 0 -4 0)' in text
     assert "fp_rect" in text and '(pad "2" thru_hole oval\n\t\t(at 1 -0.75 90)' in text
 
@@ -241,6 +251,37 @@ def test_pads_that_look_alike_only_because_the_part_is_turned_are_not():
     assert '(pad "1" smd rect (at 0 0 90)' in text
 
 
+@pytest.mark.parametrize("saved", [str, _by_kicad_11])
+def test_placements_are_only_twins_at_the_same_angle(saved):
+    """The pad of the first is turned in the library, and those of the others only on the board."""
+    angles = {"U1": 0, "U2": 90, "U3": 90}
+    placed = (_placed(name, PAD.format("0 90", 1), angle=angles[name]) for name in angles)
+    text = FootprintCopies(saved(_board(*placed))).library_part("Pad", ["Old:Pad"])
+    assert '(pad "1" smd rect (at 0 0 0)' in text
+
+
+@pytest.mark.parametrize("saved", [str, _by_kicad_11])
+def test_a_pad_that_was_moved_on_the_board_is_noticed_at_every_angle(saved):
+    library = f'(footprint "Pad" (version 20260206) (layer "F.Cu") {PAD.format("0 0", 1)})'
+    board = _board(
+        _placed("U1", PAD.format("0 90", 1), angle=90),
+        _placed("U2", PAD.format("0.5 90", 1), angle=90),
+        _placed("U3", PAD.format("0 0", 1)),
+    )
+    [(_drift, parts)] = FootprintCopies(saved(board)).drifts(["Old:Pad"], library).items()
+    assert parts == ["U2"]
+
+
+def test_a_placement_that_was_scaled_is_no_twin_of_the_others():
+    board = _by_kicad_11(_board(*(_placed(f"U{index}", PAD.format(0, 1)) for index in range(2))))
+    scaled = board.replace("(scale 1 1)", "(scale 2 2)", 1)
+    assert "(size 1 1)" in FootprintCopies(scaled).library_part("Pad", ["Old:Pad"])
+    with pytest.raises(RecoveryError, match=r"because it was scaled there\. In KiCad, save"):
+        FootprintCopies(board.replace("(scale 1 1)", "(scale 2 2)")).library_part(
+            "Pad", ["Old:Pad"]
+        )
+
+
 def test_a_placement_that_kt_cannot_turn_back_does_not_count_beside_others():
     dimension = '(dimension (type aligned) (layer "F.Fab"))'
     odd = _placed("U1", dimension)
@@ -252,7 +293,7 @@ def test_a_placement_that_kt_cannot_turn_back_does_not_count_beside_others():
 
 @pytest.mark.parametrize(
     ("version", "reason"),
-    [(20200623, "saved before KiCad 6. Open the board"), (20261031, "a board of KiCad 11 yet")],
+    [(20200623, "saved before KiCad 6. Open the board"), (20270101, "of a newer KiCad than 11")],
 )
 def test_a_board_in_another_format_is_refused_with_the_next_step(version, reason):
     copies = FootprintCopies(_board(_placed("U1", PAD.format(0, 1)), version=version))

@@ -1,6 +1,7 @@
 """A footprint on a board turns back into the part that its library has.
 
 KiCad 10.0.3 placed the parts in ``fixtures/kicad10/placed``, on both sides and at odd angles.
+KiCad 11.0.0-rc1 saved the same board in ``fixtures/kicad11/placed``.
 """
 
 from pathlib import Path
@@ -16,7 +17,7 @@ from kicad_terrarium.core.placement import (
 )
 from kicad_terrarium.core.sexpr import parse
 
-PLACED = Path(__file__).parent / "fixtures/kicad10/placed"
+FIXTURES = Path(__file__).parent / "fixtures"
 BOARD = BoardFacts(20260206, 2, frozenset(), {})
 ON_THE_BACK = """\
 (footprint "Parts:Pad"
@@ -140,20 +141,23 @@ def _meaning(form):
 
 def _forms(text):
     root = parse(text, "footprint", everything=True)
-    found = [_meaning(item) for item in root.children if not item.head.startswith("generator")]
+    headers = {"generator", "generator_version", "version"}
+    found = [_meaning(item) for item in root.children if item.head not in headers]
     return sorted(found, key=repr)
 
 
+@pytest.mark.parametrize("saved_by", ["kicad10", "kicad11"])
 @pytest.mark.parametrize("reference", ["U1", "U2", "U3", "U4"])
-def test_every_placement_gives_the_part_of_the_library_back(reference):
-    """KiCad makes polygons of rectangles that it turns by an odd angle, so U2 and U3 have none."""
-    text = (PLACED / "board.kicad_pcb").read_text()
+def test_every_placement_gives_the_part_of_the_library_back(saved_by, reference):
+    """KiCad 10 makes a polygon of a rectangle at an odd angle, so U2 and U3 have none there."""
+    text = (FIXTURES / saved_by / "placed/board.kicad_pcb").read_text()
     [node] = (
         item for item in board_footprints(read_board(text)) if placed_reference(item) == reference
     )
     placed = PlacedFootprint(text[node.start : node.end], "Everything", board_facts(text))
-    expected = _forms((PLACED / "Parts.pretty/Everything.kicad_mod").read_text())
-    if placed.turned % 90:
+    module = FIXTURES / "kicad10/placed/Parts.pretty/Everything.kicad_mod"
+    expected = _forms(module.read_text())
+    if saved_by == "kicad10" and placed.turned % 90:
         expected = [form for form in expected if form[0] not in {"fp_rect", "fp_text_box"}]
     assert _forms(placed.library_part()) == expected
 
@@ -217,6 +221,18 @@ def test_a_file_that_is_stored_in_the_board_comes_along():
     assert complete in _part(_placed(complete), board_facts(board))
 
 
+def test_what_kicad_11_adds_to_a_footprint_comes_along():
+    line = '(fp_line (start 0 0) (end 1 0) (layer "F.Fab") (uuid "5a"))'
+    ellipse = '(fp_ellipse (center 0 1) (major_radius 2) (minor_radius 1) (layer "F.Fab"))'
+    constraint = '(constraint (type horizontal) (uuid "5b") (members (member "5a" start)))'
+    body = '(model (type extruded) (overall_height 2) (layer "F.Fab"))'
+    others = '(height 1.5) (custom_property "Lot" "7")'
+    part = _part(_placed(f"{others} {line} {ellipse} {constraint} {body}"))
+    assert all(form in part for form in (others, line, ellipse, constraint, body))
+    assert "(attr smd)" in _part(_placed("(attr smd exclude_from_sim dnp)"))
+    assert "attr" not in _part(_placed("(attr exclude_from_sim dnp)"))
+
+
 def test_the_layers_of_the_board_are_counted():
     board = (
         '(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal) (4 "In1.Cu" signal)'
@@ -233,6 +249,17 @@ def test_the_layers_of_the_board_are_counted():
         ("B", '(pad "1" smd rect (at 0 0) (padstack (mode custom)))', r"with \(padstack \.\.\.\)"),
         ("B", '(pad "1" smd rect (at 0 0) (tenting (front yes)))', r"with \(tenting \.\.\.\)"),
         ("B", '(fp_line (start 0 0) (end 1 0) (layer "User.1"))', r"uses the layer User\.1"),
+        ("B", "(fp_line (start 0 0) (end 1 0) (end_shape arrow))", r"with \(end_shape \.\.\.\)"),
+        (
+            "B",
+            '(fp_ellipse (center 0 1) (layer "B.Fab"))',
+            r"a \(fp_ellipse \.\.\.\) form of KiCad 11",
+        ),
+        (
+            "B",
+            '(model (type extruded) (layer "B.Fab"))',
+            r"has a \(model \.\.\.\) form of KiCad 11",
+        ),
         ("B", '(pad "1" smd rect (at 0))', r"one of its \(at \.\.\.\) forms has no coordinates"),
     ],
 )

@@ -279,17 +279,20 @@ decide.
 - **Footprints.** `core.placement` undoes what KiCad does when it places a footprint, as its own
   "Export Footprints to Library" does (`PCB_IO_KICAD_SEXPR::FootprintSave`). If placements differ,
   the version that most have wins, first by the pads, then by the drawing, then by the texts. A form
-  that the module doesn't know is an error, because leaving it out would make another part. KiCad 11
-  keeps the library's version on the board, with a `(transform ...)` beside it, so its boards have
-  code of their own.
+  that the module doesn't know is an error, because leaving it out would make another part.
+- KiCad 11 has a `(transform ...)` on the board instead of the first `(at ...)`, and measures zones
+  and reference points from the footprint. The angles of pads and texts still include the
+  footprint's own, and the back is still mirrored. `placed_angle` reads both forms. KiCad 11 also
+  writes another thickness for bold text, so a part keeps the format version of its board.
 - A footprint that was pasted beside the real one has no link to its symbol. It only counts if no
   other copy has a link.
 
 Before you change `core.placement`, let KiCad compare its results on real boards. Its Python module
 exports a footprint with `FootprintSave`, and `FootprintNeedsUpdate` is its design check. Do it
 again with each footprint turned over and by an odd angle. Small differences remain that don't
-change what gets made. KiCad turns texts around so that they stay readable, and makes a polygon of a
-rectangle at an odd angle.
+change what gets made. KiCad turns texts around so that they stay readable, and KiCad 10 makes a
+polygon of a rectangle at an odd angle. KiCad 11 has no Python module. Let it save a board of KiCad
+10 again with `kicad-cli pcb upgrade --force`, and compare the parts that kt makes from both.
 
 **Parts that differ from the library's.** An update from the library would move pins off their
 wires, or pads and holes on the board. `seal` takes such a footprint from the design at both levels,

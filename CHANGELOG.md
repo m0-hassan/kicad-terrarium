@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- `seal` takes lost footprints from a board that KiCad 11 has saved, too.
+
 ## 1.0.0 beta 2 — 24 December 2026
 
 kt is safer with projects from somebody else, can be read well in a light terminal, and repairs

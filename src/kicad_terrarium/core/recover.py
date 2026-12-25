@@ -58,6 +58,7 @@ from kicad_terrarium.core.placement import (
     LIBRARY_FIELDS,
     OF_ONE_PART,
     OF_THE_PLACEMENT,
+    OF_THE_SCHEMATIC,
     BoardFacts,
     PlacedFootprint,
     PlacementError,
@@ -355,8 +356,10 @@ class FootprintCopies:
                 "kt can't take it from a board that was saved before KiCad 6. Open the board in "
                 "KiCad, save it, and seal again"
             )
-        if facts.version > BOARD_VERSIONS[10]:
-            raise RecoveryError(f"kt can't take it from a board of KiCad 11 yet. {_EXPORT}")
+        if facts.version > BOARD_VERSIONS[11]:
+            raise RecoveryError(
+                f"kt can't take it from a board of a newer KiCad than 11. {_EXPORT}"
+            )
         return facts
 
     def _look(self, footprint: Node) -> tuple[str, str]:
@@ -365,7 +368,6 @@ class FootprintCopies:
         Both are only the same if nothing but the position, the nets and the part differs.
         Most parts on a board have many such twins, and only one of them has to be converted.
         The footprint's own angle has to be the same too, because those of its pads include it.
-        Its place is the first one in the text, and isn't in this tree.
         """
         attributes: list[str] = []
         drawn: list[str] = []
@@ -373,7 +375,8 @@ class FootprintCopies:
         start = footprint.words[0].end
         for form in footprint.children:
             if form.head == "attr":
-                attributes += [word.text for word in form.words if word.text != "dnp"]
+                words = (word.text for word in form.words)
+                attributes += (word for word in words if word not in OF_THE_SCHEMATIC)
             elif form.head in {"fp_text", "property"}:
                 texts.append(self._without_value(form))
             elif form.head not in OF_THE_PLACEMENT:
@@ -381,9 +384,22 @@ class FootprintCopies:
             drawn.append(self.board[start : form.start])
             start = form.end
         drawn.append(self.board[start : footprint.end])
-        look = _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(drawn))
-        look = " ".join([*attributes, _PLACE.sub(r"\g<angle>", look, count=1)])
+        look = self._without_place(footprint, _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(drawn)))
+        look = " ".join([*attributes, look])
         return look, _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(texts))
+
+    def _without_place(self, footprint: Node, text: str) -> str:
+        """The text of a footprint without its place on the board, but with its angle.
+
+        Up to KiCad 10 the place is the first one in the text, and isn't in this tree. KiCad 11
+        has a ``transform`` form, which the text doesn't have any more.
+        """
+        transform = footprint.first("transform")
+        if transform is None:
+            return _PLACE.sub(r"(at 0 0 \g<angle>)", text, count=1)
+        turned = (form for form in transform.children if form.head != "translate")
+        kept = " ".join(self.board[form.start : form.end] for form in turned)
+        return f"{text[:-1]} (transform {kept}))"
 
     def _without_value(self, item: Node) -> str:
         """A text, or a field without what this part has in it. The user's own fields are out."""
@@ -401,8 +417,7 @@ class FootprintCopies:
                 kept.append(self.board[start : form.start])
                 start = form.end
         kept.append(self.board[start : footprint.end])
-        text = _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(kept))
-        return _PLACE.sub(r"(at 0 0 \g<angle>)", text, count=1)
+        return self._without_place(footprint, _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(kept)))
 
     def _twins(self, name: str, placements: Iterable[Node]) -> Iterator[_Twins]:
         """The placements in groups that look alike, whatever texts they have."""

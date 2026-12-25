@@ -16,8 +16,13 @@ from typing import NamedTuple
 
 from kicad_terrarium.core.definitions import pin_numbers, unit_and_style
 from kicad_terrarium.core.discover import cached_symbols, is_hidden, placed_symbols
-from kicad_terrarium.core.footprints import board_footprints, read_board, read_footprint
+from kicad_terrarium.core.footprints import (
+    board_footprints,
+    read_board,
+    read_footprint,
+)
 from kicad_terrarium.core.measures import numbers
+from kicad_terrarium.core.placement import placed_angle
 from kicad_terrarium.core.sexpr import Node, parse
 
 FINGERPRINT_LENGTH = 3
@@ -242,9 +247,8 @@ def fingerprints_in_sheet(text: str, part: str) -> set[str]:
 def placed_fingerprint(text: str) -> str:
     """The pads and holes of a footprint on a board, turned back to the front."""
     footprint = parse(text, everything=True)
-    turned = numbers(footprint.first("at"), 3)[2]
     side = -1 if footprint.value_of("layer") == "B.Cu" else 1
-    return _shortened(_pads(footprint, turned, side))
+    return _shortened(_pads(footprint, placed_angle(footprint), side))
 
 
 def fingerprints_on_board(text: str, part: str) -> set[str]:

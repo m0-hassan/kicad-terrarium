@@ -471,13 +471,16 @@ def test_kicad_finds_every_piece_of_a_part_in_the_vault_and_in_the_next_project(
     assert verify_project(project / "board.kicad_sch").ok
 
 
+@pytest.mark.parametrize("saved_by", ["kicad10", "kicad11"])
 @pytest.mark.parametrize("reference", ["U1", "U2", "U3", "U4"])
 def test_kicad_sees_no_difference_between_a_placement_and_what_kt_makes_of_it(
-    kicad, tmp_path, reference
+    kicad, tmp_path, reference, saved_by
 ):
+    if saved_by == "kicad11" and kicad.run("version").startswith("10."):
+        pytest.skip("KiCad 10 can't open a board of KiCad 11")
     project = tmp_path / "project"
     shutil.copytree(FIXTURES / "kicad10/project", project)
-    text = (FIXTURES / "kicad10/placed/board.kicad_pcb").read_text()
+    text = (FIXTURES / saved_by / "placed/board.kicad_pcb").read_text()
     others = [
         (item.start, item.end, "")
         for item in board_footprints(read_board(text))

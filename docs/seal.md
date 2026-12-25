@@ -54,8 +54,7 @@ the library, that placement was different from the others before, too.
 
 - a footprint is assigned in the schematic, but isn't on the board. The schematic only has its name;
 - the library is switched off in KiCad. Then it is here, and one click brings it back;
-- the board was last saved before KiCad 6, or by KiCad 11, whose footprints kt can't take from a
-  board yet;
+- the board was last saved before KiCad 6;
 - a footprint has something in it that kt can't turn back, such as a dimension.
 
 ## Parts that KiCad has changed
