@@ -399,11 +399,14 @@ def test_kicad_finds_a_lost_model_that_seal_has_linked_by_its_name(kicad, modell
     assert kicad.missing_models(board) == 0
 
 
-def test_kicad_finds_its_own_model_again_that_kicad_7_wrote_in_another_form(kicad, modelled):
+@pytest.mark.parametrize("ending", ["step", "wrl"])
+def test_kicad_finds_its_own_model_again_that_kicad_7_wrote_in_another_form(
+    kicad, modelled, ending
+):
     if not (kicad.share / "3dmodels/Resistor_SMD.3dshapes/R_0603_1608Metric.step").is_file():
         pytest.skip("this KiCad comes without 3D models")
     board, parts = modelled / "board.kicad_pcb", modelled.parent / "parts"
-    path = ":KICAD7_3DMODEL_DIR:Resistor_SMD.3dshapes/R_0603_1608Metric.step"
+    path = f":KICAD7_3DMODEL_DIR:Resistor_SMD.3dshapes/R_0603_1608Metric.{ending}"
     for file in (board, parts / "Parts.pretty/R_0603.kicad_mod"):
         file.write_text(file.read_text().replace("../box.step", path))
     assert kicad.missing_models(board) == 2

@@ -135,14 +135,11 @@ class KicadSetup:
     def with_variable(self, written: str) -> str:
         """The path of a 3D model with ``${NAME}/`` in place of ``:NAME:``, as KiCad 7 wrote it.
 
-        KiCad still follows this form, but only to the variables in its own list. The folders of
-        its older versions aren't in there.
+        KiCad still follows this form, but only to the variables in its settings. So what comes out
+        is true on this computer and says nothing about others.
         """
         match = _NAMED.fullmatch(written)
         if match is None or match["name"] not in self.variables:
-            return written
-        kicads = _LEGACY.fullmatch(match["name"])
-        if kicads is not None and match["name"] != f"KICAD{self.version.major}_{kicads[1]}":
             return written
         return f"${{{match['name']}}}/{match['path']}"
 

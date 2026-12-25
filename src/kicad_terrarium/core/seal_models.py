@@ -18,6 +18,7 @@ from kicad_terrarium.core.model_files import (
     StockModel,
     StockModels,
     model_format,
+    names_a_folder,
 )
 from kicad_terrarium.core.portable import (
     PathError,
@@ -123,17 +124,19 @@ class ModelCopies(ABC):
     def kicads_own(self, written: str, beside: Path) -> str | None:
         """The path of a model that everybody has with KiCad, or None for any other.
 
-        KiCad tries its own folder last of all for a relative path.
+        A lost path can lead to a folder of the project that looks like KiCad's, so the project's
+        own file comes first. KiCad tries its own folder last of all for a relative path.
         """
-        setup = self.origin.setup
-        path = fill_in(setup.with_variable(written), setup.text_variables.get)
+        path = fill_in(self.stock.for_everybody(written), self.origin.setup.text_variables.get)
         if is_stock_model_path(path):
             return path if self.stock.classify(path) is not StockModel.CUSTOM else None
+        meant = self.stock.meant_by(written)
+        if meant is not None and names_a_folder(written):
+            return meant
         if any(place.is_file() for place in self.origin.places(path, beside)):
             return None
-        meant = self.stock.meant_by(path)
         if meant is not None:
-            return meant
+            return meant if self._find_by_name(written) is None else None
         path = path.replace("\\", "/")
         if path.startswith(("/", "$", "~")):
             return None

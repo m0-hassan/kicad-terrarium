@@ -154,9 +154,9 @@ elsewhere. The path of a library has to start at the project's folder, because K
 relative one from the folder that it was started in. For a 3D model KiCad does more: it reads `\` as
 `/` on every system, fills in the variables, and then tries the project's folder, the folder of the
 footprint's library, and the folder of its own models. KiCad 7 wrote some of these paths as
-`:NAME:path`. KiCad still follows them if NAME is in its own list of variables, which doesn't have
-the folders of older versions: `:KICAD7_3DMODEL_DIR:` leads nowhere in KiCad 10, although
-`${KICAD7_3DMODEL_DIR}` does work.
+`:NAME:path`. KiCad still follows them to every variable in its settings. Others don't have those,
+so what `verify` says about a path only counts the folder of the running version:
+`:KICAD7_3DMODEL_DIR:` leads nowhere in a new KiCad 10, although `${KICAD7_3DMODEL_DIR}` does work.
 
 **A library that no table mentions.** If the project's folder has exactly one with the right name,
 `seal` adds the row, and `verify` and `audit` say where it is instead of calling it missing. If
@@ -226,6 +226,13 @@ KiCad's folder counts as theirs. It also has the models that KiCad's own footpri
 nobody has them, and those of KiCad 4 to 9. Old boards are full of these, and their designers can't
 do anything about it. If this computer has such a model after all, somebody added it, so `verify`
 reports it. That is its only answer that depends on the computer.
+
+A path that leads nowhere can mean one of KiCad's models or a file of the project.
+`:KICAD7_3DMODEL_DIR:` names KiCad's folder and leaves no doubt. But a path from another computer
+that ends like one of KiCad's may have led to a folder of the project, so there the project's own
+file comes first (`meant_by`, `kicads_own`). The new path always names a STEP file, because KiCad 10
+comes with nothing else. Its 3D view replaces the name of a missing VRML file, but its STEP export
+leaves the model out.
 
 A footprint is a stranger's text. With `~/.ssh/id_rsa` as its model it could make `seal` put a
 private key into a folder that gets published. So only files with an ending that KiCad's own readers

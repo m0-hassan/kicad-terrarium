@@ -43,6 +43,11 @@ def model_format(path: str) -> str:
     return ending[0] if ending is not None else ""
 
 
+def names_a_folder(path: str) -> bool:
+    """Whether a path starts with the name of one of KiCad's folders, in the form of KiCad 7."""
+    return _NAMED_FOLDER.match(path) is not None
+
+
 def model_name(path: str) -> str:
     """The name of a 3D model without its folder, its format, and the digest that a copy has."""
     name = PurePosixPath(_NAMED_FOLDER.sub("", path.replace("\\", "/"))).name
@@ -115,17 +120,28 @@ class StockModels:
             return StockModel.NAMED
         return StockModel.CUSTOM
 
-    def meant_by(self, written: str) -> str | None:
-        """The path to KiCad's own model that a path without a file means, or None.
+    def for_everybody(self, written: str) -> str:
+        """The path as every KiCad of this version reads it, whatever is in its settings.
 
-        KiCad 7 wrote ``:KICAD7_3DMODEL_DIR:``, which its later versions don't follow. Other paths
-        lead to where KiCad is installed on somebody else's computer.
+        The form ``:NAME:`` is from KiCad 7. Without settings it only works for the folder that
+        belongs to the running version.
         """
-        path = self.setup.with_variable(written.replace("\\", "/"))
+        current = f":KICAD{self.kicad}_3DMODEL_DIR:"
+        return self.below(written.removeprefix(current)) if written.startswith(current) else written
+
+    def meant_by(self, written: str) -> str | None:
+        """The path to KiCad's own model that a path means which others can't follow, or None.
+
+        That is ``:KICAD7_3DMODEL_DIR:`` or a path to where KiCad is installed on somebody's
+        computer. The result is a STEP file, because KiCad has no others. Its 3D view replaces the
+        name of a VRML file by itself, but its STEP export doesn't.
+        """
+        path = self.for_everybody(written.replace("\\", "/"))
+        path = fill_in(path, self.setup.text_variables.get)
         match = _KICAD_7.fullmatch(path) or _KICAD_ELSEWHERE.fullmatch(path)
         if match is None or self.stock is None or not self.stock.has_model(match[1]):
             return None
-        return self.below(match[1])
+        return self.below(match[1].removesuffix(model_format(match[1])) + ".step")
 
 
 class ModelChecker:
@@ -199,11 +215,11 @@ class ModelChecker:
 
     def _lost(self, written: str, problem: tuple[str, str]) -> tuple[str, str]:
         """The problem of a model that isn't where its path leads to, on this computer either."""
-        if self.stock.meant_by(written) is not None:
+        file = self.named.find(written)
+        if self.stock.meant_by(written) is not None and (file is None or names_a_folder(written)):
             return "misplaced-model", (
                 f"3D model comes with KiCad, but has a path that leads nowhere: {written}"
             )
-        file = self.named.find(written)
         if file is not None:
             there = file.relative_to(self.files.folder).as_posix()
             return "misplaced-model", (
@@ -229,7 +245,7 @@ class ModelChecker:
 
         ``beside`` is the folder of the footprint's library, if that is in the project.
         """
-        path = fill_in(self.stock.setup.with_variable(written), self.files.variables.get)
+        path = fill_in(self.stock.for_everybody(written), self.files.variables.get)
         if is_embedded_model_path(written):
             problem = self._embedded_problem(written, embedded)
         elif is_stock_model_path(path):

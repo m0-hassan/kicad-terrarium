@@ -198,7 +198,7 @@ def test_a_dead_path_to_kicads_own_model_leads_to_kicad_again(workspace, folder,
     _use(workspace, f"{folder}{KICADS}.{ending}")
     assert _codes(workspace) == {"misplaced-model"}
     result = plan_seal(workspace.root)
-    path = f"${{KICAD10_3DMODEL_DIR}}/{KICADS}.{ending}"
+    path = f"${{KICAD10_3DMODEL_DIR}}/{KICADS}.step"
     assert list(result.found_models.values()) == [path]
     assert result.missing_models == () and result.model_files == 0
     result.plan.apply()
@@ -206,6 +206,18 @@ def test_a_dead_path_to_kicads_own_model_leads_to_kicad_again(workspace, folder,
     assert path in workspace.board.read_text()
     assert _codes(workspace) == set()
     assert plan_seal(workspace.root).plan.changes == []
+
+
+def test_a_folder_of_the_project_that_looks_like_kicads_comes_first(workspace):
+    _use(workspace, f"/home/somebody/board/3dmodels/{KICADS}.step")
+    _add(workspace, f"3dmodels/{KICADS}.step")
+    shown = _run(workspace, "verify", "--json", code=1)
+    assert f"the project has 3dmodels/{KICADS}.step" in shown and "comes with KiCad" not in shown
+    result = plan_seal(workspace.root)
+    assert list(result.found_models.values()) == [f"${{KIPRJMOD}}/3dmodels/{KICADS}.step"]
+    _use(workspace, f":KICAD7_3DMODEL_DIR:{KICADS}.step")
+    result = plan_seal(workspace.root)
+    assert list(result.found_models.values()) == [f"${{KICAD10_3DMODEL_DIR}}/{KICADS}.step"]
 
 
 def test_kicads_own_model_is_shown_beside_those_of_the_project(workspace):
@@ -249,12 +261,59 @@ def test_the_form_of_kicad_7_works_for_the_folder_of_this_version(workspace):
     assert path in (workspace.project / "library/Parts.pretty/Pad.kicad_mod").read_text()
 
 
+def _set(workspace, **variables):
+    saved = {"environment": {"vars": {name: str(value) for name, value in variables.items()}}}
+    (workspace.settings / "kicad_common.json").write_text(json.dumps(saved))
+
+
+@pytest.mark.parametrize("name", ["KICAD7_3DMODEL_DIR", "KICAD8_3DMODEL_DIR", "KISYS3DMOD"])
+def test_a_folder_that_only_these_settings_have_says_nothing_about_others(
+    workspace, monkeypatch, name
+):
+    model = workspace.machine / f"{KICADS}.step"
+    model.parent.mkdir()
+    model.write_text("solid")
+    for version in ("8.0", "10.0"):
+        workspace.root.write_text(
+            f'(kicad_sch (version 20250114) (generator_version "{version}") (lib_symbols))'
+        )
+        for settings, variables in (("none", {}), ("", {}), ("", {name: workspace.machine})):
+            _set(workspace, **variables)
+            monkeypatch.setenv("KICAD_CONFIG_HOME", str(workspace.settings.parent / settings))
+            _use(workspace, f":{name}:{KICADS}.step")
+            assert not verify_project(workspace.root).ok
+            result = plan_seal(workspace.root)
+            path = f"${{KICAD10_3DMODEL_DIR}}/{KICADS}.step"
+            assert list(result.found_models.values()) == [path] and result.model_files == 0
+
+
+def test_somebodys_own_model_in_a_folder_of_an_older_kicad_is_copied(workspace):
+    _set(workspace, KICAD7_3DMODEL_DIR=workspace.machine)
+    model = workspace.machine / "Mine.3dshapes/Part.step"
+    model.parent.mkdir()
+    model.write_text("solid")
+    _use(workspace, ":KICAD7_3DMODEL_DIR:Mine.3dshapes/Part.step")
+    result = plan_seal(workspace.root)
+    assert result.missing_models == () and result.changed_model_files == 1
+
+
+def test_a_dead_path_behind_a_variable_of_the_project_is_corrected_too(workspace):
+    project = {"text_variables": {"MODELS": "/opt/kicad/3dmodels"}}
+    (workspace.project / "board.kicad_pro").write_text(json.dumps(project))
+    path = f"${{MODELS}}/{KICADS}.step"
+    _use(workspace, path)
+    assert _codes(workspace) == {"misplaced-model"}
+    result = plan_seal(workspace.root)
+    assert result.found_models == {path: f"${{KICAD10_3DMODEL_DIR}}/{KICADS}.step"}
+    result.plan.apply()
+    assert _codes(workspace) == set()
+
+
 def test_a_named_folder_in_kicads_settings_is_followed(workspace):
     """KiCad 7 wrote such a path, and version 10 finds it through its list of variables."""
     _use(workspace, ":MINE:Part.step")
     assert _codes(workspace) == {"missing-model"}
-    saved = {"environment": {"vars": {"MINE": str(workspace.machine)}}}
-    (workspace.settings / "kicad_common.json").write_text(json.dumps(saved))
+    _set(workspace, MINE=workspace.machine)
     (workspace.machine / "Part.step").write_text("solid")
     assert _codes(workspace) == {"nonportable-model"}
     result = plan_seal(workspace.root)
