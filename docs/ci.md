@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install kicad-terrarium==1.0.0b2
+      - run: pip install kicad-terrarium==1.0.0b3
       - name: Verify
         shell: bash
         run: |

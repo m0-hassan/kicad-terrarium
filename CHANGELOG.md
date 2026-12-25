@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 1.0.0 beta 3 — 25 December 2026
 
 kt notices more files that KiCad can't open, and also takes lost parts from boards of KiCad 11.
 
