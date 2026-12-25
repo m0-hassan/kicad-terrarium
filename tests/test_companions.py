@@ -736,6 +736,7 @@ NEVER_DRAWN = "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/Diodes_SOT-553
         (_model("kicad-embed://SOT.step"), State.COPIED),
         (_model(SHIPPED) + _model("../Parts.3dshapes/SOT.step"), State.COPIED),
         (_model(SHIPPED), State.KICADS),
+        (_model(SHIPPED.replace("${KICAD10_3DMODEL_DIR}/", ":KICAD7_3DMODEL_DIR:")), State.KICADS),
         (_model(NEVER_DRAWN), State.NONE),
         (PAD + PAD + PAD.replace('"1"', '""'), State.NONE),
         (_model("/gone/SOT.step") + _model(SHIPPED), State.MISSING),
@@ -754,6 +755,7 @@ def test_a_look_ahead_says_what_a_copy_will_bring(source, vault, workspace, body
     assert bool(copied.kicad_models and not copied.models) == (
         model is State.KICADS or model is State.MISSING
     )
+    assert not copied.kicad_models or copied.kicad_models == (SHIPPED,)
 
 
 def test_a_body_that_kicad_11_draws_itself_is_a_model_too(source, workspace):

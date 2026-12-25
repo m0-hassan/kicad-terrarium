@@ -1,5 +1,11 @@
 # Changelog
 
+## Not released yet
+
+- `seal` corrects paths to KiCad's own 3D models that no longer work, such as those from KiCad 7
+  with `:KICAD7_3DMODEL_DIR:`.
+- A 3D model whose path names a folder from KiCad's settings as `:NAME:` is found and copied.
+
 ## 1.0.0 beta 1 — 24 December 2026
 
 The first version for everybody. 1.0.0 follows once KiCad 11 is out and kt is tested with it.

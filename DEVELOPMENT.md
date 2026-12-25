@@ -153,7 +153,10 @@ path variables together. `core.resolve` reads the library tables. Both follow Ki
 elsewhere. The path of a library has to start at the project's folder, because KiCad looks up a
 relative one from the folder that it was started in. For a 3D model KiCad does more: it reads `\` as
 `/` on every system, fills in the variables, and then tries the project's folder, the folder of the
-footprint's library, and the folder of its own models.
+footprint's library, and the folder of its own models. KiCad 7 wrote some of these paths as
+`:NAME:path`. KiCad still follows them if NAME is in its own list of variables, which doesn't have
+the folders of older versions: `:KICAD7_3DMODEL_DIR:` leads nowhere in KiCad 10, although
+`${KICAD7_3DMODEL_DIR}` does work.
 
 **A library that no table mentions.** If the project's folder has exactly one with the right name,
 `seal` adds the row, and `verify` and `audit` say where it is instead of calling it missing. If

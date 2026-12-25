@@ -22,6 +22,7 @@ from kicad_terrarium.core.models import Diagnostic, Level
 from kicad_terrarium.core.scan import ScanReport
 from kicad_terrarium.core.sizing import Rules
 from kicad_terrarium.core.sources import SealedLibrary
+from kicad_terrarium.core.tables import PROJECT_PREFIX
 from kicad_terrarium.core.verify import VerificationReport
 from kicad_terrarium.core.workflows import FitResult, SealResult, TransferResult
 from kicad_terrarium.core.worklist import Worklist
@@ -267,8 +268,8 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         "custom_models": result.model_files,
         "missing_models": list(result.missing_models),
         "found_models": [
-            {"path": written, "file": file.relative_to(root.parent).as_posix()}
-            for written, file in result.found_models.items()
+            {"path": written, "file": path.removeprefix(PROJECT_PREFIX)}
+            for written, path in result.found_models.items()
         ],
         "recovered": _taken(result, lambda item: item.recovered),
         "different": _taken(result, lambda item: item.different),

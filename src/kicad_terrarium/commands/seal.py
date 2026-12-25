@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import typer
 
@@ -31,6 +31,7 @@ from kicad_terrarium.commands.layout import INDENT, Layout
 from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
 from kicad_terrarium.core.extract import symbol_definitions
+from kicad_terrarium.core.footprints import is_stock_model_path
 from kicad_terrarium.core.io import PlannedChange
 from kicad_terrarium.core.kinds import LibraryKind
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
@@ -38,6 +39,7 @@ from kicad_terrarium.core.matching import listed
 from kicad_terrarium.core.model_files import MODELS, model_name
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
 from kicad_terrarium.core.sources import SealedLibrary
+from kicad_terrarium.core.tables import PROJECT_PREFIX
 from kicad_terrarium.core.verify import VerificationReport, verify_project
 from kicad_terrarium.core.workflows import SealResult, plan_seal
 from kicad_terrarium.presentation import ATTENTION, GOOD, counted, detect_theme
@@ -71,8 +73,10 @@ def _show_details(page: Layout, folder: Path, result: SealResult) -> None:
     """What somebody wouldn't expect from a plain copy."""
     libraries = result.libraries
     models: dict[str, list[str]] = {}
-    for file in result.found_models.values():
-        models.setdefault(f"{path_from(folder, file.parent)}/", []).append(model_name(file.name))
+    for path in result.found_models.values():
+        inside = PurePosixPath(path.removeprefix(PROJECT_PREFIX))
+        place = "KiCad" if is_stock_model_path(path) else f"{inside.parent}/"
+        models.setdefault(place, []).append(model_name(path))
 
     def kind(library: SealedLibrary) -> str:
         return library.kind.stock

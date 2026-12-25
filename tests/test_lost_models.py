@@ -1,4 +1,4 @@
-"""3D models whose path leads nowhere. Often the project has the file, under the same name."""
+"""3D models whose path leads nowhere. Often the project or KiCad has them, under the same name."""
 
 import json
 from pathlib import Path
@@ -11,7 +11,9 @@ from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import plan_seal
 
 LOST = "C:/Users/somebody/3dmodels/Part.step"
-FOUND = '(model "${KIPRJMOD}/3D Models/Part.step")'
+HERE = "${KIPRJMOD}/3D Models/Part.step"
+FOUND = f'(model "{HERE}")'
+KICADS = "Resistor_SMD.3dshapes/R_0603_1608Metric"
 LFS = "version https://git-lfs.github.com/spec/v1\noid sha256:1\nsize 1\n"
 ADVICE = "links 3D models once their files are in the project's folder"
 
@@ -56,6 +58,7 @@ def _run(workspace, command, *options, code):
         "C:\\\\Users\\\\somebody\\\\PART.STEP",
         "/home/somebody/Part.step",
         "${MY_MODELS}/Part.step",
+        ":MY_MODELS:Part.step",
         "${KIPRJMOD}/earlier/Part.step",
         "${KICAD10_3DMODEL_DIR}/Mine.3dshapes/Part.step",
         "Part.step",
@@ -63,11 +66,11 @@ def _run(workspace, command, *options, code):
 )
 def test_seal_links_a_lost_model_to_the_file_with_its_name(workspace, path):
     _use(workspace, path)
-    file = _add(workspace)
+    _add(workspace)
     assert _codes(workspace) == {"misplaced-model"}
     result = plan_seal(workspace.root)
     assert result.missing_models == ()
-    assert list(result.found_models.values()) == [file]
+    assert list(result.found_models.values()) == [HERE]
     result.plan.apply()
     assert FOUND in (workspace.project / "library/Parts.pretty/Pad.kicad_mod").read_text()
     assert FOUND in workspace.board.read_text()
@@ -89,8 +92,9 @@ def test_a_footprint_that_is_copied_gets_the_right_path_too(workspace):
 
 
 def test_several_files_with_the_name_count_only_if_they_are_the_same(lost):
-    far, near = (_add(lost, place) for place in ("old/models/Part.step", "models/part.STEP"))
-    assert plan_seal(lost.root).found_models == {LOST: near}
+    far = _add(lost, "old/models/Part.step")
+    _add(lost, "models/part.STEP")
+    assert plan_seal(lost.root).found_models == {LOST: "${KIPRJMOD}/models/part.STEP"}
     far.write_text("another solid")
     result = plan_seal(lost.root)
     assert result.found_models == {} and result.missing_models == (LOST,)
@@ -129,8 +133,9 @@ def test_kt_does_not_look_for_a_model_through_the_home_folder(lost, monkeypatch)
 
 
 def test_the_copy_of_an_earlier_seal_counts(lost):
-    copy = _add(lost, "library/terrarium/models/Parts/Part-0123456789ab.step")
-    assert plan_seal(lost.root).found_models == {LOST: copy}
+    copy = "library/terrarium/models/Parts/Part-0123456789ab.step"
+    _add(lost, copy)
+    assert plan_seal(lost.root).found_models == {LOST: f"${{KIPRJMOD}}/{copy}"}
 
 
 def test_a_model_that_is_on_this_computer_is_copied_as_before(workspace):
@@ -153,10 +158,96 @@ def test_every_command_says_what_helps(lost):
 
     _add(lost)
     shown = _run(lost, "verify", code=1)
-    assert "in the project, but with a path that leads nowhere\n    3D models    Part\n" in shown
+    assert (
+        "in the project or KiCad, but with a path that leads nowhere\n    3D models    Part\n"
+        in shown
+    )
     assert "kt seal        links what is there\n" in shown
     data = json.loads(_run(lost, "seal", "--dry-run", "--json", code=0))
     assert data["found_models"] == [{"path": LOST, "file": "3D Models/Part.step"}]
     shown = _run(lost, "seal", code=0)
     assert "board is complete\n" in shown
     assert "because their paths lead nowhere\n    3D Models/   Part\n" in shown
+
+
+@pytest.mark.parametrize("ending", ["step", "wrl"])
+@pytest.mark.parametrize(
+    "folder",
+    [
+        ":KICAD7_3DMODEL_DIR:",
+        ":KICAD6_3DMODEL_DIR:",
+        ":KISYS3DMOD:",
+        "/opt/kicad-7/share/kicad/3dmodels/",
+        "/Applications/KiCad-7/KiCad.app/Contents/SharedSupport/3dmodels/",
+        "/opt/kicad-5/share/kicad/modules/packages3d/",
+        "D:/KiCad/7.0/share/kicad/3dmodels/",
+        "D:\\\\KiCad\\\\5.1\\\\share\\\\kicad\\\\modules\\\\packages3d\\\\",
+    ],
+)
+def test_a_dead_path_to_kicads_own_model_leads_to_kicad_again(workspace, folder, ending):
+    _use(workspace, f"{folder}{KICADS}.{ending}")
+    assert _codes(workspace) == {"misplaced-model"}
+    result = plan_seal(workspace.root)
+    path = f"${{KICAD10_3DMODEL_DIR}}/{KICADS}.{ending}"
+    assert list(result.found_models.values()) == [path]
+    assert result.missing_models == () and result.model_files == 0
+    result.plan.apply()
+    assert path in (workspace.project / "library/Parts.pretty/Pad.kicad_mod").read_text()
+    assert path in workspace.board.read_text()
+    assert _codes(workspace) == set()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+def test_kicads_own_model_is_shown_beside_those_of_the_project(workspace):
+    _use(workspace, f":KICAD7_3DMODEL_DIR:{KICADS}.step")
+    shown = _run(workspace, "verify", code=1)
+    assert (
+        "or KiCad, but with a path that leads nowhere\n    3D models    R_0603_1608Metric\n"
+        in shown
+    )
+    assert "kt seal        links what is there\n" in shown
+    data = json.loads(_run(workspace, "seal", "--dry-run", "--json", code=0))
+    assert [item["file"] for item in data["found_models"]] == [
+        f"${{KICAD10_3DMODEL_DIR}}/{KICADS}.step"
+    ]
+    shown = _run(workspace, "seal", code=0)
+    assert "because their paths lead nowhere\n    KiCad        R_0603_1608Metric\n" in shown
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ":KICAD7_3DMODEL_DIR:Resistor_SMD.3dshapes/Nobody_has_this.step",
+        ":KICAD7_3DMODEL_DIR:Mine.3dshapes/R_0603_1608Metric.step",
+        "/home/somebody/Resistor_SMD.3dshapes/R_0603_1608Metric.step",
+        "/opt/kicad-7/share/kicad/3dmodels/Mine/R_0603_1608Metric.step",
+    ],
+)
+def test_a_path_that_is_not_clearly_kicads_own_stays(workspace, path):
+    _use(workspace, path)
+    assert _codes(workspace) == {"missing-model"}
+    result = plan_seal(workspace.root)
+    assert result.found_models == {} and result.missing_models == (path,)
+
+
+def test_the_form_of_kicad_7_works_for_the_folder_of_this_version(workspace):
+    path = f":KICAD10_3DMODEL_DIR:{KICADS}.step"
+    _use(workspace, path)
+    assert _codes(workspace) == set()
+    assert plan_seal(workspace.root).found_models == {}
+    plan_seal(workspace.root).plan.apply()
+    assert path in (workspace.project / "library/Parts.pretty/Pad.kicad_mod").read_text()
+
+
+def test_a_named_folder_in_kicads_settings_is_followed(workspace):
+    """KiCad 7 wrote such a path, and version 10 finds it through its list of variables."""
+    _use(workspace, ":MINE:Part.step")
+    assert _codes(workspace) == {"missing-model"}
+    saved = {"environment": {"vars": {"MINE": str(workspace.machine)}}}
+    (workspace.settings / "kicad_common.json").write_text(json.dumps(saved))
+    (workspace.machine / "Part.step").write_text("solid")
+    assert _codes(workspace) == {"nonportable-model"}
+    result = plan_seal(workspace.root)
+    assert result.found_models == {} and result.changed_model_files == 1
+    result.plan.apply()
+    assert _codes(workspace) == set()

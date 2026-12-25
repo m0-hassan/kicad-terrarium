@@ -203,6 +203,7 @@ LOST = (
     "box.step",
     "../3d/box.step",
     "Resistor_SMD.3dshapes/Mine.step",
+    ":KICAD7_3DMODEL_DIR:Resistor_SMD.3dshapes/R_0603_1608Metric.step",
 )
 VARIABLES = {
     "MINE": "${KIPRJMOD}/3d",
@@ -395,6 +396,38 @@ def test_kicad_finds_a_lost_model_that_seal_has_linked_by_its_name(kicad, modell
         file.write_text(file.read_text().replace("../box.step", "C:/Users/somebody/box.step"))
     assert kicad.missing_models(board) == 2
     plan_seal(modelled / "board.kicad_sch").plan.apply()
+    assert kicad.missing_models(board) == 0
+
+
+def test_kicad_finds_its_own_model_again_that_kicad_7_wrote_in_another_form(kicad, modelled):
+    if not (kicad.share / "3dmodels/Resistor_SMD.3dshapes/R_0603_1608Metric.step").is_file():
+        pytest.skip("this KiCad comes without 3D models")
+    board, parts = modelled / "board.kicad_pcb", modelled.parent / "parts"
+    path = ":KICAD7_3DMODEL_DIR:Resistor_SMD.3dshapes/R_0603_1608Metric.step"
+    for file in (board, parts / "Parts.pretty/R_0603.kicad_mod"):
+        file.write_text(file.read_text().replace("../box.step", path))
+    assert kicad.missing_models(board) == 2
+    plan_seal(modelled / "board.kicad_sch").plan.apply()
+    assert kicad.missing_models(board) == 0
+    assert not (modelled / "library/terrarium/models").exists()
+
+
+def test_kicad_and_seal_follow_a_folder_named_in_kicads_settings(
+    kicad, modelled, monkeypatch, tmp_path
+):
+    """KiCad 7 wrote such paths. Its later versions still read them."""
+    board, parts = modelled / "board.kicad_pcb", modelled.parent / "parts"
+    for file in (board, parts / "Parts.pretty/R_0603.kicad_mod"):
+        file.write_text(file.read_text().replace("../box.step", ":MINE:box.step"))
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path / "settings"))
+    assert kicad.missing_models(board) == 2
+    for version in ("10.0", "11.0"):
+        settings = tmp_path / "settings" / version / "kicad_common.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps({"environment": {"vars": {"MINE": str(parts)}}}))
+    assert kicad.missing_models(board) == 0
+    plan_seal(modelled / "board.kicad_sch").plan.apply()
+    (parts / "box.step").unlink()
     assert kicad.missing_models(board) == 0
 
 

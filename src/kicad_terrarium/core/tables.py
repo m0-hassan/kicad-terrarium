@@ -18,7 +18,7 @@ from kicad_terrarium.core.sexpr import Replacement, apply_replacements
 MANAGED_DESCRIPTION = "Managed by kicad-terrarium"
 KICAD_TYPE = "KiCad"
 TABLE_TYPE = "Table"
-_PROJECT_PREFIX = "${KIPRJMOD}/"
+PROJECT_PREFIX = "${KIPRJMOD}/"
 _SAFE_NICKNAME = re.compile(r'^[^<>:"/\\|?*\x00-\x1f]+$')
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(1, 10)
@@ -58,7 +58,7 @@ def portable_project_uri(uri: str) -> bool:
     KiCad looks up a path without a variable in whichever folder it was started
     from, so only a path that starts at the project folder is safe.
     """
-    return uri.startswith(_PROJECT_PREFIX) and "$" not in uri[1:] and "\\" not in uri
+    return uri.startswith(PROJECT_PREFIX) and "$" not in uri[1:] and "\\" not in uri
 
 
 def validate_library_nickname(name: str) -> str:

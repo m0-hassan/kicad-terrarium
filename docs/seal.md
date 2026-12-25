@@ -24,8 +24,10 @@ The preview names the KiCad version and the file each part comes from. A library
 project but isn't in its library table is only added to the table.
 
 A footprint often keeps the path that its 3D model had on somebody else's computer. If the project
-has a file with the same name, `seal` corrects the path. If it doesn't, the path stays, and `seal`
-lists it. Put the file anywhere in the project's folder and run `kt seal` again.
+has a file with the same name, `seal` corrects the path. It also corrects paths that lead to one of
+KiCad's own models in a way that no longer works, such as `:KICAD7_3DMODEL_DIR:` from KiCad 7. Any
+other path stays, and `seal` lists it. Put the file anywhere in the project's folder and run
+`kt seal` again.
 
 ## Parts that no library here has
 

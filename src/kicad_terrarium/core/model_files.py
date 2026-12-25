@@ -25,13 +25,19 @@ from kicad_terrarium.core.stock import stock_libraries
 
 MODELS = "3D models"
 _DIGEST = re.compile(r"-[0-9a-f]{12}$")
+_NAMED_FOLDER = re.compile(r"^:[^:/]+:")
+_KICAD_7 = re.compile(r":(?:KICAD\w*_3DMODEL_DIR|KISYS3DMOD):(.+)", re.DOTALL)
+_KICAD_ELSEWHERE = re.compile(
+    r"(?:[A-Za-z]:)?/.*/(?:3dmodels|packages3d)/([^/]+\.3dshapes/[^/]+)", re.DOTALL
+)
 _NOT_FOR_OTHERS = {"external-model", "missing-model", "nonportable-model"}
 _MOST_ENTRIES = 100_000
 
 
 def model_name(path: str) -> str:
     """The name of a 3D model without its folder, its format, and the digest that a copy has."""
-    return _DIGEST.sub("", PurePosixPath(path.replace("\\", "/")).stem)
+    path = _NAMED_FOLDER.sub("", path.replace("\\", "/"))
+    return _DIGEST.sub("", PurePosixPath(path).stem)
 
 
 class ModelsByName:
@@ -99,6 +105,18 @@ class StockModels:
             return StockModel.NAMED
         return StockModel.CUSTOM
 
+    def meant_by(self, written: str) -> str | None:
+        """The path to KiCad's own model that a path without a file means, or None.
+
+        KiCad 7 wrote ``:KICAD7_3DMODEL_DIR:``, which its later versions don't follow. Other paths
+        lead to where KiCad is installed on somebody else's computer.
+        """
+        path = self.setup.with_variable(written.replace("\\", "/"))
+        match = _KICAD_7.fullmatch(path) or _KICAD_ELSEWHERE.fullmatch(path)
+        if match is None or self.stock is None or not self.stock.has_model(match[1]):
+            return None
+        return self.below(match[1])
+
 
 class ModelChecker:
     """Checks every 3D model reference of one project and remembers what it saw."""
@@ -163,13 +181,17 @@ class ModelChecker:
 
     def _is_here(self, written: str, beside: Path | None) -> bool:
         """Whether KiCad finds the model on this computer, wherever it is."""
-        path = written.replace("\\", "/")
+        path = self.stock.setup.with_variable(written.replace("\\", "/"))
         expand = self.stock.setup.expand
         places = [expand(path, folder) for folder in (self.files.folder, beside) if folder]
         return any(place.is_file() for place in (*places, expand(self.stock.below(path))))
 
     def _lost(self, written: str, problem: tuple[str, str]) -> tuple[str, str]:
-        """The problem of a model that isn't here either."""
+        """The problem of a model that isn't where its path leads to, on this computer either."""
+        if self.stock.meant_by(written) is not None:
+            return "misplaced-model", (
+                f"3D model comes with KiCad, but has a path that leads nowhere: {written}"
+            )
         file = self.named.find(written)
         if file is not None:
             there = file.relative_to(self.files.folder).as_posix()
@@ -194,7 +216,7 @@ class ModelChecker:
 
         ``beside`` is the folder of the footprint's library, if that is in the project.
         """
-        path = fill_in(written, self.files.variables.get)
+        path = fill_in(self.stock.setup.with_variable(written), self.files.variables.get)
         if is_embedded_model_path(written):
             problem = self._embedded_problem(written, embedded)
         elif is_stock_model_path(path):
@@ -206,7 +228,7 @@ class ModelChecker:
         if problem[0] in _NOT_FOR_OTHERS and not self._is_here(written, beside):
             problem = self._lost(written, problem)
         code, message = problem
-        name = PurePosixPath(written.replace("\\", "/")).stem
+        name = model_name(written)
         return Diagnostic("error", f"{owner.name}: {message}", owner, code, MODELS, name)
 
     def notes(self, project_file: Path) -> list[Diagnostic]:

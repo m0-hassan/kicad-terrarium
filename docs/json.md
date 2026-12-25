@@ -52,11 +52,11 @@ project are relative to it.
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
   stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
-  `missing_models`, `found_models` (3D models whose `path` leads nowhere, with the `file` of the
-  same name in the project), `recovered` (parts that no library here has, taken from the project's
-  own sheets and board, with `kind`, `library` and `name`), `different` (the same for parts that
-  KiCad has with other pins, pads or holes than the design), `dry_run`, `changes`, and `problems`,
-  which lists what `seal` couldn't fix.
+  `missing_models`, `found_models` (3D models whose `path` leads nowhere, with the `file` that is
+  meant: one of the same name in the project, or KiCad's own), `recovered` (parts that no library
+  here has, taken from the project's own sheets and board, with `kind`, `library` and `name`),
+  `different` (the same for parts that KiCad has with other pins, pads or holes than the design),
+  `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix.
   In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
   this computer, and `no_longer_registered` the libraries that leave the project's table.
 
@@ -102,7 +102,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `invalid-table` | a library table that KiCad can't read |
 | `lost-default-footprint` | symbols whose default footprint other people don't have; it matters when one of them is placed again |
 | `mirrored-footprint` | a chip's pads are numbered clockwise, as if drawn from below |
-| `misplaced-model` | a 3D model whose path leads nowhere, although a file with its name is in the project |
+| `misplaced-model` | a 3D model whose path leads nowhere, although KiCad comes with it, or a file with its name is in the project |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |
 | `missing-footprint` | a used footprint isn't in its library |
 | `missing-library` | a registered library doesn't exist |

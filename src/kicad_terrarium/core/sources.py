@@ -36,6 +36,7 @@ from kicad_terrarium.core.resolve import (
 from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 from kicad_terrarium.core.tables import (
     KICAD_TYPE,
+    PROJECT_PREFIX,
     TABLE_TYPE,
     NewRow,
     remove_rows,
@@ -221,7 +222,7 @@ def project_uri(project_dir: Path, path: Path) -> str:
     resolved = path.resolve()
     if not resolved.is_relative_to(project_dir):
         raise WorkflowError(f"project library is outside the project: {path}")
-    return f"${{KIPRJMOD}}/{ProjectFiles(project_dir).spelled(resolved)}"
+    return f"{PROJECT_PREFIX}{ProjectFiles(project_dir).spelled(resolved)}"
 
 
 def works_elsewhere(setup: KicadSetup, written: str) -> bool:

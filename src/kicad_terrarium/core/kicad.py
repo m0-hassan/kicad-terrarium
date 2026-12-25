@@ -33,6 +33,7 @@ OLDEST_SUPPORTED = 10
 
 _UNRESOLVED = re.compile(r"\$[{(]([^})]*)[})]")
 _LEGACY = re.compile(r"KICAD.*_(SYMBOL_DIR|FOOTPRINT_DIR|3DMODEL_DIR|3RD_PARTY)")
+_NAMED = re.compile(r":(?P<name>[^:/\\]+):(?P<path>.+)", re.DOTALL)
 _STOCK_VARIABLE = re.compile(r"\$\{KICAD(\d+)_SYMBOL_DIR\}")
 _TABLES = ("sym-lib-table", "fp-lib-table")
 _FOLDERS_OF_WINDOWS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
@@ -130,6 +131,20 @@ class KicadSetup:
         base = legacy[1] if legacy is not None else "3DMODEL_DIR" if "KISYS3DMOD" in name else None
         current = f"KICAD{self.version.major}_{base}"
         return self.lookup(current) if base is not None and current != name else None
+
+    def with_variable(self, written: str) -> str:
+        """The path of a 3D model with ``${NAME}/`` in place of ``:NAME:``, as KiCad 7 wrote it.
+
+        KiCad still follows this form, but only to the variables in its own list. The folders of
+        its older versions aren't in there.
+        """
+        match = _NAMED.fullmatch(written)
+        if match is None or match["name"] not in self.variables:
+            return written
+        kicads = _LEGACY.fullmatch(match["name"])
+        if kicads is not None and match["name"] != f"KICAD{self.version.major}_{kicads[1]}":
+            return written
+        return f"${{{match['name']}}}/{match['path']}"
 
     def expand(self, written: str, base_dir: Path | None = None) -> Path:
         """A path from a table or footprint with its variables filled in.

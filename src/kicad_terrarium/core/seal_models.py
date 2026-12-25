@@ -43,7 +43,7 @@ class Origin:
     def places(self, written: str, beside: Path) -> list[Path]:
         """Where KiCad looks for a 3D model, the project folder before the footprint's library."""
         folders = (self.setup.project_dir, beside) if self.in_project else (beside,)
-        path = written.replace("\\", "/")
+        path = self.setup.with_variable(written.replace("\\", "/"))
         return list(dict.fromkeys(self.setup.expand(path, folder).resolve() for folder in folders))
 
 
@@ -51,7 +51,8 @@ class ModelCopies(ABC):
     """The 3D models of some footprints, each with a path that works at its new place.
 
     ``home`` is where they go. ``inside`` are the models that are there afterwards, and
-    ``missing`` the paths that lead to no file here.
+    ``missing`` the paths that lead to no file here. ``corrected`` has the new paths of models that
+    were found although the written path leads nowhere.
     """
 
     plain_names = False
@@ -65,6 +66,7 @@ class ModelCopies(ABC):
         self.stock = StockModels(origin.setup, kicad)
         self.inside: set[Path] = set()
         self.missing: set[str] = set()
+        self.corrected: dict[str, str] = {}
         self._copies: dict[Path, bytes] = {}
 
     @abstractmethod
@@ -90,11 +92,16 @@ class ModelCopies(ABC):
         validate_library_nickname(group)
         kicads = self.kicads_own(written, beside)
         if kicads is not None:
+            if self.stock.meant_by(written) == kicads:
+                self.corrected[written] = kicads
             return kicads
-        model = self._find(written, beside) or self._find_by_name(written)
+        model = self._find(written, beside)
         if model is None:
-            self.missing.add(written)
-            return written
+            model = self._find_by_name(written)
+            if model is None:
+                self.missing.add(written)
+                return written
+            self.corrected[written] = self._written(model)
         if not self._stays(model):
             model = self._copy(model, group)
         self.inside.add(model.resolve())
@@ -113,13 +120,17 @@ class ModelCopies(ABC):
 
         KiCad tries its own folder last of all for a relative path.
         """
-        path = fill_in(written, self.origin.setup.text_variables.get)
+        setup = self.origin.setup
+        path = fill_in(setup.with_variable(written), setup.text_variables.get)
         if is_stock_model_path(path):
             return path if self.stock.classify(path) is not StockModel.CUSTOM else None
+        if any(place.is_file() for place in self.origin.places(path, beside)):
+            return None
+        meant = self.stock.meant_by(path)
+        if meant is not None:
+            return meant
         path = path.replace("\\", "/")
         if path.startswith(("/", "$", "~")):
-            return None
-        if any(place.is_file() for place in self.origin.places(path, beside)):
             return None
         path = self.stock.below(path.removeprefix("./"))
         known = {StockModel.SHIPPED, StockModel.NAMED}
@@ -225,8 +236,7 @@ class ModelCopies(ABC):
 class SealedModels(ModelCopies):
     """The 3D models of a project. What is in one is in its name, so a copy never changes.
 
-    In a seal they come from there as well. ``by_name`` has the files that are in the project,
-    but not where their paths lead.
+    In a seal they come from there as well, and a lost one is looked for there by its name.
     """
 
     def __init__(
@@ -235,7 +245,6 @@ class SealedModels(ModelCopies):
         super().__init__(origin, plan, kicad, home)
         self.project_dir = self.home.setup.project_dir
         self.files = ProjectFiles(self.project_dir, self.home.setup.text_variables)
-        self.by_name: dict[str, Path] = {}
         self._named = ModelsByName(self.project_dir) if home is None else None
 
     def kept_path(self, written: str, *, beside: Path, group: str) -> str:
@@ -245,7 +254,7 @@ class SealedModels(ModelCopies):
         """
         path = self.portable_path(written, beside=beside, group=group)
         if is_stock_model_path(path):
-            return written
+            return self.corrected.get(written, written)
         folder = beside.resolve()
         try:
             self.files.find_model(
@@ -256,10 +265,7 @@ class SealedModels(ModelCopies):
         return written
 
     def _find_by_name(self, written: str) -> Path | None:
-        file = self._named.find(written) if self._named is not None else None
-        if file is not None:
-            self.by_name[written] = file
-        return file
+        return self._named.find(written) if self._named is not None else None
 
     def _stays(self, model: Path) -> bool:
         return model.is_relative_to(self.project_dir)

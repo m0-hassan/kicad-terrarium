@@ -49,7 +49,7 @@ TITLES = {
     "invalid-table": _UNREADABLE,
     "lost-default-footprint": "default footprints that others don't have",
     "mirrored-footprint": "pads that run the wrong way round",
-    "misplaced-model": "in the project, but with a path that leads nowhere",
+    "misplaced-model": "in the project or KiCad, but with a path that leads nowhere",
     "missing-cache-symbol": "parts that KiCad can't draw",
     "missing-footprint": "footprints that aren't in their library",
     "missing-library": NOWHERE,
