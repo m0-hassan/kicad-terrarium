@@ -1,5 +1,29 @@
 # Changelog
 
+## Not released yet
+
+Symbols look clean in every terminal, and kt no longer makes some mistakes that a review found.
+
+- `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
+  pictures, such as Ghostty or Kitty, you see a sharp drawing.
+- `seal` only changes the names of libraries in your design rules. It also renamed a net or a group
+  that had the same name as a library.
+- `seal` stops at a lost symbol whose copies in the sheets differ in a pin of the type "unconnected".
+  An update from the wrong one would cut that pin off its wire.
+- `audit` compares sizes with the pads on your board, not with those in the library, and names the
+  one that it means.
+- A pin needs a pad with copper. `audit` no longer accepts one that only has solder paste, or a hole
+  without plating.
+- `audit` calls a diode reversed only if KiCad drew the footprint, or if it is a copy of KiCad's. For
+  any other it asks you to look at the mark.
+- If a project has its own name for one of KiCad's footprint libraries, `pluck` and `sprout` now write
+  KiCad's name into the copied symbol. The old one led nowhere in the new place.
+- `verify` notices a row in the library table that leads to a file that KiCad doesn't have, such as
+  a folder with the ending `.kicad_symdir`.
+- The next step that a command suggests names your project if you are in another folder.
+- `kt browse` shows the folder of projects that have the same name.
+- `circuit --json` only has the parts that you asked for.
+
 ## 1.0.0 beta 3 — 25 December 2026
 
 kt notices more files that KiCad can't open, and also takes lost parts from boards of KiCad 11.

@@ -142,6 +142,9 @@ cd path/to/another/project
 kt pluck OPA320                          # from your vault into this one
 ```
 
+In a terminal that can show pictures, such as Ghostty or Kitty, the drawing is a sharp one. All
+others get it in lines and dots, as above.
+
 Its footprint and 3D model [come
 along](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md#what-a-part-brings-along),
 unless KiCad has them anyway. `sprout` also takes a part from a download or from somebody else's

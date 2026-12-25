@@ -43,7 +43,7 @@ _UNCUT = 200
 _PAUSE_AFTER, _SETTLED_AFTER = 90.0, 1.0
 _FRAME = 100
 _WINDOWS = os.name == "nt"
-_STYLES = {tones.LINE: QUIET, tones.PIN: PIN, tones.NUMBER: QUIET, tones.NAME: PLAIN}
+_STYLES = {tones.LINE: PLAIN, tones.PIN: PIN, tones.NUMBER: QUIET, tones.NAME: PLAIN}
 _MODELS = {
     State.COPIED: "3D model included",
     State.KICADS: "3D model from KiCad",
