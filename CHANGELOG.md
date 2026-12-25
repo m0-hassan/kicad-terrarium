@@ -21,6 +21,8 @@ more paths to 3D models.
   switch. For chips it still does.
 - A symbol that `seal` takes from the project's sheets gets its own value back. Older versions of
   KiCad wrote `NAME_1` into the copy.
+- `seal` no longer stops when only one unit of a lost part was updated in its sheet, as long as one
+  version of the symbol fits all units.
 - With `--color always` a file gets the result of `seal` without the moving fern.
 
 ## 1.0.0 beta 1 — 24 December 2026

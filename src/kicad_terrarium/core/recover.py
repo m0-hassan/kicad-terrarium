@@ -5,8 +5,8 @@ board. It draws and makes the design from these copies. So they are what the des
 uses, even if KiCad has renamed the part since or its library is on another computer.
 
 Copies of one part can differ, because somebody edited a placement, or the library changed in
-between. Then the version counts that most placements have. All versions of a symbol have to
-connect in the same way, though, so that no wire can miss its pin later.
+between. Then the version counts that most placements have. For a symbol it also has to connect
+every placed unit as that unit's own copy does, so that no wire can miss its pin later.
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ from kicad_terrarium.core.footprints import (
 from kicad_terrarium.core.formats import BOARD_VERSIONS, library_version_for
 from kicad_terrarium.core.matching import number_order, shortened
 from kicad_terrarium.core.measures import NUMBER
+from kicad_terrarium.core.models import PlacedSymbol
 from kicad_terrarium.core.overlay import Drift, compare_versions
 from kicad_terrarium.core.placement import (
     IDENTIFIERS,
@@ -91,8 +92,27 @@ class _SheetCopy:
     sheet: Path
     symbol: Node
     name: str
-    parts: list[str] = field(default_factory=list)
+    parts: list[PlacedSymbol] = field(default_factory=list)
     placed: set[tuple[int, int]] = field(default_factory=set)
+
+
+@dataclass
+class _Version:
+    """A symbol as a library would have it, and what uses the copies that become this one.
+
+    ``pins`` says for each unit that is placed anywhere how it would connect.
+    """
+
+    definition: SymbolDefinition
+    parts: list[PlacedSymbol] = field(default_factory=list)
+    placed: set[tuple[int, int]] = field(default_factory=set)
+    pins: dict[tuple[int, int], str] = field(default_factory=dict)
+
+    def fits(self, versions: Iterable[_Version]) -> bool:
+        """Whether every placed unit would connect as it does now."""
+        return all(
+            self.pins[unit] == version.pins[unit] for version in versions for unit in version.placed
+        )
 
 
 @dataclass(frozen=True)
@@ -128,7 +148,7 @@ class SymbolCopies:
                     copy = found.setdefault(str(part.symbol_id), {}).setdefault(
                         (sheet, part.definition), _SheetCopy(sheet, symbol, name)
                     )
-                    copy.parts.append(part.reference)
+                    copy.parts.append(part)
                     copy.placed.add((part.unit, placed_number(placement, *_STYLES)))
         return {symbol: list(copies.values()) for symbol, copies in found.items()}
 
@@ -161,7 +181,7 @@ class SymbolCopies:
                 pins.add(lost)
         if not copies:
             return None
-        parts = {part: copy.sheet for copy in copies for part in copy.parts}
+        parts = {part.reference: copy.sheet for copy in copies for part in copy.parts}
         return Outdated({part: parts[part] for part in sorted(parts, key=number_order)}, pins)
 
     def library_part(self, symbols: Collection[str]) -> SymbolDefinition | None:
@@ -169,19 +189,27 @@ class SymbolCopies:
 
         ``symbols`` are its IDs. It has several if the project took it from several libraries.
         """
-        versions: dict[str, tuple[SymbolDefinition, list[str]]] = {}
+        versions: dict[str, _Version] = {}
         for copy in (copy for symbol in sorted(symbols) for copy in self._used.get(symbol, [])):
             made = self._definition(copy)
-            block = made.block.replace("\r\n", "\n")
-            known, parts = versions.get(block, (made, []))
-            newest = max(known, made, key=lambda item: int(item.version))
-            versions[block] = newest, [*parts, *copy.parts]
+            version = versions.setdefault(made.block.replace("\r\n", "\n"), _Version(made))
+            version.definition = max(version.definition, made, key=lambda item: int(item.version))
+            version.parts += copy.parts
+            version.placed |= copy.placed
         if not versions:
             return None
-        users: dict[str, list[str]] = {}
-        for block, (_definition, parts) in versions.items():
-            users.setdefault(connections(block), []).extend(parts)
-        if len(users) > 1:
+        units = sorted({unit for version in versions.values() for unit in version.placed})
+        for block, version in versions.items():
+            version.pins = dict(zip(units, connections(block, units), strict=True))
+        fitting = [version for version in versions.values() if version.fits(versions.values())]
+        if not fitting:
+            several = len({unit for unit, _style in units}) > 1
+            users: dict[tuple[str, ...], list[str]] = {}
+            for version in versions.values():
+                users.setdefault(tuple(version.pins.values()), []).extend(
+                    part.reference + (_letters(part.unit) if several else "")
+                    for part in version.parts
+                )
             groups = sorted(users.values(), key=len, reverse=True)
             named = (sorted(set(parts), key=number_order) for parts in groups)
             raise RecoveryError(
@@ -191,7 +219,8 @@ class SymbolCopies:
                 "with File > Save Copy As..., give it to all of them with Edit > Change "
                 "Symbols..., and seal again"
             )
-        return max(versions.values(), key=lambda item: (len(item[1]), int(item[0].version)))[0]
+        best = max(fitting, key=lambda item: (len(item.parts), int(item.definition.version)))
+        return best.definition
 
     def _definition(self, copy: _SheetCopy) -> SymbolDefinition:
         """A copy without the library in its name, and without the number of an edited one.
@@ -221,6 +250,15 @@ class SymbolCopies:
                     edits += [word.replaced_by("") for word in form.words if word.text == "~"]
         block = one_level_out(apply_replacements(block, edits))
         return SymbolDefinition(block, str(library_version_for(version)), copy.sheet)
+
+
+def _letters(unit: int) -> str:
+    """How KiCad writes the number of a unit: A to Z, then AA."""
+    letters = ""
+    while unit > 0:
+        unit, place = divmod(unit - 1, 26)
+        letters = chr(ord("A") + place) + letters
+    return letters
 
 
 def _plain(form: Node, *, upright: bool = False) -> str:

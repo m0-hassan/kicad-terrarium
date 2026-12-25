@@ -157,15 +157,16 @@ def test_hiding_a_supply_pin_connects_it_so_it_matters(hide):
     ],
 )
 def test_what_changes_how_a_symbol_connects(old, new, same):
-    assert (connections(_changed(RESISTOR, old, new)) == connections(RESISTOR)) is same
+    changed = _changed(RESISTOR, old, new)
+    assert (connections(changed, [(1, 1)]) == connections(RESISTOR, [(1, 1)])) is same
 
 
 def test_a_hidden_supply_pin_connects_by_its_name_only_in_a_part():
     supply = RESISTOR.replace("passive", "power_in")
     hidden = _changed(supply, "(length 1.27)", "(length 1.27) (hide yes)")
-    assert connections(hidden) != connections(supply)
+    assert connections(hidden, [(1, 1)]) != connections(supply, [(1, 1)])
     power = [
-        connections(_changed(text, '(symbol "R" ', f'(symbol "R" {scope} '))
+        connections(_changed(text, '(symbol "R" ', f'(symbol "R" {scope} '), [(1, 1)])
         for text in (supply, hidden)
         for scope in ("(power)", "(power global)", "(power local)")
     ]

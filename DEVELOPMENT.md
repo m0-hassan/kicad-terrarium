@@ -271,10 +271,11 @@ to stop. `core.recover` takes its parts from there without asking, because there
 source. A library that is only switched off is different: its parts are here, and the user can
 decide.
 
-- **Symbols.** If the copies in the sheets differ, the version that most parts have wins. If they
-  connect in different ways, kt refuses, because the next update could move a pin away from its
-  wire. Sheets and libraries number their formats apart, and `formats.library_version_for`
-  translates.
+- **Symbols.** If the copies in the sheets differ, the version that most parts have wins. It has to
+  connect every placed unit as that unit's own copy does, because the next update could move a pin
+  away from its wire. Only the placed units count: KiCad can update one unit of a part and leave the
+  others as they were. If no version fits, kt refuses. Sheets and libraries number their formats
+  apart, and `formats.library_version_for` translates.
 - **Footprints.** `core.placement` undoes what KiCad does when it places a footprint, as its own
   "Export Footprints to Library" does (`PCB_IO_KICAD_SEXPR::FootprintSave`). If placements differ,
   the version that most have wins, first by the pads, then by the drawing, then by the texts. A form

@@ -153,6 +153,41 @@ def test_symbols_with_different_pins_are_refused_with_the_parts_that_have_them()
         _symbol(_sheet(SENSOR, other, parts=parts))
 
 
+def _two_units(name, *heights):
+    """A copy of a symbol that is drawn in two units, with one pin each."""
+    title = name.removeprefix("Old:")
+    units = "\n".join(
+        f'\t\t\t(symbol "{title}_{unit}_1" {PIN.format(height, "P", unit)})'
+        for unit, height in enumerate(heights, 1)
+    )
+    return f'\t\t(symbol "{name}"\n{units}\n\t\t)'
+
+
+def _half_updated(first, second):
+    """Two parts. Only the second unit of U1 has the later version of the symbol."""
+    placed = "\n".join(
+        f'\t(symbol (lib_name "{copy}") (lib_id "Old:Sensor") (unit {unit})'
+        f' (property "Reference" "{reference}"))'
+        for reference, unit, copy in [
+            ("U1", 1, "Sensor_1"),
+            ("U2", 1, "Sensor_1"),
+            ("U1", 2, "Old:Sensor"),
+        ]
+    )
+    copies = f"{_two_units('Sensor_1', *first)}\n{_two_units('Old:Sensor', *second)}"
+    return f"(kicad_sch (version 20260306)\n\t(lib_symbols\n{copies}\n\t)\n{placed}\n)\n"
+
+
+def test_a_version_only_has_to_fit_the_units_that_are_placed():
+    found = _symbol(_half_updated((1, 2), (1, 5))).block
+    assert "(at 0 1 90)" in found and "(at 0 5 90)" in found
+
+
+def test_units_that_no_version_fits_are_refused_with_their_letters():
+    with pytest.raises(RecoveryError, match=r"one for U1A and U2A, one for U1B\. In KiCad"):
+        _symbol(_half_updated((1, 2), (4, 5)))
+
+
 def test_the_placement_on_the_front_without_an_angle_stands_for_its_twins():
     text = FootprintCopies(PLACED.read_text()).library_part("Everything", ["Parts:Everything"])
     assert '(property "Reference" "REF**"\n\t\t(at 0 -4 0)' in text

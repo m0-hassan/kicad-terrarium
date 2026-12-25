@@ -38,8 +38,8 @@ symbols on it, and the board one of every footprint. It draws and makes the desi
 copies. So if no library here has a part, `seal` takes it from there:
 
 - A symbol gets the name back that it had in the library. If somebody edited it on some parts, the
-  version that most parts have is taken. Versions with different pins are refused, because the next
-  update from the library could leave a wire without its pin.
+  version that most parts have is taken. If the pins of no version fit all of them, `seal` refuses,
+  because the next update from the library could leave a wire without its pin.
 - A footprint becomes what a library would have: on the front, not turned, without nets, with
   `REF**` as its reference, and without the fields that came from the schematic. If placements
   differ, the version that most of them have is taken. The pads decide first.

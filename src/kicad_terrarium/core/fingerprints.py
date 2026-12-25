@@ -42,6 +42,10 @@ class Pin(NamedTuple):
     x: int
     y: int
 
+    def belongs_to(self, unit: int, style: int) -> bool:
+        """Whether a placed unit has it. Zero stands for all units or styles."""
+        return self.unit in (0, unit) and self.style in (0, style)
+
 
 def _shortened(traits: Iterable[Trait]) -> str:
     """The first 18 bits of a digest, whatever order the traits come in."""
@@ -78,16 +82,17 @@ def symbol_fingerprint(blocks: Iterable[str]) -> str:
     )
 
 
-def connections(block: str) -> str:
-    """How a symbol connects, as text that is equal for two that do it in the same way.
+def connections(block: str, units: Iterable[tuple[int, int]]) -> list[str]:
+    """How a symbol connects, as a text for each of these units with their body styles.
 
-    What type a pin has only matters to KiCad's rule check. That it is hidden matters for the
-    supply pin of a part, which then connects by its name, but not in a power symbol. Those
-    reach all sheets or only their own, and jumpers connect some pins with each other.
+    It is equal for two symbols that do it in the same way. What type a pin has only matters to
+    KiCad's rule check. That it is hidden matters for the supply pin of a part, which then
+    connects by its name, but not in a power symbol. Those reach all sheets or only their own,
+    and jumpers connect some pins with each other.
     """
     symbol = parse(block, "symbol", everything=True)
     power = symbol.first("power")
-    pins = ([*pin[:4], pin.supply and power is None, *pin[6:]] for pin in _pins(symbol))
+    pins = [(pin, [*pin[2:4], pin.supply and power is None, *pin[6:]]) for pin in _pins(symbol)]
     jumpers = (
         sorted(word.text for word in group.words)
         for groups in symbol.all("jumper_pin_groups")
@@ -98,14 +103,17 @@ def connections(block: str) -> str:
         symbol.value_of("duplicate_pin_numbers_are_jumpers") == "yes",
         sorted(jumpers),
     ]
-    return "\n".join([json.dumps(others), *sorted(map(json.dumps, pins))])
+    return [
+        json.dumps([others, *sorted(trait for pin, trait in pins if pin.belongs_to(*unit))])
+        for unit in units
+    ]
 
 
 def _placed_pins(symbols: Iterable[Node], unit: int, style: int) -> Iterator[tuple[str, Pin]]:
     """The pins of a placed unit, once for each pad that they are for."""
     for symbol in symbols:
         for pin in _pins(symbol):
-            if pin.unit in (0, unit) and pin.style in (0, style):
+            if pin.belongs_to(unit, style):
                 yield from ((number, pin) for number in pin_numbers(pin.number))
 
 
