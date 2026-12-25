@@ -12,8 +12,10 @@ from kicad_terrarium.core.models import Diagnostic
 
 MOST_LINES, MOST_NAMES = 8, 12
 ELSEWHERE, NOWHERE = "missing on other computers", "missing on this computer too"
+ONCE_THERE = "once their files are in the project's folder"
 _KINDS = (SYMBOLS.stock, FOOTPRINTS.stock, MODELS)
 _NOWHERE = {"missing-library", "missing-model", "unknown-footprint-library"}
+_IN_THE_PROJECT = {"misplaced-model", "unlisted-library", "unstored-model"}
 _UNREADABLE = "files that can't be read"
 _ONLY_HERE = "paths that only work here"
 _BAD_NAMES = "names that KiCad can't use"
@@ -47,6 +49,7 @@ TITLES = {
     "invalid-table": _UNREADABLE,
     "lost-default-footprint": "default footprints that others don't have",
     "mirrored-footprint": "pads that run the wrong way round",
+    "misplaced-model": "in the project, but with a path that leads nowhere",
     "missing-cache-symbol": "parts that KiCad can't draw",
     "missing-footprint": "footprints that aren't in their library",
     "missing-library": NOWHERE,
@@ -79,6 +82,7 @@ TITLES = {
     "unknown-format": "files that this version of kt can't check",
     "unknown-stock-library": "libraries that this version of kt doesn't know",
     "unlisted-library": "in the project, but not in its library table",
+    "unstored-model": "embedded 3D models without their data",
     "unsupported-library-format": "libraries that KiCad can't read",
     "unsupported-library-type": "libraries that aren't files",
     "unused-datasheet-file": "datasheet files without a part",
@@ -88,7 +92,7 @@ TITLES = {
 
 def title_of(finding: Diagnostic) -> str:
     """The list that a finding belongs to."""
-    if finding.row in _KINDS and finding.code != "unlisted-library":
+    if finding.row in _KINDS and finding.code not in _IN_THE_PROJECT:
         return NOWHERE if finding.code in _NOWHERE else ELSEWHERE
     code = finding.code or "other"
     return TITLES.get(code, code.replace("-", " "))

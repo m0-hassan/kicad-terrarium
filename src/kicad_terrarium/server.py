@@ -57,7 +57,9 @@ application circuit. Check for each chip:
 To check every pin and keep the result in the project, call prepare_audit, write what the
 datasheets say into the files that it names, and call audit. If the user wants faults fixed, change
 the project and call the tool that found them again.
-To make a project complete for others, call verify, run "kt seal", and call verify again.
+To make a project complete for others, call verify, run "kt seal", and call verify again. If a
+3D model is missing on this computer too, get its file, put it into the project's folder under the
+name that it has in the path, and run "kt seal" again.
 
 The tools only read. To apply a preview, run the kt command with the same name in a terminal, or
 ask the user to if you have none. KiCad has to be closed before anything is changed, because it
@@ -268,6 +270,7 @@ def preview_seal(project: str, level: LevelName = "portable") -> Data:
     "portable" copies what KiCad itself doesn't ship. "sealed" copies every used part.
     "recovered" lists parts that no library here has, taken from the project's own copies.
     "different" lists those that KiCad has with other pins, pads or holes, taken from there too.
+    "missing_models" are the paths of 3D models that are nowhere here.
     """
 
     def work() -> tuple[bool, Data]:

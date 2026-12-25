@@ -134,6 +134,7 @@ class SymbolSeal:
             (used.nickname,),
             recovered=tuple(f"{used.nickname}:{name}" for name in lost),
             registered=used.path if used.case is SourceCase.UNREGISTERED else None,
+            stays=True,
         )
 
     def _add(self, nickname: str, library: Path, lost: Definitions) -> None:

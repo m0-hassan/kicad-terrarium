@@ -21,8 +21,11 @@ Symbols and footprints are small, together mostly less than 100 kB. 3D models ta
 STEP file can have several megabytes.
 
 The preview names the KiCad version and the file each part comes from. A library that lies in the
-project but isn't in its library table is only added to the table. A 3D model that can't be found is
-listed and left alone.
+project but isn't in its library table is only added to the table.
+
+A footprint often keeps the path that its 3D model had on somebody else's computer. If the project
+has a file with the same name, `seal` corrects the path. If it doesn't, the path stays, and `seal`
+lists it. Put the file anywhere in the project's folder and run `kt seal` again.
 
 ## Parts that no library here has
 

@@ -82,6 +82,12 @@ class Kicad:
             "pcb", "drc", "--schematic-parity", project / "board.kicad_pcb"
         )
 
+    def missing_models(self, board: Path) -> int:
+        """How many of its 3D models the STEP export doesn't find."""
+        target = self.out / "board.step"
+        target.unlink(missing_ok=True)
+        return self.run("pcb", "export", "step", "-o", target, board).count("File not found")
+
     def nets(self, project: Path) -> dict[str, set[tuple[str, str]]]:
         target = self.out / "nets.xml"
         sheet = project / "board.kicad_sch"
@@ -380,15 +386,21 @@ def test_kicad_compares_the_default_footprint_of_a_symbol_as_well(kicad, modelle
     assert kicad.problems(modelled) == before | {"lib_symbol_mismatch"}
 
 
+def test_kicad_finds_a_lost_model_that_seal_has_linked_by_its_name(kicad, modelled):
+    """Its path comes from another computer, and the file is in a folder with a space."""
+    board, parts = modelled / "board.kicad_pcb", modelled.parent / "parts"
+    (modelled / "3D Models").mkdir()
+    (parts / "box.step").rename(modelled / "3D Models/box.step")
+    for file in (board, parts / "Parts.pretty/R_0603.kicad_mod"):
+        file.write_text(file.read_text().replace("../box.step", "C:/Users/somebody/box.step"))
+    assert kicad.missing_models(board) == 2
+    plan_seal(modelled / "board.kicad_sch").plan.apply()
+    assert kicad.missing_models(board) == 0
+
+
 def test_kicad_finds_every_piece_of_a_part_in_the_vault_and_in_the_next_project(
     kicad, modelled, tmp_path
 ):
-    def missing_models():
-        target = tmp_path / "board.step"
-        target.unlink(missing_ok=True)
-        said = kicad.run("pcb", "export", "step", "-o", target, board)
-        return said.count("File not found")
-
     def rename(old, new):
         for file in (project / "board.kicad_sch", board):
             file.write_text(file.read_text().replace(old, new))
@@ -401,14 +413,14 @@ def test_kicad_finds_every_piece_of_a_part_in_the_vault_and_in_the_next_project(
     board = project / "board.kicad_pcb"
     shutil.copytree(modelled, project, ignore=shutil.ignore_patterns("*-lib-table"))
     shutil.rmtree(modelled.parent)
-    assert missing_models() == 2
+    assert kicad.missing_models(board) == 2
 
     rename("../box.step", "../Parts.3dshapes/box.step")
-    assert missing_models() == 2
+    assert kicad.missing_models(board) == 2
     for kind, place in (("sym", "Parts.kicad_sym"), ("fp", "Parts.pretty")):
         row = f'(lib (name "Parts")(type "KiCad")(uri "{vault / place}")(options "")(descr ""))'
         (project / f"{kind}-lib-table").write_text(f"({kind}_lib_table (version 7) {row})")
-    assert missing_models() == 0
+    assert kicad.missing_models(board) == 0
     assert kicad.problems(project) == before
 
     for table in project.glob("*-lib-table"):
@@ -418,7 +430,7 @@ def test_kicad_finds_every_piece_of_a_part_in_the_vault_and_in_the_next_project(
     shutil.rmtree(vault)
     rename('"Parts:', '"Terrarium__Parts:')
     rename("../Parts.3dshapes/box.step", result.footprints[0].models[0])
-    assert missing_models() == 0
+    assert kicad.missing_models(board) == 0
     assert kicad.problems(project) == before
     assert verify_project(project / "board.kicad_sch").ok
 

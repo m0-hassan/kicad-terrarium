@@ -16,7 +16,13 @@ from kicad_terrarium.commands.common import (
     project_name,
     resolve_root,
 )
-from kicad_terrarium.commands.findings import ELSEWHERE, NOWHERE, show_findings, title_of
+from kicad_terrarium.commands.findings import (
+    ELSEWHERE,
+    NOWHERE,
+    ONCE_THERE,
+    show_findings,
+    title_of,
+)
 from kicad_terrarium.commands.layout import INDENT, Layout
 from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
@@ -183,8 +189,12 @@ def _show_steps(
         steps[f"kt seal{option}"] = f"copies {what} into the project"
     elif codes & {"missing-library", "missing-symbol", "missing-footprint"}:
         steps[f"kt seal{option}"] = "looks for lost parts in the project's own sheets and board"
+    elif "misplaced-model" in codes:
+        steps[f"kt seal{option}"] = "links what is there"
     elif "unlisted-library" in codes:
         steps[f"kt seal{option}"] = "adds what is there to the table"
+    elif "missing-model" in codes:
+        steps[f"kt seal{option}"] = f"links 3D models {ONCE_THERE}"
     if steps:
         try:
             require_own_root(project)

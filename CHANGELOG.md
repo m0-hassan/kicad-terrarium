@@ -36,7 +36,8 @@ your parts with their datasheets, and your AI agent can use it.
   `seal` keeps the design's version of such a footprint in the project, and with `--level sealed`
   that of a symbol too.
 - `seal` no longer stops at a part that KiCad has renamed or removed, or whose library is lost. It
-  takes the part from the project's own sheets and board.
+  takes the part from the project's own sheets and board. A 3D model with a path from somebody
+  else's computer is found by its name, if the file is in the project.
 - A part brings its footprint and its 3D model along when `sprout`, `pluck` or `browse` copies it.
   `sprout` also takes parts from a download, or from a library that a project borrows.
 - `kt browse` draws the selected part, says what comes along with it, and works in any folder. A

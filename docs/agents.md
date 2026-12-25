@@ -61,7 +61,8 @@ says what is in them and what kt compares.
 
 **`verify`** says which libraries and 3D models others don't have, and **`preview_seal`** what would
 change. Then the agent runs `kt seal` in its terminal, as you would, and calls `verify` again. An
-agent without a terminal asks you to run it.
+agent without a terminal asks you to run it. If a 3D model isn't on this computer either, put its
+file into the project's folder. `kt seal` finds it there by its name.
 
 ## What it saves
 

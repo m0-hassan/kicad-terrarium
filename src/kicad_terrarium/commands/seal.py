@@ -24,7 +24,7 @@ from kicad_terrarium.commands.common import (
     short_path,
     show_backups,
 )
-from kicad_terrarium.commands.findings import by_name, in_a_row, show_findings
+from kicad_terrarium.commands.findings import ONCE_THERE, by_name, in_a_row, show_findings
 from kicad_terrarium.commands.garden import can_move, play, with_fern
 from kicad_terrarium.commands.inspect import show_counts
 from kicad_terrarium.commands.layout import INDENT, Layout
@@ -35,7 +35,7 @@ from kicad_terrarium.core.io import PlannedChange
 from kicad_terrarium.core.kinds import LibraryKind
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.matching import listed
-from kicad_terrarium.core.model_files import MODELS
+from kicad_terrarium.core.model_files import MODELS, model_name
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
 from kicad_terrarium.core.sources import SealedLibrary
 from kicad_terrarium.core.verify import VerificationReport, verify_project
@@ -67,8 +67,12 @@ def _taken_from(kinds: Iterable[LibraryKind]) -> str:
     return f"taken from the project's own {' and '.join(kind.home for kind in kinds)}"
 
 
-def _show_details(page: Layout, folder: Path, libraries: Sequence[SealedLibrary]) -> None:
+def _show_details(page: Layout, folder: Path, result: SealResult) -> None:
     """What somebody wouldn't expect from a plain copy."""
+    libraries = result.libraries
+    models: dict[str, list[str]] = {}
+    for file in result.found_models.values():
+        models.setdefault(f"{path_from(folder, file.parent)}/", []).append(model_name(file.name))
 
     def kind(library: SealedLibrary) -> str:
         return library.kind.stock
@@ -108,6 +112,10 @@ def _show_details(page: Layout, folder: Path, libraries: Sequence[SealedLibrary]
                 for item in libraries
                 if item.registered
             },
+        ),
+        (
+            "3D models found by their names, because their paths lead nowhere",
+            {place: in_a_row(names) for place, names in models.items()},
         ),
     ):
         if rows:
@@ -176,11 +184,12 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
         if item.copied_from
     }
     if origins:
-        settings = result.setup.settings
-        where = f" in {short_path(settings)}" if settings is not None else ""
         page.title("copied from")
         page.rows(origins, value="dim", indent=INDENT)
-        page.text(f"kt read the settings of KiCad {result.setup.version}{where}.", "dim", INDENT)
+        settings, version = result.setup.settings, result.setup.version
+        if settings is not None:
+            where = short_path(settings)
+            page.text(f"kt read the settings of KiCad {version} in {where}.", "dim", INDENT)
     dropped = [name for library in result.libraries for name in library.dropped]
     if dropped:
         page.title("no longer in the library table")
@@ -190,19 +199,22 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
         page.title("3D models that can't be found, so their paths stay", "warning")
         for model in result.missing_models:
             page.text(model, indent=INDENT)
+        page.text(f"kt seal links them {ONCE_THERE}.", "dim", INDENT)
 
 
-def _show_copied(page: Layout, result: SealResult) -> None:
+def _show_copied(page: Layout, result: SealResult, title: str = "") -> None:
     """How many parts were copied, and from which libraries."""
     counts: Counter[str] = Counter()
     sources: dict[str, list[str]] = {}
     for library in result.libraries:
-        if library.changed:
-            counts[library.kind.stock] += library.used
+        if library.copied:
+            counts[library.kind.stock] += library.copied
             sources.setdefault(library.kind.stock, []).extend(map(_plain, library.sources))
     rows = {kind: f"{counts[kind]:<4}from {in_a_row(names)}" for kind, names in sources.items()}
     if result.changed_model_files:
         rows[MODELS] = str(result.changed_model_files)
+    if rows and title:
+        page.title(title)
     page.rows(rows)
 
 
@@ -220,16 +232,16 @@ def _show_outcome(
         show_findings(page, left, parts_first=False)
         page.gap()
         page.text("kt seal can't fix this.", "dim")
-        if changes:
-            page.title("copied into the project")
+        if result.missing_models:
+            page.text(f"It links 3D models {ONCE_THERE}.", "dim")
     else:
         page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)
     if changes:
-        _show_copied(page, result)
+        _show_copied(page, result, "copied into the project" if left else "")
     elif not left:
         show_counts(page, found)
         return
-    _show_details(page, project.parent, result.libraries)
+    _show_details(page, project.parent, result)
     page.gap()
     if any(change.path.is_relative_to(project.parent / _COPIES) for change in changes):
         page.text(f"The copies are in {_COPIES}.", "dim")
@@ -272,7 +284,7 @@ def seal(
     page, left = Layout(console()), []
     if dry_run:
         _show_preview(page, project, result)
-        _show_details(page, project.parent, result.libraries)
+        _show_details(page, project.parent, result)
     else:
         carry_out(result.plan)
         found = verify_project(project, level)

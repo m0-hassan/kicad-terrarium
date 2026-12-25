@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import re
+from collections import defaultdict
 from collections.abc import Mapping
 from enum import Enum
+from functools import cached_property
+from itertools import islice
 from pathlib import Path, PurePosixPath
 
 from kicad_terrarium.core.footprints import (
@@ -12,12 +16,56 @@ from kicad_terrarium.core.footprints import (
     is_stock_model_path,
     stock_model_tail,
 )
+from kicad_terrarium.core.io import content_digest
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.portable import PathError, ProjectFiles, content_problem, fill_in
+from kicad_terrarium.core.project import has_everything, own_entries
 from kicad_terrarium.core.stock import stock_libraries
 
 MODELS = "3D models"
+_DIGEST = re.compile(r"-[0-9a-f]{12}$")
+_NOT_FOR_OTHERS = {"external-model", "missing-model", "nonportable-model"}
+_MOST_ENTRIES = 100_000
+
+
+def model_name(path: str) -> str:
+    """The name of a 3D model without its folder, its format, and the digest that a copy has."""
+    return _DIGEST.sub("", PurePosixPath(path.replace("\\", "/")).stem)
+
+
+class ModelsByName:
+    """The files of a project by their names, for the 3D models whose path leads nowhere.
+
+    A footprint often has the path of the computer that it was made on, while the file itself is
+    in the project. The search ends after a second or so, however large the folder is.
+    """
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+
+    @staticmethod
+    def _key(path: str) -> tuple[str, str]:
+        return model_name(path).casefold(), PurePosixPath(path).suffix.casefold()
+
+    @cached_property
+    def _entries(self) -> dict[tuple[str, str], list[Path]]:
+        found: dict[tuple[str, str], list[Path]] = defaultdict(list)
+        if not has_everything(self.folder):
+            for path in islice(own_entries(self.folder), _MOST_ENTRIES):
+                found[self._key(path.name)].append(path)
+        return found
+
+    def find(self, path: str) -> Path | None:
+        """The file that a lost path means, or None if several different ones have its name."""
+        files = [
+            entry
+            for entry in self._entries.get(self._key(path), ())
+            if entry.is_file() and not entry.is_symlink() and not content_problem(entry)
+        ]
+        if len(files) > 1 and len({content_digest(file.read_bytes()) for file in files}) > 1:
+            return None
+        return min(files, key=lambda file: (len(file.parts), file), default=None)
 
 
 class StockModel(Enum):
@@ -58,6 +106,7 @@ class ModelChecker:
     def __init__(self, files: ProjectFiles, setup: KicadSetup, kicad: int) -> None:
         self.files = files
         self.stock = StockModels(setup, kicad)
+        self.named = ModelsByName(files.folder)
         self.found: set[Path] = set()
         self.unknown: set[str] = set()
 
@@ -76,9 +125,9 @@ class ModelChecker:
     ) -> tuple[str, str] | None:
         name = written.removeprefix(EMBEDDED_PREFIX)
         if name not in embedded:
-            return "missing-model", f"embedded 3D model isn't stored in the file: {name}"
+            return "unstored-model", f"embedded 3D model isn't stored in the file: {name}"
         if not embedded[name]:
-            return "missing-model", f"embedded 3D model has no usable data: {name}"
+            return "unstored-model", f"embedded 3D model has no usable data: {name}"
         return None
 
     def _path_problem(self, written: str, error: PathError) -> tuple[str, str] | None:
@@ -112,6 +161,28 @@ class ModelChecker:
         self.found.add(path)
         return None
 
+    def _is_here(self, written: str, beside: Path | None) -> bool:
+        """Whether KiCad finds the model on this computer, wherever it is."""
+        path = written.replace("\\", "/")
+        expand = self.stock.setup.expand
+        places = [expand(path, folder) for folder in (self.files.folder, beside) if folder]
+        return any(place.is_file() for place in (*places, expand(self.stock.below(path))))
+
+    def _lost(self, written: str, problem: tuple[str, str]) -> tuple[str, str]:
+        """The problem of a model that isn't here either."""
+        file = self.named.find(written)
+        if file is not None:
+            there = file.relative_to(self.files.folder).as_posix()
+            return "misplaced-model", (
+                f"3D model has a path that leads nowhere, but the project has {there}: {written}"
+            )
+        if problem[0] == "missing-model":
+            return problem
+        return (
+            "missing-model",
+            f"3D model is neither in the project nor on this computer: {written}",
+        )
+
     def check(
         self,
         written: str,
@@ -132,6 +203,8 @@ class ModelChecker:
             problem = self._file_problem(written, beside)
         if problem is None:
             return None
+        if problem[0] in _NOT_FOR_OTHERS and not self._is_here(written, beside):
+            problem = self._lost(written, problem)
         code, message = problem
         name = PurePosixPath(written.replace("\\", "/")).stem
         return Diagnostic("error", f"{owner.name}: {message}", owner, code, MODELS, name)

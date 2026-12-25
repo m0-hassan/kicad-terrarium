@@ -52,10 +52,11 @@ project are relative to it.
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
   stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
-  `missing_models`, `recovered` (parts that no library here has, taken from the project's own
-  sheets and board, with `kind`, `library` and `name`), `different` (the same for parts that KiCad
-  has with other pins, pads or holes than the design), `dry_run`, `changes`, and `problems`, which
-  lists what `seal` couldn't fix.
+  `missing_models`, `found_models` (3D models whose `path` leads nowhere, with the `file` of the
+  same name in the project), `recovered` (parts that no library here has, taken from the project's
+  own sheets and board, with `kind`, `library` and `name`), `different` (the same for parts that
+  KiCad has with other pins, pads or holes than the design), `dry_run`, `changes`, and `problems`,
+  which lists what `seal` couldn't fix.
   In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
   this computer, and `no_longer_registered` the libraries that leave the project's table.
 
@@ -101,16 +102,17 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `invalid-table` | a library table that KiCad can't read |
 | `lost-default-footprint` | symbols whose default footprint other people don't have; it matters when one of them is placed again |
 | `mirrored-footprint` | a chip's pads are numbered clockwise, as if drawn from below |
+| `misplaced-model` | a 3D model whose path leads nowhere, although a file with its name is in the project |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |
 | `missing-footprint` | a used footprint isn't in its library |
 | `missing-library` | a registered library doesn't exist |
-| `missing-model` | a 3D model that isn't there or has no content |
+| `missing-model` | a 3D model that is neither in the project nor on this computer, or has no content |
 | `missing-path` | a file or folder that doesn't exist |
 | `missing-project-table` | the project has no library table |
 | `missing-symbol` | a used symbol, or its parent, isn't in its library |
 | `newer-library` | a library that needs a newer KiCad than the schematic |
 | `newer-stock-part` | one of KiCad's own parts that older releases don't have yet |
-| `nonportable-model` | a 3D model that others don't have: its path only works here, or it is in KiCad's folder but doesn't come with KiCad |
+| `nonportable-model` | a 3D model that only this computer has: others can't follow its path, or it is in KiCad's folder but doesn't come with KiCad |
 | `nonportable-path` | a table path that only works on this computer |
 | `orphaned-sheet` | sheet files with parts that no project here opens |
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |
@@ -133,6 +135,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `unknown-format` | a file format that this version of kt doesn't know |
 | `unknown-stock-library` | kt has no list of this KiCad version's own libraries |
 | `unlisted-library` | a used library is in the project, but not in its library table |
+| `unstored-model` | an embedded 3D model without its data in the file |
 | `unsupported-library-format` | a library that isn't stored as KiCad files |
 | `unsupported-library-type` | a library of another program or service |
 | `unused-datasheet-file` | a datasheet file that belongs to no part |

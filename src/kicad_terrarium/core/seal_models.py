@@ -7,13 +7,13 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from kicad_terrarium.core.footprints import is_embedded_model_path, is_stock_model_path
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, unresolved_variables
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
-from kicad_terrarium.core.model_files import StockModel, StockModels
+from kicad_terrarium.core.model_files import ModelsByName, StockModel, StockModels
 from kicad_terrarium.core.portable import (
     PathError,
     ProjectFiles,
@@ -27,12 +27,6 @@ from kicad_terrarium.core.tables import validate_library_nickname
 
 _FOLDER = TERRARIUM_LIBRARY_DIRECTORY / "models"
 _UNSAFE_IN_A_NAME = re.compile(r"[^A-Za-z0-9._-]+")
-_DIGEST = re.compile(r"-[0-9a-f]{12}$")
-
-
-def model_name(path: str) -> str:
-    """The name of a 3D model without its folder, its format, and the digest that a copy has."""
-    return _DIGEST.sub("", PurePosixPath(path.replace("\\", "/")).stem)
 
 
 @dataclass(frozen=True)
@@ -97,7 +91,7 @@ class ModelCopies(ABC):
         kicads = self.kicads_own(written, beside)
         if kicads is not None:
             return kicads
-        model = self._find(written, beside)
+        model = self._find(written, beside) or self._find_by_name(written)
         if model is None:
             self.missing.add(written)
             return written
@@ -185,6 +179,10 @@ class ModelCopies(ABC):
             raise WorkflowError(f"3D model {found[0]} {problem}")
         return found[0]
 
+    def _find_by_name(self, written: str) -> Path | None:
+        """The file that a path without one can mean."""
+        return None
+
     def _copy(self, model: Path, group: str) -> Path:
         """Where the copy of a model goes. A name with a digest says what is in the file.
 
@@ -227,7 +225,8 @@ class ModelCopies(ABC):
 class SealedModels(ModelCopies):
     """The 3D models of a project. What is in one is in its name, so a copy never changes.
 
-    In a seal they come from there as well.
+    In a seal they come from there as well. ``by_name`` has the files that are in the project,
+    but not where their paths lead.
     """
 
     def __init__(
@@ -236,6 +235,8 @@ class SealedModels(ModelCopies):
         super().__init__(origin, plan, kicad, home)
         self.project_dir = self.home.setup.project_dir
         self.files = ProjectFiles(self.project_dir, self.home.setup.text_variables)
+        self.by_name: dict[str, Path] = {}
+        self._named = ModelsByName(self.project_dir) if home is None else None
 
     def kept_path(self, written: str, *, beside: Path, group: str) -> str:
         """The path for a footprint that stays in its library.
@@ -253,6 +254,12 @@ class SealedModels(ModelCopies):
         except PathError:
             return path
         return written
+
+    def _find_by_name(self, written: str) -> Path | None:
+        file = self._named.find(written) if self._named is not None else None
+        if file is not None:
+            self.by_name[written] = file
+        return file
 
     def _stays(self, model: Path) -> bool:
         return model.is_relative_to(self.project_dir)

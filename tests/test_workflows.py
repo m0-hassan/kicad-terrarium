@@ -236,7 +236,7 @@ def test_a_missing_model_does_not_stop_the_rest_from_being_sealed(tmp_path):
     sealed = project / "library/terrarium/footprints/Parts.pretty/Widget.kicad_mod"
     assert '(model "/missing/widget.step")' in sealed.read_text()
     [problem] = verify_project(root).diagnostics
-    assert problem.code == "nonportable-model"
+    assert problem.code == "missing-model"
 
 
 def test_seal_carries_a_custom_model_from_an_unlinked_board_footprint(tmp_path):

@@ -166,17 +166,19 @@ def test_a_model_file_without_its_content_is_an_error(complete, content):
 @pytest.mark.parametrize(
     ("model", "code"),
     [
-        ("part.step", "nonportable-model"),
-        ("${KIPRJMOD}/${MY_LIBS}/part.step", "nonportable-model"),
+        ("part.step", "misplaced-model"),
+        ("${KIPRJMOD}/${MY_LIBS}/part.step", "misplaced-model"),
         ("${KIPRJMOD}/library/Part.step", "wrong-spelling"),
-        ("${KIPRJMOD}/../part.step", "external-model"),
+        ("${KIPRJMOD}/../part.step", "misplaced-model"),
+        ("${KIPRJMOD}/../project.step", "external-model"),
         ("${KIPRJMOD}/library/gone.step", "missing-model"),
         ("${KIPRJMOD}/library", "missing-model"),
-        ("kicad-embed://ghost.step", "missing-model"),
+        ("kicad-embed://ghost.step", "unstored-model"),
     ],
 )
 @pytest.mark.parametrize("quotes", ['"{}"', "{}"])
 def test_every_way_a_model_can_be_missing_elsewhere(complete, model, code, quotes):
+    (complete.project.parent / "project.step").write_text("solid")
     written = quotes.format(model)
     complete.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model {written})))')
     assert _codes(complete) == {code}
@@ -218,11 +220,11 @@ def _with_variables(workspace):
         ("Resistor_SMD.3dshapes\\\\R_0603_1608Metric.step", None),
         ("${RELATIVE}/part.step", "nonportable-model"),
         ("${HERE}/part.step", "nonportable-model"),
-        ("${CIRCLE}/part.step", "nonportable-model"),
+        ("${CIRCLE}/part.step", "misplaced-model"),
         ("library/Part.step", "wrong-spelling"),
-        ("../../outside.step", "nonportable-model"),
+        ("../../outside.step", "missing-model"),
         ("${LIBS}/../../outside.step", "external-model"),
-        ("Resistor_SMD.3dshapes/mine.step", "nonportable-model"),
+        ("Resistor_SMD.3dshapes/mine.step", "missing-model"),
     ],
 )
 @pytest.mark.parametrize("place", ["board", "library"])
@@ -238,7 +240,7 @@ def test_a_model_is_complete_exactly_when_kicad_finds_it_in_a_clone(complete, mo
         complete.footprint(library, "Pad", f'(model "{model}")')
     assert _codes(complete) == ({code} if code else set())
     audited = {item.code for item in audit_project(complete.root).findings}
-    assert (code in audited) if code else not audited & {"nonportable-model", "missing-model"}
+    assert code in audited if code else not any("model" in found for found in audited)
 
 
 @pytest.mark.parametrize("library", ["", "Elsewhere:"])
@@ -246,7 +248,7 @@ def test_a_model_beside_a_library_that_others_lack_is_missing(complete, library)
     """KiCad starts from the library's folder, and for them there is none."""
     link = f'(footprint "{library}Pad" (model "../part.step"))'
     complete.board.write_text(f"(kicad_pcb {link})")
-    assert "nonportable-model" in _codes(complete)
+    assert "misplaced-model" in _codes(complete)
 
 
 @pytest.mark.parametrize("uri", ["${LIBS}/Parts", "$(DEEP)/Parts", "$KIPRJMOD/library/Parts"])
@@ -268,7 +270,7 @@ def test_embedded_models_need_their_data_in_the_file(complete):
     link = '(footprint "Parts:Pad" {} (model "kicad-embed://a.step"))'
     named = link.format(entry.format('(checksum "1")'))
     complete.board.write_text(f"(kicad_pcb {named})")
-    assert _codes(complete) == {"missing-model"}
+    assert _codes(complete) == {"unstored-model"}
     complete.board.write_text(f"(kicad_pcb {named} {entry.format(f'(data |{data}|)')})")
     assert _codes(complete) == set()
 
@@ -289,7 +291,7 @@ MODELLED = '(kicad_pcb (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{
         ("Pin_Headers.3dshapes/Pin_Header_Straight_1x02.wrl", set()),
         ("Connectors_WAGO.3dshapes/never drawn.wrl", set()),
         ("Resistors_SMD.3dshapes/mine.step", {"nonportable-model"}),
-        ("Resistor_SMD.3dshapes/gone.step", {"nonportable-model"}),
+        ("Resistor_SMD.3dshapes/gone.step", {"missing-model"}),
         ("Resistor_SMD.3dshapes/mine.step", {"nonportable-model"}),
         ("Mine.3dshapes/mine.step", {"nonportable-model"}),
         ("mine.step", {"nonportable-model"}),

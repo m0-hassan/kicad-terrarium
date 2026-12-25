@@ -20,12 +20,13 @@ from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import FOOTPRINTS
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX, first_name
 from kicad_terrarium.core.matching import number_order, shortened
+from kicad_terrarium.core.model_files import model_name
 from kicad_terrarium.core.models import FootprintId, by_library
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
 from kicad_terrarium.core.repoint import RuleError, check_component_classes, repoint_rules
-from kicad_terrarium.core.seal_models import Origin, SealedModels, model_name
+from kicad_terrarium.core.seal_models import Origin, SealedModels
 from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
     SealedLibrary,
@@ -169,6 +170,7 @@ class FootprintSeal:
             (used.nickname,),
             recovered=tuple(f"{used.nickname}:{name}" for name in recovered),
             registered=used.path if used.case is SourceCase.UNREGISTERED else None,
+            stays=True,
         )
 
     def _build(self, group: SealGroup) -> SealedLibrary:

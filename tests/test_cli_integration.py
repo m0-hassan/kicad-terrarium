@@ -623,7 +623,20 @@ def test_seal_says_what_it_could_not_repair(workspace):
     assert preview.exit_code == 0
     assert result.exit_code == 1
     assert "isn't complete yet" in result.stdout and "can't fix this" in result.stdout
-    assert "missing on this computer too\n    3D models    ghost\n" in result.stdout
+    assert "embedded 3D models without their data\n    3D models    ghost\n" in result.stdout
+    assert "once their files are" not in result.stdout + preview.stdout
+
+
+def test_seal_only_counts_what_it_copies(workspace):
+    """A library of the user stays where it is, and gets a row in the table and what it lacks."""
+    workspace.library(workspace.project / "library/Whole.kicad_sym", "A", "B")
+    workspace.library(workspace.project / "library/Lacking.kicad_sym", "A")
+    workspace.library(workspace.machine / "Mine.kicad_sym", "A", "B", "C")
+    workspace.table(("Mine", workspace.machine / "Mine.kicad_sym", ""), where="global")
+    workspace.sheet("Whole:A", "Whole:B", "Lacking:A", "Lacking:C", "Mine:A", "Mine:C")
+    shown = runner.invoke(app, ["seal", str(workspace.root)]).stdout
+    assert "board is complete\n\n  symbols        3   from Lacking, Mine\n" in shown
+    assert "in no library table until now\n    Lacking      library/Lacking.kicad_sym\n" in shown
 
 
 def test_seal_says_which_library_leaves_the_projects_table(workspace):

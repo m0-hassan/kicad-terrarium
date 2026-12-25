@@ -78,6 +78,11 @@ class TransferResult:
 
 @dataclass(frozen=True)
 class SealResult:
+    """``missing_models`` are the paths of 3D models that lead to no file.
+
+    ``found_models`` are those that did, until the seal found the file by its name in the project.
+    """
+
     plan: OperationPlan
     setup: KicadSetup
     level: Level
@@ -86,6 +91,7 @@ class SealResult:
     model_files: int
     changed_model_files: int
     missing_models: tuple[str, ...]
+    found_models: Mapping[str, Path]
 
 
 @dataclass(frozen=True)
@@ -431,6 +437,7 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
         len(footprints.models.inside),
         changed_model_files,
         tuple(sorted(footprints.models.missing)),
+        dict(sorted(footprints.models.by_name.items())),
     )
 
 

@@ -142,7 +142,8 @@ class SealedLibrary:
     ``edited`` names the parts that keep a library of KiCad's from being left out.
     ``recovered`` has the IDs of those that only the project's own copies still had, and
     ``different`` those that the design has with other pins, pads or holes than KiCad's library,
-    so that its own version was taken.
+    so that its own version was taken. A library of the user that ``stays`` where it is in the
+    project only gets the parts that it lacks.
     """
 
     kind: LibraryKind
@@ -159,6 +160,14 @@ class SealedLibrary:
     recovered: tuple[str, ...] = ()
     different: tuple[str, ...] = ()
     registered: Path | None = None
+    stays: bool = False
+
+    @property
+    def copied(self) -> int:
+        """How many parts the seal brings into the project, or brings up to date there."""
+        if self.stays:
+            return len(self.recovered)
+        return self.used if self.changed else 0
 
     @property
     def copied_from(self) -> tuple[Path, ...]:

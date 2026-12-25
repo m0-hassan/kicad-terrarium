@@ -266,6 +266,10 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         "libraries": [_sealed_library(item) for item in result.libraries],
         "custom_models": result.model_files,
         "missing_models": list(result.missing_models),
+        "found_models": [
+            {"path": written, "file": file.relative_to(root.parent).as_posix()}
+            for written, file in result.found_models.items()
+        ],
         "recovered": _taken(result, lambda item: item.recovered),
         "different": _taken(result, lambda item: item.different),
         **plan_data(result.plan, root.parent, dry_run=dry_run),
