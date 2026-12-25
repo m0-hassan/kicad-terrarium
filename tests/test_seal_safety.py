@@ -359,6 +359,41 @@ def test_seal_names_a_model_of_somebodys_own_that_it_cannot_find(workspace):
     assert plan_seal(workspace.root).missing_models == (path,)
 
 
+@pytest.mark.parametrize(
+    ("path", "found"),
+    [
+        ("KEY", "unreadable-model"),
+        ("${HOME}/.ssh/id_rsa", "unreadable-model"),
+        ("~/.ssh/id_rsa", "unreadable-model"),
+        ("${KIPRJMOD}/part.step", "external-model"),
+    ],
+)
+def test_a_file_that_is_no_3d_model_is_never_copied(workspace, monkeypatch, path, found):
+    """A stranger's footprint could name a private file of whoever seals the project."""
+    key = workspace.machine / ".ssh/id_rsa"
+    key.parent.mkdir()
+    key.write_text("PRIVATE KEY")
+    (workspace.project / "part.step").symlink_to(key)
+    monkeypatch.setenv("HOME", str(workspace.machine))
+    path = key.as_posix() if path == "KEY" else path
+    _modelled_board(workspace, path)
+    result = plan_seal(workspace.root)
+    assert result.missing_models == (path,)
+    assert b"PRIVATE" not in b"".join(change.content or b"" for change in result.plan.changes)
+    result.plan.apply()
+    assert {item.code for item in verify_project(workspace.root).diagnostics} == {found}
+
+
+@pytest.mark.parametrize("ending", [".STEP", ".stpZ", ".step.gz", ".wrz", ".x3d", ".igs", ".emn"])
+def test_a_copied_model_keeps_an_ending_that_kicad_reads(workspace, ending):
+    model = workspace.machine / f"part{ending}"
+    model.write_text("a model")
+    _modelled_board(workspace, model.as_posix())
+    changed = [change.path for change in plan_seal(workspace.root).plan.changes]
+    [copy] = [path.name for path in changed if "models" in path.parts]
+    assert re.fullmatch(rf"part-[0-9a-f]{{12}}{re.escape(ending.lower())}", copy)
+
+
 @pytest.mark.parametrize("places", [("project",), ("library",), ("project", "library")])
 def test_relative_models_are_found_where_kicad_finds_them(workspace, places):
     parts = _modelled_board(workspace)

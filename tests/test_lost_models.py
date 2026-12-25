@@ -148,6 +148,16 @@ def test_a_model_that_is_on_this_computer_is_copied_as_before(workspace):
     assert result.found_models == {} and result.changed_model_files == 1
 
 
+def test_a_format_that_kicad_cannot_read_gets_no_false_advice(workspace):
+    drawing = workspace.machine / "Widget.f3d"
+    drawing.write_text("the drawing of another program")
+    _use(workspace, drawing.as_posix())
+    for command in ("verify", "seal"):
+        said = " ".join(_run(workspace, command, code=1).split())
+        assert "in a format that KiCad can't read 3D models Widget.f3d" in said
+        assert ADVICE not in said and "links 3D models" not in said
+
+
 def test_every_command_says_what_helps(lost):
     for command in ("verify", "audit"):
         shown = _run(lost, command, code=1)

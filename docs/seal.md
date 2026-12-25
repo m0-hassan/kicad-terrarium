@@ -18,7 +18,8 @@ It copies only the parts you use, never a complete library. Everything goes into
 If the project already has a folder `Library`, kt uses that one.
 
 Symbols and footprints are small, together mostly less than 100 kB. 3D models take more, because a
-STEP file can have several megabytes.
+STEP file can have several megabytes. kt only copies formats that KiCad can read as a 3D model, such
+as STEP and VRML. A project from somebody else can't make it copy your SSH key.
 
 The preview names the KiCad version and the file each part comes from. A library that lies in the
 project but isn't in its library table is only added to the table.

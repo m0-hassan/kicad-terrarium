@@ -15,7 +15,7 @@ ELSEWHERE, NOWHERE = "missing on other computers", "missing on this computer too
 ONCE_THERE = "once their files are in the project's folder"
 _KINDS = (SYMBOLS.stock, FOOTPRINTS.stock, MODELS)
 _NOWHERE = {"missing-library", "missing-model", "unknown-footprint-library"}
-_IN_THE_PROJECT = {"misplaced-model", "unlisted-library", "unstored-model"}
+_NOT_MISSING = {"misplaced-model", "unlisted-library", "unreadable-model", "unstored-model"}
 _UNREADABLE = "files that can't be read"
 _ONLY_HERE = "paths that only work here"
 _BAD_NAMES = "names that KiCad can't use"
@@ -82,6 +82,7 @@ TITLES = {
     "unknown-format": "files that this version of kt can't check",
     "unknown-stock-library": "libraries that this version of kt doesn't know",
     "unlisted-library": "in the project, but not in its library table",
+    "unreadable-model": "in a format that KiCad can't read",
     "unstored-model": "embedded 3D models without their data",
     "unsupported-library-format": "libraries that KiCad can't read",
     "unsupported-library-type": "libraries that aren't files",
@@ -92,7 +93,7 @@ TITLES = {
 
 def title_of(finding: Diagnostic) -> str:
     """The list that a finding belongs to."""
-    if finding.row in _KINDS and finding.code not in _IN_THE_PROJECT:
+    if finding.row in _KINDS and finding.code not in _NOT_MISSING:
         return NOWHERE if finding.code in _NOWHERE else ELSEWHERE
     code = finding.code or "other"
     return TITLES.get(code, code.replace("-", " "))

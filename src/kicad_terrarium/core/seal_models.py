@@ -13,7 +13,12 @@ from kicad_terrarium.core.footprints import is_embedded_model_path, is_stock_mod
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, unresolved_variables
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
-from kicad_terrarium.core.model_files import ModelsByName, StockModel, StockModels
+from kicad_terrarium.core.model_files import (
+    ModelsByName,
+    StockModel,
+    StockModels,
+    model_format,
+)
 from kicad_terrarium.core.portable import (
     PathError,
     ProjectFiles,
@@ -149,9 +154,16 @@ class ModelCopies(ABC):
         for place in self.home.places(written, beside):
             if place in copies:
                 return copies[place]
-            if place.is_file():
+            if self._is_model(place):
                 return self.plan.read_bytes(place)
         return None
+
+    def _is_model(self, place: Path) -> bool:
+        """Whether there is a file that KiCad reads as a 3D model, or one that is where it stays.
+
+        Nothing else is copied. A stranger's footprint could name a private file.
+        """
+        return place.is_file() and (model_format(place.name) != "" or self._stays(place))
 
     def comes_with_kicad(self, path: str) -> bool:
         """Whether everybody who has KiCad has the model at this path below KiCad's folder."""
@@ -174,7 +186,7 @@ class ModelCopies(ABC):
         places = self.origin.places(written, beside)
         if unresolved_variables(places[0]):
             return None
-        found = [place for place in places if place.is_file()]
+        found = [place for place in places if self._is_model(place)]
         for place in places:
             if place not in found:
                 self.plan.guard(place)
@@ -199,8 +211,9 @@ class ModelCopies(ABC):
 
         KiCad draws a VRML file and exports the STEP file beside it, so that comes along.
         """
-        contents = {model.suffix.casefold(): self.plan.read_bytes(model)}
-        if model.suffix.casefold() == ".wrl":
+        written = model_format(model.name)
+        contents = {written.casefold(): self.plan.read_bytes(model)}
+        if written.casefold() == ".wrl":
             for suffix in (".step", ".stp"):
                 twin = model.with_suffix(suffix)
                 if twin.is_file():
@@ -209,7 +222,8 @@ class ModelCopies(ABC):
         for suffix, content in contents.items():
             digest.update(suffix.encode("ascii", errors="ignore") + b"\0" + content)
         ending = f"-{digest.hexdigest()[:12]}"
-        name = _UNSAFE_IN_A_NAME.sub("_", model.stem.removesuffix(ending)).strip("._-") or "model"
+        name = model.name.removesuffix(written).removesuffix(ending)
+        name = _UNSAFE_IN_A_NAME.sub("_", name).strip("._-") or "model"
         folder = self._folder(group)
         places = {folder / f"{name}{suffix}": content for suffix, content in contents.items()}
         if not self.plain_names or self._taken(places):

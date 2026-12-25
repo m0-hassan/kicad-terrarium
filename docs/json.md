@@ -47,7 +47,8 @@ project are relative to it.
   gives the part everywhere, if that isn't `asked_for`. `state` is `copied` if the footprint is in
   the new place, `kicad` if it comes with KiCad, `missing` if it isn't here, and `none` if the
   symbol names none. `models` are the paths of the 3D models that came along, `kicad_models`
-  those that come with KiCad, and `missing_models` those that lead to no file.
+  those that come with KiCad, and `missing_models` those that lead to no file, or to one that
+  KiCad can't read.
 - **`fit`**: `project`, `policy`, `assigned`, `left_unassigned` with `reference`, `value`, and
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
@@ -135,6 +136,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `unknown-format` | a file format that this version of kt doesn't know |
 | `unknown-stock-library` | kt has no list of this KiCad version's own libraries |
 | `unlisted-library` | a used library is in the project, but not in its library table |
+| `unreadable-model` | a 3D model outside the project that isn't in a format that KiCad can read, such as STEP or VRML |
 | `unstored-model` | an embedded 3D model without its data in the file |
 | `unsupported-library-format` | a library that isn't stored as KiCad files |
 | `unsupported-library-type` | a library of another program or service |

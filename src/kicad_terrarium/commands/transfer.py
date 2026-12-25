@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path, PurePosixPath
 
 import typer
@@ -31,12 +30,11 @@ from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
 from kicad_terrarium.core.companions import Companion, State
 from kicad_terrarium.core.library import SymbolSource, choose_source, read_libraries
+from kicad_terrarium.core.model_files import model_format, model_name
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.project import find_projects
 from kicad_terrarium.core.workflows import TransferResult, plan_pluck, plan_sprout
 from kicad_terrarium.presentation import ATTENTION, GOOD, UNCHANGED, WARNING
-
-_DIGEST = re.compile(r"-[0-9a-f]{12}(?=\.\w+$)")
 
 
 def show_skipped(problems: list[Diagnostic]) -> None:
@@ -159,12 +157,13 @@ def _show_footprint(page: Layout, footprint: Companion) -> None:
     if footprint.in_design and not footprint.is_from_design:
         page.rows({"your design": f"uses {footprint.in_design}"})
     if footprint.models:
-        names = [_DIGEST.sub("", PurePosixPath(path).name) for path in footprint.models]
+        names = [model_name(path) + model_format(path) for path in footprint.models]
         page.rows({"3D model": ", ".join(dict.fromkeys(names))})
     for path in dict.fromkeys(footprint.kicad_models):
         page.rows({"3D model": f"{PurePosixPath(path).name}, which comes with KiCad"})
     for path in dict.fromkeys(footprint.missing_models):
-        page.rows({"3D model": f"{path} isn't here"}, value=ATTENTION)
+        problem = "isn't here" if model_format(path) else "has a format that KiCad can't read"
+        page.rows({"3D model": f"{path} {problem}"}, value=ATTENTION)
 
 
 def _show_transfer(symbol: str, place: str, result: TransferResult, *, dry_run: bool) -> Layout:

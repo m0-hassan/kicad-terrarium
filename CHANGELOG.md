@@ -2,11 +2,17 @@
 
 ## Not released yet
 
+kt can be read well in a light terminal now, is safer with projects from somebody else, and repairs
+more paths to 3D models.
+
+- kt asks the terminal how light its background is and picks the colours that suit it. `--theme` and
+  `"theme"` in the settings still decide.
+- **Only 3D models are copied as 3D models.** A footprint from somebody else could name any file on
+  your computer as its 3D model, such as an SSH key, and `seal`, `sprout` and `pluck` would copy it.
+  kt now leaves alone what KiCad can't read as a 3D model, and says so.
 - `seal` corrects paths to KiCad's own 3D models that no longer work, such as those from KiCad 7
   with `:KICAD7_3DMODEL_DIR:`.
 - A 3D model whose path names a folder from KiCad's settings as `:NAME:` is found and copied.
-- kt asks the terminal how light its background is and picks the colours that suit it. On a light
-  background all words are easy to read now. `--theme` and `"theme"` in the settings still decide.
 - With `--color always` a file gets the result of `seal` without the moving fern.
 
 ## 1.0.0 beta 1 — 24 December 2026

@@ -934,6 +934,17 @@ def test_the_result_says_what_is_not_here_and_what_kicad_has(kt, workspace):
     assert "footprint none, because the symbol doesn't name one" in said("D")
 
 
+def test_a_file_that_is_no_3d_model_stays_where_it_is(kt, workspace, vault):
+    """A stranger's footprint could name a private file of whoever copies the part."""
+    folder = workspace.machine / "lib"
+    source = workspace.library(folder / "Parts.kicad_sym", _part("A", "Parts:SOT"))
+    (folder / "id_rsa").write_text("PRIVATE KEY")
+    workspace.footprint(folder / "Parts.pretty", "SOT", _model("../id_rsa"))
+    said = " ".join(kt("sprout", "A", "--from", source).split())
+    assert "3D model ../id_rsa has a format that KiCad can't read" in said
+    assert sorted(_files(vault)) == ["Parts.kicad_sym", "Parts.pretty/SOT.kicad_mod"]
+
+
 def test_the_same_facts_as_json(kt, source, workspace, vault):
     answer = json.loads(kt("sprout", "A", "--from", source, "--json"))
     assert answer["footprints"] == [

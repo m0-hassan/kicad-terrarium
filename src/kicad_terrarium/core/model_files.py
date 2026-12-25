@@ -24,6 +24,9 @@ from kicad_terrarium.core.project import has_everything, own_entries
 from kicad_terrarium.core.stock import stock_libraries
 
 MODELS = "3D models"
+_FORMAT = re.compile(
+    r"\.(?:(?:step|stp)(?:\.gz)?|stpz|iges|igs|wrl|wrz|x3d|idf|emn)\Z", re.ASCII | re.IGNORECASE
+)
 _DIGEST = re.compile(r"-[0-9a-f]{12}$")
 _NAMED_FOLDER = re.compile(r"^:[^:/]+:")
 _KICAD_7 = re.compile(r":(?:KICAD\w*_3DMODEL_DIR|KISYS3DMOD):(.+)", re.DOTALL)
@@ -34,10 +37,16 @@ _NOT_FOR_OTHERS = {"external-model", "missing-model", "nonportable-model"}
 _MOST_ENTRIES = 100_000
 
 
+def model_format(path: str) -> str:
+    """The ending that tells KiCad how to read a 3D model, or nothing for any other file."""
+    ending = _FORMAT.search(path)
+    return ending[0] if ending is not None else ""
+
+
 def model_name(path: str) -> str:
     """The name of a 3D model without its folder, its format, and the digest that a copy has."""
-    path = _NAMED_FOLDER.sub("", path.replace("\\", "/"))
-    return _DIGEST.sub("", PurePosixPath(path).stem)
+    name = PurePosixPath(_NAMED_FOLDER.sub("", path.replace("\\", "/"))).name
+    return _DIGEST.sub("", name.removesuffix(model_format(name)))
 
 
 class ModelsByName:
@@ -52,14 +61,15 @@ class ModelsByName:
 
     @staticmethod
     def _key(path: str) -> tuple[str, str]:
-        return model_name(path).casefold(), PurePosixPath(path).suffix.casefold()
+        return model_name(path).casefold(), model_format(path).casefold()
 
     @cached_property
     def _entries(self) -> dict[tuple[str, str], list[Path]]:
         found: dict[tuple[str, str], list[Path]] = defaultdict(list)
         if not has_everything(self.folder):
             for path in islice(own_entries(self.folder), _MOST_ENTRIES):
-                found[self._key(path.name)].append(path)
+                if model_format(path.name):
+                    found[self._key(path.name)].append(path)
         return found
 
     def find(self, path: str) -> Path | None:
@@ -180,11 +190,12 @@ class ModelChecker:
         return None
 
     def _is_here(self, written: str, beside: Path | None) -> bool:
-        """Whether KiCad finds the model on this computer, wherever it is."""
+        """Whether KiCad can show the model on this computer, wherever it is."""
         path = self.stock.setup.with_variable(written.replace("\\", "/"))
         expand = self.stock.setup.expand
         places = [expand(path, folder) for folder in (self.files.folder, beside) if folder]
-        return any(place.is_file() for place in (*places, expand(self.stock.below(path))))
+        places.append(expand(self.stock.below(path)))
+        return any(place.is_file() and model_format(place.name) for place in places)
 
     def _lost(self, written: str, problem: tuple[str, str]) -> tuple[str, str]:
         """The problem of a model that isn't where its path leads to, on this computer either."""
@@ -200,6 +211,8 @@ class ModelChecker:
             )
         if problem[0] == "missing-model":
             return problem
+        if not model_format(written):
+            return "unreadable-model", f"3D model has a format that KiCad can't read: {written}"
         return (
             "missing-model",
             f"3D model is neither in the project nor on this computer: {written}",

@@ -200,7 +200,7 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
         page.text(in_a_row(dropped), indent=INDENT)
         page.text("They lead out of the project.", "dim", INDENT)
     if result.missing_models:
-        page.title("3D models that can't be found, so their paths stay", "warning")
+        page.title("3D models that can't be found or read, so their paths stay", "warning")
         for model in result.missing_models:
             page.text(model, indent=INDENT)
         page.text(f"kt seal links them {ONCE_THERE}.", "dim", INDENT)
@@ -236,7 +236,7 @@ def _show_outcome(
         show_findings(page, left, parts_first=False)
         page.gap()
         page.text("kt seal can't fix this.", "dim")
-        if result.missing_models:
+        if any(finding.code == "missing-model" for finding in left):
             page.text(f"It links 3D models {ONCE_THERE}.", "dim")
     else:
         page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)

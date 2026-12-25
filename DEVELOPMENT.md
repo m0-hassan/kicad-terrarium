@@ -227,6 +227,11 @@ nobody has them, and those of KiCad 4 to 9. Old boards are full of these, and th
 do anything about it. If this computer has such a model after all, somebody added it, so `verify`
 reports it. That is its only answer that depends on the computer.
 
+A footprint is a stranger's text. With `~/.ssh/id_rsa` as its model it could make `seal` put a
+private key into a folder that gets published. So only files with an ending that KiCad's own readers
+know are copied (`model_format`, from `plugins/3d` in its source), and the file at the end of all
+links decides, because a cloned project can bring a link that is called `part.step`.
+
 ### KiCad's own parts
 
 The level `portable` leaves KiCad's parts outside, because everybody who has KiCad has them.
