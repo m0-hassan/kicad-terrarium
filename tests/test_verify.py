@@ -136,6 +136,20 @@ def test_a_library_kicad_cannot_load_is_an_error(complete, header, code):
     assert code in _codes(complete) if code else _codes(complete) == set()
 
 
+@pytest.mark.parametrize("name", ["R", "Unused"])
+def test_one_wrong_value_makes_the_whole_library_unreadable(complete, name):
+    path = complete.library(
+        complete.project / "library/Parts.kicad_sym",
+        f'(symbol "{name}" (symbol "{name}_1_1" (pin input line (length long))))',
+        *({"R"} - {name}),
+    )
+    [finding] = verify_project(complete.root).diagnostics
+    assert (finding.code, finding.path) == ("invalid-library", path)
+    assert finding.message.startswith(
+        "cannot read symbol library Parts.kicad_sym: line 2: KiCad can't read 'long' in (length"
+    )
+
+
 def test_a_newer_library_is_fine_once_the_schematic_needs_that_kicad_too(complete):
     path = complete.project / "library/Parts.kicad_sym"
     path.write_text('(kicad_symbol_lib (version 20261130) (symbol "R"))')

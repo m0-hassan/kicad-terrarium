@@ -95,9 +95,9 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `inheritance-cycle` | symbols that extend each other in a circle |
 | `invalid-board` | a board that KiCad can't open; the message says what is wrong in it |
 | `invalid-datasheet-file` | a datasheet file that kt can't use |
-| `invalid-footprint` | a footprint that can't be read; KiCad then drops the whole library |
+| `invalid-footprint` | a footprint that KiCad can't read, which then drops the whole library; the message says what is wrong in it |
 | `invalid-footprint-id` | a footprint name that isn't `Library:Name` |
-| `invalid-library` | a symbol library that can't be read |
+| `invalid-library` | a symbol library that KiCad can't read; the message says what is wrong in it |
 | `invalid-project` | the project couldn't be checked at all; `error` is there too, and the exit code is 2 |
 | `invalid-schematic` | a sheet that KiCad can't open; the message says what is wrong in it |
 | `invalid-symbol-id` | a symbol name that isn't `Library:Name` |

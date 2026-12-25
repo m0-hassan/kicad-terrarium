@@ -14,7 +14,7 @@ from kicad_terrarium.core.footprints import (
     rewrite_board_assets,
     rewrite_model_paths,
 )
-from kicad_terrarium.core.formats import kicad_for_sheets
+from kicad_terrarium.core.formats import kicad_for_sheets, read_module
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import FOOTPRINTS
@@ -295,9 +295,9 @@ class FootprintSeal:
     def _read(self, file: Path, group: str, *, stays: bool = False) -> str:
         """A library's footprint, with model paths that work for everybody."""
         try:
-            return self._with_portable_models(
-                self.plan.read_text(file), file.parent, group, stays=stays
-            )
+            text = self.plan.read_text(file)
+            read_module(text)
+            return self._with_portable_models(text, file.parent, group, stays=stays)
         except SExprError as error:
             raise WorkflowError(f"cannot read the footprint {file}: {error}") from error
 

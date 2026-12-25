@@ -14,7 +14,14 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 import pytest
-from test_formats import READABLE, READABLE_SHEETS, UNREADABLE, UNREADABLE_SHEETS
+from test_formats import (
+    READABLE,
+    READABLE_BOARDS,
+    READABLE_SHEETS,
+    UNREADABLE,
+    UNREADABLE_BOARDS,
+    UNREADABLE_SHEETS,
+)
 
 from kicad_terrarium.core.circuit import describe_circuit
 from kicad_terrarium.core.extract import extends_closure, symbol_blocks
@@ -290,6 +297,21 @@ def test_kicad_and_kt_can_open_the_same_sheets(kicad, tmp_path):
             continue
         opened.append(text)
     assert opened == READABLE_SHEETS
+
+
+def test_kicad_and_kt_can_open_the_same_boards(kicad, tmp_path):
+    eleven = int(kicad.run("version").partition(".")[0]) >= 11
+    readable = [text for text in READABLE_BOARDS if "20261031" not in text or eleven]
+    opened = []
+    for number, text in enumerate([*readable, *UNREADABLE_BOARDS]):
+        board = tmp_path / f"{number}.kicad_pcb"
+        board.write_text(text)
+        try:
+            kicad.run("pcb", "upgrade", "--force", board)
+        except subprocess.CalledProcessError:
+            continue
+        opened.append(text)
+    assert opened == readable
 
 
 @pytest.mark.parametrize(

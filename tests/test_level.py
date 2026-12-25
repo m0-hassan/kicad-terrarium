@@ -15,7 +15,7 @@ RESISTOR = "R_0603_1608Metric"
 
 def _symbol(name, pins=("1", "2")):
     """A resistor's symbol under this name, with these pins."""
-    drawn = "".join(f'(pin line (name "P{number}") (number "{number}"))' for number in pins)
+    drawn = "".join(f'(pin passive line (name "P{number}") (number "{number}"))' for number in pins)
     return f'(symbol "{name}" (symbol "R_1_1" {drawn}))'
 
 

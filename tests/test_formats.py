@@ -9,17 +9,24 @@ from kicad_terrarium.core.formats import (
     changed_reading,
     check_board,
     check_sheet,
+    check_symbol,
+    check_symbols,
     kicad_needed,
     library_version_for,
     read_module,
-    read_symbol_library,
     unsupported_feature,
+)
+from kicad_terrarium.core.grammar import (
+    _FOOTPRINTS_AND_BOARDS,
+    _FOOTPRINTS_AND_BOARDS_BEFORE_KICAD_6,
+    _SYMBOLS_AND_SHEETS,
+    _rules,
 )
 from kicad_terrarium.core.sexpr import SExprError
 
 OVERBAR = '(symbol "A" (property "Value" "~RESET~"))'
-BLANK = '(symbol "A" (symbol "A_1_1" (pin (name "~") (number "1"))))'
-ALTERNATE = '(symbol "A" (symbol "A_1_2" (pin (name "Q") (number "1"))))'
+BLANK = '(symbol "A" (symbol "A_1_1" (pin passive line (name "~") (number "1"))))'
+ALTERNATE = '(symbol "A" (symbol "A_1_2" (pin passive line (name "Q") (number "1"))))'
 ARC = '(symbol "A" (symbol "A_0_1" (arc (start {}) (mid {}) (end {}))))'
 WIDE_ARC = ARC.format("1 0", "-1 0", "0 -1")
 NARROW_ARC = ARC.format("1 0", "0.7071 0.7071", "0 1")
@@ -29,7 +36,10 @@ UUID = "11111111-1111-4111-8111-111111111111"
 SYMBOLS = '(kicad_symbol_lib (version 20241209) (generator "a") {})'
 FOOTPRINT = '(footprint "F" (version 20241229) (generator "a") (layer "F.Cu") {})'
 SHEET = '(kicad_sch (version 20250114) (generator "a") (paper "A4") (lib_symbols {}) {})'
-BOARD = '(kicad_pcb (version 20241229) (generator "a") (general) (paper "A4") (layers) {})'
+COPPER = '(0 "F.Cu" signal) (2 "B.Cu" signal)'
+BOARD = (
+    f'(kicad_pcb (version 20241229) (generator "a") (general) (paper "A4") (layers {COPPER}) {{}})'
+)
 PART = '(symbol {} (lib_id "A:A") (at 0 0 0) (unit 1) {})'
 PAD = "(pad {} (at 0 0) (size 1 1) (drill 1) (layers *.Cu))"
 MODEL = "(model {} (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))"
@@ -43,43 +53,131 @@ UNREADABLE_SYMBOLS = {
     '(symbol "old:A" (symbol "old:A_1_1"))': "a unit called 'old:A_1_1'",
     '(symbol "A" (symbol "A_1"))': "a unit called 'A_1'",
     '(symbol "A" (symbol "B_1_1"))': "a unit called 'B_1_1'",
-    '(symbol "A" (pin_numbers (offset 1)))': "(offset ...) form in pin_numbers",
-    '(symbol "A" (stroke (width 0)))': "(stroke ...) form in the symbol A",
+    '(symbol "A" (pin_numbers (offset 1)))': "(offset ...) form in (pin_numbers ...)",
+    '(symbol "A" (stroke (width 0)))': '(stroke ...) form in (symbol "A" ...)',
 }
+UNIT = '(symbol "A" (symbol "A_1_1" {}))'
+PIN = '(pin {} (at 0 0 0) (length 2.54) (name "a") (number "1"))'
+READABLE_VALUES = [
+    UNIT.format(PIN.format("tri_state inverted_clock hide")),
+    UNIT.format("(pin input line (at -1.27 1e1 270) (name a (effects (font (size 1 1)))))"),
+    UNIT.format(
+        "(rectangle (start 0 0) (end 1 1) (stroke (width 0) (type dash)) (fill (type none)))"
+    ),
+    UNIT.format("(polyline (pts (xy 0 0) (xy 1 1) (xy 2 0)))"),
+    '(symbol "A" (property "Value" "") (property private "Note" "1" (at 0 0 0) (hide yes)))',
+]
+UNREADABLE_VALUES = {
+    UNIT.format(PIN.format("passiv line")): "'passiv' in (pin passiv line ...), where it expects",
+    UNIT.format(PIN.format('"passive" line')): "'passive' in (pin \"passive\" line ...), where it",
+    UNIT.format(PIN.format("passive")): "(pin passive ...), where line, inverted, clock,",
+    UNIT.format(
+        "(pin input line (at 0 0 45))"
+    ): "'45' in (at 0 0 ...), where it expects 0, 90, 180",
+    UNIT.format("(pin input line (at 0 0))"): "(at 0 0), where 0, 90, 180 or 270 is missing",
+    UNIT.format("(pin input line (length long))"): "'long' in (length long), where it expects a n",
+    UNIT.format(
+        '(pin input line (length "2"))'
+    ): "'2' in (length \"2\"), where it expects a number",
+    UNIT.format("(pin input line (number 1))"): "'1' in (number 1), where it expects a text",
+    UNIT.format("(pin input line (offset 1))"): "the (offset ...) form in (pin input line ...)",
+    UNIT.format("(circle (center 0 0 0) (radius 1))"): "'0' in (center 0 0 ...)",
+    UNIT.format(
+        "(rectangle (fill (type solid)))"
+    ): "'solid' in (type solid), where it expects none",
+    UNIT.format('(text "x" (at 0 0))'): "(at 0 0), where a number is missing",
+    '(symbol "A" (property "Value"))': '(property "Value"), where a text is missing',
+    '(symbol "A" (property "" "x"))': '\'\' in (property "" "x"), where it expects a text that',
+    '(symbol "A" (in_bom maybe))': "'maybe' in (in_bom maybe), where it expects yes or no",
+}
+LINE = "(fp_line {} (stroke (width 0.1) (type solid)) (layer F.SilkS))"
 READABLE = [
     *map(SYMBOLS.format, READABLE_SYMBOLS),
+    *map(SYMBOLS.format, READABLE_VALUES),
     SYMBOLS.format('(symbol "A")') + ' (symbol "B"))',
     FOOTPRINT.format(PAD.format('"" np_thru_hole circle') + PAD.format("A1 thru_hole custom")),
     FOOTPRINT.format(MODEL.format('"a.step"')) + "\n)",
     FOOTPRINT.replace("20241229", "2.02412e+07").format(""),
+    FOOTPRINT.format(LINE.format("(start 0 0) (end 1 1)") + "(attr smd exclude_from_bom)"),
+    FOOTPRINT.replace("20241229", "20210101").format(
+        "(fp_arc (start 0 0) (end 1 1) (angle 90) (layer F.SilkS) (width 0.1))"
+    ),
 ]
 UNREADABLE = {
     **{SYMBOLS.format(symbol): reason for symbol, reason in UNREADABLE_SYMBOLS.items()},
-    SYMBOLS.format('(symbol "A" (at 0 0 0))'): "(at ...) form in the symbol A",
-    SYMBOLS.format('(symbol "A" (symbol "A_1_1" (layer A)))'): "(layer ...) form in the symbol A",
-    SYMBOLS.format(f"(uuid {UUID})"): "(uuid ...) form in a symbol library",
-    FOOTPRINT.format(PAD.format("smd rect")): "the pad (smd rect ...)",
-    FOOTPRINT.format(PAD.format('"" smd')): 'the pad ("" smd ...)',
-    FOOTPRINT.format(PAD.format("1 smd round")): "the pad (1 smd round ...)",
-    FOOTPRINT.format(PAD.format('1 "smd" rect')): "the pad (1 smd rect ...)",
+    SYMBOLS.format('(symbol "A" (at 0 0 0))'): '(at ...) form in (symbol "A" ...)',
+    SYMBOLS.format(
+        '(symbol "A" (symbol "A_1_1" (layer A)))'
+    ): '(layer ...) form in (symbol "A_1_1"',
+    SYMBOLS.format(f"(uuid {UUID})"): "(uuid ...) form in (kicad_symbol_lib ...)",
+    FOOTPRINT.format(
+        PAD.format("smd rect")
+    ): "'rect' in (pad smd rect ...), where it expects thru_hole, smd,",
+    FOOTPRINT.format(
+        PAD.format('"" smd')
+    ): '(pad "" smd ...), where circle, rect, oval, trapezoid, roundrect or',
+    FOOTPRINT.format(
+        PAD.format("1 smd round")
+    ): "'round' in (pad 1 smd ...), where it expects circle",
+    FOOTPRINT.format(PAD.format('1 "smd" rect')): "'smd' in (pad 1 \"smd\" ...)",
     FOOTPRINT.format(MODEL.format("")): "a 3D model without a path",
+    **{SYMBOLS.format(symbol): reason for symbol, reason in UNREADABLE_VALUES.items()},
+    FOOTPRINT.format("(pad 1 smd rect (at 0 x) (size 1 1))"): "'x' in (at 0 x), where it expects a",
+    FOOTPRINT.format("(pad 1 smd rect (at 0 0) (size 1))"): "(size 1), where a number is missing",
+    FOOTPRINT.format("(attr smt)"): "'smt' in (attr smt), where it expects through_hole, smd,",
+    FOOTPRINT.format('(attr "smd")'): "'smd' in (attr \"smd\"), where it expects through_hole",
+    FOOTPRINT.format('(fp_text title "x" (at 0 0))'): "'title' in (fp_text title \"x\" ...), where",
+    FOOTPRINT.format(
+        LINE.format("(end 1 1) (start 0 0)")
+    ): "to start with (start ...) and (end ...)",
+    FOOTPRINT.format(LINE.format("(start 0 0)")): "to start with (start ...) and (end ...)",
+    FOOTPRINT.format("(fp_arc (start 0 0) (end 1 1) (angle 90))"): "(start ...) and (mid ...) and",
+    FOOTPRINT.replace("20241229", "20210101").format(
+        "(fp_arc (start 0 0) (mid 1 1) (end 2 0))"
+    ): "(mid ...) form in (fp_arc ...)",
 }
 READABLE_SHEETS = [
     *(SHEET.format(symbol, "") for symbol in READABLE_SYMBOLS),
     SHEET.format("", PART.format("", "") + "(wire (pts (xy 0 0) (xy 5 0)))"),
     SHEET.format("", "(bus_alias A (members B)) (text a (at 0 0 0))"),
+    *(SHEET.format(symbol, "") for symbol in READABLE_VALUES),
+    SHEET.replace('"A4"', '"User" 100 80').format("", ""),
+    SHEET.format("", '(global_label "A" (shape input) (at 0 0 45) (fields_autoplaced))'),
+    SHEET.format("", PART.format("", "(mirror x) (in_bom no) (dnp yes)")),
 ]
 UNREADABLE_SHEETS = {
     **{SHEET.format(symbol, ""): reason for symbol, reason in UNREADABLE_SYMBOLS.items()},
-    SHEET.format("; the resistors", ""): "';' in lib_symbols",
-    SHEET.format("(in_bom yes)", ""): "(in_bom ...) form in lib_symbols",
-    SHEET.format("", "; the supply"): "';' in the schematic",
-    SHEET.format("", '(net 1 "GND")'): "(net ...) form in the schematic",
-    SHEET.format("", '(net\t1 "GND")'): "(net ...) form in the schematic",
-    SHEET.format("", PART.format("", '(layer "F.Cu")')): "(layer ...) form in a placed symbol",
-    SHEET.format("", PART.format('"R1"', "")): "'R1' in a placed symbol",
-    SHEET.format("", PART.format("", '(lib_source "A")')): "(lib_source ...) form in a placed",
-    SHEET.format("", '(sheet (at 0 0) (size 9 9) (file "a"))'): "(file ...) form in a placed sheet",
+    SHEET.format("; the resistors", ""): "';' in (lib_symbols ; the ...)",
+    SHEET.format("(in_bom yes)", ""): "(in_bom ...) form in (lib_symbols ...)",
+    SHEET.format("", "; the supply"): "';' in (kicad_sch ; the ...)",
+    SHEET.format("", '(net 1 "GND")'): "(net ...) form in (kicad_sch ...)",
+    SHEET.format("", '(net\t1 "GND")'): "(net ...) form in (kicad_sch ...)",
+    SHEET.format("", PART.format("", '(layer "F.Cu")')): "(layer ...) form in (symbol ...)",
+    SHEET.format("", PART.format('"R1"', "")): "'R1' in (symbol \"R1\" ...)",
+    SHEET.format("", PART.format("", '(lib_source "A")')): "(lib_source ...) form in (symbol ...)",
+    SHEET.format("", '(sheet (at 0 0) (size 9 9) (file "a"))'): "(file ...) form in (sheet ...)",
+    **{SHEET.format(symbol, ""): reason for symbol, reason in UNREADABLE_VALUES.items()},
+    SHEET.replace('"A4"', '"A9"').format("", ""): "'A9' in (paper \"A9\"), where it expects a5, a4",
+    SHEET.format(
+        "", "(wire (pts (xy 0 0) (xy 5 0) (xy 5 5)))"
+    ): "(pts ...), which needs 2 (xy ...)",
+    SHEET.format("", "(polyline (pts (xy 0 0)))"): "(pts ...), which needs 2+ (xy ...) forms",
+    SHEET.format(
+        "", "(polyline (stroke (width 0)))"
+    ): "(polyline ...), which needs 1 (pts ...) form",
+    SHEET.format("", "(wire (pts (xy 0 0) (xy 5)))"): "(xy 5), where a number is missing",
+    SHEET.format("", "(junction (at 0 left))"): "'left' in (at 0 left), where it expects a number",
+    SHEET.format(
+        "", '(global_label "A" (shape in) (at 0 0 0))'
+    ): "'in' in (shape in), where it exp",
+    SHEET.format("", '(label "" (at 0 0))'): "(at 0 0), where a number is missing",
+    SHEET.format(
+        "", PART.format("", "(mirror xy)")
+    ): "'xy' in (mirror xy), where it expects x or y",
+    SHEET.format(
+        "", '(symbol (lib_id "A:A") (at 0 0 30))'
+    ): "'30' in (at 0 0 ...), where it expect",
+    SHEET.format("", PART.format("", "(unit A)")): "'A' in (unit A), where it expects a number",
 }
 
 
@@ -91,13 +189,38 @@ READABLE_BOARDS = [
     BOARD.format("(net_chains) (grid_item)").replace("20241229", "20261031"),
     PLACED.format(PAD.format('"1" smd rect') + '(path "/1") (sheetname "/")'),
     KICAD_5_BOARD,
+    BOARD.format("(setup (user_via 0.6 0.3) (pcbplotparams (mode 1) (mirror false) (unheard of)))"),
+    BOARD.replace(COPPER, COPPER + '(5 "F.SilkS" user "F.Silkscreen") (39 "User.1" user)').format(
+        ""
+    ),
+    BOARD.replace(
+        COPPER, '(0 "Top" signal) (1 "GND" power) (2 "3V3" mixed) (3 "Low" jumper)'
+    ).format(""),
 ]
 UNREADABLE_BOARDS = {
-    BOARD.format("(wire (pts (xy 0 0) (xy 5 0)))"): "(wire ...) form in the board",
-    BOARD.format('(symbol "R1")'): "(symbol ...) form in the board",
-    BOARD.format("; the outline"): "';' in the board",
-    PLACED.format("(symbol_name A)"): "(symbol_name ...) form in a footprint on the board",
-    PLACED.format(PAD.format('"1" smd round')): "the pad (1 smd round ...)",
+    BOARD.replace(COPPER, COPPER + '(Mask "F.Mask" user)').format(
+        ""
+    ): "number for the layer F.Mask",
+    BOARD.format("(setup (pad_to_mask_clearance none))"): "'none' in (pad_to_mask_clearance none)",
+    BOARD.format("(setup (grid 1.27))"): "the (grid ...) form in (setup ...)",
+    BOARD.format("(setup (pcbplotparams (mirror off)))"): "'off' in (mirror off), where it expects",
+    BOARD.replace(COPPER, "").format(""): "has 0 of copper at its start",
+    BOARD.replace(COPPER, '(0 "F.Cu" signal)').format(""): "has 1 of copper at its start",
+    BOARD.replace(COPPER, '(5 "F.SilkS" user)' + COPPER).format(""): "has 0 of copper at its start",
+    BOARD.replace(COPPER, COPPER + '(5 "F.Silkscreen" user)').format(""): "'F.Silkscreen'",
+    BOARD.format("(segment (start 0 0) (end 1 x))"): "'x' in (end 1 x), where it expects a number",
+    BOARD.format("(gr_line (end 1 1) (start 0 0))"): "to start with (start ...) and (end ...)",
+    BOARD.format("(via (at 0 y) (size 1) (drill 0.5))"): "'y' in (at 0 y), where it expects a num",
+    BOARD.format(
+        '(via (at 0 0) (size "1") (drill 0.5))'
+    ): "'1' in (size \"1\"), where it expects a",
+    BOARD.format("(via (at 0 0) (drill wide))"): "'wide' in (drill wide), where it expects a n",
+    PLACED.format("(attr smt)"): "'smt' in (attr smt), where it expects through_hole, smd,",
+    BOARD.format("(wire (pts (xy 0 0) (xy 5 0)))"): "(wire ...) form in (kicad_pcb ...)",
+    BOARD.format('(symbol "R1")'): "(symbol ...) form in (kicad_pcb ...)",
+    BOARD.format("; the outline"): "';' in (kicad_pcb ; the ...)",
+    PLACED.format("(symbol_name A)"): '(symbol_name ...) form in (footprint "A:F" ...)',
+    PLACED.format(PAD.format('"1" smd round')): "'round' in (pad \"1\" smd ...)",
     BOARD.replace("20241229", "20991231").format(""): "newer than this version of kt knows",
 }
 
@@ -113,15 +236,45 @@ def test_a_board_that_kicad_cannot_open_is_refused_with_the_reason(text, reason)
         check_board(text)
 
 
+def _load(library):
+    check_symbols(library)
+    for definition in symbol_definitions(library).values():
+        check_symbol(definition.block)
+
+
 @pytest.mark.parametrize("text", READABLE)
 def test_a_library_file_that_kicad_loads_is_accepted(text):
-    read_module(text) if text.startswith("(footprint") else symbol_definitions(text)
+    read_module(text) if text.startswith("(footprint") else _load(text)
+
+
+@pytest.mark.parametrize(("symbol", "reason"), UNREADABLE_VALUES.items())
+def test_a_symbol_alone_is_refused_for_the_same_reason_as_its_library(symbol, reason):
+    with pytest.raises(SExprError, match=re.escape(reason)):
+        check_symbol(symbol)
+
+
+def test_the_line_of_the_mistake_is_given():
+    sheet = SHEET.format("", "\n(junction (at 1 1))\n(junction\n(at 0 left))")
+    with pytest.raises(SExprError, match=r"^line 4: KiCad can't read 'left' in \(at 0 left\), "):
+        check_sheet(sheet)
+
+
+@pytest.mark.parametrize(
+    "table",
+    [_SYMBOLS_AND_SHEETS, _FOOTPRINTS_AND_BOARDS, _FOOTPRINTS_AND_BOARDS_BEFORE_KICAD_6],
+)
+def test_every_rule_in_the_tables_is_complete_and_used(table):
+    rules = _rules(table)
+    assert all(rule.slots is not None for rule in rules.values())
+    used = {id(form) for rule in rules.values() for form in rule.forms.values()}
+    unused = {name for name, rule in rules.items() if id(rule) not in used}
+    assert unused <= {"kicad_symbol_lib", "kicad_sch", "kicad_pcb", "kicad_footprint_lib"}
 
 
 @pytest.mark.parametrize(("text", "reason"), UNREADABLE.items())
 def test_a_library_file_that_kicad_refuses_is_refused_with_the_reason(text, reason):
     with pytest.raises(SExprError, match=re.escape(reason)):
-        read_module(text) if text.startswith("(footprint") else read_symbol_library(text)
+        read_module(text) if text.startswith("(footprint") else _load(text)
 
 
 @pytest.mark.parametrize("text", READABLE_SHEETS)

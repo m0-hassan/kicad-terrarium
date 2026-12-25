@@ -18,7 +18,12 @@ from kicad_terrarium.core.discover import (
     parts_by_field,
     placed_symbols,
 )
-from kicad_terrarium.core.extract import InheritanceError, extends_closure, symbol_definitions
+from kicad_terrarium.core.extract import (
+    InheritanceError,
+    SymbolDefinition,
+    extends_closure,
+    symbol_definitions,
+)
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     board_models,
@@ -32,6 +37,7 @@ from kicad_terrarium.core.formats import (
     BOARD_VERSIONS,
     SYMBOL_LIBRARY_VERSIONS,
     check_board,
+    check_symbols,
     kicad_for_schematic,
     kicad_needed,
     read_module,
@@ -427,13 +433,15 @@ class _Verifier:
         )
         merged: dict[str, str] = {}
         for source in files:
+            definitions: dict[str, SymbolDefinition] = {}
             try:
-                definitions = symbol_definitions(read_utf8(source), source)
+                text = read_utf8(source)
+                definitions = symbol_definitions(text, source)
+                check_symbols(text)
             except (OSError, ValueError) as error:
                 self.note(
                     "invalid-library", f"cannot read symbol library {source.name}: {error}", source
                 )
-                continue
             for name, item in definitions.items():
                 if merged.setdefault(name, item.block) != item.block:
                     self.note(

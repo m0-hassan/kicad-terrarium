@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kicad_terrarium.core.discover import file_version, own_name, symbol_name
-from kicad_terrarium.core.formats import changed_reading, read_symbol_library
+from kicad_terrarium.core.formats import changed_reading, check_symbols, read_symbol_library
 from kicad_terrarium.core.sexpr import SExprError, apply_replacements, parse
 
 DEFAULT_VERSION = "20251024"
@@ -157,9 +157,11 @@ def _with_version(lib_text: str, version: str) -> str:
 def held_definitions(dest_text: str, origin: Path | None) -> dict[str, SymbolDefinition]:
     """What a library that gets new symbols has already. ``origin`` names it in messages."""
     try:
-        return symbol_definitions(dest_text, origin)
+        definitions = symbol_definitions(dest_text, origin)
+        check_symbols(dest_text)
     except SExprError as error:
         raise SExprError(f"cannot read {origin or 'the destination'}: {error}") from error
+    return definitions
 
 
 def replace_symbols(lib_text: str, changed: Mapping[str, SymbolDefinition]) -> str:

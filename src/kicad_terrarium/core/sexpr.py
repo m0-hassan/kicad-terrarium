@@ -272,7 +272,11 @@ def parse(text: str, *heads: str, everything: bool = False) -> Node:
     Results are shared between callers, so treat every node as read-only. With
     ``everything`` the tree also has the forms in ``UNREAD``, and isn't remembered.
     """
-    root = _read_document(text, _EVERY_TOKEN) if everything else _recent.read(text)
+    if everything:
+        with _collector_paused():
+            root = _read_document(text, _EVERY_TOKEN)
+    else:
+        root = _recent.read(text)
     if heads and root.head not in heads:
         raise SExprError(f"expected a {' or '.join(heads)} file, found ({root.head} ...)")
     return root

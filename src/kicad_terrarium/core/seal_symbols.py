@@ -21,7 +21,7 @@ from kicad_terrarium.core.extract import (
     merge_symbols,
     pluck_symbols,
 )
-from kicad_terrarium.core.formats import unsupported_feature
+from kicad_terrarium.core.formats import check_symbol, unsupported_feature
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import SYMBOLS
@@ -34,6 +34,7 @@ from kicad_terrarium.core.repoint import (
     repoint_default_footprints,
     repoint_libraries,
 )
+from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
     SealedLibrary,
     SealGroup,
@@ -51,7 +52,13 @@ Definitions = Mapping[str, SymbolDefinition]
 
 
 def refuse_unsupported(definitions: Definitions, action: str) -> None:
+    """Raise when a library with these symbols in it wouldn't work in KiCad."""
     for name, definition in definitions.items():
+        try:
+            check_symbol(definition.block)
+        except SExprError as error:
+            place = definition.origin or "the schematic"
+            raise WorkflowError(f"cannot {action} {name} from {place}: {error}") from error
         feature = unsupported_feature(definition.block)
         if feature is not None:
             raise WorkflowError(f"{name} uses {feature}, which kt can't {action} safely yet")

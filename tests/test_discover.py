@@ -13,7 +13,7 @@ from kicad_terrarium.core.discover import (
 from kicad_terrarium.core.models import by_library
 
 SHEET = """(kicad_sch
-  (lib_symbols (symbol "Device:C" (property "Footprint" "") (pin (number "1"))))
+  (lib_symbols (symbol "Device:C" (property "Footprint" "") (pin passive line (number "1"))))
   (symbol (lib_id "Device:C")
     (property "Reference" "C1") (property "Value" "100nF") (property "Footprint" ""))
   (symbol (lib_id "Device:L")

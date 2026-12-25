@@ -28,7 +28,7 @@ def _project(
     root = directory / "board.kicad_sch"
     root.write_text(
         f'''(kicad_sch
-  (lib_symbols (symbol "{library}:{symbol}" (pin (number "1"))))
+  (lib_symbols (symbol "{library}:{symbol}" (pin passive line (number "1"))))
   (symbol (lib_id "{library}:{symbol}")
     (property "Reference" "U1") (property "Value" "{value}")
     (property "Footprint" "{footprint}")))'''

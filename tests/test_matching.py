@@ -45,7 +45,8 @@ class Board:
             folder = self.workspace.project / "library/Parts.pretty"
             self.workspace.footprint(folder, footprint, pads)
         drawn = "".join(
-            f'(pin line (name "{name}") (number "{number}"))' for number, name in pins.items()
+            f'(pin passive line (name "{name}") (number "{number}"))'
+            for number, name in pins.items()
         )
         self.symbols[symbol] = f'(symbol "Lib:{symbol}" (symbol "{symbol}_1_1" {drawn}))'
         self.placed += [

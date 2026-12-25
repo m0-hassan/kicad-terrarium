@@ -2,6 +2,10 @@
 
 ## Not released yet
 
+- `verify` finds a wrong value in a sheet, a board or a library that keeps KiCad from opening it, such
+  as a pin of the type `passiv` or a word where a number belongs. It gives the line and says what
+  KiCad expects there. KiCad never writes such files, but scripts and AI agents do.
+- `seal`, `pluck` and `sprout` no longer copy a symbol or footprint that KiCad can't read.
 - `seal` takes lost footprints from a board that KiCad 11 has saved, too.
 
 ## 1.0.0 beta 2 — 24 December 2026

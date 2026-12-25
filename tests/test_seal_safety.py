@@ -139,8 +139,8 @@ def test_a_sheet_whose_own_copies_disagree_is_refused(workspace):
 
 def test_two_footprint_sources_that_disagree_are_a_conflict(workspace):
     old = workspace.project / "library/terrarium/footprints/Parts.pretty"
-    workspace.footprint(old, "Widget", '(pad "1")')
-    workspace.footprint(workspace.machine / "Parts.pretty", "Widget", '(pad "2")')
+    workspace.footprint(old, "Widget", '(pad "1" smd rect)')
+    workspace.footprint(workspace.machine / "Parts.pretty", "Widget", '(pad "2" smd rect)')
     workspace.table(("Parts", workspace.machine / "Parts.pretty", ""), kind="fp", where="global")
     workspace.table(("Terrarium__Parts", SEALED_PARTS, MANAGED), kind="fp")
     workspace.board.write_text(
@@ -151,7 +151,7 @@ def test_two_footprint_sources_that_disagree_are_a_conflict(workspace):
 
 def test_an_old_symbol_that_would_change_meaning_is_not_filed_under_a_new_version(workspace):
     folder = workspace.machine / "Foo.kicad_symdir"
-    blank = '(symbol "Old" (symbol "Old_1_1" (pin (name "~") (number "1"))))'
+    blank = '(symbol "Old" (symbol "Old_1_1" (pin passive line (name "~") (number "1"))))'
     workspace.library(folder / "Old.kicad_sym", blank, version="20231120")
     workspace.library(folder / "New.kicad_sym", "New", version="20251024")
     workspace.table(("Foo", folder, ""), where="global")
@@ -175,6 +175,48 @@ def test_a_pin_map_is_refused_by_every_command_that_copies_symbols(workspace):
         plan_pluck(chosen, workspace.root)
     with pytest.raises(WorkflowError, match="pin map"):
         plan_sprout(chosen, workspace.machine / "vault")
+
+
+WRONG_PIN = ' (symbol "A_1_1" (pin passiv line))'
+
+
+def test_a_symbol_that_kicad_cannot_read_is_never_copied(workspace):
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", _part("A", body=WRONG_PIN), "B")
+    workspace.table(("Foo", source, ""), where="global")
+    workspace.sheet("Foo:A")
+    reason = r"A from \S+Foo\.kicad_sym: KiCad can't read 'passiv' in \(pin passiv line\)"
+    _refused(workspace, f"cannot seal {reason}")
+    [chosen] = find_symbol_sources(source, "A")
+    with pytest.raises(WorkflowError, match=f"cannot copy {reason}"):
+        plan_pluck(chosen, workspace.root)
+    with pytest.raises(WorkflowError, match=f"cannot copy {reason}"):
+        plan_sprout(chosen, workspace.machine / "vault")
+    [other] = find_symbol_sources(source, "B")
+    plan_pluck(other, workspace.root).plan.apply()
+
+
+def test_nothing_is_added_to_a_library_that_kicad_cannot_read(workspace):
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "B")
+    vault = workspace.library(workspace.machine / "Mine.kicad_sym", _part("A", body=WRONG_PIN))
+    before = vault.read_text()
+    [chosen] = find_symbol_sources(source, "B")
+    with pytest.raises(
+        ValueError, match=r"cannot read \S+Mine\.kicad_sym: line 2: KiCad can't read"
+    ):
+        plan_sprout(chosen, vault)
+    assert vault.read_text() == before
+
+
+def test_a_footprint_that_kicad_cannot_read_is_never_sealed(workspace):
+    folder = workspace.machine / "Parts.pretty"
+    module = workspace.footprint(folder, "Widget", "\n(pad 1 surface rect (at 0 0) (size 1 1))")
+    workspace.table(("Parts", folder, ""), kind="fp", where="global")
+    symbols = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
+    workspace.table(("Foo", symbols, ""), where="global")
+    workspace.sheet("Foo:A", footprint="Parts:Widget")
+    _refused(workspace, r"Widget\.kicad_mod: line 2: KiCad can't read 'surface' in \(pad 1 surface")
+    module.write_text(module.read_text().replace("surface", "smd"))
+    plan_seal(workspace.root).plan.apply()
 
 
 def test_design_block_groups_keep_their_link(workspace):

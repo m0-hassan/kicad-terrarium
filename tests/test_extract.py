@@ -141,7 +141,7 @@ def _library(version: str, *symbols: str) -> str:
 
 
 PLAIN = '\t(symbol "Plain" (property "Value" "x"))'
-BLANK_PIN = '\t(symbol "Blank" (symbol "Blank_1_1" (pin (name "~") (number "1"))))'
+BLANK_PIN = '\t(symbol "Blank" (symbol "Blank_1_1" (pin passive line (name "~") (number "1"))))'
 
 
 def test_an_empty_library_takes_the_version_of_what_is_added():

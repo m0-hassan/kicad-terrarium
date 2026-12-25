@@ -105,9 +105,8 @@ kt judges a file as KiCad does. These rules come from KiCad's source:
   files, such as the `._` files that macOS leaves on some disks.
 - KiCad draws and connects a placed symbol by its copy in the same sheet. It finds the copy by the
   exact text of `lib_name`, or else of `lib_id`. Without a copy the part loses its pins.
-- If a sheet or a board has one form that KiCad doesn't know, KiCad doesn't open it at all. Its own
-  editors never write such a file, but scripts and AI agents do. `formats.check_sheet` and
-  `formats.check_board` have the forms from KiCad's parsers and say what is wrong.
+- One form or value that KiCad doesn't expect is enough, and it doesn't open the sheet, the board or
+  the library at all. Its own editors never write such a file, but scripts and AI agents do.
 - A symbol library starts with its version, and KiCad doesn't load a file that is newer than itself.
   A version such as `2.02412e+07`, which some converters write, is version 2.
 - Library tables are stricter than every other file: no comments, no text before the first bracket,
@@ -117,9 +116,22 @@ kt judges a file as KiCad does. These rules come from KiCad's source:
 - KiCad 9 writes `filter_ratio` in teardrop settings without its opening bracket, so `core.sexpr`
   allows that one word.
 
-`core.formats` has the forms that each kind of library file may contain, and the faults in them that
-occur in public libraries. When a new KiCad adds a form, add it there, and run the lists against
-KiCad's own libraries. A missing entry turns a good library into a false error.
+`core.grammar` has the forms and values that KiCad 10 and 11 accept, together in one table, and
+`core.formats` says in which line of a file the first mistake is. A mistake in the table turns a
+good file into a false error, so anything that isn't checked is written as `...` there, such as
+embedded files, padstacks and tables. When a new KiCad adds a form, add it from KiCad's parser. Then
+prove the table in three ways:
+
+- Every library that comes with KiCad and many real projects are accepted.
+- `tests/test_kicad_cli.py` gives the good and the bad files from `tests/test_formats.py` to KiCad
+  itself, which has to agree about each one.
+- Change one word or form at random in a few thousand real files, and compare kt with
+  `kicad-cli sch|pcb|sym|fp upgrade --force`. kt may miss a mistake, but it may never refuse a file
+  that KiCad opens.
+
+Reading every value takes twice as long. So kt looks at KiCad's own libraries only quickly, and on a
+board it reads the coordinates only if one of them doesn't look like a number. Whatever a command
+copies out of a library is checked completely, so kt never makes a library that KiCad can't read.
 
 A library file has one version, and KiCad reads some content differently from one version to the
 next. `core.formats` lists these boundaries, so ask it before a symbol moves into a file of another
