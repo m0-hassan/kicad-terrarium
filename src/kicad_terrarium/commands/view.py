@@ -29,6 +29,7 @@ from kicad_terrarium.core.page import (
     Page,
     leaf,
 )
+from kicad_terrarium.core.pen import SIMPLE
 from kicad_terrarium.core.sketch import Sketch, draw_sketch, read_sketch
 from kicad_terrarium.core.strokes import Canvas
 from kicad_terrarium.presentation import GOLD, GREENS, GREY, counted
@@ -401,13 +402,19 @@ def _read_key(window: Any) -> int | str | None:
     return typed
 
 
+def _spell(text: str, encoding: str) -> str:
+    """The text in characters that the terminal has, and question marks for all others."""
+    if os.environ.get("TERM") != "linux":
+        with suppress(UnicodeEncodeError):
+            return text.encode(encoding).decode(encoding)
+    return text.translate(SIMPLE).encode(encoding, "replace").decode(encoding)
+
+
 def _paint(window: Any, page: Page, styles: list[int]) -> None:
-    """Put a page on the terminal, with question marks for what its encoding doesn't have."""
     window.erase()
     for row in range(page.rows):
         for column, text, style in page.runs(row):
-            shown = text.encode(window.encoding, "replace").decode(window.encoding)
-            window.addstr(row, column, shown, styles[style])
+            window.addstr(row, column, _spell(text, window.encoding), styles[style])
 
 
 def run_browser(

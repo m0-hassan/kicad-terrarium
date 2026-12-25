@@ -9,8 +9,8 @@ Every drawing follows the same rules, so that all parts look like one family:
   between all pins, so that small and medium parts end up about the same size.
 - Every other symbol keeps its shape. It is enlarged by a whole number until it is as large as
   a small box, so that its pins still meet the rows.
-- Outlines use the characters that ``Canvas.trace`` picks. A sharp corner that points sideways
-  is ``<`` or ``>``, and an arrow that is smaller than a character becomes one.
+- ``core.pen`` draws the lines: box characters where they are straight, dots where they lean or
+  bend. What is hardly larger than a character, such as an arrowhead, becomes one.
 - Texts never touch each other or a line. What doesn't fit is left out, not squeezed.
 """
 

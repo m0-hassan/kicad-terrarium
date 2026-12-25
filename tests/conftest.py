@@ -199,13 +199,14 @@ def name_part_here(sheet: Path, shown: str, name: str) -> None:
 
 
 @pytest.fixture(autouse=True)
-def new_run() -> None:
-    """Every test starts like a new run of kt, whatever the test before it printed."""
+def new_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test starts like a new run of kt, whatever the test before it or the shell did."""
     from kicad_terrarium.commands.common import runtime
     from kicad_terrarium.terminal import _heard
 
     runtime.json_command = runtime.console = runtime.error_console = None
     _heard.clear()
+    monkeypatch.setenv("TERM", "xterm-256color")
 
 
 @pytest.fixture

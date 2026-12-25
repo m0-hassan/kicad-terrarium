@@ -81,7 +81,7 @@ def test_a_part_is_shown_with_its_picture_and_what_the_library_says(browser, vie
     press(browser, view, "enter", "enter")
     text = compose(browser, view, 80, 24).text()
     assert "Vault / sensors" in text
-    assert "1 ----| SDA" in text and "SCL |---- 2" in text
+    assert "1 ────┤ SDA" in text and "SCL ├──── 2" in text
     assert "2 pins  DFN-4" in text
     assert "Humidity and temperature" in text
     assert "enter copy to my-board" in text
@@ -267,6 +267,16 @@ def test_a_terminal_with_few_letters_shows_question_marks():
     page.put(1, 0, "10µ 电", STRONG)
     _paint(window, page, [0, 7])
     assert window.shown == [(0, 1, "10µ ?", 7)]
+
+
+@pytest.mark.parametrize(("encoding", "term"), [("latin-1", "xterm"), ("utf-8", "linux")])
+def test_a_terminal_without_dots_and_boxes_gets_simple_lines(monkeypatch, encoding, term):
+    monkeypatch.setenv("TERM", term)
+    page, window = Page(24, 1), Window()
+    window.encoding = encoding
+    page.put(0, 0, "1 ────┤ SDA ├── ⢀⠔⠁ ○ ▶")
+    _paint(window, page, [0])
+    assert window.shown == [(0, 0, "1 ----| SDA |-- ,-` o >", 0)]
 
 
 def test_keys_come_through_without_wide_curses():

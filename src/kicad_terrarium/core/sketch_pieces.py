@@ -1,10 +1,10 @@
-"""What the drawings of all symbols share: grid, tones, outlines, and the pins beside a part."""
+"""What the drawings of all symbols share: the grid, the tones and the pins."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
 
+from kicad_terrarium.core.pen import draw_lines
 from kicad_terrarium.core.sketch_symbol import Side, Sketch, SketchPin
 from kicad_terrarium.core.strokes import Canvas, Point, Stroke
 
@@ -13,7 +13,6 @@ ROW = 2.54
 LEAD = 4
 DROP = 2
 LINE, PIN, NUMBER, NAME = range(4)
-BEHIND, MARK = -1, 0.5
 _POINTS_OF_A_RING = 48
 _OUTWARD: dict[Side, Point] = {
     "left": (-1, 0),
@@ -21,12 +20,6 @@ _OUTWARD: dict[Side, Point] = {
     "above": (0, -0.5),
     "below": (0, 0.5),
 }
-
-
-def limits(points: Iterable[Point]) -> tuple[float, float, float, float]:
-    """The smallest and the largest x of some points, and then the same for y."""
-    across, up = zip(*points, strict=True)
-    return min(across), max(across), min(up), max(up)
 
 
 def space_beside(sketch: Sketch, side: Side) -> int:
@@ -37,29 +30,7 @@ def space_beside(sketch: Sketch, side: Side) -> int:
     return LEAD + (max(len(pin.number) for pin in pins) + 1 if sketch.numbers else 0)
 
 
-def draw_outline(canvas: Canvas, left: int, top: int, width: int, height: int) -> None:
-    edge = "-" * (width - 2)
-    canvas.text(left, top, f".{edge}.", LINE, LINE)
-    canvas.text(left, top + height - 1, f"'{edge}'", LINE, LINE)
-    for row in range(top + 1, top + height - 1):
-        canvas.text(left, row, "|", LINE, LINE)
-        canvas.text(left + width - 1, row, "|", LINE, LINE)
-
-
-def draw_pin_beside(
-    canvas: Canvas, sketch: Sketch, pin: SketchPin, row: int, inner: int, outer: int
-) -> None:
-    """A pin from the column next to the body to its free end, and its number behind that."""
-    first, last = sorted((inner, outer))
-    canvas.text(first, row, "-" * (last - first + 1), PIN, BEHIND)
-    if pin.inverted:
-        canvas.text(inner, row, "o", PIN, PIN)
-    if sketch.numbers:
-        start = outer - 1 - len(pin.number) if outer <= inner else outer + 2
-        canvas.text(start, row, pin.number, NUMBER, NUMBER)
-
-
-def stroke_pin(canvas: Canvas, pin: SketchPin, inner: Point, outer: Point) -> None:
+def draw_pin(canvas: Canvas, pin: SketchPin, inner: Point, outer: Point) -> None:
     """A pin from the body to its free end. An inverted one begins with a ring, a column wide."""
     if pin.inverted:
         across, down = _OUTWARD[pin.side]
@@ -69,6 +40,21 @@ def stroke_pin(canvas: Canvas, pin: SketchPin, inner: Point, outer: Point) -> No
         canvas.strokes.append(Stroke(ring, PIN, smooth=True))
         inner = inner[0] + across, inner[1] + down
     canvas.strokes.append(Stroke((inner, outer), PIN))
+
+
+def draw_pin_beside(canvas: Canvas, sketch: Sketch, pin: SketchPin, inner: Point, end: int) -> None:
+    """A pin from the body to this column, and its number behind that."""
+    draw_pin(canvas, pin, inner, (end, inner[1]))
+    if sketch.numbers:
+        start = end - 1 - len(pin.number) if pin.side == "left" else end + 1
+        canvas.text(start, math.floor(inner[1] + 1e-6), pin.number, NUMBER, NUMBER)
+
+
+def draw_characters(canvas: Canvas) -> None:
+    """Draw the lines with characters too, wherever there is no text."""
+    for place, cell in draw_lines(canvas.strokes).items():
+        if 0 <= place[0] < canvas.columns and 0 <= place[1] < canvas.rows:
+            canvas.cells.setdefault(place, cell)
 
 
 def words_of(canvas: Canvas) -> Canvas:

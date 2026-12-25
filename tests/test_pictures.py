@@ -85,7 +85,7 @@ def test_the_lines_of_a_part_are_a_picture_behind_its_words(browse):
     width, height = struct.unpack(">II", png[16:24])
     assert (width, height) == (int(keys["c"]) * 9, int(keys["r"]) * 19)
     assert b"SDA" in kt.shown and b"SCL" in kt.shown
-    assert b"---" not in kt.shown and b"|" not in kt.shown
+    assert "──".encode() not in kt.shown and "│".encode() not in kt.shown
     kt.type(b"q")
     assert kt.finish() == 0
 
@@ -211,7 +211,7 @@ def test_other_terminals_get_the_drawing_in_characters(browse, more):
     kt.type(b"q")
     assert kt.finish() == 0
     assert not kinds(kt.shown) and DONE not in kt.shown
-    assert b"----" in kt.shown and b"|" in kt.shown
+    assert "────".encode() in kt.shown and "│".encode() in kt.shown
 
 
 def test_the_text_comes_first_and_nothing_is_sent_twice(capsysbinary, monkeypatch):

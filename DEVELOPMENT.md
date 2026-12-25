@@ -63,7 +63,7 @@ answers.
 | Seal | `kinds`, `sources`, `managed`, `seal_symbols`, `seal_footprints`, `seal_models`, `recover`, `placement` |
 | Copy single parts | `companions`, `browse` |
 | Change files | `io`, `workflows`, `config`, `sizing` |
-| Draw in the terminal | `page`, `strokes`, `picture`, `fern`, `sketch` and the modules named after it |
+| Draw in the terminal | `page`, `strokes`, `pen`, `picture`, `fern`, `sketch` and the modules named after it |
 
 The first line of each module says what it is for.
 
@@ -224,6 +224,9 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
   plan fails, because the board would pass a check that its designer wanted to fail. Component
   classes can name footprints too, but they are in the project file, which kt never writes. There
   the plan fails as well.
+- In a rule, a net or a group can have the same text as a library. So only the places change where
+  KiCad compares with a footprint's name: the property `Library_Link`, `memberOfFootprint`, and the
+  functions for courtyards if their text has a colon (`pcbexpr_functions.cpp`).
 - KiCad 11 looks up a pin map by the footprint's `Library:Name`. Under a new name it would connect
   the pins by their numbers without a word, so `seal` refuses such a project. `audit` says that it
   can't compare these parts.
@@ -414,11 +417,15 @@ nearly every part:
 
 - A pin of a unit that no sheet has needs no pad, because KiCad connects nothing there either. A
   chip is the exception: it has all of its pins, whichever units the design uses.
+- A pin needs a pad with copper. KiCad takes the number away from pads that only have paste or mask
+  and from holes without plating, so nothing can be connected there.
 - `pad-without-pin` is a warning, because many symbols leave out pins that the maker doesn't
   connect. It only looks at active parts, and at pin headers with more contacts than their symbol.
   Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or
   that somebody connected on the board, doesn't count.
-- `reversed-diode` only looks at KiCad's own footprints, because their pad 1 is always the cathode.
+- `reversed-diode` is an error for KiCad's own footprints and their copies, because pad 1 is always
+  the cathode there. A copy has the same description. On any other footprint only the mark on the
+  silkscreen says where the cathode is, so there it is a warning.
 - `mirrored-footprint` is a warning, because a few real packages count clockwise. Some of KiCad's do
   so without saying it, so kt looks first at KiCad's footprint of the same name. Much larger pads
   are left out: the tabs of a plug say nothing about its numbers.
@@ -573,33 +580,40 @@ data, so that tests can read it, and the curses loop only paints it and passes k
   clear space around the drawing in any wind.
 
 All drawings follow one set of rules, so that all parts look like one family. `tests/test_sketch.py`
-and `tests/test_strokes.py` hold them:
+and `tests/test_pen.py` hold them:
 
 | What | Rule |
 |---|---|
 | Grid | one row for 2.54 mm and one column for 1.27 mm, like the grid of KiCad's symbols |
-| Pin | 4 characters beside the body, 2 rows above or below it; `o` where it is inverted |
+| Pin | 4 characters beside the body, 2 rows above or below it; `○` where it is inverted |
 | Number | outside, one blank from the pin, quiet |
 | Name | inside, one blank from the outline, in the text colour |
-| Level line | `-` in every column |
-| Flat slope | one character in every column, by its height in the row: `'` `-` `.` `_` |
-| Steep slope | one character in every row, by its lean: `/` `\|` `\` |
-| Tip | `<` or `>` where a sharp corner points sideways |
-| Arrowhead | `^` `v` `<` `>`, one character |
+| Straight line | box characters, joined where lines meet |
+| Slope and curve | dots, eight to a character |
+| Closed shape | one kind of line all the way: with one leaning side, all of it is dotted |
+| Thin plate | one line, if it is thinner than a character |
+| Arrowhead and small circle | `▶` `◀` `▲` `▼` and `○` `●` `•`, one character |
 | Plus and minus | one character |
-| Coil | `)` or `(` in every row, `.--.` or `'--'` when it lies |
 | Box with pins | one row for each pin, blank rows between groups, at least 17 columns wide |
 | Other shapes | enlarged by a whole number, at most 4 times, up to about 23 columns and 9 rows |
 | Close labels | step outward like stairs, so none touches another or a line |
 | No room | the text is left out and pins are counted (`... 6 more`), nothing is squeezed |
 
+Dots and box characters are in the fonts of nearly all terminals. Letters and punctuation can't draw
+a slope that doesn't look like a stair, so only a terminal without the others gets them: one with
+another encoding than UTF-8, and the console of Linux. `SIMPLE` in `core/pen.py` replaces one
+character by one, so nothing moves.
+
+A shape can consist of several lines that KiCad doesn't connect, such as two halves of a circle. So
+the pen looks at where they end: lines that go around something together count as one shape.
+
 A terminal that can show pictures, such as Ghostty or Kitty, gets the lines of a drawing as one,
 behind its own text. All others get the characters, and the page is the same in both.
 
-- A drawing always has both forms. `Canvas.cells` has the characters and `Canvas.strokes` the same
-  lines, areas and rings with their exact places, in columns and rows. The characters decide where
-  everything is, so a picture never moves a word. `core/picture.py` only paints the strokes, and
-  another painter could use them too.
+- A drawing always has both forms. `Canvas.strokes` has its lines, areas and rings with their exact
+  places, in columns and rows, and `Canvas.cells` the characters that `core/pen.py` makes of them.
+  The layout is the same, so a picture never moves a word. `core/picture.py` only paints the
+  strokes, and another painter could use them too.
 - Only `browse` asks for pictures. A terminal that doesn't know the question may print it, so kt
   empties the line again, and no other command needs to risk that. tmux and GNU Screen aren't asked,
   because tmux takes the question for a title.
