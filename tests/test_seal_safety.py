@@ -72,7 +72,9 @@ def test_board_and_lock_go_by_the_name_of_the_project_and_not_of_its_sheet(works
 
     lock = workspace.project / "~board.kicad_pro.lck"
     lock.write_text("")
-    with pytest.raises(MutationError, match="KiCad appears to have this file open"):
+    with pytest.raises(
+        MutationError, match=r"KiCad appears to have board.kicad_\w+ open.*you can delete"
+    ):
         plan_seal(main).plan.apply()
     lock.unlink()
 

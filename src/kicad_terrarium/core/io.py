@@ -432,7 +432,11 @@ class OperationPlan:
             )
         locked = next((path for path in sorted(candidates) if path.exists()), None)
         if locked is not None:
-            raise MutationError(f"KiCad appears to have this file open: {locked}")
+            opened = locked.name.removeprefix("~").removesuffix(".lck")
+            raise MutationError(
+                f"KiCad appears to have {opened} open. Close it there and run the command again. "
+                f"If it isn't open, something left {locked} behind, and you can delete that file"
+            )
 
     @staticmethod
     def _stale_message(path: Path) -> str:

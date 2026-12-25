@@ -16,6 +16,7 @@ more paths to 3D models.
 - `audit` notices a symbol library of yours that hides one of KiCad's own, as it did for footprints.
   It only reports parts that are different there.
 - `verify` notices a board that KiCad can't open and says what is wrong in it, as it did for sheets.
+- When a lock file of KiCad stops kt, the message now says what to do if KiCad only left it behind.
 - With `--color always` a file gets the result of `seal` without the moving fern.
 
 ## 1.0.0 beta 1 — 24 December 2026
