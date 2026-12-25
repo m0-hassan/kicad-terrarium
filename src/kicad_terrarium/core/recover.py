@@ -29,6 +29,7 @@ from kicad_terrarium.core.discover import (
     placed_number,
     placed_symbols,
     read_schematic,
+    symbol_name,
 )
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.fingerprints import (
@@ -195,8 +196,9 @@ class SymbolCopies:
     def _definition(self, copy: _SheetCopy) -> SymbolDefinition:
         """A copy without the library in its name, and without the number of an edited one.
 
-        The name of every unit starts with that of its symbol. Older formats write "~" for an
-        empty value, which would become a real one beside symbols from a newer library.
+        The name of every unit starts with that of its symbol, and some releases of KiCad gave the
+        number to the value too. Older formats write "~" for an empty value, which would become a
+        real one beside symbols from a newer library.
         """
         text = self.sheets[copy.sheet]
         version = file_version(read_schematic(text))
@@ -205,10 +207,14 @@ class SymbolCopies:
         title = root.words[0]
         before = title.text.partition(":")[2] or title.text
         edits = [title.replaced_by(copy.name)]
-        for unit in root.all("symbol") if before != copy.name else ():
-            word = unit.words[0]
-            if word.text.startswith(f"{before}_"):
-                edits.append(word.replaced_by(copy.name + word.text[len(before) :]))
+        if before != copy.name:
+            for unit in root.all("symbol"):
+                word = unit.words[0]
+                if word.text.startswith(f"{before}_"):
+                    edits.append(word.replaced_by(copy.name + word.text[len(before) :]))
+            for item in root.all("property"):
+                if [word.text for word in item.words[:2]] == ["Value", symbol_name(before)]:
+                    edits.append(item.words[1].replaced_by(symbol_name(copy.name)))
         if 0 < version < FIRST_LITERAL_TILDE:
             for form in root.walk():
                 if form.head in {"name", "number", "property"}:

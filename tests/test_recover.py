@@ -92,10 +92,21 @@ def test_a_symbol_comes_out_the_way_a_library_has_it():
     assert (found.block, found.version) == (SENSOR_IN_A_LIBRARY, "20251024")
 
 
-def test_a_symbol_that_was_edited_in_the_sheet_gets_its_real_name_back():
-    edited = SENSOR.replace('"Old:Sensor"', '"Sensor_3"').replace("Sensor_1_1", "Sensor_3_1_1")
-    found = _symbol(_sheet(edited, parts=[("U1", "Old:Sensor", "Sensor_3")]))
-    assert found.block == SENSOR_IN_A_LIBRARY
+@pytest.mark.parametrize("name", ["Sensor", "A{slash}B"])
+@pytest.mark.parametrize("value", ["{}", "{}_3"])
+def test_a_symbol_that_was_edited_in_the_sheet_gets_its_real_name_back(name, value):
+    shown = name.replace("{slash}", "/")
+    edited = (
+        SENSOR.replace('"Value" "Sensor"', f'"Value" "{value.format(shown)}"')
+        .replace('"Old:Sensor"', f'"{name}_3"')
+        .replace("Sensor_1_1", f"{name}_3_1_1")
+    )
+    found = _symbol(
+        _sheet(edited, parts=[("U1", f"Old:{name}", f"{name}_3")]), symbols=[f"Old:{shown}"]
+    )
+    assert found.block == SENSOR_IN_A_LIBRARY.replace(
+        '"Value" "Sensor"', f'"Value" "{shown}"'
+    ).replace('"Sensor', f'"{name}')
 
 
 @pytest.mark.parametrize(

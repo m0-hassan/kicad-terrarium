@@ -19,6 +19,8 @@ more paths to 3D models.
 - When a lock file of KiCad stops kt, the message now says what to do if KiCad only left it behind.
 - `audit` no longer asks for the pads of a unit that nobody placed, such as the second pole of a
   switch. For chips it still does.
+- A symbol that `seal` takes from the project's sheets gets its own value back. Older versions of
+  KiCad wrote `NAME_1` into the copy.
 - With `--color always` a file gets the result of `seal` without the moving fern.
 
 ## 1.0.0 beta 1 — 24 December 2026
