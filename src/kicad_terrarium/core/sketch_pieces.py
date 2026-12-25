@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 
 from kicad_terrarium.core.sketch_symbol import Side, Sketch, SketchPin
-from kicad_terrarium.core.strokes import Canvas, Point
+from kicad_terrarium.core.strokes import Canvas, Point, Stroke
 
 COLUMN = 1.27
 ROW = 2.54
@@ -13,6 +14,13 @@ LEAD = 4
 DROP = 2
 LINE, PIN, NUMBER, NAME = range(4)
 BEHIND, MARK = -1, 0.5
+_POINTS_OF_A_RING = 48
+_OUTWARD: dict[Side, Point] = {
+    "left": (-1, 0),
+    "right": (1, 0),
+    "above": (0, -0.5),
+    "below": (0, 0.5),
+}
 
 
 def limits(points: Iterable[Point]) -> tuple[float, float, float, float]:
@@ -51,12 +59,32 @@ def draw_pin_beside(
         canvas.text(start, row, pin.number, NUMBER, NUMBER)
 
 
+def stroke_pin(canvas: Canvas, pin: SketchPin, inner: Point, outer: Point) -> None:
+    """A pin from the body to its free end. An inverted one begins with a ring, a column wide."""
+    if pin.inverted:
+        across, down = _OUTWARD[pin.side]
+        x, y = inner[0] + across / 2, inner[1] + down / 2
+        angles = [math.tau * step / _POINTS_OF_A_RING for step in range(_POINTS_OF_A_RING + 1)]
+        ring = tuple((x + math.cos(angle) / 2, y + math.sin(angle) / 4) for angle in angles)
+        canvas.strokes.append(Stroke(ring, PIN, smooth=True))
+        inner = inner[0] + across, inner[1] + down
+    canvas.strokes.append(Stroke((inner, outer), PIN))
+
+
+def words_of(canvas: Canvas) -> Canvas:
+    """The numbers and names in a drawing, without its lines."""
+    words = Canvas(canvas.columns, canvas.rows)
+    words.cells = {at: cell for at, cell in canvas.cells.items() if cell.tone in {NUMBER, NAME}}
+    return words
+
+
 def cut_off(canvas: Canvas, rows: int, middle: int, more: int) -> None:
     """End a drawing that is too tall, and say how many pins are missing."""
-    canvas.rows = rows
-    for column, row in list(canvas.cells):
-        if row >= rows - 1:
-            del canvas.cells[column, row]
+    canvas.rows, canvas.reach = rows, rows - 1
+    canvas.cells = {place: cell for place, cell in canvas.cells.items() if place[1] < canvas.reach}
+    canvas.strokes = [
+        stroke for stroke in canvas.strokes if min(y for _x, y in stroke.points) < canvas.reach
+    ]
     words = f"... {more} more"
     start = max(0, middle - len(words) // 2)
     canvas.columns = max(canvas.columns, start + len(words))

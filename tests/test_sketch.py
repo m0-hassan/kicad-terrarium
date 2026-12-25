@@ -1,8 +1,11 @@
+import math
+
 import pytest
 
 from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.sketch import draw_sketch, read_sketch
-from kicad_terrarium.core.sketch_pieces import NAME, NUMBER, PIN
+from kicad_terrarium.core.sketch_pieces import LINE, NAME, NUMBER, PIN, words_of
+from kicad_terrarium.core.strokes import Fill
 
 
 def pin(x, y, angle, name, number, shape="line", extra=""):
@@ -252,3 +255,111 @@ def test_a_part_that_is_too_wide_or_empty_has_no_drawing():
 def test_symbols_that_derive_from_each_other_dont_hang():
     ring = '(symbol "Chip" (extends "Other")) (symbol "Other" (extends "Chip"))'
     assert draw_sketch(sketch(ring), 40, 20) is None
+
+
+def under(stroke):
+    """The cells whose middle a level or upright line covers."""
+    (ax, ay), (bx, by) = stroke.points
+    left, right, top, bottom = min(ax, bx), max(ax, bx), min(ay, by), max(ay, by)
+    return {
+        (column, row)
+        for column in range(math.floor(left), math.ceil(right + 0.01))
+        for row in range(math.floor(top), math.ceil(bottom + 0.01))
+        if (left < column + 0.5 < right or left == right)
+        and (top < row + 0.5 < bottom or top == bottom)
+    }
+
+
+def places(canvas, tone):
+    return {place for place, cell in canvas.cells.items() if cell.tone == tone}
+
+
+def test_the_lines_of_a_chip_lie_where_its_characters_are():
+    canvas = draw_sketch(sketch(symbol("Chip")), 40, 20)
+    pins = [stroke for stroke in canvas.strokes if stroke.tone == PIN and not stroke.smooth]
+    [ring] = [stroke for stroke in canvas.strokes if stroke.smooth]
+    [body] = [stroke for stroke in canvas.strokes if stroke.tone == LINE]
+    [inverted] = [place for place, cell in canvas.cells.items() if cell.char == "o"]
+    covered = set().union(*map(under, pins))
+    assert len(pins) == 6 and covered | {inverted} == places(canvas, PIN)
+    assert inverted not in covered and ring.tone == PIN
+    assert {(math.floor(x), math.floor(y)) for x, y in ring.points[1:]} >= {inverted}
+    assert max(x for x, _y in ring.points) - min(x for x, _y in ring.points) == pytest.approx(1)
+    columns, rows = zip(*places(canvas, LINE), strict=True)
+    assert body.points[0] == (min(columns) + 0.5, min(rows) + 0.5)
+    assert body.points[2] == (max(columns) + 0.5, max(rows) + 0.5)
+    assert body.points[0] == body.points[-1] and body.fill is Fill.TINT
+    assert all(x in (body.points[0][0], body.points[2][0]) for x, _y in body.points)
+
+
+def test_only_the_numbers_and_names_are_words():
+    canvas = draw_sketch(sketch(symbol("Chip")), 40, 20)
+    words = words_of(canvas)
+    assert words.cells.keys() == places(canvas, NUMBER) | places(canvas, NAME)
+    assert (words.columns, words.rows, words.strokes) == (canvas.columns, canvas.rows, [])
+
+
+def test_the_lines_of_a_part_that_is_cut_off_end_above_its_last_row():
+    whole, cut = (draw_sketch(sketch(symbol("Chip")), 40, rows) for rows in (20, 6))
+    assert whole.reach == whole.rows
+    assert cut.reach == cut.rows - 1 == max(row for _column, row in places(cut, PIN)) + 1
+    assert len(whole.strokes) == 8 and len(cut.strokes) == 5
+    assert all(min(y for _x, y in stroke.points) < cut.reach for stroke in cut.strokes)
+
+
+@pytest.mark.parametrize("size", [1.27, 2.54, 7.62])
+def test_a_pin_starts_at_the_line_of_the_body(size):
+    circle = f"(circle (center 0 0) (radius {size}))"
+    pins = pin(-size - 5.08, 0, 0, "", 1) + pin(0, size + 5.08, 270, "", 2, "inverted")
+    canvas = draw_sketch(sketch(symbol("Chip", units={"0_1": circle, "1_1": pins})), 60, 30)
+    [around] = [stroke for stroke in canvas.strokes if stroke.tone == LINE]
+    left, ring, above = [stroke for stroke in canvas.strokes if stroke.tone == PIN]
+    xs, ys = zip(*around.points, strict=True)
+    assert left.points[0] == pytest.approx((min(xs), (min(ys) + max(ys)) / 2))
+    assert left.points[1][0] < left.points[0][0] and left.points[1][1] == left.points[0][1]
+    assert max(y for _x, y in ring.points) == pytest.approx(min(ys))
+    assert above.points[0] == pytest.approx(((min(xs) + max(xs)) / 2, min(ys) - 0.5))
+
+
+def lines_of(body):
+    return sketch(symbol("Chip", units={"0_1": body})).fine
+
+
+@pytest.mark.parametrize(
+    ("fill", "around", "along"),
+    [
+        ("", Fill.TINT, Fill.NOTHING),
+        ("(fill (type none))", Fill.TINT, Fill.NOTHING),
+        ("(fill (type background))", Fill.TINT, Fill.TINT),
+        ("(fill (type outline))", Fill.SOLID, Fill.SOLID),
+        ("(fill (type color) (color 0 0 0 0))", Fill.TINT, Fill.NOTHING),
+    ],
+)
+def test_areas_are_filled_as_in_kicad_and_closed_ones_at_least_have_a_tint(fill, around, along):
+    closed = (
+        f"(rectangle (start 0 0) (end 5 5) {fill})",
+        f"(circle (center 0 0) (radius 2) {fill})",
+        f"(polyline (pts (xy 0 0) (xy 5 0) (xy 5 5) (xy 0 0)) {fill})",
+    )
+    open_ones = (
+        f"(polyline (pts (xy 0 0) (xy 5 0) (xy 5 5)) {fill})",
+        f"(arc (start -5 0) (mid 0 5) (end 5 0) {fill})",
+        f"(bezier (pts (xy 0 0) (xy 0 5) (xy 5 5) (xy 5 0)) {fill})",
+    )
+    assert [line.fill for line in lines_of("".join(closed))] == [around] * 3
+    assert [line.fill for line in lines_of("".join(open_ones))] == [along] * 3
+
+
+def test_round_lines_have_no_corners():
+    circle, arc = lines_of("(circle (center 1 2) (radius 5))(arc (start -5 0) (mid 0 5) (end 5 0))")
+    [curve] = lines_of("(bezier (pts (xy 0 0) (xy 0 8) (xy 8 8) (xy 8 0)))")
+    for line in (circle, arc, curve):
+        assert line.smooth
+        ways = [
+            math.atan2(d - b, c - a)
+            for (a, b), (c, d) in zip(line.points, line.points[1:], strict=False)
+        ]
+        turns = [abs(math.remainder(b - a, math.tau)) for a, b in zip(ways, ways[1:], strict=False)]
+        assert max(turns) < math.radians(3)
+    assert arc.points[0] == pytest.approx((-5, 0)) and arc.points[-1] == pytest.approx((5, 0))
+    assert curve.points[len(curve.points) // 2] == pytest.approx((4, 6))

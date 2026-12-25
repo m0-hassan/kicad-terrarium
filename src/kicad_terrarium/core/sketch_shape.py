@@ -25,9 +25,10 @@ from kicad_terrarium.core.sketch_pieces import (
     draw_pin_beside,
     limits,
     space_beside,
+    stroke_pin,
 )
 from kicad_terrarium.core.sketch_symbol import Box, Side, Sketch, SketchPin
-from kicad_terrarium.core.strokes import Canvas, Point
+from kicad_terrarium.core.strokes import Canvas, Point, Stroke
 
 WIDEST_SHAPE, TALLEST_SHAPE, LARGEST_SHAPE = 23, 9, 4
 _STRAIGHT = 8
@@ -263,6 +264,8 @@ def _draw_beside(canvas: Canvas, sketch: Sketch, shape: _Shape, pin: SketchPin) 
     else:
         inner, outer = max(column, shape.first[0]), shape.last[0] + LEAD
     draw_pin_beside(canvas, sketch, pin, row, inner, outer)
+    edge = shape.scale.at(pin.end)
+    stroke_pin(canvas, pin, edge, (outer + (pin.side == "right"), edge[1]))
 
 
 def _draw_upright(canvas: Canvas, sketch: Sketch, shape: _Shape, pin: SketchPin) -> None:
@@ -272,6 +275,8 @@ def _draw_upright(canvas: Canvas, sketch: Sketch, shape: _Shape, pin: SketchPin)
     outer = shape.first[1] - length if pin.side == "above" else shape.last[1] + length
     for row in range(min(inner, outer), max(inner, outer) + 1):
         canvas.text(column, row, "|", PIN, BEHIND)
+    edge = shape.scale.at(pin.end)
+    stroke_pin(canvas, pin, edge, (edge[0], outer + (pin.side == "below")))
     start = column + 1
     for text, tone in _label(sketch, pin):
         canvas.text(start, outer, text, tone, tone)
@@ -313,6 +318,11 @@ def draw_shape(sketch: Sketch, columns: int, rows: int) -> Canvas | None:
         (_draw_beside if pin.is_beside else _draw_upright)(canvas, sketch, shape, pin)
     for box in sketch.boxes:
         _draw_box(canvas, scale, box)
+    canvas.strokes += [
+        Stroke(tuple(map(scale.at, line.points)), LINE, line.smooth, line.fill)
+        for line in sketch.fine
+        if len(line.points) > 1
+    ]
     curves = [[scale.at(point) for point in curve] for curve in sketch.curves if len(curve) > 1]
     for curve in _draw_plus_signs(canvas, _join_quarters(curves)):
         _draw_curve(canvas, curve)

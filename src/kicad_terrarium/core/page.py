@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 from kicad_terrarium.core.strokes import Canvas
 
@@ -29,6 +30,15 @@ def _glyphs(text: str) -> list[tuple[str, int]]:
     return glyphs
 
 
+@dataclass(frozen=True)
+class Backdrop:
+    """A drawing whose lines lie behind the text as a picture, and the place of its first cell."""
+
+    canvas: Canvas
+    column: int
+    row: int
+
+
 class Page:
     """One screenful. What is put later covers what was there.
 
@@ -39,6 +49,7 @@ class Page:
         self.columns = columns
         self.rows = rows
         self.cells: dict[tuple[int, int], tuple[str, int]] = {}
+        self.backdrop: Backdrop | None = None
 
     def put(
         self, column: int, row: int, text: str, style: int = PLAIN, end: int | None = None

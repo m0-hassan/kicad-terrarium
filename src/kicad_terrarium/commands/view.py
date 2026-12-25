@@ -11,23 +11,35 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
+from kicad_terrarium.commands.pictures import Pictures
 from kicad_terrarium.core import sketch_pieces as tones
 from kicad_terrarium.core.browse import Action, Browser, Screen
 from kicad_terrarium.core.companions import Preview, Previews, State
 from kicad_terrarium.core.config import Theme
 from kicad_terrarium.core.fern import Breeze, Pose, Room, draw_fern, root_column, stand
 from kicad_terrarium.core.library import SymbolSource, source_definitions
-from kicad_terrarium.core.page import MARK, PIN, PLAIN, QUIET, SHADES, STRONG, Page, leaf
+from kicad_terrarium.core.page import (
+    MARK,
+    PIN,
+    PLAIN,
+    QUIET,
+    SHADES,
+    STRONG,
+    Backdrop,
+    Page,
+    leaf,
+)
 from kicad_terrarium.core.sketch import Sketch, draw_sketch, read_sketch
 from kicad_terrarium.core.strokes import Canvas
 from kicad_terrarium.presentation import GOLD, GREENS, GREY, counted
+from kicad_terrarium.terminal import ask_for_pictures
 
 SMALLEST = (38, 8)
 TWO_SIDES = 64
 _STAGE_COLUMNS, _STAGE_ROWS = 31, 13
 _CAPTION = 5
 _UNCUT = 200
-_PAUSE_AFTER = 90.0
+_PAUSE_AFTER, _SETTLED_AFTER = 90.0, 1.0
 _FRAME = 100
 _WINDOWS = os.name == "nt"
 _STYLES = {tones.LINE: QUIET, tones.PIN: PIN, tones.NUMBER: QUIET, tones.NAME: PLAIN}
@@ -45,10 +57,11 @@ class TerminalError(RuntimeError):
 
 @dataclass
 class View:
-    """What a page shows besides the list."""
+    """What a page shows besides the list. With ``pictures`` the lines of a part are left out."""
 
     target: str
     fern: bool = True
+    pictures: bool = False
     typing: bool = False
     breeze: Breeze = field(default_factory=Breeze)
     time: float = 0.0
@@ -71,6 +84,7 @@ class View:
 
 _definitions = lru_cache(maxsize=4)(source_definitions)
 _previews = lru_cache(maxsize=4)(Previews)
+_words_of = lru_cache(maxsize=8)(tones.words_of)
 
 
 @lru_cache(maxsize=64)
@@ -287,8 +301,11 @@ def _draw_side(page: Page, browser: Browser, view: View, side: _Side) -> None:
     if shown is None:
         return
     if shown.picture is not None:
-        place = side.left + shown.column, side.top + shown.row
-        page.lay(shown.picture, *place, lambda tone: _STYLES[int(tone)])
+        drawing, place = shown.picture, (side.left + shown.column, side.top + shown.row)
+        if view.pictures and drawing.strokes:
+            page.backdrop = Backdrop(drawing, *place)
+            drawing = _words_of(drawing)
+        page.lay(drawing, *place, lambda tone: _STYLES[int(tone)])
     end = side.left + (shown.room[-1] - 1 if view.fern else side.columns)
     for row, (line, style) in enumerate(shown.lines, side.top + shown.caption):
         page.put(side.left, row, line, style, end)
@@ -399,35 +416,45 @@ def run_browser(
     """Show the lists until the user picks something or leaves."""
     import curses
 
-    def loop(window: Any) -> Action | None:
+    cell = ask_for_pictures() if colors else None
+
+    def loop(window: Any, pictures: Pictures) -> Action | None:
         with suppress(curses.error):
             curses.curs_set(0)
         if _WINDOWS:
             window.encoding = "utf-8"
         styles = _styles(curses, theme, colors)
-        browser, view = Browser(root), View(target, fern=fern)
+        browser, view = Browser(root), View(target, fern=fern, pictures=cell is not None)
         began = touched = time.monotonic()
         while True:
             now = time.monotonic()
             rows, columns = window.getmaxyx()
             view.pass_time(now - began, browser, columns - 1, rows)
-            _paint(window, compose(browser, view, columns - 1, rows), styles)
-            moving = fern and columns > TWO_SIDES and now - touched < _PAUSE_AFTER
-            window.timeout(_FRAME if moving else -1)
+            page = compose(browser, view, columns - 1, rows)
+            _paint(window, page, styles)
+            pictures.show(page.backdrop, window.refresh)
+            pause = _PAUSE_AFTER if fern and columns > TWO_SIDES else _SETTLED_AFTER
+            window.timeout(_FRAME if now - touched < pause else -1)
             key = _read_key(window)
             if key is None:
                 continue
-            if _WINDOWS and key == curses.KEY_RESIZE:
-                curses.resize_term(0, 0)
+            if key == curses.KEY_RESIZE:
+                pictures.forget()
+                if _WINDOWS:
+                    curses.resize_term(0, 0)
             touched = time.monotonic()
             view.breeze.gust(view.time, 0.18, 0.9)
             done, action = _press(browser, view, key, curses)
             if done:
                 return action
 
+    def with_pictures(window: Any) -> Action | None:
+        with Pictures(cell, theme) as pictures:
+            return loop(window, pictures)
+
     try:
         if not _WINDOWS:
             curses.set_escdelay(25)
-        return curses.wrapper(loop)
+        return curses.wrapper(with_pictures)
     except curses.error as error:
         raise TerminalError(str(error)) from error

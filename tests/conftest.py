@@ -12,6 +12,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -120,7 +121,9 @@ class Workspace:
 class Terminal:
     """kt in a real terminal, for what only shows there.
 
-    ``answer`` is what the terminal says when a program asks what kind it is.
+    Ctrl-C works in it even if the tests run in the background, where a shell switches it off.
+    ``answer`` is what the terminal says when a program asks what kind it is. If its characters
+    have a size in pixels as their ``cell``, it can also show pictures and says so.
     """
 
     def __init__(
@@ -130,18 +133,26 @@ class Terminal:
         environment: Mapping[str, str],
         columns: int = 80,
         answer: bytes = b"\x1b[?62;22c",
+        cell: tuple[int, int] = (0, 0),
     ) -> None:
-        import fcntl
         import pty
+
+        self.shown, self._answer, self._limit = b"", answer, time.monotonic() + 20
+        self._cell, self._answered = cell, 0
+        self._child, self._screen = pty.fork()
+        if self._child == 0:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            os.chdir(folder)
+            os.execve(command[0], command, {**os.environ, "TERM": "xterm-256color", **environment})
+        self.resize(columns, cell)
+
+    def resize(self, columns: int, cell: tuple[int, int]) -> None:
+        """Give the window so many columns and its font another size."""
+        import fcntl
         import struct
         import termios
 
-        self.shown, self._answer, self._limit = b"", answer, time.monotonic() + 20
-        self._child, self._screen = pty.fork()
-        if self._child == 0:
-            os.chdir(folder)
-            os.execve(command[0], command, {**os.environ, "TERM": "xterm-256color", **environment})
-        size = struct.pack("HHHH", 24, columns, 0, 0)
+        size = struct.pack("HHHH", 24, columns, columns * cell[0], 24 * cell[1])
         fcntl.ioctl(self._screen, termios.TIOCSWINSZ, size)
 
     def _read(self) -> bool:
@@ -154,15 +165,17 @@ class Terminal:
         except OSError:
             return False
         self.shown += piece
-        if self._answer and b"\x1b[c" in self.shown:
+        for question in self.shown.split(b"\x1b[c")[self._answered : -1]:
+            self._answered += 1
+            if self._cell[0] and b"a=q" in question:
+                self.type(b"\x1b_Gi=1;OK\x1b\\\x1b[6;%d;%dt" % self._cell[::-1])
             self.type(self._answer)
-            self._answer = b""
         return bool(piece)
 
-    def wait_for(self, text: bytes) -> None:
-        while text not in self.shown and self._read():
+    def wait_for(self, text: bytes, times: int = 1) -> None:
+        while self.shown.count(text) < times and self._read():
             pass
-        assert text in self.shown
+        assert self.shown.count(text) >= times
 
     def type(self, keys: bytes) -> None:
         os.write(self._screen, keys)
@@ -189,10 +202,10 @@ def name_part_here(sheet: Path, shown: str, name: str) -> None:
 def new_run() -> None:
     """Every test starts like a new run of kt, whatever the test before it printed."""
     from kicad_terrarium.commands.common import runtime
-    from kicad_terrarium.terminal import has_light_background
+    from kicad_terrarium.terminal import _heard
 
     runtime.json_command = runtime.console = runtime.error_console = None
-    has_light_background.cache_clear()
+    _heard.clear()
 
 
 @pytest.fixture

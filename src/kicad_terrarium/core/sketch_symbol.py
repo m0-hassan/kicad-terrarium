@@ -12,7 +12,7 @@ from kicad_terrarium.core.discover import is_hidden, symbol_name
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.measures import numbers
 from kicad_terrarium.core.sexpr import Node, parse
-from kicad_terrarium.core.strokes import Point
+from kicad_terrarium.core.strokes import Fill, Point
 
 Box = tuple[Point, Point]
 Side = Literal["left", "right", "above", "below"]
@@ -25,6 +25,9 @@ _RAISED = re.compile(r"[_^]\{([^}]*)\}")
 _DEEPEST = 20
 _POINTS_OF_AN_ARC = 24
 _POINTS_OF_A_CIRCLE = 36
+_FINER = 4
+_FILLS = {"background": Fill.TINT, "outline": Fill.SOLID}
+_CLOSED = 0.05
 
 
 @dataclass(frozen=True)
@@ -51,12 +54,25 @@ class SketchPin:
         return self.x + across * self.length, self.y + up * self.length
 
 
+@dataclass(frozen=True)
+class Outline:
+    """The points of a line, so close together that a round one has no corners."""
+
+    points: list[Point]
+    smooth: bool
+    fill: Fill
+
+
 @dataclass
 class Sketch:
-    """What a preview shows of a symbol: its first unit, and what the library says about it."""
+    """What a preview shows of a symbol: its first unit, and what the library says about it.
+
+    ``curves`` are for characters. ``fine`` has the same lines for a picture.
+    """
 
     boxes: list[Box] = field(default_factory=list)
     curves: list[list[Point]] = field(default_factory=list)
+    fine: list[Outline] = field(default_factory=list)
     pins: list[SketchPin] = field(default_factory=list)
     names: bool = True
     numbers: bool = True
@@ -76,7 +92,7 @@ def _point(form: Node | None) -> Point:
     return x, y
 
 
-def _arc(start: Point, middle: Point, end: Point) -> list[Point]:
+def _arc(start: Point, middle: Point, end: Point, steps: int = _POINTS_OF_AN_ARC) -> list[Point]:
     """Points along the circle through three points."""
     (ax, ay), (bx, by), (cx, cy) = start, middle, end
     d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
@@ -90,30 +106,61 @@ def _arc(start: Point, middle: Point, end: Point) -> list[Point]:
     turn = (last - first) % math.tau
     if (through - first) % math.tau > turn:
         turn -= math.tau
-    angles = [first + turn * i / _POINTS_OF_AN_ARC for i in range(_POINTS_OF_AN_ARC + 1)]
+    angles = [first + turn * i / steps for i in range(steps + 1)]
     return [(x + radius * math.cos(angle), y + radius * math.sin(angle)) for angle in angles]
 
 
-def _circle(middle: Point, radius: float) -> list[Point]:
-    angles = [math.tau * i / _POINTS_OF_A_CIRCLE for i in range(_POINTS_OF_A_CIRCLE + 1)]
+def _circle(middle: Point, radius: float, steps: int = _POINTS_OF_A_CIRCLE) -> list[Point]:
+    angles = [math.tau * i / steps for i in range(steps + 1)]
     x, y = middle
     return [(x + radius * math.cos(angle), y + radius * math.sin(angle)) for angle in angles]
+
+
+def _bezier(points: list[Point], steps: int) -> list[Point]:
+    """Points along the curve that four points describe."""
+    curve = []
+    for step in range(steps + 1):
+        t = step / steps
+        shares = (1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t**2 * (1 - t), t**3
+        x, y = (sum(p[i] * share for p, share in zip(points, shares, strict=True)) for i in (0, 1))
+        curve.append((x, y))
+    return curve
+
+
+def _outline(item: Node, points: list[Point], *, smooth: bool = False) -> Outline:
+    """A line as KiCad fills it. What goes all the way around gets at least a tint."""
+    fill = item.first("fill")
+    around = len(points) > 3 and math.dist(points[0], points[-1]) < _CLOSED
+    named = _FILLS.get(fill.value_of("type") or "") if fill is not None else None
+    return Outline(points, smooth, named or (Fill.TINT if around else Fill.NOTHING))
 
 
 def _add_shapes(sketch: Sketch, unit: Node) -> None:
     for item in unit.children:
         if item.head == "rectangle":
-            sketch.boxes.append((_point(item.first("start")), _point(item.first("end"))))
+            (left, top), (right, bottom) = _point(item.first("start")), _point(item.first("end"))
+            sketch.boxes.append(((left, top), (right, bottom)))
+            corners = [(left, top), (right, top), (right, bottom), (left, bottom), (left, top)]
+            sketch.fine.append(_outline(item, corners))
         elif item.head in {"polyline", "bezier"}:
             points = item.first("pts")
             if points is not None:
-                sketch.curves.append([_point(xy) for xy in points.all("xy")])
+                corners = [_point(xy) for xy in points.all("xy")]
+                round_one = item.head == "bezier" and len(corners) == 4
+                sketch.curves.append(corners)
+                along = _bezier(corners, _FINER * _POINTS_OF_AN_ARC) if round_one else corners
+                sketch.fine.append(_outline(item, along, smooth=round_one))
         elif item.head == "circle":
             [radius] = numbers(item.first("radius"), 1)
-            sketch.curves.append(_circle(_point(item.first("center")), radius))
+            middle = _point(item.first("center"))
+            sketch.curves.append(_circle(middle, radius))
+            along = _circle(middle, radius, _FINER * _POINTS_OF_A_CIRCLE)
+            sketch.fine.append(_outline(item, along, smooth=True))
         elif item.head == "arc":
             start, middle, end = (_point(item.first(head)) for head in ("start", "mid", "end"))
             sketch.curves.append(_arc(start, middle, end))
+            along = _arc(start, middle, end, _FINER * _POINTS_OF_AN_ARC)
+            sketch.fine.append(_outline(item, along, smooth=len(along) > 3))
 
 
 def _pin(node: Node) -> SketchPin:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from enum import Enum
 
 Point = tuple[float, float]
 
@@ -20,6 +21,28 @@ DOWN = 4
 _FLAT = 1.3
 _UPRIGHT = 0.35
 _LEVEL = 0.12
+
+
+class Fill(Enum):
+    """What is inside a line: nothing, a very light tint, or its own color."""
+
+    NOTHING = 0
+    TINT = 1
+    SOLID = 2
+
+
+@dataclass(frozen=True)
+class Stroke:
+    """A line through points in columns and rows, for a terminal that can show pictures.
+
+    Most lines are straight from one point to the next. The points of a ``smooth`` one follow a
+    curve. An area also counts as closed if its line ends somewhere else.
+    """
+
+    points: tuple[Point, ...]
+    tone: float
+    smooth: bool = False
+    fill: Fill = Fill.NOTHING
 
 
 @dataclass(frozen=True)
@@ -105,12 +128,17 @@ def _middles(start: float, end: float) -> range:
 
 
 class Canvas:
-    """A page of characters. A line or a text with a higher rank covers a lower one."""
+    """A page of characters. A line or a text with a higher rank covers a lower one.
+
+    A drawing also has its lines as ``strokes``, which end where the row ``reach`` begins.
+    """
 
     def __init__(self, columns: int, rows: int) -> None:
         self.columns = columns
         self.rows = rows
+        self.reach = rows
         self.cells: dict[tuple[int, int], Cell] = {}
+        self.strokes: list[Stroke] = []
 
     @property
     def width(self) -> int:

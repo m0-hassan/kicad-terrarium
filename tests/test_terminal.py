@@ -5,6 +5,9 @@ import sys
 
 import pytest
 
+from kicad_terrarium.core.picture import CellSize
+from kicad_terrarium.terminal import cell_size
+
 KIND = b"\x1b[?62;22c"
 QUESTION = b"\x1b]11;?"
 GREY, DIM = b"\x1b[38;5;242m", b"\x1b[2m"
@@ -167,3 +170,65 @@ def test_kt_does_not_ask_what_it_has_been_told(tmp_path, terminal, option):
     kt = terminal([*HELP[:-1], option, "--help"], tmp_path, {})
     assert kt.finish() == 0 and QUESTION not in kt.shown
     assert (GREY in kt.shown, DIM in kt.shown) == ("light" in option, "dark" in option)
+
+
+def asks(*lines: str) -> list[str]:
+    """A program that asks for pictures and says what it has found."""
+    ask = "from kicad_terrarium.terminal import *; import kicad_terrarium.terminal as terminal"
+    return [sys.executable, "-c", "; ".join([ask, *lines, "print(ask_for_pictures())"])]
+
+
+@pytest.mark.parametrize("cell", [(9, 19), (18, 38)])
+def test_a_terminal_with_pictures_says_so_and_how_large_its_characters_are(
+    tmp_path, terminal, cell
+):
+    kt = terminal(asks("terminal._PATIENCE = 60"), tmp_path, {}, cell=cell)
+    assert kt.finish() == 0
+    assert f"CellSize(width={cell[0]}, height={cell[1]})".encode() in kt.shown
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [KIND, b"\x1b_Gi=1;ENOTSUPPORTED:no\x1b\\" + KIND, b"\x1b_Gi=1;OK\x1b\\" + KIND],
+    ids=["only its kind", "an error", "no size"],
+)
+def test_without_pictures_or_a_size_there_is_nothing_to_show(tmp_path, terminal, answer):
+    kt = terminal(asks("terminal._PATIENCE = 60"), tmp_path, {}, answer=answer)
+    assert kt.finish() == 0
+    question, _, found = kt.shown.partition(b"\r\x1b[K")
+    assert b"a=q" in question and found.endswith(b"None\r\n")
+
+
+@pytest.mark.parametrize(
+    "extra", [{"TMUX": "/tmp/tmux,1,0"}, {"TERM": "tmux-256color"}, {"TERM": "screen-256color"}]
+)
+def test_a_terminal_in_a_terminal_is_not_asked_for_pictures(tmp_path, terminal, extra):
+    kt = terminal(asks(), tmp_path, extra, cell=(9, 19))
+    assert kt.finish() == 0
+    assert kt.shown == b"None\r\n"
+
+
+def test_a_terminal_that_says_nothing_is_asked_only_once(tmp_path, terminal):
+    first = asks("terminal._PATIENCE = 0.1", "has_light_background()")
+    kt = terminal(first, tmp_path, {}, answer=b"")
+    assert kt.finish() == 0
+    assert QUESTION in kt.shown and b"a=q" not in kt.shown
+
+
+@pytest.mark.parametrize(
+    ("window", "before", "now"),
+    [
+        ((24, 80, 725, 460), None, (9, 19)),
+        ((8, 40, 375, 167), (9, 19), (9, 19)),
+        ((24, 80, 1440, 912), (9, 19), (18, 38)),
+        ((48, 160, 1450, 920), (18, 38), (9, 19)),
+        ((24, 80, 640, 384), (9, 19), (8, 16)),
+        ((24, 80, 0, 0), (9, 19), (9, 19)),
+        ((0, 0, 0, 0), None, None),
+    ],
+    ids=["larger window", "a rest", "larger font", "smaller font", "a pixel less", "0", "nothing"],
+)
+def test_the_size_of_a_character_follows_the_font(monkeypatch, window, before, now):
+    monkeypatch.setattr("kicad_terrarium.terminal._window", lambda: window)
+    found = cell_size(CellSize(*before) if before else None)
+    assert found == (CellSize(*now) if now else None)

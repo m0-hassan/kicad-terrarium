@@ -63,7 +63,7 @@ answers.
 | Seal | `kinds`, `sources`, `managed`, `seal_symbols`, `seal_footprints`, `seal_models`, `recover`, `placement` |
 | Copy single parts | `companions`, `browse` |
 | Change files | `io`, `workflows`, `config`, `sizing` |
-| Draw in the terminal | `page`, `strokes`, `fern`, `sketch` and the modules named after it |
+| Draw in the terminal | `page`, `strokes`, `picture`, `fern`, `sketch` and the modules named after it |
 
 The first line of each module says what it is for.
 
@@ -539,7 +539,8 @@ contrast of at least 4 to 1. Quiet words are dim, but grey on a light background
 too weak. `terminal.py` asks the terminal for its background:
 
 - It also asks for the kind of terminal. Nearly all of them know that and answer in order, so kt
-  sees at once when the first question was unknown. One that says nothing at all costs a second.
+  sees at once when the first question was unknown. One that says nothing at all costs a second and
+  isn't asked anything else.
 - GNU Screen answers the second question first. The colour would come too late and end up in the
   shell, so kt doesn't ask there.
 - Keys that are waiting belong to the shell, so then kt doesn't ask. Those that arrive during the
@@ -566,6 +567,8 @@ data, so that tests can read it, and the curses loop only paints it and passes k
   only the list. The fern stands still after 90 seconds without a key, and then kt uses no processor
   time.
 - A symbol that can't be drawn leaves out the picture and never stops the browser.
+- After a key kt looks for changes for at least one more second before it sleeps. curses notices a
+  new window size only at the next key if it comes just before the wait.
 - `stand` in `core/fern.py` picks the largest pose that fits beside the part, and no leaf enters the
   clear space around the drawing in any wind.
 
@@ -589,6 +592,30 @@ and `tests/test_strokes.py` hold them:
 | Other shapes | enlarged by a whole number, at most 4 times, up to about 23 columns and 9 rows |
 | Close labels | step outward like stairs, so none touches another or a line |
 | No room | the text is left out and pins are counted (`... 6 more`), nothing is squeezed |
+
+A terminal that can show pictures, such as Ghostty or Kitty, gets the lines of a drawing as one,
+behind its own text. All others get the characters, and the page is the same in both.
+
+- A drawing always has both forms. `Canvas.cells` has the characters and `Canvas.strokes` the same
+  lines, areas and rings with their exact places, in columns and rows. The characters decide where
+  everything is, so a picture never moves a word. `core/picture.py` only paints the strokes, and
+  another painter could use them too.
+- Only `browse` asks for pictures. A terminal that doesn't know the question may print it, so kt
+  empties the line again, and no other command needs to risk that. tmux and GNU Screen aren't asked,
+  because tmux takes the question for a title.
+- The terminal says how large a character is. The picture has exactly that many pixels for each
+  cell, so it isn't scaled, and level and upright lines cover whole pixels. The size of the window
+  alone isn't enough, because it can be a little larger than its characters.
+- The text goes first and the picture follows in the same step. When the size changes, curses clears
+  the screen, and that also deletes pictures. For the same reason kt sends the picture again after
+  Ctrl-Z and `fg`.
+- There is one picture with one number, so a new one replaces it and nothing piles up in the memory
+  of the terminal. It is only sent when the part, its place or the size of the characters changes.
+- Ctrl-C and Ctrl-Z wait until a picture is complete, and the system may not throw away what the
+  terminal hasn't read yet. Otherwise the terminal would take the next picture for the rest of this
+  one.
+- Painting takes up to 20 ms, also for the largest symbols of KiCad and in a very large window. Most
+  of the time for a new part goes into reading its symbol.
 
 ## Before a release
 

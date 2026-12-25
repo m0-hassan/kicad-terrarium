@@ -12,6 +12,7 @@ from kicad_terrarium.core.sketch_pieces import (
     COLUMN,
     DROP,
     LEAD,
+    LINE,
     NAME,
     NUMBER,
     PIN,
@@ -21,9 +22,10 @@ from kicad_terrarium.core.sketch_pieces import (
     draw_pin_beside,
     limits,
     space_beside,
+    stroke_pin,
 )
 from kicad_terrarium.core.sketch_symbol import Side, Sketch, SketchPin
-from kicad_terrarium.core.strokes import Canvas
+from kicad_terrarium.core.strokes import Canvas, Fill, Point, Stroke
 
 TALLEST_SPACED = 11
 NARROWEST, NARROWEST_NAMED = 9, 17
@@ -90,6 +92,14 @@ class _Chip:
     @property
     def right(self) -> int:
         return self.left + self.fit.width - 1
+
+
+def _corners(chip: _Chip) -> tuple[Point, ...]:
+    """The way around the box, through the middle of the characters that draw it."""
+    left, right, top, bottom = (
+        place + 0.5 for place in (chip.left, chip.right, chip.top, chip.bottom)
+    )
+    return (left, top), (right, top), (right, bottom), (left, bottom), (left, top)
 
 
 def _in_one_row(names: list[int], longest: int) -> int:
@@ -228,6 +238,9 @@ def _draw_beside(canvas: Canvas, sketch: Sketch, chip: _Chip, pin: SketchPin) ->
     else:
         draw_pin_beside(canvas, sketch, pin, row, chip.right + 1, chip.right + LEAD)
         canvas.text(chip.right - 1 - len(name), row, name, NAME, NAME)
+    is_left = pin.side == "left"
+    edge, end = (chip.left, chip.left - LEAD) if is_left else (chip.right, chip.right + LEAD + 1)
+    stroke_pin(canvas, pin, (edge + 0.5, row + 0.5), (end, row + 0.5))
 
 
 def _draw_upright(canvas: Canvas, chip: _Chip, pin: SketchPin) -> None:
@@ -245,6 +258,8 @@ def _draw_upright(canvas: Canvas, chip: _Chip, pin: SketchPin) -> None:
         canvas.text(column + 1, outer, pin.number, NUMBER, NUMBER)
     if chip.fit.named:
         canvas.text(column - (len(pin.name) - 1) // 2, inside, pin.name, NAME, NAME)
+    edge, end = (chip.top, 0) if pin.side == "above" else (chip.bottom, chip.height)
+    stroke_pin(canvas, pin, (column + 0.5, edge + 0.5), (column + 0.5, end))
 
 
 def _draw_counts(canvas: Canvas, sketch: Sketch, chip: _Chip) -> None:
@@ -264,6 +279,7 @@ def draw_chip(sketch: Sketch, body: tuple[float, float], columns: int, rows: int
         return None
     canvas = Canvas(chip.right + 1 + after, chip.height)
     draw_outline(canvas, chip.left, chip.top, chip.fit.width, chip.bottom - chip.top + 1)
+    canvas.strokes.append(Stroke(_corners(chip), LINE, fill=Fill.TINT))
     for pin in sketch.pins:
         if pin.is_beside:
             _draw_beside(canvas, sketch, chip, pin)
