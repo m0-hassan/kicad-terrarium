@@ -66,7 +66,51 @@ def test_a_command_that_is_typed_early_still_reaches_the_shell(tmp_path, termina
     assert QUESTION not in shell.shown and b"got kt verify" in shell.shown
 
 
-@pytest.mark.parametrize("line", ["set -m; {} & wait $!", "stty -icanon; {}"])
+@pytest.mark.parametrize("light", [b"", b"\x1b]11;rgb:ff/ff/ff\x07"])
+def test_a_command_that_is_typed_during_the_question_still_reaches_the_shell(
+    tmp_path, terminal, light
+):
+    put_back = "import fcntl, termios; fcntl.ioctl(0, termios.TIOCSTI, b'x')"
+    if terminal([sys.executable, "-c", put_back], tmp_path, {}).finish():
+        pytest.skip("this system doesn't let a program put keys back")
+    line = f'{KT}; read line; echo "got $line."'
+    shell = terminal(
+        ["/bin/sh", "-c", line], tmp_path, {}, answer=b"kt " + light + b"seal\n" + KIND
+    )
+    assert shell.finish() == 0
+    assert QUESTION in shell.shown and b"got kt seal." in shell.shown
+    assert (GREY if light else DIM) in shell.shown
+
+
+@pytest.mark.parametrize("part", [b"\x1b]11;rgb:ff/f", b"\x1b]11;rgb:ff/ff/ff\x1b", b"\x1b[?62;2"])
+def test_half_an_answer_does_not_end_up_in_the_shell(tmp_path, terminal, part):
+    hasty = shlex.join(with_other("_PATIENCE", "0.3"))
+    line = f'{hasty}; read line; echo "got $line."'
+    shell = terminal(["/bin/sh", "-c", line], tmp_path, {}, answer=part)
+    shell.wait_for(b"kt seal --help")
+    shell.type(b"ls\n")
+    assert shell.finish() == 0 and b"got ls." in shell.shown
+
+
+ANOTHER_KT = """
+import fcntl, os, subprocess
+terminal = os.open(os.ttyname(0), os.O_RDWR)
+fcntl.flock(terminal, fcntl.LOCK_EX)
+subprocess.run({})
+"""
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "set -m; {} & wait $!",
+        "stty -icanon; {}",
+        shlex.join([sys.executable, "-c", ANOTHER_KT.format(HELP)])
+        .replace("{", "{{")
+        .replace("}", "}}"),
+    ],
+    ids=["background", "other program", "two at once"],
+)
 def test_kt_leaves_a_terminal_alone_that_is_not_its_own_now(tmp_path, terminal, line):
     shell = terminal(["/bin/sh", "-c", line.format(KT)], tmp_path, {})
     assert shell.finish() == 0
@@ -89,13 +133,33 @@ def test_kt_does_not_ask_where_the_answer_would_end_up_in_the_shell(tmp_path, te
     assert QUESTION not in kt.shown and DIM in kt.shown
 
 
-def test_the_terminal_works_as_before_after_the_question(tmp_path, terminal):
+SWITCHED_MEANWHILE = """
+import termios, tty
+real = termios.tcgetattr
+def interrupted(terminal):
+    termios.tcgetattr, before = real, real(terminal)
+    tty.setcbreak(terminal)
+    return before
+termios.tcgetattr = interrupted
+"""
+
+
+@pytest.mark.parametrize("meanwhile", ["", SWITCHED_MEANWHILE], ids=["quiet", "switched"])
+def test_the_terminal_works_as_before_after_the_question(tmp_path, terminal, meanwhile):
     """With ``pendin`` macOS notes that it has to look at early keys again."""
-    line = f"stty -a > before; {KT}; stty -a > after"
+    kt = shlex.join([sys.executable, "-c", f"{meanwhile}\n{RUN}", "--help"])
+    line = f"stty -a > before; {kt}; stty -a > after"
     shell = terminal(["/bin/sh", "-c", line], tmp_path, {})
     assert shell.finish() == 0 and QUESTION in shell.shown
     before, after = ((tmp_path / name).read_text() for name in ("before", "after"))
     assert "icanon" in before and before.replace("-pendin", "pendin") == after
+
+
+def test_the_opening_works_without_an_input(tmp_path, terminal):
+    line = f"{shlex.join([sys.executable, '-c', RUN])} <&-"
+    shell = terminal(["/bin/sh", "-c", line], tmp_path, {})
+    assert shell.finish() == 0
+    assert b"kt --help" in shell.shown and b"Traceback" not in shell.shown
 
 
 @pytest.mark.parametrize("option", ["--theme=light", "--theme=dark", "--color=never"])

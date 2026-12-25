@@ -516,8 +516,12 @@ too weak. `terminal.py` asks the terminal for its background:
   sees at once when the first question was unknown. One that says nothing at all costs a second.
 - GNU Screen answers the second question first. The colour would come too late and end up in the
   shell, so kt doesn't ask there.
-- Keys that are waiting belong to the shell, so then kt doesn't ask. It doesn't ask from the
-  background either, or while another program uses the terminal.
+- Keys that are waiting belong to the shell, so then kt doesn't ask. Those that arrive during the
+  question go back into the terminal. Many Linux systems forbid that (`TIOCSTI`), and there they are
+  lost.
+- kt doesn't ask from the background either, or while another program uses the terminal. Two kt at
+  once would mix up their answers and could leave the terminal without echo, so the first one locks
+  it.
 
 When `seal` has copied something and nothing is left to fix, a fern grows beside the result for 1.4
 seconds. It ends at any key, and the key still reaches the shell. A file, a small window and

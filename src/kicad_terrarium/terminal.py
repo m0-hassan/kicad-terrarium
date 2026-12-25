@@ -15,34 +15,41 @@ from typing import TextIO
 _BACKGROUND, _KIND = "\x1b]11;?\x1b\\", "\x1b[c"
 _COLOR = re.compile(rb"\]11;rgba?:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)")
 _LAST_ANSWER = re.compile(rb"\x1b\[\?[\d;]*c$")
+_ANSWERS = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\?|$)|\x1b\[\?[\d;]*(?:c|$)")
 _PATIENCE = 1.0
 _NOT_TO_ASK = re.compile(r"(dumb|linux|unknown|[Ee]term.*|screen(\..*)?)?")
 _LIGHT_COLORS = {"7", "9", "10", "11", "12", "13", "14", "15"}
 
 
-def _open_terminal(stream: TextIO) -> int | None:
+def _open_terminal(stream: TextIO | None) -> int | None:
     """The terminal behind a stream, or None if it isn't kt's to use now.
 
-    A job in the background would be stopped, and a terminal that doesn't wait for whole lines
-    is in another program's hands. Opened anew, it never makes kt wait for a key.
+    A job in the background would be stopped, and two kt at once would read each other's answers.
+    So the terminal is locked until it is closed. Opened anew, it never makes kt wait for a key.
+    Its own name matters, because all windows share the file ``/dev/tty`` and its lock.
     """
     try:
-        import termios
+        import fcntl
 
-        if os.tcgetpgrp(stream.fileno()) != os.getpgrp():
+        if stream is None or os.tcgetpgrp(stream.fileno()) != os.getpgrp():
             return None
-        terminal = os.open("/dev/tty", os.O_RDWR | os.O_NONBLOCK)
+        terminal = os.open(os.ttyname(stream.fileno()), os.O_RDWR | os.O_NONBLOCK)
     except (ImportError, OSError, ValueError):
         return None
-    if termios.tcgetattr(terminal)[3] & termios.ICANON:
-        return terminal
-    os.close(terminal)
-    return None
+    try:
+        fcntl.flock(terminal, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(terminal)
+        return None
+    return terminal
 
 
 @contextmanager
-def _single_keys(stream: TextIO) -> Iterator[int | None]:
-    """Let kt see each key at once, without showing it. Gives None where it may not do that."""
+def _single_keys(stream: TextIO | None) -> Iterator[int | None]:
+    """Let kt see each key at once, without showing it. Gives None where it may not do that.
+
+    A terminal that doesn't wait for whole lines is in the hands of another program.
+    """
     terminal = _open_terminal(stream)
     if terminal is None:
         yield None
@@ -51,11 +58,14 @@ def _single_keys(stream: TextIO) -> Iterator[int | None]:
     import tty
 
     before = termios.tcgetattr(terminal)
-    tty.setcbreak(terminal, termios.TCSANOW)
+    free = bool(before[3] & termios.ICANON)
     try:
-        yield terminal
+        if free:
+            tty.setcbreak(terminal, termios.TCSANOW)
+        yield terminal if free else None
     finally:
-        termios.tcsetattr(terminal, termios.TCSANOW, before)
+        if free:
+            termios.tcsetattr(terminal, termios.TCSANOW, before)
         os.close(terminal)
 
 
@@ -74,8 +84,12 @@ def _ask_for_background(terminal: int) -> bytes:
     """What the terminal says about itself, read up to the end of its last answer.
 
     Terminals answer in order, and nearly all of them say what kind they are. So nobody has to
-    wait for one that doesn't know the question about the background.
+    wait for one that doesn't know the question about the background. Keys that somebody types
+    meanwhile go back to the shell, unless the system forbids that.
     """
+    import fcntl
+    import termios
+
     print(_BACKGROUND + _KIND, end="", flush=True)
     answer, until = b"", time.monotonic() + _PATIENCE
     with suppress(OSError):
@@ -83,6 +97,9 @@ def _ask_for_background(terminal: int) -> bytes:
             answer += piece
             if _LAST_ANSWER.search(answer):
                 break
+    with suppress(OSError):
+        for key in _ANSWERS.sub(b"", answer):
+            fcntl.ioctl(terminal, termios.TIOCSTI, bytes([key]))
     return answer
 
 
