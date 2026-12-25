@@ -9,11 +9,10 @@
   A CLI and MCP server that verifies and seals your PCB design in one repository.
 </p>
 
-A KiCad project uses symbols, footprints and 3D models from libraries on *your* computer. `kt` finds
-the ones that other people don't have, copies them into the project, and checks that nothing is
-missing. It also tells you when a symbol, its footprint and the datasheet don't agree. It is for
-everyone who shares KiCad projects: with a team, a client, a manufacturer, or the whole open-source
-hardware community.
+`kt` checks a KiCad project before you share it or order the board. It tells you when a symbol, its
+footprint and the datasheet don't agree, and which symbols, footprints and 3D models are only on
+*your* computer. Those it can copy into the project. It is for everyone who shares KiCad projects:
+with a team, a client, a manufacturer, or the whole open-source hardware community.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/seal-dark.webp">
@@ -39,10 +38,16 @@ kt works on your computer and uploads nothing: no account, no cloud.
 
 ## Why kicad-terrarium?
 
-**KiCad can't warn you.** On your computer all your libraries are there, so KiCad finds everything.
-The next person who opens the project gets the warnings, can't update those parts, and sees a board
-without some of its 3D models. `kt verify` shows you what is missing first. You can then export the
-parts by hand, one editor at a time, or let `kt seal` do it in one step.
+**A wrong footprint costs a new board.** KiCad checks your wiring and your layout, and a part with
+the wrong footprint can pass both. kt compares every symbol with its footprint, on your computer or
+on every push.
+
+**KiCad doesn't warn you on your own computer.** All your libraries are there, so it finds
+everything. The next person who opens the project gets the warnings, can't update those parts, and
+sees a board without some of its 3D models. `kt verify` shows you what is missing first. You can
+then collect the parts [with KiCad's own
+commands](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#what-kicad-can-do-itself),
+or let `kt seal` do it in one step.
 
 **Open-source hardware can work like open-source software.** Find a board, clone it, change it, and
 send the improvement back. That needs every part in the repository, and today a library or a 3D
@@ -62,10 +67,6 @@ half. A large one saved a quarter of the time on both. They found as many mistak
 **Libraries are the boring part.** Nobody designs boards to look for a footprint or repair the path
 of a 3D model. With kt you build your own library of parts that you trust, walk through it in the
 terminal, and get back to the interesting work.
-
-**A wrong footprint costs a new board.** KiCad checks your wiring and your layout, and a part with
-the wrong footprint can pass both. kt compares every symbol with its footprint, on your computer or
-on every push.
 
 **KiCad's libraries change.** New versions rename and remove parts, and 39 of the same 100 projects
 ask for one that is gone. kt tells you which, and [brings it
@@ -152,13 +153,23 @@ stays as it is.
 
 ## Let your AI agent do it
 
+`kt mcp` gives an agent the checks as tools. It needs Python 3.11 or newer. For Claude Code or
+Codex:
+
+```bash
+pipx install --force "kicad-terrarium[mcp]"
+claude mcp add --scope user kicad-terrarium -- kt mcp
+codex mcp add kicad-terrarium -- kt mcp
+```
+
+Then ask in your own words:
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/agent-dark.webp">
   <img src="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/agent-light.webp" alt="Check the board before I order it. The agent calls prepare_audit, reads four datasheets, calls verify and audit, and answers: Don't order it yet, U303 and U304 have the wrong footprint. Fix the op-amps and check again. It changes two footprints, calls audit, and answers: The op-amps are fixed. Lines lead to the two parts on the board.">
 </picture>
 
-This is a real session, shortened. `kt mcp` gives an agent the checks as tools, and they lead it
-through the work:
+This is a real session, shortened. The tools lead the agent through the work:
 
 1. `circuit` shows what every pin leads to. The agent compares that with the datasheets, because kt
    doesn't judge the connections itself.
@@ -169,14 +180,6 @@ through the work:
 
 The notes stay in the project, so every later `kt audit` compares the parts again, with or without
 an agent.
-
-The server needs Python 3.11 or newer. For Claude Code or Codex:
-
-```bash
-pipx install --force "kicad-terrarium[mcp]"
-claude mcp add --scope user kicad-terrarium -- kt mcp
-codex mcp add kicad-terrarium -- kt mcp
-```
 
 [Use kt from an AI agent](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md)
 lists all tools and the settings for other agents. kt itself sends nothing anywhere. Your agent

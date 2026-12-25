@@ -132,8 +132,31 @@ There are simpler ways, and each has a price:
   changes in the original.
 - **One library for everything** looks tidy, but parts of the same name collide, and nobody can see
   where a part came from.
-- **The copies in the schematics and on the board** are enough to open the project anywhere. But
-  nobody can choose such a part again, edit it in a library, or update it.
+- **The copies in the schematics and on the board** are enough to open the project anywhere, and to
+  make the board. But they are in no library, so nobody can choose such a part or update it until
+  somebody exports it.
+
+## What KiCad can do itself
+
+KiCad has three commands for this:
+
+1. **File > Export > Symbols** in the schematic editor writes every used symbol into one library.
+   The schematic can use that library from then on.
+2. **File > Export > Footprints** in the board editor does the same with the footprints.
+3. **Tools > Collect And Embed 3D Models**, new in KiCad 10, puts the 3D models into the board file.
+
+If you have downloaded a board and want to change its parts, the first two are all you need. `seal`
+is for your own project before you publish it. It differs in five ways:
+
+- it does everything in one step, and shows the changes first;
+- it copies only what others don't have. KiCad's own parts stay linked to KiCad's libraries;
+- the copies stay apart by library, so you can see where a part came from;
+- it names each 3D model that it can't find. KiCad embeds the others and doesn't mention it;
+- each 3D model is a file in the project, and its footprint leads there. An exported footprint
+  arrives in your next project without its model. [`kt
+  pluck`](settings.md#what-a-part-brings-along) takes the model along.
+
+Whichever way you choose, `kt verify` tells you whether something is still missing.
 
 ## What `verify` checks
 

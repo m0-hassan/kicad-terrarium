@@ -32,6 +32,10 @@ and `context_servers` in Zed's:
 
 If your agent doesn't find `kt`, write the full path that `which kt` prints.
 
+<p align="center">
+  <img src="connect.webp" width="638" alt="A terminal. One command adds kt to Claude Code. The agent is asked to check a board, finds two op-amps with a wrong footprint, and corrects them. Then kt seal makes the project complete.">
+</p>
+
 ## Check a board and correct it
 
 Ask for it in your own words:
