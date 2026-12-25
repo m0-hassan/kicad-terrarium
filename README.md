@@ -85,6 +85,7 @@ have tried it yet.
 
 ```bash
 pipx install kicad-terrarium
+kt
 ```
 
 ## Check a project
