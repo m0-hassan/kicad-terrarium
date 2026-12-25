@@ -36,6 +36,7 @@ TITLES = {
     "external-path": "paths that leave the project",
     "external-project-table": "library table outside the project",
     "external-simulation-model": "simulation models outside the project",
+    "external-symbol-library": "libraries that are different for others",
     "footprint-changed": "footprints that an update would change",
     "inheritance-cycle": "symbols that extend each other",
     "invalid-board": _UNREADABLE,

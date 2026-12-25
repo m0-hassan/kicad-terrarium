@@ -243,7 +243,8 @@ others new pins. What counts is what a library's name means on other computers (
 - A row of the project travels with the project, so its path decides, not its name.
 - A global row to anywhere else is a library that others don't have, whatever its name is. `verify`
   only reads the project, so everybody gets the same answer from it, and it can't see this. `seal`
-  and `audit` can.
+  and `audit` can. If the library has the name of one of KiCad's own, `audit` compares the parts and
+  is quiet if they are the same, because some people get KiCad's libraries with git.
 
 Which release to compare with depends on the format of the project's sheets, never on the KiCad that
 is installed here. Without KiCad's libraries, as on most CI runners, `audit` compares less and says

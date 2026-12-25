@@ -269,8 +269,26 @@ def test_audit_reports_the_library_that_seal_would_copy(kicad, monkeypatch, plac
         monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
     [finding] = audit_project(kicad.root, Level.PORTABLE).findings
     assert (finding.level, finding.code) == ("error", "external-footprint-library")
-    assert finding.message.endswith(f"it is {mine} here, but others get KiCad's own")
+    assert f"Resistor_SMD is {mine} here, but others get KiCad's own" in finding.message
+    assert finding.message.endswith(f"where {RESISTOR} is different or missing")
     assert _seal(kicad).left_out["footprints"] == []
+    assert _found(audit_project(kicad.root, Level.PORTABLE)) == []
+
+
+@pytest.mark.parametrize("place", ["own library", "changed folder"])
+def test_audit_reports_a_symbol_library_that_hides_kicads_own(kicad, monkeypatch, place):
+    """`verify` can't see it, because it only reads the project."""
+    mine = kicad.library(kicad.machine / "changed/Device.kicad_sym", _symbol("R"))
+    if place == "own library":
+        kicad.table(("Device", mine, ""), where="machine")
+    else:
+        monkeypatch.setenv("KICAD10_SYMBOL_DIR", str(mine.parent))
+    assert verify_project(kicad.root, Level.PORTABLE).ok
+    [finding] = audit_project(kicad.root, Level.PORTABLE).findings
+    assert (finding.level, finding.code) == ("error", "external-symbol-library")
+    assert f"Device is {mine} here, but others get KiCad's own" in finding.message
+    assert finding.message.endswith("where R is different or missing")
+    assert _seal(kicad).left_out["symbols"] == []
     assert _found(audit_project(kicad.root, Level.PORTABLE)) == []
 
 

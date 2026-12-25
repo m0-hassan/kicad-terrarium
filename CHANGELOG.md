@@ -13,6 +13,8 @@ more paths to 3D models.
 - `seal` corrects paths to KiCad's own 3D models that no longer work, such as those from KiCad 7
   with `:KICAD7_3DMODEL_DIR:`.
 - A 3D model whose path names a folder from KiCad's settings as `:NAME:` is found and copied.
+- `audit` notices a symbol library of yours that hides one of KiCad's own, as it did for footprints.
+  It only reports parts that are different there.
 - `verify` notices a board that KiCad can't open and says what is wrong in it, as it did for sheets.
 - With `--color always` a file gets the result of `seal` without the moving fern.
 

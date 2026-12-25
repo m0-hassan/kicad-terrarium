@@ -26,6 +26,7 @@ from kicad_terrarium.core.discover import (
     sheet_files,
 )
 from kicad_terrarium.core.extract import SymbolDefinition, pluck_symbols
+from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fingerprint
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     board_models,
@@ -266,29 +267,71 @@ class _Auditor:
             return None
 
     def _check_containment(self, placements: list[Part]) -> None:
-        used = {item.item.footprint.partition(":")[0] for item in placements}
-        for name in sorted(used & set(self.libraries.libraries)):
+        """Libraries that others don't have, or that hide different ones of KiCad's own here."""
+        used = by_library(item.item.footprint for item in placements)
+        for name in sorted(used.keys() & self.libraries.libraries.keys()):
             library = self.libraries.libraries[name]
-            if self._may_stay_out(name) is not None:
+            if self._may_stay_out(name) is not None or self._folder(name) is not None:
                 continue
-            if self._folder(name) is None:
-                self.outside.add(name)
-                other = self._namesake(name, library)
+            hidden = self._hidden_parts(FOOTPRINTS, library, used[name])
+            if hidden is None:
                 self.note(
                     "external-footprint-library",
-                    f"footprint library {name!r} is not contained in the project{other}",
+                    f"footprint library {name!r} is not contained in the project",
                     library.path,
-                    row="" if other else FOOTPRINTS.stock,
-                    name="" if other else name,
+                    row=FOOTPRINTS.stock,
+                    name=name,
                 )
+            elif hidden:
+                self._note_hidden(FOOTPRINTS, library, hidden)
+            if hidden != []:
+                self.outside.add(name)
+        used = by_library(str(item.symbol_id) for item in self.items)
+        for name in sorted(used.keys() & self.symbols.libraries.keys()):
+            library = self.symbols.libraries[name]
+            if self._kicads_own(SYMBOLS, name) is None:
+                hidden = self._hidden_parts(SYMBOLS, library, used[name])
+                if hidden:
+                    self._note_hidden(SYMBOLS, library, hidden)
 
-    def _namesake(self, name: str, library: ResolvedLibrary) -> str:
-        """What to add when others find KiCad's own library under this name instead."""
+    def _hidden_parts(
+        self, kind: LibraryKind, library: ResolvedLibrary, used: set[str]
+    ) -> list[str] | None:
+        """Used parts that others get in another version, from KiCad's library with this name.
+
+        None if KiCad has no such library. The list is empty for a copy of KiCad's libraries in
+        a folder of the user's own, because the parts in it are the same.
+        """
+        name, stock = library.entry.nickname, self.stock
         if self.level is not Level.PORTABLE or library.entry.scope == "project":
-            return ""
-        if self.stock is None or not self.stock.has_library("footprints", name):
-            return ""
-        return f"; it is {library.path} here, but others get KiCad's own"
+            return None
+        if stock is None or not stock.has_library(kind.stock, name):
+            return None
+        return [
+            part
+            for part in sorted(used, key=number_order)
+            if self._fingerprint(kind, library, part)
+            not in stock.fingerprints(kind.stock, name, part)
+        ]
+
+    def _note_hidden(self, kind: LibraryKind, library: ResolvedLibrary, parts: list[str]) -> None:
+        self.note(
+            f"external-{kind.part}-library",
+            f"the {kind.noun} {library.entry.nickname} is {library.path} here, but others get "
+            f"KiCad's own, where {shortened(parts)} {'is' if len(parts) == 1 else 'are'} different "
+            "or missing",
+            library.path,
+        )
+
+    def _fingerprint(self, kind: LibraryKind, library: ResolvedLibrary, part: str) -> str:
+        """The fingerprint of a part in a library here, or nothing if it can't be read there."""
+        with suppress(OSError, ValueError):
+            if kind is FOOTPRINTS:
+                return footprint_fingerprint(read_utf8(library.path / f"{part}.kicad_mod"))
+            needed, missing = pluck_symbols(self._definitions(library.entry.nickname), {part})
+            if not missing:
+                return symbol_fingerprint(item.block for item in needed.values())
+        return ""
 
     def _check_edited(self) -> None:
         """Parts that others have differently, because somebody changed KiCad's own ones here."""

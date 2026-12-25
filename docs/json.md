@@ -84,12 +84,13 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `edited-kicad-part` | one of KiCad's own parts has other pins or pads here, because somebody changed it in KiCad's library on this computer |
 | `external-board` | the board file is a link that leaves the project |
 | `external-drawing-sheet` | the frame and title block come from a file outside the project |
-| `external-footprint-library` | a footprint library outside the project that others don't have |
+| `external-footprint-library` | a footprint library outside the project that others don't have, or that hides KiCad's own with the same name |
 | `external-library` | a used library that is neither in the project nor in its table |
 | `external-model` | a 3D model outside the project |
 | `external-path` | a path or link that leaves the project |
 | `external-project-table` | the library table is a link that leaves the project |
 | `external-simulation-model` | a part's SPICE model is a file outside the project, or its path has backslashes, which only Windows follows |
+| `external-symbol-library` | a symbol library of yours hides KiCad's own with the same name, so others get other symbols |
 | `footprint-changed` | the footprint has other pads or holes on the board than in its library, so updating it would disconnect a pin or move something |
 | `inheritance-cycle` | symbols that extend each other in a circle |
 | `invalid-board` | a board that KiCad can't open; the message says what is wrong in it |

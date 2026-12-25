@@ -67,6 +67,20 @@ def _draw(workspace, symbol, library="Device", version="20260306"):
     )
 
 
+def test_a_copy_of_kicads_libraries_somewhere_else_is_no_fault(kicad):
+    """Some people get KiCad's libraries with git. What counts is that the parts are the same."""
+    library = kicad.library(kicad.machine / "kicad-symbols/Device.kicad_sym", KICADS)
+    folder = kicad.machine / "kicad-footprints/Resistor_SMD.pretty"
+    module = kicad.footprint(folder, FOOTPRINT, KICADS_PADS)
+    kicad.table(("Device", library, ""), where="machine")
+    kicad.table(("Resistor_SMD", folder, ""), kind="fp", where="machine")
+    assert audit_project(kicad.root).findings == []
+    kicad.library(library, CHANGED)
+    kicad.footprint(folder, module.stem, CHANGED_PADS)
+    codes = [finding.code for finding in audit_project(kicad.root).findings]
+    assert codes[:2] == ["external-footprint-library", "external-symbol-library"]
+
+
 def _place(workspace, *copies, head='(layer "F.Cu") (at 10 20)'):
     """A board on which the footprint has these pads, once for each copy."""
     name = f"Resistor_SMD:{FOOTPRINT}"
