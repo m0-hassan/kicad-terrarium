@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 1.0.0 beta 2 — 24 December 2026
 
 kt is safer with projects from somebody else, can be read well in a light terminal, and repairs
 more paths to 3D models.
