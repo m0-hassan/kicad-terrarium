@@ -27,7 +27,7 @@ def part(reference, symbol_id, value, footprint="Mine:SOT", more="", **fields):
 
 
 def sheet(workspace, symbols, parts):
-    text = f"(kicad_sch (lib_symbols {' '.join(symbols)}) {' '.join(parts)})"
+    text = f"(kicad_sch (version 20250114) (lib_symbols {' '.join(symbols)}) {' '.join(parts)})"
     workspace.root.write_text(text)
     return workspace.root
 
@@ -111,8 +111,8 @@ def test_a_unit_that_somebody_edited_counts_on_any_sheet(workspace):
     edited = symbol("Mine:Edited", 4).replace("Mine:", "")
     unit = part("U1", *chip, '(lib_name "Edited")')
     child = workspace.project / "child.kicad_sch"
-    child.write_text(f"(kicad_sch (lib_symbols {edited}) {unit})")
-    opened = '(sheet (property "Sheetfile" "child.kicad_sch"))'
+    child.write_text(f"(kicad_sch (version 20250114) (lib_symbols {edited}) {unit})")
+    opened = '(sheet (property "Sheetname" "S") (property "Sheetfile" "child.kicad_sch"))'
     root = sheet(workspace, [symbol(chip[0])], [part("U1", *chip), opened])
     [found] = datasheet_worklist(root).candidates
     assert (found.references, found.reasons) == (("U1",), ("changed-symbol",))

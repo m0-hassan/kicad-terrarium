@@ -85,7 +85,7 @@ def _place(workspace, *copies, head='(layer "F.Cu") (at 10 20)'):
     """A board on which the footprint has these pads, once for each copy."""
     name = f"Resistor_SMD:{FOOTPRINT}"
     placed = [f'(footprint "{name}" {head} (property "Reference" "R1") {pads})' for pads in copies]
-    workspace.board.write_text(f"(kicad_pcb {' '.join(placed)})")
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {' '.join(placed)})")
 
 
 def test_a_footprint_that_was_changed_in_kicads_folder_comes_along(kicad):

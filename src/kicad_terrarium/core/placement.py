@@ -30,6 +30,7 @@ from kicad_terrarium.core.sexpr import (
 )
 
 _NM = 1_000_000
+_FIRST_ZONES_MEASURED_FROM_THE_FOOTPRINT = 20260616
 LIBRARY_FIELDS = ("reference", "value", "datasheet", "description")
 OF_THE_PLACEMENT = frozenset(
     "at autoplace_cost180 autoplace_cost90 component_classes locked path placed sheetfile "
@@ -156,7 +157,9 @@ class PlacedFootprint:
     """One footprint of a board, given as its text there, and the edits that undo its placement.
 
     ``turned`` is its angle, and ``flipped`` says that it is on the back. Its zones and points
-    are measured from ``origin``, a place with an angle. Since KiCad 11 that is the footprint.
+    are measured from the board up to KiCad 10, and ``origin`` is where the footprint lies there.
+    Since KiCad 11 they are measured from the footprint itself. The board's version decides that,
+    even if a script has written the place of the footprint in the other way.
     """
 
     def __init__(self, text: str, name: str, board: BoardFacts) -> None:
@@ -164,8 +167,13 @@ class PlacedFootprint:
         self.name = name
         self.board = board
         self.root = parse(text, "footprint", everything=True)
-        self.origin = numbers(self.root.first("at"), 3)
         self.turned = placed_angle(self.root)
+        self.origin = (0.0, 0.0, 0.0)
+        if board.version < _FIRST_ZONES_MEASURED_FROM_THE_FOOTPRINT:
+            transform = self.root.first("transform")
+            place = transform.first("translate") if transform else self.root.first("at")
+            x, y = numbers(place, 2)
+            self.origin = (x, y, self.turned)
         self.flipped = self.root.value_of("layer") == "B.Cu"
         named = self.root.all("constraint", "group")
         self.unwanted = OF_ONE_PART if named else OF_ONE_PART | IDENTIFIERS

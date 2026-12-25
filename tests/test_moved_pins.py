@@ -248,7 +248,7 @@ def _wire(workspace, **nets):
         + ")"
         for part, pads in nets.items()
     )
-    workspace.board.write_text(f"(kicad_pcb {placed})")
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
     return [item.message.partition(" of R ")[0] for item in _found(workspace)]
 
 
@@ -269,7 +269,7 @@ def test_the_warning_is_about_the_sheet_of_a_part_that_loses_a_wire(kicad):
     _draw(kicad, {"Device:R": OLD}, [("R2", "Device:R", "Device:R")])
     kicad.root = root
     _draw(kicad, {"Device:R": OLD}, [("R1", "Device:R", "Device:R")])
-    link = '(sheet (property "Sheetfile" "child.kicad_sch"))'
+    link = '(sheet (property "Sheetname" "S") (property "Sheetfile" "child.kicad_sch"))'
     root.write_text(f"{root.read_text()[:-1]} {link})")
     assert _wire(kicad, R1=("", ""), R2=("A", "B")) == ["R2: pins 1 and 2"]
     [finding] = _found(kicad)

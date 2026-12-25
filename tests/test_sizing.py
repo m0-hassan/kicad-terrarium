@@ -210,7 +210,7 @@ def _part(reference, value, *, footprint="", symbol="Device:R", extra=""):
 
 def test_every_placement_counts_even_before_annotation(workspace):
     workspace.root.write_text(
-        "(kicad_sch (lib_symbols) "
+        "(kicad_sch (version 20250114) (lib_symbols) "
         + _part("R?", "1k")
         + _part("R?", "2k")
         + _part("R?", "3k", footprint="Mine:R")
@@ -232,7 +232,7 @@ def test_fit_shows_the_whole_name_of_a_footprint_with_brackets(workspace, monkey
     rules = {"resistor": "Mine:R_0603[hand]"}
     settings = Config(sizing=rules, fit_profile="custom")
     monkeypatch.setattr("kicad_terrarium.commands.common.load_config", lambda: settings)
-    workspace.root.write_text(f"(kicad_sch (lib_symbols) {_part('R1', '10k')})")
+    workspace.root.write_text(f"(kicad_sch (version 20250114) (lib_symbols) {_part('R1', '10k')})")
     result = CliRunner().invoke(app, ["fit", str(workspace.root), "--dry-run"])
     assert result.exit_code == 0
     assert "1  Mine:R_0603[hand]" in result.stdout

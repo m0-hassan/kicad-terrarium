@@ -15,7 +15,7 @@ SYMBOLS = "${KIPRJMOD}/library/Parts.kicad_sym"
 FOOTPRINTS = "${KIPRJMOD}/library/Parts.pretty"
 MODEL = "${KIPRJMOD}/library/part.step"
 LFS = "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 3\n"
-SHEET = '(sheet (property "Sheetfile" "{}"))'
+SHEET = '(sheet (property "Sheetname" "S") (property "Sheetfile" "{}"))'
 
 
 @pytest.fixture
@@ -27,7 +27,9 @@ def complete(workspace):
     workspace.table(("Parts", SYMBOLS, ""))
     workspace.table(("Parts", FOOTPRINTS, ""), kind="fp")
     workspace.sheet("Parts:R", footprint="Parts:Pad")
-    workspace.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model "{MODEL}")))')
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "{MODEL}")))'
+    )
     assert verify_project(workspace.root).diagnostics == []
     return workspace
 
@@ -194,7 +196,9 @@ def test_a_model_file_without_its_content_is_an_error(complete, content):
 def test_every_way_a_model_can_be_missing_elsewhere(complete, model, code, quotes):
     (complete.project.parent / "project.step").write_text("solid")
     written = quotes.format(model)
-    complete.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model {written})))')
+    complete.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model {written})))'
+    )
     assert _codes(complete) == {code}
 
 
@@ -249,7 +253,9 @@ def test_a_model_is_complete_exactly_when_kicad_finds_it_in_a_clone(complete, mo
     library = complete.project / "library/Parts.pretty"
     (library / "inside.step").write_text("solid")
     if place == "board":
-        complete.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model "{model}")))')
+        complete.board.write_text(
+            f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "{model}")))'
+        )
     else:
         complete.footprint(library, "Pad", f'(model "{model}")')
     assert _codes(complete) == ({code} if code else set())
@@ -261,7 +267,7 @@ def test_a_model_is_complete_exactly_when_kicad_finds_it_in_a_clone(complete, mo
 def test_a_model_beside_a_library_that_others_lack_is_missing(complete, library):
     """KiCad starts from the library's folder, and for them there is none."""
     link = f'(footprint "{library}Pad" (model "../part.step"))'
-    complete.board.write_text(f"(kicad_pcb {link})")
+    complete.board.write_text(f"(kicad_pcb (version 20241229) {link})")
     assert "misplaced-model" in _codes(complete)
 
 
@@ -270,7 +276,9 @@ def test_a_table_can_use_the_projects_own_variables(complete, uri):
     _with_variables(complete)
     complete.table(("Parts", f"{uri}.kicad_sym", ""))
     complete.table(("Parts", f"{uri}.pretty", ""), kind="fp")
-    complete.board.write_text('(kicad_pcb (footprint "Parts:Pad" (model "../part.step")))')
+    complete.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "../part.step")))'
+    )
     assert _codes(complete) == set()
     assert "external-footprint-library" not in {
         item.code for item in audit_project(complete.root).findings
@@ -283,13 +291,17 @@ def test_embedded_models_need_their_data_in_the_file(complete):
     entry = '(embedded_files (file (name "a.step") (type model) {}))'
     link = '(footprint "Parts:Pad" {} (model "kicad-embed://a.step"))'
     named = link.format(entry.format('(checksum "1")'))
-    complete.board.write_text(f"(kicad_pcb {named})")
+    complete.board.write_text(f"(kicad_pcb (version 20241229) {named})")
     assert _codes(complete) == {"unstored-model"}
-    complete.board.write_text(f"(kicad_pcb {named} {entry.format(f'(data |{data}|)')})")
+    complete.board.write_text(
+        f"(kicad_pcb (version 20241229) {named} {entry.format(f'(data |{data}|)')})"
+    )
     assert _codes(complete) == set()
 
 
-MODELLED = '(kicad_pcb (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{}")))'
+MODELLED = (
+    '(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "${{KICAD10_3DMODEL_DIR}}/{}")))'
+)
 
 
 @pytest.mark.parametrize(
@@ -336,7 +348,9 @@ def test_only_the_models_that_kicad_ships_can_stay_in_its_folder(
 def test_the_list_of_models_belongs_to_the_projects_format(complete):
     """KiCad 9 may have saved it last, and nobody has a list for that."""
     text = complete.root.read_text()
-    complete.root.write_text(text.replace("(kicad_sch", '(kicad_sch (generator_version "9.0")', 1))
+    complete.root.write_text(
+        text.replace("(version 20250114)", '(version 20250114) (generator_version "9.0")', 1)
+    )
     complete.board.write_text(MODELLED.format("Resistor_SMD.3dshapes/R_0603_1608Metric.step"))
     assert _codes(complete) == set()
 
@@ -351,18 +365,20 @@ def test_stock_models_are_a_warning_without_a_list_for_this_kicad(complete, monk
 def test_a_part_without_its_symbols_copy_is_an_error(complete, copy):
     """KiCad draws and connects a part by the copy in its sheet, and never by the library."""
     placed = f'(symbol (lib_id "Parts:R") {copy} (property "Reference" "R7"))'
-    complete.root.write_text(f"(kicad_sch (lib_symbols) {placed})")
+    complete.root.write_text(f"(kicad_sch (version 20250114) (lib_symbols) {placed})")
     report = verify_project(complete.root)
     assert [item.code for item in report.diagnostics] == ["missing-cache-symbol"]
     assert "R7" in report.diagnostics[0].message
     name = copy.partition('"')[2].partition('"')[0] or "Parts:R"
-    complete.root.write_text(f'(kicad_sch (lib_symbols (symbol "{name}")) {placed})')
+    complete.root.write_text(
+        f'(kicad_sch (version 20250114) (lib_symbols (symbol "{name}")) {placed})'
+    )
     assert _codes(complete) == set()
 
 
 def test_files_that_kt_does_not_copy_are_a_warning(complete):
     placed = '(symbol (lib_id "Parts:R") (property "Reference" "U1") (property "Sim.Library" "{}"))'
-    sheet = f'(kicad_sch (lib_symbols (symbol "Parts:R")) {placed})'
+    sheet = f'(kicad_sch (version 20250114) (lib_symbols (symbol "Parts:R")) {placed})'
     (complete.project / "opamp.lib").write_text(".model")
     inside = ("opamp.lib", "${KIPRJMOD}/opamp.lib", "kicad-embed://opamp.lib")
     for file in (*inside, "${KICAD10_SYMBOL_DIR}/Simulation_SPICE.sp"):
@@ -384,7 +400,9 @@ def test_a_model_that_only_windows_finds_is_not_called_missing(complete):
 
     def said(written):
         file = placed.format(written.replace("\\", "\\\\"))
-        complete.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:R")) {file})')
+        complete.root.write_text(
+            f'(kicad_sch (version 20250114) (lib_symbols (symbol "Parts:R")) {file})'
+        )
         return [item.message for item in verify_project(complete.root).diagnostics]
 
     assert said("spice/opamp.lib") == []
@@ -422,7 +440,10 @@ def test_a_power_symbol_needs_no_footprint_whatever_its_field_says(
     field = "" if before_kicad_7 else f'(property "Footprint" "{written}")'
     placed = f'(symbol (lib_id "Parts:R") (property "Reference" "NAME"){field})'
     listed = f'(symbol_instances (path "/1" (reference "NAME") (footprint "{written}")))'
-    sheet = f'(kicad_sch (lib_symbols (symbol "Parts:R")) {placed} {listed * before_kicad_7})'
+    sheet = (
+        f'(kicad_sch (version 20250114) (lib_symbols (symbol "Parts:R")) {placed}'
+        f" {listed * before_kicad_7})"
+    )
     complete.root.write_text(sheet.replace("NAME", "#PWR01"))
     assert _codes(complete) == set()
     plan_seal(complete.root).plan.apply()
@@ -432,7 +453,7 @@ def test_a_power_symbol_needs_no_footprint_whatever_its_field_says(
 
 def test_a_note_in_place_of_a_footprint_only_matters_on_the_board(complete):
     placed = '(symbol (lib_id "Parts:R") (on_board {}) {} (property "Reference" "H1"))'
-    sheet = f'(kicad_sch (lib_symbols (symbol "Parts:R")) {placed})'
+    sheet = f'(kicad_sch (version 20250114) (lib_symbols (symbol "Parts:R")) {placed})'
     field = '(property "Footprint" "N/A")'
     complete.root.write_text(sheet.format("no", field))
     assert _codes(complete) == set()
@@ -497,18 +518,20 @@ OVERRIDES = {
 @pytest.mark.parametrize("where", sorted(OVERRIDES))
 def test_footprints_given_only_to_an_instance_or_a_variant_count(complete, where):
     symbol = f'(symbol (lib_id "Parts:R") {OVERRIDES[where]})'
-    complete.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:R")) {symbol})')
+    complete.root.write_text(
+        f'(kicad_sch (version 20250114) (lib_symbols (symbol "Parts:R")) {symbol})'
+    )
     assert _codes(complete) == {"external-library"}
 
 
 def test_forms_without_quotes_are_not_skipped(complete):
     complete.root.write_text(
-        "(kicad_sch (lib_symbols (symbol Elsewhere:R))"
+        "(kicad_sch (version 20250114) (lib_symbols (symbol Elsewhere:R))"
         " (symbol (lib_id Elsewhere:R) (property Footprint Parts:Pad)))"
     )
     assert _codes(complete) == {"external-library"}
     complete.sheet("Parts:R")
-    complete.board.write_text("(kicad_pcb (module Elsewhere:Pad))")
+    complete.board.write_text("(kicad_pcb (version 20241229) (module Elsewhere:Pad))")
     assert _codes(complete) == {"external-library"}
 
 

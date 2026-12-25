@@ -14,7 +14,7 @@ def _part(workspace, *, cache, placed="Parts:R", extra="", body='(pad "1" smd) (
         for name, numbers in cache.items()
     )
     workspace.root.write_text(
-        f'(kicad_sch (lib_symbols {pins}) (symbol (lib_id "{placed}") {extra}'
+        f'(kicad_sch (version 20250114) (lib_symbols {pins}) (symbol (lib_id "{placed}") {extra}'
         ' (property "Reference" "R1") (property "Footprint" "Parts:Pad")))'
     )
 
@@ -43,7 +43,9 @@ def test_a_second_pole_that_nobody_placed_needs_no_pads(workspace, reference, un
         ' (property "Footprint" "Parts:Pad"))'
         for unit in units
     )
-    workspace.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:S" {drawn})) {placed})')
+    workspace.root.write_text(
+        f'(kicad_sch (version 20250114) (lib_symbols (symbol "Parts:S" {drawn})) {placed})'
+    )
     assert _codes(workspace) == expected
 
 
@@ -143,7 +145,12 @@ def test_empty_sheets_and_those_of_other_projects_are_not_forgotten(workspace):
     _loose(workspace, "_autosave-power", "Device:R")
     _loose(workspace, "empty")
     for name in ("panel/panel", "lamps"):
-        _loose(workspace, name, "Device:R", extra='(sheet (property "Sheetfile" "led.kicad_sch"))')
+        _loose(
+            workspace,
+            name,
+            "Device:R",
+            extra='(sheet (property "Sheetname" "S") (property "Sheetfile" "led.kicad_sch"))',
+        )
         (workspace.project / f"{name}.kicad_pro").write_text("{}")
     _loose(workspace, "led", "Device:LED")
     (workspace.project / "only-a-board.kicad_pro").write_text("{}")
@@ -294,7 +301,7 @@ def _parts_that_ask(workspace, *wanted):
         ' (property "Footprint" "Parts:Pad"))'
         for number, name in enumerate(names, 1)
     )
-    workspace.root.write_text(f"(kicad_sch (lib_symbols {stored}) {placed})")
+    workspace.root.write_text(f"(kicad_sch (version 20250114) (lib_symbols {stored}) {placed})")
 
 
 def test_default_footprints_that_stay_behind_are_one_finding_for_each_library(workspace):

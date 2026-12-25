@@ -48,7 +48,7 @@ from kicad_terrarium.core.footprints import (
     read_board,
     read_footprint,
 )
-from kicad_terrarium.core.formats import BOARD_VERSIONS, library_version_for
+from kicad_terrarium.core.formats import BOARD_VERSIONS, check_part, library_version_for
 from kicad_terrarium.core.matching import number_order, shortened
 from kicad_terrarium.core.measures import NUMBER
 from kicad_terrarium.core.models import PlacedSymbol
@@ -65,11 +65,18 @@ from kicad_terrarium.core.placement import (
     board_facts,
     one_level_out,
 )
-from kicad_terrarium.core.sexpr import Node, apply_replacements, parse, simple_forms
+from kicad_terrarium.core.sexpr import (
+    Node,
+    SExprError,
+    apply_replacements,
+    parse,
+    simple_forms,
+)
 
 _FORMAT_OF_KICAD_6 = 20211014
 _STYLES = ("body_style", "convert")
 _WITH_IDENTIFIERS = IDENTIFIERS | {"id", "members"}
+_NOT_TURNED = "(angle 0.0)"
 _SIMPLE_FORMS_OF_ONE_PART = re.compile(simple_forms(*sorted(OF_ONE_PART | IDENTIFIERS)))
 _PLACE = re.compile(r"\(at\s+[^\s()]+\s+[^\s()]+\s*(?P<angle>[^()]*)\)")
 _EXPORT = (
@@ -265,7 +272,8 @@ def _letters(unit: int) -> str:
 def _plain(form: Node, *, upright: bool = False) -> str:
     """A form without identifiers and rounding errors, to compare copies of one footprint.
 
-    KiCad turns a text around to keep it readable, which ``upright`` ignores.
+    An angle of 0 can also be left out. KiCad turns a text around to keep it readable, which
+    ``upright`` ignores.
     """
     words = [
         repr(round(float(word.text), 4) + 0.0)
@@ -273,12 +281,14 @@ def _plain(form: Node, *, upright: bool = False) -> str:
         else word.text
         for word in form.words
     ]
-    if form.head == "layers":
+    if form.head in {"chamfer", "layers"}:
         words.sort()
-    if upright and form.head == "at" and len(words) > 2 and NUMBER.fullmatch(words[2]):
-        words[2] = repr(float(words[2]) % 180)
+    if form.head == "at" and len(words) > 2 and NUMBER.fullmatch(words[2]):
+        angle = float(words[2]) % (180 if upright else 360)
+        words[2:3] = [repr(angle)] if angle else []
     kept = (child for child in form.children if child.head not in _WITH_IDENTIFIERS)
-    return f"({' '.join([form.head, *words, *(_plain(item, upright=upright) for item in kept)])})"
+    parts = (_plain(item, upright=upright) for item in kept)
+    return f"({' '.join([form.head, *words, *(part for part in parts if part != _NOT_TURNED)])})"
 
 
 @dataclass(frozen=True)
@@ -370,9 +380,8 @@ class FootprintCopies:
         The footprint's own angle has to be the same too, because those of its pads include it.
         """
         attributes: list[str] = []
-        drawn: list[str] = []
         texts: list[str] = []
-        start = footprint.words[0].end
+        others: list[Node] = []
         for form in footprint.children:
             if form.head == "attr":
                 words = (word.text for word in form.words)
@@ -381,25 +390,44 @@ class FootprintCopies:
                 texts.append(self._without_value(form))
             elif form.head not in OF_THE_PLACEMENT:
                 continue
-            drawn.append(self.board[start : form.start])
-            start = form.end
-        drawn.append(self.board[start : footprint.end])
-        look = self._without_place(footprint, _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(drawn)))
-        look = " ".join([*attributes, look])
+            others.append(form)
+        look = " ".join([*attributes, self._without(others, footprint, footprint.words[0].end)])
         return look, _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(texts))
 
-    def _without_place(self, footprint: Node, text: str) -> str:
-        """The text of a footprint without its place on the board, but with its angle.
+    def _place(self, footprint: Node) -> tuple[int, int, str]:
+        """Where the text says how a footprint lies on the board, and the same at 0, 0.
 
-        Up to KiCad 10 the place is the first one in the text, and isn't in this tree. KiCad 11
-        has a ``transform`` form, which the text doesn't have any more.
+        KiCad 11 has a ``transform`` form for it. Up to KiCad 10 it is ``at``, which isn't in
+        this tree, so it can only be between the forms that are. Without it, nothing is turned.
         """
         transform = footprint.first("transform")
-        if transform is None:
-            return _PLACE.sub(r"(at 0 0 \g<angle>)", text, count=1)
-        turned = (form for form in transform.children if form.head != "translate")
-        kept = " ".join(self.board[form.start : form.end] for form in turned)
-        return f"{text[:-1]} (transform {kept}))"
+        if transform is not None:
+            kept = [form for form in transform.children if form.head != "translate"]
+            turned = " ".join(self.board[form.start : form.end] for form in kept)
+            return transform.start, transform.end, f"(transform {turned})"
+        start = footprint.start
+        for form in footprint.children:
+            if (found := _PLACE.search(self.board, start, form.start)) is not None:
+                break
+            start = form.end
+        else:
+            found = _PLACE.search(self.board, start, footprint.end)
+        if found is None:
+            return start, start, ""
+        return found.start(), found.end(), f"(at 0 0 {found['angle']})"
+
+    def _without(self, forms: Iterable[Node], footprint: Node, start: int) -> str:
+        """The text of a footprint from ``start`` on, without some of its forms and its place.
+
+        Its angle stays, at the end.
+        """
+        first, last, turned = self._place(footprint)
+        kept: list[str] = []
+        for begin, end in sorted([(first, last), *((form.start, form.end) for form in forms)]):
+            kept.append(self.board[start:begin])
+            start = end
+        kept.append(self.board[start : footprint.end - 1])
+        return f"{_SIMPLE_FORMS_OF_ONE_PART.sub('', ''.join(kept))} {turned})"
 
     def _without_value(self, item: Node) -> str:
         """A text, or a field without what this part has in it. The user's own fields are out."""
@@ -410,14 +438,8 @@ class FootprintCopies:
 
     def _only_pads(self, footprint: Node) -> str:
         """A placement without its drawing and its place, the same for all with the same pads."""
-        kept: list[str] = []
-        start = footprint.start
-        for form in footprint.children:
-            if form.head != "pad":
-                kept.append(self.board[start : form.start])
-                start = form.end
-        kept.append(self.board[start : footprint.end])
-        return self._without_place(footprint, _SIMPLE_FORMS_OF_ONE_PART.sub("", "".join(kept)))
+        others = (form for form in footprint.children if form.head != "pad")
+        return self._without(others, footprint, footprint.start)
 
     def _twins(self, name: str, placements: Iterable[Node]) -> Iterator[_Twins]:
         """The placements in groups that look alike, whatever texts they have."""
@@ -462,7 +484,7 @@ class FootprintCopies:
         found: dict[Drift, list[str]] = {}
         for text, references in alike.items():
             if placed_fingerprint(text) != same:
-                with suppress(RecoveryError, PlacementError):
+                with suppress(RecoveryError, PlacementError, SExprError):
                     pads = PlacedFootprint(text, "", self._facts).library_part()
                     if drift := compare_versions(pads, library):
                         found.setdefault(drift, []).extend(references)
@@ -501,6 +523,17 @@ class FootprintCopies:
         ``footprints`` are its IDs. Of the version that most placements have, one that lies on
         the front and isn't turned is the closest to the original.
         """
+        try:
+            part = self._usual_part(name, footprints)
+            if part is not None:
+                check_part(part)
+        except SExprError as error:
+            raise RecoveryError(
+                f"the board's copy has a mistake: {error}. 'kt verify' says in which line it is"
+            ) from error
+        return part
+
+    def _usual_part(self, name: str, footprints: Collection[str]) -> str | None:
         twins = self._twins(name, self._copies(footprints))
         copies: list[_BoardCopy] = []
         problems: list[PlacementError] = []

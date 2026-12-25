@@ -18,6 +18,7 @@ come first in this order. ``{2}`` says how many there have to be, and ``{2+}`` h
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -34,9 +35,14 @@ _PIN_SHAPE = (
     "line|inverted|clock|inverted_clock|input_low|clock_low|output_low|edge_clock_high|non_logic"
 )
 _LABEL = "input|output|bidirectional|tri_state|passive"
+_SHAPE = f"{_LABEL}|dot|round|diamond|rectangle"
 _PAGES = "a5|a4|a3|a2|a1|a0|a|b|c|d|e|gerber|user|usletter|uslegal|usledger"
 _HATCHED = "hatch|reverse_hatch|cross_hatch"
 _NEW = "locked:yes|no custom_property:S,S"
+_TEXT_ON_A_SHEET = (
+    "at:N,N,N effects uuid:S fields_autoplaced:yes|no? exclude_from_sim:yes|no "
+    "locked:yes|no custom_property:S,S"
+)
 _ENDINGS = "start_shape:line_ending end_shape:line_ending"
 _FLAGS = "exclude_from_sim:yes|no in_bom:yes|no on_board:yes|no in_pos_files:yes|no dnp:yes|no"
 _DRAWN = (
@@ -47,18 +53,18 @@ _SHARED = """
 stroke | width:N type:solid|dash|dot|dash_dot|dash_dot_dot|default color:N,N,N,N
 font bold|italic* | face:S size:N,N thickness:N line_spacing:N bold:yes|no? italic:yes|no?
     color:N,N,N,N
-title_block | title:T date:T rev:T company:T comment:N,T
+title_block | title:T date:T rev:T company:T comment:1|2|3|4|5|6|7|8|9,T
 line_ending arrow|circle|square|arrow_open|none | length:N width:N stroke
 """
 
 _SYMBOLS_AND_SHEETS = f"""
 {_SHARED}
 kicad_symbol_lib | version:T generator:S host:S,T? generator_version:T symbol
-kicad_sch | version:T generator:S host:S,T? generator_version:T uuid:S page:... title_block
+kicad_sch | <version:T generator:S host:S,T? generator_version:T uuid:S page:... title_block
     paper:{_PAGES}~,N?,N?,portrait? lib_symbols symbol:placed_symbol image sheet junction
     no_connect bus_entry polyline:drawn_line bus:wire wire arc circle rectangle bezier ellipse
-    ellipse_arc:ellipse rule_area netclass_flag:label text:label label global_label:label
-    hierarchical_label:label directive_label:label net_chain:... text_box:text_box table
+    ellipse_arc:ellipse rule_area netclass_flag:flag text:sheet_text label global_label:shaped_label
+    hierarchical_label:shaped_label directive_label:flag net_chain:... text_box:text_box table
     group:... sheet_instances:instances_of_all symbol_instances:instances_of_all
     bus_alias embedded_fonts:yes|no embedded_files:...
 lib_symbols | symbol
@@ -105,16 +111,18 @@ field | name:S value:S
 image | at:N,N scale:N uuid:S data:S* rotate:... opacity:... {_NEW}
 sheet | at:N,N size:N,N {_FLAGS} fields_autoplaced:yes|no? stroke fill uuid:S property
     pin:sheet_pin instances {_NEW}
-sheet_pin E {_LABEL} | at:N,N,A effects uuid:S custom_property:S,S
+sheet_pin S {_LABEL} | at:N,N,A effects uuid:S custom_property:S,S
 junction | at:N,N diameter:N color:N,N,N,N uuid:S {_NEW}
 no_connect | at:N,N uuid:S {_NEW}
 bus_entry | at:N,N size:N,N stroke uuid:S {_NEW}
 wire | pts:line stroke uuid:S {_ENDINGS} {_NEW}
 line | xy{{2}}:N,N
 rule_area | polyline {_FLAGS} instances:... {_NEW}
-label S | at:N,N,N shape:{_LABEL}|dot|round|diamond|rectangle length:N effects iref:N,N uuid:S
-    fields_autoplaced:yes|no? exclude_from_sim:yes|no property {_NEW}
-table | column_count:N column_widths:N* row_heights:N* cells border separators uuid:S {_NEW}
+sheet_text S | {_TEXT_ON_A_SHEET}
+label S | {_TEXT_ON_A_SHEET} property
+shaped_label S | {_TEXT_ON_A_SHEET} property shape:{_SHAPE} iref:N,N
+flag S | {_TEXT_ON_A_SHEET} property shape:{_SHAPE} length:N
+table | column_count:N column_widths:T* row_heights:T* cells border separators uuid:S {_NEW}
 cells | table_cell:text_box
 border | external:yes|no header:yes|no stroke
 separators | rows:yes|no cols:yes|no stroke
@@ -125,7 +133,7 @@ _FLAG = "yes|no|true|false?"
 _IDS = "uuid:T tstamp:T"
 _CORNERS = "top_left|top_right|bottom_left|bottom_right"
 _LINE = (
-    "angle:N layer:T layers:... solder_mask_margin:N width:N radius:N stroke status:T net:T,T? "
+    "angle:N layer:T layers:... solder_mask_margin:N width:N radius:N stroke status:T net:T "
     f"fill:yes|no|solid|none|{_HATCHED}* locked:{_FLAG} {_IDS} {_ENDINGS} custom_property:S,S"
 )
 _TEXT = (
@@ -139,7 +147,7 @@ _MARGINS = (
     "solder_paste_margin_ratio:N clearance:N"
 )
 _ALLOWED = "allowed|not_allowed"
-_TRACK = f"width:N layer:T layers:... solder_mask_margin:N net:T,T? status:T locked:{_FLAG} {_IDS}"
+_TRACK = f"width:N layer:T layers:... solder_mask_margin:N net:T status:T locked:{_FLAG} {_IDS}"
 _MEASURES = " ".join(
     f"{name}:N"
     for name in (
@@ -164,8 +172,8 @@ _PLOT_SWITCHES = " ".join(
 
 _FOOTPRINTS_AND_BOARDS = f"""
 {_SHARED}
-kicad_footprint_lib | version:T generator:S generator_version:T footprint module:footprint
-footprint T locked|placed* | version:T generator:S generator_version:T locked:{_FLAG}
+kicad_footprint_lib | version:T generator:S generator_version:S footprint module:footprint
+footprint T locked|placed* | version:T generator:S generator_version:S locked:{_FLAG}
     placed:{_FLAG} layer:T stackup:... tedit:T {_IDS} at:N,N,N? transform descr:T tags:T height:N
     property path:T sheetname:S sheetfile:S units:... autoplace_cost90:N autoplace_cost180:N
     private_layers:... net_tie_pad_groups:... duplicate_pad_numbers_are_jumpers:yes|no
@@ -197,7 +205,7 @@ box locked? T | locked:{_FLAG} start:N,N end:N,N pts:outline angle:N stroke bord
     custom_property:S,S
 pad T thru_hole|smd|connect|np_thru_hole|non_component circle|rect|oval|trapezoid|roundrect|custom
     locked* | size:N,N at:N,N,N? rect_delta:N,N drill backdrill:... tertiary_drill:...
-    layers:... net:T,T? pinfunction:T pintype:T die_length:N die_delay:N {_MARGINS} teardrops
+    layers:... net:N?,S pinfunction:T pintype:T die_length:N die_delay:N {_MARGINS} teardrops
     {_THERMAL} thermal_bridge_width:N thermal_bridge_angle:N roundrect_rratio:N chamfer_ratio:N
     chamfer:{_CORNERS}* property:T* options:pad_options padstack:... primitives
     remove_unused_layers:{_FLAG} keep_end_layers:{
@@ -205,7 +213,7 @@ pad T thru_hole|smd|connect|np_thru_hole|non_component circle|rect|oval|trapezoi
 } tenting:... zone_layer_connections:... locked:{_FLAG} {_IDS}
     front_post_machining:... back_post_machining:... sim_electrical_type:source|sink
     custom_property:S,S
-drill oval? N* oval? | offset:N,N
+drill oval? N* oval? N* | offset:N,N
 teardrops enabled|allow_two_segments|prefer_zone_connections|curved_edges* | enabled:{_FLAG}
     allow_two_segments:{_FLAG} prefer_zone_connections:{_FLAG}
     best_length_ratio:N max_length:N best_width_ratio:N max_width:N curve_points:N
@@ -216,7 +224,7 @@ primitives | gr_arc:arc_shape gr_line:line_shape gr_circle:circle_shape gr_rect:
 model T? hide? | {_MODEL_PLACE} hide:{_FLAG} opacity:N type:T overall_height:N
     body_pcb_gap:N layer:T material:... color:... uuid:T
 three | xyz{{1}}:N,N,N
-zone locked? | net:T,T? net_name:T layer:T layers:... property:... {_IDS} hatch:none|edge|full,N
+zone locked? | net:T net_name:T layer:T layers:... property:... {_IDS} hatch:none|edge|full,N
     priority:N connect_pads min_thickness:N filled_areas_thickness:yes|no fill:zone_fill
     placement:... keepout polygon filled_polygon:... fill_segments:... name:T attr:...
     locked:yes|no custom_property:S,S
@@ -241,7 +249,7 @@ dimension_style keep_text_aligned* | thickness:N arrow_direction:inward|outward 
     _FLAG
 } text_frame:N
 point | at:N,N size:N layer:T uuid:T custom_property:S,S
-kicad_pcb | version:T host:... generator:S generator_version:T general:board_facts page:...
+kicad_pcb | <version:T host:... generator:S generator_version:S general:board_facts page:...
     paper:{_PAGES}~,N?,N?,portrait? title_block layers:board_layers setup property:...
     variants:... net:N,T net_chains:...
     net_class:... gr_arc:arc_shape gr_curve:curve_shape gr_line:line_shape gr_poly:curve_shape
@@ -260,7 +268,7 @@ pcbplotparams | {_PLOT_SWITCHES} gerberprecision:N dashed_line_dash_ratio:N
     dashed_line_gap_ratio:N svgprecision:N pngdpi:N mode:N hpglpennumber:N hpglpenspeed:N
     hpglpenoverlay:N outputformat:N drillshape:N scaleselection:N outputdirectory:T *:...
 segment locked? | start:N,N mid:N,N end:N,N {_TRACK} custom_property:S,S
-via locked? blind|buried|micro? | at:N,N size:N drill:N {_TRACK} remove_unused_layers:{_FLAG}
+via locked|blind|buried|micro* | at:N,N size:N drill:N {_TRACK} remove_unused_layers:{_FLAG}
     keep_end_layers:{_FLAG} start_end_only:{_FLAG} zone_layer_connections:... padstack:...
     teardrops tenting:... covering:... plugging:... filling:... capping:... free:{_FLAG}
     backdrill:... tertiary_drill:... front_post_machining:... back_post_machining:...
@@ -269,10 +277,14 @@ via locked? blind|buried|micro? | at:N,N size:N drill:N {_TRACK} remove_unused_l
 
 
 _LAST_ARC_WITH_AN_ANGLE = 20210925
+_ARC = "arc_shape locked? | <start:N,N <mid:N,N <end:N,N angle:N"
 _FOOTPRINTS_AND_BOARDS_BEFORE_KICAD_6 = _FOOTPRINTS_AND_BOARDS.replace(
-    "arc_shape locked? | <start:N,N <mid:N,N <end:N,N angle:N",
-    "arc_shape locked? | <start:N,N <end:N,N <angle:N",
+    _ARC, "arc_shape locked? | <start:N,N <end:N,N <angle:N"
 )
+_OLD_BOARDS_WITH_NEW_FOOTPRINTS = _FOOTPRINTS_AND_BOARDS.replace(_ARC, _ARC.replace("<", ""))
+
+
+_LONGEST_WORD = 60
 
 
 @dataclass(frozen=True)
@@ -296,7 +308,11 @@ class _Rule:
 
 
 def _is_number(word: Word) -> bool:
-    return not word.quoted and NUMBER.fullmatch(word.text) is not None
+    return (
+        not word.quoted
+        and NUMBER.fullmatch(word.text) is not None
+        and math.isfinite(float(word.text))
+    )
 
 
 def _is_right_angle(word: Word) -> bool:
@@ -330,7 +346,7 @@ def _is_name(choices: frozenset[str], word: Word) -> bool:
 _KINDS: dict[str, tuple[Callable[[Word], bool], str]] = {
     "N": (_is_number, "a number"),
     "A": (_is_right_angle, "0, 90, 180 or 270"),
-    "S": (_is_text, "a text"),
+    "S": (_is_text, "a text in quotes"),
     "E": (_is_filled_text, "a text that isn't empty"),
     "T": (_is_anything, "a text"),
     "Q": (_is_quoted, "a text in quotes"),
@@ -394,35 +410,50 @@ def _wrong_word(words: list[Word], slots: tuple[_Slot, ...]) -> tuple[int, str] 
     return (place, wanted) if place < last else None
 
 
+def _short(text: str) -> str:
+    return text if len(text) <= _LONGEST_WORD else text[: _LONGEST_WORD - 3] + "..."
+
+
 def _start_of(form: Node) -> str:
     """The first words of a form, to find it again."""
-    words = [f'"{word.text}"' if word.quoted else word.text for word in form.words[:2]]
+    texts = [(_short(word.text), word.quoted) for word in form.words[:2]]
+    words = [f'"{text}"' if quoted else text for text, quoted in texts]
     more = ["..."] if form.words[2:] or form.children else []
     return f"({' '.join([form.head, *words, *more])})"
 
 
-def _mistake(form: Node, rule: _Rule, complete: bool) -> tuple[Node, str] | None:
-    """Where the first mistake in a form is, and what it is."""
-    found = _wrong_word(form.words, rule.slots or ())
+def _only_quotes_are_wrong(words: list[Word], place: int, slots: tuple[_Slot, ...]) -> bool:
+    turned = words[place]._replace(quoted=not words[place].quoted)
+    found = _wrong_word([*words[:place], turned, *words[place + 1 :]], slots)
+    return found is None or found[0] > place
+
+
+def _mistake(form: Node, rule: _Rule, complete: bool) -> tuple[int, str] | None:
+    """The place in the text of the first mistake in a form, and what it is."""
+    slots = rule.slots or ()
+    found = _wrong_word(form.words, slots)
     if found is not None:
         place, wanted = found
         if place == len(form.words):
-            return form, f"{_start_of(form)}, where {wanted} is missing"
-        wrong = f"{form.words[place].text!r} in {_start_of(form)}"
-        return form, f"{wrong}, where it expects {wanted}" if wanted else wrong
+            return form.start, f"{_start_of(form)}, where {wanted} is missing"
+        word = form.words[place]
+        if wanted and _only_quotes_are_wrong(form.words, place, slots):
+            wanted = f"{_short(word.text)} {'without' if word.quoted else 'in'} quotes"
+        wrong = f"{_short(word.text)!r} in {_start_of(form)}"
+        return word.start, f"{wrong}, where it expects {wanted}" if wanted else wrong
     for child in form.children:
         if child.head not in rule.forms and "*" not in rule.forms:
-            return child, f"the ({child.head} ...) form in {_start_of(form)}"
+            return child.start, f"the ({_short(child.head)} ...) form in {_start_of(form)}"
     for place, head in enumerate(rule.first):
         if len(form.children) <= place or form.children[place].head != head:
             order = " and ".join(f"({name} ...)" for name in rule.first)
-            return form, f"{_start_of(form)}, which has to start with {order}"
+            return form.start, f"{_start_of(form)}, which has to start with {order}"
     for head, count in rule.counts.items():
         there, needed = len(form.all(head)), int(count.rstrip("+"))
         enough = there >= needed if count.endswith("+") else there == needed
         if not enough and (complete or head not in UNREAD):
             forms = "form" if count == "1" else "forms"
-            return form, f"{_start_of(form)}, which needs {count} ({head} ...) {forms}"
+            return form.start, f"{_start_of(form)}, which needs {count} ({head} ...) {forms}"
     return None
 
 
@@ -437,10 +468,12 @@ def first_mistake(
     """
     if root.head in {"kicad_symbol_lib", "symbol", "kicad_sch"}:
         rules = _rules(_SYMBOLS_AND_SHEETS)
-    elif version <= _LAST_ARC_WITH_AN_ANGLE:
-        rules = _rules(_FOOTPRINTS_AND_BOARDS_BEFORE_KICAD_6)
-    else:
+    elif version > _LAST_ARC_WITH_AN_ANGLE:
         rules = _rules(_FOOTPRINTS_AND_BOARDS)
+    elif any(footprint.first("version") for footprint in root.all("footprint", "module")):
+        rules = _rules(_OLD_BOARDS_WITH_NEW_FOOTPRINTS)
+    else:
+        rules = _rules(_FOOTPRINTS_AND_BOARDS_BEFORE_KICAD_6)
     pending = [(root, rules["footprint" if root.head == "module" else root.head])]
     while pending:
         form, rule = pending.pop()
@@ -448,7 +481,7 @@ def first_mistake(
             continue
         found = _mistake(form, rule, complete)
         if found is not None:
-            return found[0].start, found[1]
+            return found
         for child in reversed(form.children):
             if opened is None or child.head in opened:
                 pending.append((child, rule.forms.get(child.head) or rule.forms["*"]))

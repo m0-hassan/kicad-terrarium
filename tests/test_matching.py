@@ -70,11 +70,12 @@ class Board:
             f'(footprint "Parts:{name}" (property "Reference" "{reference}") {body(places)})'
             for reference, name, places in parts
         )
-        self.workspace.board.write_text(f"(kicad_pcb {drawn})")
+        self.workspace.board.write_text(f"(kicad_pcb (version 20241229) {drawn})")
 
     def audit(self):
         self.workspace.root.write_text(
-            f"(kicad_sch (lib_symbols {' '.join(self.symbols.values())}) {' '.join(self.placed)})"
+            f"(kicad_sch (version 20250114) (lib_symbols {' '.join(self.symbols.values())})"
+            f" {' '.join(self.placed)})"
         )
         return audit_project(self.workspace.root)
 
@@ -102,7 +103,7 @@ def test_pad_names_reads_new_and_old_formats_and_drops_unnamed():
 
 
 def test_a_part_on_a_panel_has_the_pads_that_every_copy_has():
-    copies = """(kicad_pcb
+    copies = """(kicad_pcb (version 20241229)
         (footprint "Parts:USB" (property "Reference" "J1") (pad "1" smd) (pad "S1" smd))
         (footprint "Parts:USB" (property "REFERENCE" "J1") (pad "1" smd))
         (footprint "Parts:USB" (fp_text reference "J2" (at 0 0)) (pad "1" smd) (pad "SH" smd))
@@ -121,7 +122,7 @@ def test_a_loose_copy_beside_the_part_does_not_count():
     linked = '(footprint "Parts:R" (property "Reference" "R3") (path "/1") (pad "1" smd))'
     loose = '(footprint "Parts:R" (property "Reference" "R3"))'
     for copies, pads in ((loose + linked, {"1"}), (loose + loose, set())):
-        [placed] = placed_parts(read_board(f"(kicad_pcb {copies})")).values()
+        [placed] = placed_parts(read_board(f"(kicad_pcb (version 20241229) {copies})")).values()
         assert shared_pads(placed) == pads
 
 
@@ -238,7 +239,8 @@ def test_a_pad_that_only_the_board_or_only_the_library_has_is_explained(board):
     folder = board.workspace.project / "library/Parts.pretty"
     board.workspace.footprint(folder, "Socket", body(new))
     board.make(("J1", "Socket", OLD))
-    [finding] = board.audit().findings
+    [finding, changed] = board.audit().findings
+    assert changed.code == "footprint-changed"
     assert finding.message == (
         "J1: pin S2 of USB has no pad on the board's copy of Parts:Socket, but the library's "
         "version has it; update the footprint on the board"

@@ -532,7 +532,7 @@ def test_pins_that_kicads_netlist_leaves_out_are_named(show):
 
 
 def test_a_sheet_inside_another_project_is_only_a_part_of_it(show, tmp_path):
-    link = '(sheet (property "Sheetfile" "board.kicad_sch"))'
+    link = '(sheet (property "Sheetname" "S") (property "Sheetfile" "board.kicad_sch"))'
     (tmp_path / "main.kicad_sch").write_text(f"(kicad_sch (version 20250114) (lib_symbols) {link})")
     (tmp_path / "main.kicad_pro").write_text("{}")
     report = show(_chip({"1": "A"}))

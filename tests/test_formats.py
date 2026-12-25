@@ -8,8 +8,8 @@ from kicad_terrarium.core.formats import (
     BOARD_VERSIONS,
     changed_reading,
     check_board,
+    check_part,
     check_sheet,
-    check_symbol,
     check_symbols,
     kicad_needed,
     library_version_for,
@@ -19,6 +19,7 @@ from kicad_terrarium.core.formats import (
 from kicad_terrarium.core.grammar import (
     _FOOTPRINTS_AND_BOARDS,
     _FOOTPRINTS_AND_BOARDS_BEFORE_KICAD_6,
+    _OLD_BOARDS_WITH_NEW_FOOTPRINTS,
     _SYMBOLS_AND_SHEETS,
     _rules,
 )
@@ -78,15 +79,15 @@ UNREADABLE_VALUES = {
     UNIT.format("(pin input line (length long))"): "'long' in (length long), where it expects a n",
     UNIT.format(
         '(pin input line (length "2"))'
-    ): "'2' in (length \"2\"), where it expects a number",
-    UNIT.format("(pin input line (number 1))"): "'1' in (number 1), where it expects a text",
+    ): "'2' in (length \"2\"), where it expects 2 without quotes",
+    UNIT.format("(pin input line (number 1))"): "'1' in (number 1), where it expects 1 in quotes",
     UNIT.format("(pin input line (offset 1))"): "the (offset ...) form in (pin input line ...)",
     UNIT.format("(circle (center 0 0 0) (radius 1))"): "'0' in (center 0 0 ...)",
     UNIT.format(
         "(rectangle (fill (type solid)))"
     ): "'solid' in (type solid), where it expects none",
     UNIT.format('(text "x" (at 0 0))'): "(at 0 0), where a number is missing",
-    '(symbol "A" (property "Value"))': '(property "Value"), where a text is missing',
+    '(symbol "A" (property "Value"))': '(property "Value"), where a text in quotes is missing',
     '(symbol "A" (property "" "x"))': '\'\' in (property "" "x"), where it expects a text that',
     '(symbol "A" (in_bom maybe))': "'maybe' in (in_bom maybe), where it expects yes or no",
 }
@@ -125,7 +126,9 @@ UNREADABLE = {
     FOOTPRINT.format("(pad 1 smd rect (at 0 x) (size 1 1))"): "'x' in (at 0 x), where it expects a",
     FOOTPRINT.format("(pad 1 smd rect (at 0 0) (size 1))"): "(size 1), where a number is missing",
     FOOTPRINT.format("(attr smt)"): "'smt' in (attr smt), where it expects through_hole, smd,",
-    FOOTPRINT.format('(attr "smd")'): "'smd' in (attr \"smd\"), where it expects through_hole",
+    FOOTPRINT.format(
+        '(attr "smd")'
+    ): "'smd' in (attr \"smd\"), where it expects smd without quotes",
     FOOTPRINT.format('(fp_text title "x" (at 0 0))'): "'title' in (fp_text title \"x\" ...), where",
     FOOTPRINT.format(
         LINE.format("(end 1 1) (start 0 0)")
@@ -136,6 +139,7 @@ UNREADABLE = {
         "(fp_arc (start 0 0) (mid 1 1) (end 2 0))"
     ): "(mid ...) form in (fp_arc ...)",
 }
+CHILD = '(sheet (at 0 0) (size 9 9) (property "{}" "a") (property "{}" "a.kicad_sch"))'
 READABLE_SHEETS = [
     *(SHEET.format(symbol, "") for symbol in READABLE_SYMBOLS),
     SHEET.format("", PART.format("", "") + "(wire (pts (xy 0 0) (xy 5 0)))"),
@@ -144,8 +148,21 @@ READABLE_SHEETS = [
     SHEET.replace('"A4"', '"User" 100 80').format("", ""),
     SHEET.format("", '(global_label "A" (shape input) (at 0 0 45) (fields_autoplaced))'),
     SHEET.format("", PART.format("", "(mirror x) (in_bom no) (dnp yes)")),
+    SHEET.format("", CHILD.format("SHEETNAME", "Sheet file")),
+    SHEET.replace("(lib_symbols", '(title_block (comment 9 "x")) (lib_symbols').format("", ""),
 ]
 UNREADABLE_SHEETS = {
+    SHEET.replace(
+        '(version 20250114) (generator "a")', '(generator "a") (version 20250114)'
+    ).format("", ""): "(kicad_sch ...), which has to start with (version ...)",
+    SHEET.format("", CHILD.format("Name", "Sheetfile")): 'needs a (property "Sheetname" ...)',
+    SHEET.replace("(lib_symbols", '(title_block (comment 10 "x")) (lib_symbols').format(
+        "", ""
+    ): "'10' in (comment 10 \"x\"), where it expects 1, 2, 3",
+    SHEET.format("", '(label "A" (shape input) (at 0 0 0))'): '(shape ...) form in (label "A" ...)',
+    SHEET.format("", '(text "A" (at 0 0 0) (property "a" "b"))'): "(property ...) form in (text",
+    SHEET.format("", PART.format("", "").replace("(at 0 0 0)", "(at 0 0 1e999)")): "'1e999' in (at",
+    SHEET.format("", "(junction (at 1e400 0))"): "'1e400' in (at 1e400 0), where it expects a num",
     **{SHEET.format(symbol, ""): reason for symbol, reason in UNREADABLE_SYMBOLS.items()},
     SHEET.format("; the resistors", ""): "';' in (lib_symbols ; the ...)",
     SHEET.format("(in_bom yes)", ""): "(in_bom ...) form in (lib_symbols ...)",
@@ -184,7 +201,17 @@ UNREADABLE_SHEETS = {
 KICAD_5_BOARD = """(kicad_pcb (version 20171130) (host pcbnew "(5.1.9)-1") (general) (page A4)
   (layers (0 F.Cu signal) (31 B.Cu signal)) (module A:F (layer F.Cu) (tedit 5A) (tstamp 5B)))"""
 PLACED = BOARD.format('(footprint "A:F" (layer "F.Cu") (at 0 0) {})')
+TRACK = "(segment (start 0 0) (end 1 1) (width 0.2) (layer F.Cu) {})"
+VIA = "(via {} (at 0 0) (size 0.8) (drill 0.4) (layers F.Cu B.Cu) (net 1))"
+NEW_ARC = "(start 0 0) (mid 1 1) (end 2 0) (layer F.SilkS) (width 0.1)"
 READABLE_BOARDS = [
+    BOARD.format('(net 1 "GND")' + VIA.format("blind locked") + VIA.format("locked micro")),
+    BOARD.replace(COPPER, COPPER + '(9 "Adesivo.Retro" user) (13 "Dessus.Pate" user)').format(""),
+    KICAD_5_BOARD.replace(
+        "(tstamp 5B)))", f"(tstamp 5B)) (module A:G (version 20221018) (fp_arc {NEW_ARC})))"
+    ),
+    BOARD.format('(net 1 "GND")' + TRACK.format("(net 1)")).replace("(generator", "\n(generator"),
+    BOARD.format('(net 1 "GND") (gr_text "at (at noon) (size mine)" (at 0 0) (layer F.Cu))'),
     BOARD.format('(net 1 "GND") (gr_line (start 0 0) (end 1 1)) (segment (start 0 0) (end 1 1))'),
     BOARD.format("(net_chains) (grid_item)").replace("20241229", "20261031"),
     PLACED.format(PAD.format('"1" smd rect') + '(path "/1") (sheetname "/")'),
@@ -198,6 +225,21 @@ READABLE_BOARDS = [
     ).format(""),
 ]
 UNREADABLE_BOARDS = {
+    BOARD.replace("(version 20241229) ", "").format(""): "has to start with (version ...)",
+    BOARD.replace('(generator "a")', '(generator "a") (generator_version 9.0)').format(
+        ""
+    ): "'9.0' in (generator_version 9.0), where it expects 9.0 in quotes",
+    BOARD.format('(net 1 "GND")' + TRACK.format('(net 1 "GND")')): "'GND' in (net 1 \"GND\")",
+    PLACED.format(PAD.format("1 smd rect").replace("(drill 1)", "(net 1)")): "(net 1), where a te",
+    BOARD.format("(gr_line (layer F.Cu) (start 0 0) (end 1 1))"): "to start with (start ...) and",
+    BOARD.format("(via (at 0 0) (size 0.8mm) (drill 0.4))"): "'0.8mm' in (size 0.8mm), where it",
+    BOARD.format("(gr_text a (at 0,5 1) (layer F.Cu))"): "'0,5' in (at 0,5 1), where it expects a",
+    BOARD.format("(gr_text a (at 1) (layer F.Cu))"): "(at 1), where a number is missing",
+    PLACED.format("").replace("(at 0 0)", "(at 5 5 90 180)"): "'180' in (at 5 5 ...)",
+    BOARD.format("(gr_poly (pts (xy 0 0) (xy 1 1 1)) (layer F.Cu))"): "'1' in (xy 1 1 ...)",
+    BOARD.format(
+        "(via (at １ ２) (size 1) (drill 0.5))"
+    ): "'１' in (at １ ２), where it expects a n",
     BOARD.replace(COPPER, COPPER + '(Mask "F.Mask" user)').format(
         ""
     ): "number for the layer F.Mask",
@@ -213,7 +255,7 @@ UNREADABLE_BOARDS = {
     BOARD.format("(via (at 0 y) (size 1) (drill 0.5))"): "'y' in (at 0 y), where it expects a num",
     BOARD.format(
         '(via (at 0 0) (size "1") (drill 0.5))'
-    ): "'1' in (size \"1\"), where it expects a",
+    ): "'1' in (size \"1\"), where it expects 1 without",
     BOARD.format("(via (at 0 0) (drill wide))"): "'wide' in (drill wide), where it expects a n",
     PLACED.format("(attr smt)"): "'smt' in (attr smt), where it expects through_hole, smd,",
     BOARD.format("(wire (pts (xy 0 0) (xy 5 0)))"): "(wire ...) form in (kicad_pcb ...)",
@@ -239,7 +281,7 @@ def test_a_board_that_kicad_cannot_open_is_refused_with_the_reason(text, reason)
 def _load(library):
     check_symbols(library)
     for definition in symbol_definitions(library).values():
-        check_symbol(definition.block)
+        check_part(definition.block)
 
 
 @pytest.mark.parametrize("text", READABLE)
@@ -250,7 +292,28 @@ def test_a_library_file_that_kicad_loads_is_accepted(text):
 @pytest.mark.parametrize(("symbol", "reason"), UNREADABLE_VALUES.items())
 def test_a_symbol_alone_is_refused_for_the_same_reason_as_its_library(symbol, reason):
     with pytest.raises(SExprError, match=re.escape(reason)):
-        check_symbol(symbol)
+        check_part(symbol)
+
+
+def test_the_line_of_a_stray_word_is_its_own():
+    with pytest.raises(SExprError, match=r"^line 3: KiCad can't read ';' in \(kicad_sch ; power"):
+        check_sheet(SHEET.format("", "\n\n; power"))
+
+
+def test_a_pin_without_a_name_on_a_sheet_is_fine_in_kicad_11():
+    unnamed = CHILD.format("Sheetname", "Sheetfile")[:-1] + ' (pin "" input (at 0 0 0)))'
+    check_sheet(SHEET.format("", unnamed))
+
+
+def test_a_very_long_word_is_cut_short():
+    with pytest.raises(SExprError) as error:
+        check_sheet(SHEET.format("", "x" * 9999))
+    assert len(str(error.value)) < 200
+
+
+def test_fields_of_a_sheet_had_other_names_before_kicad_6():
+    old = SHEET.replace("20250114", "20200310").format("", CHILD.format("Name", "File"))
+    check_sheet(old)
 
 
 def test_the_line_of_the_mistake_is_given():
@@ -261,7 +324,12 @@ def test_the_line_of_the_mistake_is_given():
 
 @pytest.mark.parametrize(
     "table",
-    [_SYMBOLS_AND_SHEETS, _FOOTPRINTS_AND_BOARDS, _FOOTPRINTS_AND_BOARDS_BEFORE_KICAD_6],
+    [
+        _SYMBOLS_AND_SHEETS,
+        _FOOTPRINTS_AND_BOARDS,
+        _FOOTPRINTS_AND_BOARDS_BEFORE_KICAD_6,
+        _OLD_BOARDS_WITH_NEW_FOOTPRINTS,
+    ],
 )
 def test_every_rule_in_the_tables_is_complete_and_used(table):
     rules = _rules(table)
@@ -334,8 +402,10 @@ def test_a_format_newer_than_kt_knows_is_never_assumed_to_be_harmless():
 
 def test_pin_maps_and_symbol_variants_are_recognized_but_not_mentions_of_them():
     assert unsupported_feature('(symbol "A" (pin_maps (pin_map "x")))')
-    assert unsupported_feature('(kicad_sch (symbol (pin_map_override "x")))')
-    assert unsupported_feature('(kicad_sch (symbol (variant (symbol_override "L:B"))))')
+    assert unsupported_feature('(kicad_sch (version 20250114) (symbol (pin_map_override "x")))')
+    assert unsupported_feature(
+        '(kicad_sch (version 20250114) (symbol (variant (symbol_override "L:B"))))'
+    )
     assert unsupported_feature('(symbol "A" (property "Note" "(pin_maps)"))') is None
 
 

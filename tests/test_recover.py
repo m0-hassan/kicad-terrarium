@@ -214,6 +214,49 @@ def test_the_version_that_most_placements_have_is_taken():
     assert FootprintCopies(None).library_part("Pad", ["Old:Pad"]) is None
 
 
+def test_an_angle_of_zero_counts_as_none():
+    """KiCad leaves it out, and kt writes it when it has turned a placement back."""
+
+    def pads(angle, right):
+        turned = f" {angle}" if angle else ""
+        return "".join(
+            f'(pad "{name}" smd roundrect (at {x} 0{turned}) (size 1 1) (layers F.Cu))'
+            for name, x in ((1, -1), (2, right))
+        )
+
+    moved = [_placed(f"R{number}", pads(0, 1.5)) for number in (1, 2, 3)]
+    kept = [_placed(f"R{number}", pads(0, 1)) for number in (4, 5)]
+    turned = [_placed(f"R{number}", pads(90, 1), angle=90) for number in (6, 7)]
+    part = FootprintCopies(_board(*moved, *kept, *turned)).library_part("Pad", ["Old:Pad"])
+    assert "(at 1 0)" in part and "(at 1.5 0)" not in part
+
+
+@pytest.mark.parametrize("place", ["", " (at 20 10 90)"])
+def test_the_place_of_a_footprint_is_never_taken_for_that_of_its_pad(place):
+    """KiCad writes it first, but a script can write it last, or leave it out."""
+    turned = " 90" if place else ""
+    pad = '(pad "1" smd rect (at 3 0{}) (size 1 1) (layers "F.Cu"))'
+    board = _board(f'(footprint "Old:Pad" (layer "F.Cu") {pad.format(turned)}{place})')
+    library = f'(footprint "Pad" (layer "F.Cu") {pad.format("")})'
+    copies = FootprintCopies(board)
+    assert copies.agree_with(["Old:Pad"], library)
+    assert "(at 3 0" in copies.library_part("Pad", ["Old:Pad"])
+
+
+@pytest.mark.parametrize("saved", [str, _by_kicad_11])
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        ('"1" smd', '"1" surface', "can't read 'surface' in (pad \"1\" surface ...), where it"),
+        ("(at 0 0)", "(at 0 left)", "the board's copy has a mistake: (at ...) has something other"),
+    ],
+)
+def test_a_copy_that_kicad_cannot_read_is_refused(saved, before, after, reason):
+    text = saved(_board(_placed("R1", PAD.format(0, 1)))).replace(before, after)
+    with pytest.raises(RecoveryError, match=re.escape(reason)):
+        FootprintCopies(text).library_part("Pad", ["Old:Pad"])
+
+
 def test_a_pad_called_01_is_another_pad_than_1():
     other = PAD.format(0, 1).replace('"1"', '"01"')
     parts = [_placed("U1", PAD.format(0, 1)), _placed("U2", other), _placed("U3", other)]

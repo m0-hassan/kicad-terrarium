@@ -23,7 +23,7 @@ def _settings(workspace, version, *, table=True, variables=None):
 
 
 def _saved_by(workspace, version):
-    workspace.root.write_text(f'(kicad_sch (generator_version "{version}"))')
+    workspace.root.write_text(f'(kicad_sch (version 20250114) (generator_version "{version}"))')
 
 
 @pytest.mark.parametrize(

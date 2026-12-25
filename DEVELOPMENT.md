@@ -130,8 +130,9 @@ prove the table in three ways:
   that KiCad opens.
 
 Reading every value takes twice as long. So kt looks at KiCad's own libraries only quickly, and on a
-board it reads the coordinates only if one of them doesn't look like a number. Whatever a command
-copies out of a library is checked completely, so kt never makes a library that KiCad can't read.
+board it reads the coordinates, layers and nets only if a quick search finds one that looks wrong.
+Whatever a command copies out of a library or takes from a board is checked completely, so kt never
+makes a library that KiCad can't read.
 
 A library file has one version, and KiCad reads some content differently from one version to the
 next. `core.formats` lists these boundaries, so ask it before a symbol moves into a file of another
@@ -293,9 +294,11 @@ decide.
   the version that most have wins, first by the pads, then by the drawing, then by the texts. A form
   that the module doesn't know is an error, because leaving it out would make another part.
 - KiCad 11 has a `(transform ...)` on the board instead of the first `(at ...)`, and measures zones
-  and reference points from the footprint. The angles of pads and texts still include the
-  footprint's own, and the back is still mirrored. `placed_angle` reads both forms. KiCad 11 also
-  writes another thickness for bold text, so a part keeps the format version of its board.
+  and reference points from the footprint. It still reads `(at ...)`, which scripts write, so the
+  version of the board decides from where they are measured, not the form. The angles of pads and
+  texts still include the footprint's own, and the back is still mirrored. `placed_angle` reads both
+  forms. KiCad 11 also writes another thickness for bold text, so a part keeps the format version of
+  its board.
 - A footprint that was pasted beside the real one has no link to its symbol. It only counts if no
   other copy has a link.
 

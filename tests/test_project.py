@@ -18,7 +18,7 @@ from kicad_terrarium.core.project import (
 )
 from kicad_terrarium.core.verify import verify_project
 
-CHILD = '(sheet (property "Sheetfile" "{}"))'
+CHILD = '(sheet (property "Sheetname" "S") (property "Sheetfile" "{}"))'
 
 
 def _child(workspace, name, *symbols, extra=""):
@@ -60,7 +60,9 @@ def test_project_walk_rejects_a_non_schematic_document(workspace):
 def test_a_sheet_that_kicad_cannot_open_is_reported_and_never_sealed(workspace):
     """An AI agent wrote it. KiCad only says that it failed to load the schematic."""
     broken = '(symbol "Mine:ANNA-B112" (symbol "ANNA_1_1"))'
-    power = f"(kicad_sch (lib_symbols {broken}) {CHILD.format('deeper.kicad_sch')})"
+    power = (
+        f"(kicad_sch (version 20250114) (lib_symbols {broken}) {CHILD.format('deeper.kicad_sch')})"
+    )
     (workspace.project / "power.kicad_sch").write_text(power)
     _child(workspace, "deeper.kicad_sch", "Device:R")
     workspace.sheet(extra=CHILD.format("power.kicad_sch"))
@@ -247,7 +249,8 @@ def test_every_place_of_a_sheet_is_known(workspace):
 
     def sheet(name, identifier, *children):
         (workspace.project / name).write_text(
-            f'(kicad_sch (uuid "{identifier}") (lib_symbols) {" ".join(children)})'
+            f'(kicad_sch (version 20250114) (uuid "{identifier}") (lib_symbols)'
+            f" {' '.join(children)})"
         )
 
     twice = child("p", "power.kicad_sch"), child("q", "power.kicad_sch")
@@ -264,13 +267,14 @@ def test_every_place_of_a_sheet_is_known(workspace):
 
 def test_messages_have_the_names_of_this_project(workspace):
     """Two projects share a sheet, and the other one was saved last."""
-    shared = """(kicad_sch (lib_symbols) (symbol (lib_id "Gone:X") (property "Reference" "U9")
+    shared = """(kicad_sch (version 20250114) (lib_symbols)
+        (symbol (lib_id "Gone:X") (property "Reference" "U9")
         (property "Value" "X") (property "Footprint" "Bad")
         (instances (project "a" (path "/other/s" (reference "U9")))
           (project "board" (path "/root/s" (reference "U1"))))))"""
     (workspace.project / "shared.kicad_sch").write_text(shared)
     child = CHILD.format("shared.kicad_sch").replace("(sheet", '(sheet (uuid "s")', 1)
-    workspace.root.write_text(f'(kicad_sch (uuid "root") (lib_symbols) {child})')
+    workspace.root.write_text(f'(kicad_sch (version 20250114) (uuid "root") (lib_symbols) {child})')
     messages = [item.message for item in verify_project(workspace.root).diagnostics]
     messages += [item.message for item in audit_project(workspace.root).findings]
     assert any("U1" in message for message in messages)

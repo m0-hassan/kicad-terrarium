@@ -15,7 +15,7 @@ def _project(tmp_path: Path, lib_id: str = "Foo:A", footprint: str = "") -> Path
     tmp_path.mkdir(parents=True, exist_ok=True)
     root = tmp_path / "board.kicad_sch"
     root.write_text(
-        f'(kicad_sch (lib_symbols (symbol "{lib_id}")) '
+        f'(kicad_sch (version 20250114) (lib_symbols (symbol "{lib_id}")) '
         f'(symbol (lib_id "{lib_id}") (property "Reference" "U1") '
         f'(property "Value" "x") (property "Footprint" "{footprint}")))'
     )
@@ -187,7 +187,9 @@ def test_seal_vendors_used_footprints_board_links_and_custom_models(tmp_path):
         f'(fp_lib_table (lib (name "Parts")(type "KiCad")(uri "{source.as_posix()}")))'
     )
     board = project / "board.kicad_pcb"
-    board.write_text(f'(kicad_pcb (footprint "Parts:Widget" (model "{model.as_posix()}")))')
+    board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Widget" (model "{model.as_posix()}")))'
+    )
 
     first = plan_seal(root)
     first.plan.apply()
@@ -249,7 +251,8 @@ def test_seal_carries_a_custom_model_from_an_unlinked_board_footprint(tmp_path):
     source_model.with_suffix(".step").write_bytes(b"STEP companion")
     board = project / "board.kicad_pcb"
     board.write_text(
-        f'(kicad_pcb (footprint "BoardMechanical" (model "{source_model.as_posix()}")))'
+        '(kicad_pcb (version 20241229) (footprint "BoardMechanical"'
+        f' (model "{source_model.as_posix()}")))'
     )
 
     result = plan_seal(root)
@@ -304,7 +307,7 @@ def test_seal_copies_a_custom_model_behind_a_stock_variable(workspace, monkeypat
     model = '(model "${KICAD10_3DMODEL_DIR}/mine.step")'
     workspace.footprint(parts, "Pad", model)
     workspace.table(("Parts", parts, ""), kind="fp", where="global")
-    workspace.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" {model}))')
+    workspace.board.write_text(f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" {model}))')
     plan_seal(workspace.root).plan.apply()
     assert verify_project(workspace.root).diagnostics == []
     assert "KICAD10_3DMODEL_DIR" not in workspace.board.read_text()
@@ -327,7 +330,8 @@ def test_seal_keeps_the_model_of_a_footprint_as_jlc2kicad_writes_it(workspace, p
     workspace.sheet("Parts:R", footprint="footprint:Pad")
     if placed:
         workspace.board.write_text(
-            '(kicad_pcb (footprint "footprint:Pad" (model "packages3d/part.step")))'
+            '(kicad_pcb (version 20241229) (footprint "footprint:Pad"'
+            ' (model "packages3d/part.step")))'
         )
     plan_seal(workspace.root).plan.apply()
     assert verify_project(workspace.root).diagnostics == []
@@ -351,7 +355,7 @@ def _placed(link, footprint, own_name=""):
 
 
 def _sheet_of(workspace, copies, placements):
-    text = "\n".join(["(kicad_sch (lib_symbols", *copies, ")", *placements, ")"])
+    text = "\n".join(["(kicad_sch (version 20250114) (lib_symbols", *copies, ")", *placements, ")"])
     workspace.root.write_text(text + "\n")
 
 

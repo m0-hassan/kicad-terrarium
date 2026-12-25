@@ -22,7 +22,7 @@ def test_repoint_schematic_footprints_touches_only_placed_properties():
 
 
 def test_board_discovery_and_rewrite_are_scoped_to_footprint_forms():
-    text = """(kicad_pcb
+    text = """(kicad_pcb (version 20241229)
       (property "note" "Parts:Untouched")
       (footprint "Parts:Widget"
         (property "Value" "Parts:Untouched")

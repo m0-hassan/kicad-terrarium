@@ -193,7 +193,7 @@ def test_audit_accepts_kicads_own_footprint_libraries_only_at_the_portable_level
     workspace.footprint(shared, "R_0603_1608Metric", '(pad "1" smd)')
     workspace.table(("Resistor_SMD", shared, ""), kind="fp", where="machine")
     workspace.root.write_text(
-        '(kicad_sch (lib_symbols (symbol "Device:R"'
+        '(kicad_sch (version 20250114) (lib_symbols (symbol "Device:R"'
         ' (symbol "R_1_1" (pin passive line (number "1")))))'
         ' (symbol (lib_id "Device:R") (property "Reference" "R1")'
         ' (property "Footprint" "Resistor_SMD:R_0603_1608Metric")))'

@@ -31,7 +31,9 @@ def _use(workspace, path):
     folder = workspace.project / "library/Parts.pretty"
     workspace.footprint(folder, "Pad", f'(model "{path}")')
     workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
-    workspace.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model "{path}")))')
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "{path}")))'
+    )
 
 
 def _add(workspace, place="3D Models/Part.step", content="solid"):
@@ -82,7 +84,9 @@ def test_a_footprint_that_is_copied_gets_the_right_path_too(workspace):
     parts = workspace.machine / "Parts.pretty"
     workspace.footprint(parts, "Pad", f'(model "{LOST}")')
     workspace.table(("Parts", parts, ""), kind="fp", where="global")
-    workspace.board.write_text(f'(kicad_pcb (footprint "Parts:Pad" (model "{LOST}")))')
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "{LOST}")))'
+    )
     _add(workspace)
     plan_seal(workspace.root).plan.apply()
     copy = workspace.project / "library/terrarium/footprints/Parts.pretty/Pad.kicad_mod"

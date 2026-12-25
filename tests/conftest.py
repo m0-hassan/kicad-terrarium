@@ -9,6 +9,7 @@ installed.
 
 import atexit
 import os
+import re
 import select
 import shutil
 import sys
@@ -102,7 +103,9 @@ class Workspace:
             for index, item in enumerate(symbols, 1)
         )
         target = path or self.root
-        target.write_text(f"(kicad_sch\n\t(lib_symbols\n{cached}\t)\n{placed}{extra})\n")
+        target.write_text(
+            f"(kicad_sch\n\t(version 20250114)\n\t(lib_symbols\n{cached}\t)\n{placed}{extra})\n"
+        )
         return target
 
     def snapshot(self) -> dict[str, bytes]:
@@ -175,7 +178,7 @@ class Terminal:
 
 def name_part_here(sheet: Path, shown: str, name: str) -> None:
     """The root sheet calls a part ``name``. Its field has what another project calls it."""
-    text = sheet.read_text().replace("(kicad_sch", '(kicad_sch (uuid "root")', 1)
+    text = re.sub(r"\(version \d+\)", r'\g<0> (uuid "root")', sheet.read_text(), count=1)
     field = f'(property "Reference" "{shown}"'
     assert text.count(field) == 1
     here = f'(instances (project "board" (path "/root" (reference "{name}") (unit 1)))) '

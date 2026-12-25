@@ -24,7 +24,7 @@ def _named_in_rules(workspace, rule):
     source = workspace.machine / "Parts.pretty"
     workspace.footprint(source, "Pad")
     workspace.table(("Parts", source, ""), kind="fp")
-    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    workspace.board.write_text('(kicad_pcb (version 20241229) (footprint "Parts:Pad"))')
     rules = workspace.root.with_suffix(".kicad_dru")
     rules.write_text(f'(version 1)\n(rule "mine" (condition "{rule}"))\n')
     return rules
@@ -121,7 +121,7 @@ def test_an_old_name_in_a_rule_that_is_used_again(workspace, where):
     workspace.footprint(parts, "Hole")
     workspace.table(("Parts", parts, ""), kind="fp", where="machine")
     workspace.board.write_text(
-        '(kicad_pcb (footprint "Terrarium__Parts:Pad") (footprint "Parts:Hole"))'
+        '(kicad_pcb (version 20241229) (footprint "Terrarium__Parts:Pad") (footprint "Parts:Hole"))'
     )
     plan_seal(workspace.root).plan.apply()
     expected = "Parts:*" if where == "project" else "Terrarium__Parts:*"
@@ -137,7 +137,9 @@ def test_a_rule_has_to_cover_an_old_copy_beside_kicads_own_library(workspace, li
     row = "${KIPRJMOD}/library/terrarium/footprints/Resistor_SMD.pretty"
     managed = '(descr "Managed by kicad-terrarium; mode=sealed; source=Resistor_SMD")'
     workspace.table(("Terrarium__Resistor_SMD", row, managed), kind="fp")
-    workspace.board.write_text(f'(kicad_pcb (footprint "Terrarium__{name}") (footprint "{name}"))')
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Terrarium__{name}") (footprint "{name}"))'
+    )
     rules = workspace.root.with_suffix(".kicad_dru")
     rules.write_text(f"""(rule "r" (condition "A.memberOfFootprint('{library}:R_*')"))""")
     if covered:

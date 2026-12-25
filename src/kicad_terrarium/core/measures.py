@@ -7,7 +7,7 @@ import re
 
 from kicad_terrarium.core.sexpr import Node, SExprError
 
-NUMBER = re.compile(r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+NUMBER = re.compile(r"-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 _KEYWORDS = frozenset({"oval", "unlocked"})
 
 

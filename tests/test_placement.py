@@ -4,6 +4,7 @@ KiCad 10.0.3 placed the parts in ``fixtures/kicad10/placed``, on both sides and 
 KiCad 11.0.0-rc1 saved the same board in ``fixtures/kicad11/placed``.
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -184,6 +185,17 @@ def test_the_inner_layers_change_places_as_far_as_the_board_has_them(copper_laye
     board = BoardFacts(20260206, copper_layers, frozenset(), {})
     assert line.format(after) in _part(_placed(line.format(before), side="B"), board)
     assert line.format(before) in _part(_placed(line.format(before)), board)
+
+
+@pytest.mark.parametrize("place", ["(at 20 10 90)", "(transform (translate 20 10) (rotate 90))"])
+@pytest.mark.parametrize(
+    ("version", "corner"), [(20260206, "(xy 21 8)"), (20260616, "(xy 2 1)"), (20261031, "(xy 2 1)")]
+)
+def test_the_version_of_the_board_says_from_where_a_zone_is_measured(version, corner, place):
+    """Even if a script has written the place in the way of another KiCad."""
+    body = f'(zone (net 0) (layers "F.Cu") (polygon (pts {corner})))'
+    text = f'(footprint "A:F" (layer "F.Cu") {place} {body})'
+    assert "(xy 2 1)" in _part(text, replace(BOARD, version=version))
 
 
 def test_the_members_of_a_group_can_still_be_found():

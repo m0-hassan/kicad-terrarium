@@ -22,7 +22,9 @@ SHEET = """(kicad_sch
 
 
 def test_find_lib_ids_extracts_each_reference():
-    text = '(kicad_sch (symbol (lib_id "Device:R")) (symbol (lib_id "Device:C")))'
+    text = (
+        '(kicad_sch (version 20250114) (symbol (lib_id "Device:R")) (symbol (lib_id "Device:C")))'
+    )
     assert find_lib_ids(text) == ["Device:R", "Device:C"]
 
 
@@ -48,11 +50,11 @@ def test_used_parts_are_grouped_by_their_library():
 def test_sheet_files_only_reads_hierarchical_sheet_properties():
     text = """(kicad_sch
       (symbol (property "Sheetfile" "not-a-sheet.kicad_sch"))
-      (sheet (property "Sheetfile" "real-sheet.kicad_sch")))"""
+      (sheet (property "Sheetname" "S") (property "Sheetfile" "real-sheet.kicad_sch")))"""
     assert sheet_files(text) == ["real-sheet.kicad_sch"]
 
 
-SHARED = """(kicad_sch (lib_symbols)
+SHARED = """(kicad_sch (version 20250114) (lib_symbols)
   (symbol (lib_id "Device:R") (property "Reference" "R9") (property "Footprint" "Lib:R")
     (instances
       (project "old" (path "/a/s" (reference "R9") (unit 1)))
@@ -92,7 +94,7 @@ def test_parts_that_share_a_reference_are_counted_but_not_the_units_of_one_part(
 
     root, child = Path("root.kicad_sch"), Path("child.kicad_sch")
     sheets = {
-        root: "(kicad_sch {})".format(
+        root: "(kicad_sch (version 20250114) {})".format(
             " ".join(
                 (
                     placed("U1", 1, ("/a", "U1")),
@@ -107,7 +109,9 @@ def test_parts_that_share_a_reference_are_counted_but_not_the_units_of_one_part(
                 )
             )
         ),
-        child: f"(kicad_sch {placed('R1', 1, ('/a/s', 'R1'), ('/a/t', 'R1'), ('/a/u', 'R2'))})",
+        child: "(kicad_sch (version 20250114) {})".format(
+            placed("R1", 1, ("/a/s", "R1"), ("/a/t", "R1"), ("/a/u", "R2"))
+        ),
     }
     places = {root: ["/a"], child: ["/a/s", "/a/t", "/a/u"]}
     assert doubled_references(sheets, places) == {"R1": 3, "R9": 2, "C1": 2}

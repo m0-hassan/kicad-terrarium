@@ -57,7 +57,7 @@ def test_symbol_blocks_ignores_layout():
 
 def test_symbol_blocks_rejects_a_balanced_but_wrong_document():
     with pytest.raises(ValueError, match="kicad_symbol_lib"):
-        symbol_blocks('(kicad_sch (symbol "A"))')
+        symbol_blocks('(kicad_sch (version 20250114) (symbol "A"))')
 
 
 def test_extends_closure_pulls_in_parents_first():

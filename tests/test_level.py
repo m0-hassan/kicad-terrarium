@@ -55,10 +55,10 @@ def _found(report):
     return [(item.level, item.code) for item in items]
 
 
-def _resistor(workspace, pins=("1", "2"), footprint=f"Resistor_SMD:{RESISTOR}", version=""):
+def _resistor(workspace, pins=("1", "2"), footprint=f"Resistor_SMD:{RESISTOR}", version=20250114):
     """One placed resistor, drawn with these pins."""
     workspace.root.write_text(
-        f"(kicad_sch {version} (lib_symbols {_symbol('Device:R', pins)})"
+        f"(kicad_sch (version {version}) (lib_symbols {_symbol('Device:R', pins)})"
         ' (symbol (lib_id "Device:R") (property "Reference" "R1") (property "Value" "R")'
         f' (property "Footprint" "{footprint}")))'
     )
@@ -212,8 +212,8 @@ def test_your_own_model_on_one_of_kicads_footprints_still_comes_in(kicad):
     model = kicad.machine / "knob.step"
     model.write_text("ISO-10303-21;")
     kicad.board.write_text(
-        f'(kicad_pcb (footprint "Resistor_SMD:{RESISTOR}" (property "Reference" "R1")'
-        f' (model "{model.as_posix()}")))'
+        f'(kicad_pcb (version 20241229) (footprint "Resistor_SMD:{RESISTOR}"'
+        f' (property "Reference" "R1") (model "{model.as_posix()}")))'
     )
     result = _seal(kicad)
     assert result.left_out["footprints"] == ["Resistor_SMD"] and result.model_files == 1
@@ -230,7 +230,7 @@ def test_your_own_model_on_one_of_kicads_footprints_still_comes_in(kicad):
 )
 def test_a_project_for_a_kicad_without_a_list_is_refused(kicad, monkeypatch, version, reason):
     monkeypatch.setattr("kicad_terrarium.core.workflows.stock_libraries", lambda _kicad: None)
-    _resistor(kicad, version=f"(version {version})")
+    _resistor(kicad, version=version)
     before = kicad.snapshot()
     with pytest.raises(WorkflowError, match=reason):
         plan_seal(kicad.root, Level.PORTABLE)
@@ -248,7 +248,7 @@ def test_the_project_decides_which_kicad_counts_and_not_this_computer(
         table = kicad.settings / f"{kind}-lib-table"
         table.write_text(table.read_text().replace("KICAD10", f"KICAD{settings[:-2]}"))
     kicad.settings.rename(kicad.settings.parent / settings)
-    _resistor(kicad, version=f"(version {version})")
+    _resistor(kicad, version=version)
     report = verify_project(kicad.root, Level.PORTABLE)
     assert report.ok and report.stock_release == newest
     assert _found(audit_project(kicad.root, Level.PORTABLE)) == [
@@ -330,7 +330,8 @@ def test_audit_without_kicad_compares_the_parts_that_are_on_the_board(
     _resistor(kicad)
     drawn = "".join(f'(pad "{name}" smd)' for name in pads)
     kicad.board.write_text(
-        f'(kicad_pcb (footprint "Resistor_SMD:{RESISTOR}" (property "Reference" "R1") {drawn}))'
+        f'(kicad_pcb (version 20241229) (footprint "Resistor_SMD:{RESISTOR}"'
+        f' (property "Reference" "R1") {drawn}))'
     )
     expected = [] if code is None else [("error", code)]
     assert _found(audit_project(kicad.root, Level.PORTABLE)) == expected

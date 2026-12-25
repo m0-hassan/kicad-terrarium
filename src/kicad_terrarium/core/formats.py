@@ -26,6 +26,7 @@ from kicad_terrarium.core.discover import (
 )
 from kicad_terrarium.core.footprints import read_board, read_footprint
 from kicad_terrarium.core.grammar import first_mistake
+from kicad_terrarium.core.measures import NUMBER
 from kicad_terrarium.core.sexpr import Node, SExprError, outline, parse
 
 SYMBOL_LIBRARY_VERSIONS = {10: 20251024, 11: 20261130}
@@ -36,20 +37,38 @@ _FIRST_EXTRUDED_BODY = 20260410
 _LIBRARY_VERSIONS_OF_SCHEMATICS = {20211123: 20211014, 20230121: 20220914, 20250114: 20241209}
 
 _OPENED = frozenset({"version", "symbol", "pin_names", "pin_numbers"})
-_NOT_A_NUMBER = re.compile(
-    r"\((?:at|size|width|xy)[ \t\r\n]+(?:[-+.\deE]+[ \t\r\n]+)*(?!unlocked\b)[^-+.\d \t\r\n()]"
+_GAP = r"[ \t\r\n]+"
+_VALUE = rf"{_GAP}{NUMBER.pattern}(?=[ \t\r\n)])"
+_END = r"[ \t\r\n]*\)"
+_LOOKS_WRONG = re.compile(
+    rf"\((?:xy\b(?!(?:{_VALUE}){{2}}{_END})|width\b(?!{_VALUE}{_END})"
+    rf"|size\b(?!(?:{_VALUE}){{1,2}}{_END})"
+    rf"|at\b(?!(?:{_VALUE}){{2,3}}(?:{_GAP}unlocked)?{_END}|[ \t\r\n]*\(xyz)"
+    rf"|(?:gr|fp)_(?:line|rect|arc|circle|poly|curve){_GAP}(?:locked{_GAP})?\((?!start|center|pts))"
 )
+_NET_WITH_ITS_NAME = re.compile(rf"\(net{_GAP}[0-9]+{_GAP}[^ \t\r\n)]")
+_NET_WITHOUT_ITS_NAME = re.compile(rf"\(net{_GAP}[0-9]+{_END}")
 _BOTH_SIDES = ("Cu", "Adhes", "Paste", "SilkS", "Mask", "CrtYd", "Fab")
 _COPPER = frozenset({"signal", "power", "mixed", "jumper", "auxiliary", "front", "back"})
+_TRANSLATED_LAYERS = """
+Adesivo.Retro Adesivo.Fronte Pasta.Retro Pasta.Fronte Serigrafia.Retro Serigrafia.Fronte
+Maschera.Retro Maschera.Fronte Grafica Commenti Eco1 Eco2 Contorno.scheda
+Kleju_Dolna Kleju_Gorna Pasty_Dolna Pasty_Gorna Opisowa_Dolna Opisowa_Gorna Maski_Dolna
+Maski_Gorna Rysunkowa Komentarzy ECO1 ECO2 Krawedziowa
+Dessous.Adhes Dessus.Adhes Dessous.Pate Dessus.Pate Dessous.SilkS Dessus.SilkS
+Dessous.Masque Dessus.Masque Dessin.User Contours.Ci
+""".split()
 _LAYERS = frozenset(
     {
         *(f"{side}.{name}" for side in "FB" for name in _BOTH_SIDES),
         *(f"In{number}.Cu" for number in range(1, 31)),
         *(f"User.{number}" for number in range(1, 46)),
         *("Dwgs.User", "Cmts.User", "Eco1.User", "Eco2.User", "Edge.Cuts", "Margin", "Rescue"),
+        *_TRANSLATED_LAYERS,
     }
 )
 _FIRST_LAYERS_WITH_FIXED_NAMES = 20171130
+_LAST_SHEETS_WITH_UNNAMED_FIELDS = 20200310
 _UNIT_AND_BODY = re.compile(r"\d+_\d+")
 _ALTERNATE_BODY = re.compile(r"_\d+_([2-9]|\d\d+)$")
 
@@ -65,7 +84,10 @@ def kicad_needed(version: int, limits: dict[int, int]) -> int:
     for kicad, newest in sorted(limits.items()):
         if version <= newest:
             return kicad
-    raise SExprError(f"its format version {version} is newer than this version of kt knows")
+    raise SExprError(
+        f"its format version {version} is newer than this version of kt knows; see if there is a "
+        "newer kt"
+    )
 
 
 def library_version_for(schematic: int) -> int:
@@ -144,11 +166,24 @@ def check_symbols(text: str) -> None:
     _refuse_mistakes(text, parse(text, "kicad_symbol_lib", everything=True))
 
 
-def check_symbol(block: str) -> None:
-    """Raise when no library with this symbol in it could be loaded by KiCad."""
-    found = first_mistake(parse(block, "symbol", everything=True), 0, complete=True)
+def check_part(block: str) -> None:
+    """Raise when no library with this symbol or footprint in it could be loaded by KiCad."""
+    part = parse(block, "symbol", "footprint", everything=True)
+    found = first_mistake(part, file_version(part), complete=True)
     if found is not None:
         raise SExprError(f"KiCad can't read {found[1]}")
+
+
+def _check_child_sheets(text: str, sheet: Node) -> None:
+    """Raise when KiCad couldn't open a sheet because a sheet in it has no name."""
+    for child in sheet.all("sheet"):
+        fields = {
+            word.text.casefold() for field in child.all("property") for word in field.words[:2]
+        }
+        if not fields & {"sheetname", "sheet name"}:
+            line = text.count("\n", 0, child.start) + 1
+            needed = 'which needs a (property "Sheetname" ...)'
+            raise SExprError(f"line {line}: KiCad can't read (sheet ...), {needed}")
 
 
 def check_sheet(text: str) -> None:
@@ -160,6 +195,8 @@ def check_sheet(text: str) -> None:
     if file_version(root) > max(SCHEMATIC_VERSIONS.values()):
         return
     _refuse_mistakes(text, root)
+    if file_version(root) > _LAST_SHEETS_WITH_UNNAMED_FIELDS:
+        _check_child_sheets(text, root)
     for cache in root.all("lib_symbols"):
         for symbol in cache.all("symbol"):
             _check_names(symbol)
@@ -192,6 +229,17 @@ def _check_layers(text: str, board: Node) -> None:
                 raise SExprError(f"line {line}: KiCad has no layer called {name!r}")
 
 
+def _looks_wrong(text: str, board: Node) -> bool:
+    """Whether something that isn't in the tree of a board has to be read as well."""
+    tracks = board.all("segment", "arc", "via", "zone")
+    pads = (pad for part in board.all("footprint", "module") for pad in part.all("pad"))
+    return (
+        _LOOKS_WRONG.search(text) is not None
+        or any(_NET_WITH_ITS_NAME.search(text, track.start, track.end) for track in tracks)
+        or any(_NET_WITHOUT_ITS_NAME.search(text, pad.start, pad.end) for pad in pads)
+    )
+
+
 def check_board(text: str) -> None:
     """Raise when KiCad couldn't open a board because of what is in it.
 
@@ -201,7 +249,7 @@ def check_board(text: str) -> None:
     kicad_needed(file_version(root), BOARD_VERSIONS)
     _refuse_mistakes(text, root, complete=False)
     _check_layers(text, root)
-    if _NOT_A_NUMBER.search(text):
+    if _looks_wrong(text, root):
         _refuse_mistakes(text, parse(text, everything=True))
 
 

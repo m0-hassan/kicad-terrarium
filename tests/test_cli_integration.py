@@ -27,7 +27,7 @@ def _project(
     directory.mkdir(parents=True, exist_ok=True)
     root = directory / "board.kicad_sch"
     root.write_text(
-        f'''(kicad_sch
+        f'''(kicad_sch (version 20250114)
   (lib_symbols (symbol "{library}:{symbol}" (pin passive line (number "1"))))
   (symbol (lib_id "{library}:{symbol}")
     (property "Reference" "U1") (property "Value" "{value}")
@@ -95,7 +95,7 @@ def test_verify_reports_missing_definition_not_just_registration(tmp_path):
 
 def test_verify_accepts_an_empty_project_without_a_library_table(tmp_path):
     root = tmp_path / "empty.kicad_sch"
-    root.write_text("(kicad_sch)")
+    root.write_text("(kicad_sch (version 20250114))")
     for level in ("portable", "sealed"):
         result = runner.invoke(app, ["verify", str(root), "--level", level])
         assert result.exit_code == 0
@@ -104,7 +104,7 @@ def test_verify_accepts_an_empty_project_without_a_library_table(tmp_path):
 
 def test_verify_rejects_a_malformed_symbol_id(tmp_path):
     root = tmp_path / "broken.kicad_sch"
-    root.write_text('(kicad_sch (symbol (lib_id "not-qualified")))')
+    root.write_text('(kicad_sch (version 20250114) (symbol (lib_id "not-qualified")))')
     result = runner.invoke(app, ["verify", str(root)])
     assert result.exit_code == 1
     assert "invalid symbol ID" in result.stdout
@@ -163,7 +163,9 @@ def test_audit_excludes_virtual_power_references_after_seal_namespacing(tmp_path
 def test_audit_reports_warning_only_findings_without_failing(tmp_path):
     root = _project(tmp_path / "project", library="Terrarium__power", symbol="GND")
     root.write_text(root.read_text().replace('"U1"', '"#PWR01"'))
-    (root.parent / "alternate.kicad_sch").write_text('(kicad_sch (symbol (lib_id "Device:R")))')
+    (root.parent / "alternate.kicad_sch").write_text(
+        '(kicad_sch (version 20250114) (symbol (lib_id "Device:R")))'
+    )
 
     result = runner.invoke(app, ["audit", str(root), "--precise"])
 
@@ -617,7 +619,7 @@ def test_seal_says_what_it_could_not_repair(workspace):
     folder = workspace.project / "library/Parts.pretty"
     workspace.footprint(folder, "Pad", '(model "kicad-embed://ghost.step")')
     workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
-    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    workspace.board.write_text('(kicad_pcb (version 20241229) (footprint "Parts:Pad"))')
     preview = runner.invoke(app, ["seal", str(workspace.root), "--dry-run"])
     result = runner.invoke(app, ["seal", str(workspace.root)])
     assert preview.exit_code == 0

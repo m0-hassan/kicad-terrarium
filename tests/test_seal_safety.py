@@ -47,7 +47,7 @@ def _sealed_project(workspace, *held, shared=()):
 
 def test_a_child_sheet_cannot_be_sealed_on_its_own(workspace):
     child = workspace.sheet("Terrarium__Foo:A", path=workspace.project / "child.kicad_sch")
-    link = '\t(sheet (property "Sheetfile" "child.kicad_sch"))\n'
+    link = '\t(sheet (property "Sheetname" "S") (property "Sheetfile" "child.kicad_sch"))\n'
     workspace.sheet("Terrarium__Foo:A", "Terrarium__Foo:B", extra=link)
     _sealed_project(workspace, "A", "B")
     before = workspace.snapshot()
@@ -66,7 +66,9 @@ def test_board_and_lock_go_by_the_name_of_the_project_and_not_of_its_sheet(works
     (workspace.project / "board.kicad_pro").write_text(
         '{"schematic": {"top_level_sheets": [{"filename": "main.kicad_sch"}]}}'
     )
-    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad" (pad "1" smd rect)))')
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Parts:Pad" (pad "1" smd rect)))'
+    )
     rules = workspace.project / "board.kicad_dru"
     rules.write_text("(version 1)\n(rule r (condition \"A.Library_Link == 'Parts:Pad'\"))")
 
@@ -144,7 +146,8 @@ def test_two_footprint_sources_that_disagree_are_a_conflict(workspace):
     workspace.table(("Parts", workspace.machine / "Parts.pretty", ""), kind="fp", where="global")
     workspace.table(("Terrarium__Parts", SEALED_PARTS, MANAGED), kind="fp")
     workspace.board.write_text(
-        '(kicad_pcb (footprint "Parts:Widget") (footprint "Terrarium__Parts:Widget"))'
+        '(kicad_pcb (version 20241229) (footprint "Parts:Widget")'
+        ' (footprint "Terrarium__Parts:Widget"))'
     )
     _refused(workspace, "define the footprint Widget differently")
 
@@ -246,7 +249,9 @@ def test_an_unused_footprint_that_is_a_link_is_not_followed(workspace):
     workspace.footprint(folder, "Widget")
     (folder / "Old.kicad_mod").symlink_to(precious)
     workspace.table(("Terrarium__Parts", SEALED_PARTS, MANAGED), kind="fp")
-    workspace.board.write_text('(kicad_pcb (footprint "Terrarium__Parts:Widget"))')
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Terrarium__Parts:Widget"))'
+    )
     _refused(workspace, "is a link to", MutationError)
     assert precious.is_file()
 
@@ -268,7 +273,7 @@ def test_an_unregistered_footprint_folder_in_the_way_is_not_taken_over(workspace
         workspace.footprint(folder, name, f'(descr "{changed}")')
     workspace.footprint(workspace.machine / "Parts.pretty", "Widget", '(descr "")')
     workspace.table(("Parts", workspace.machine / "Parts.pretty", ""), kind="fp", where="global")
-    workspace.board.write_text('(kicad_pcb (footprint "Parts:Widget"))')
+    workspace.board.write_text('(kicad_pcb (version 20241229) (footprint "Parts:Widget"))')
     _refused(workspace, "fp-lib-table doesn't register it as Terrarium__Parts")
 
 
@@ -345,7 +350,9 @@ def test_a_footprint_folder_with_a_second_name_is_not_pruned(workspace):
     workspace.table(
         ("Terrarium__Parts", SEALED_PARTS, MANAGED), ("Alias", SEALED_PARTS, ""), kind="fp"
     )
-    workspace.board.write_text('(kicad_pcb (footprint "Terrarium__Parts:Widget"))')
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Terrarium__Parts:Widget"))'
+    )
     _refused(workspace, "also registered as Alias")
 
 
@@ -361,7 +368,9 @@ def test_footprints_that_will_be_removed_are_named_first(workspace):
     workspace.footprint(folder, "Widget")
     workspace.footprint(folder, "Unused")
     workspace.table(("Terrarium__Parts", SEALED_PARTS, MANAGED), kind="fp")
-    workspace.board.write_text('(kicad_pcb (footprint "Terrarium__Parts:Widget"))')
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Terrarium__Parts:Widget"))'
+    )
     result = plan_seal(workspace.root)
     [library] = result.libraries
     assert library.removed == ("Unused",)
@@ -384,7 +393,7 @@ def test_footprints_that_differ_only_in_letter_case_are_refused(workspace, board
     workspace.table(("Parts", shared, ""), kind="fp", where="global")
     workspace.table(("Terrarium__Parts", SEALED_PARTS, MANAGED), kind="fp")
     links = " ".join(f'(footprint "{item}")' for item in board)
-    workspace.board.write_text(f"(kicad_pcb {links})")
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {links})")
     _refused(workspace, advice)
 
 
@@ -392,7 +401,9 @@ def _modelled_board(workspace, path="models/part.step"):
     parts = workspace.machine / "Parts.pretty"
     workspace.footprint(parts, "Widget", f'(model "{path}")')
     workspace.table(("Parts", parts, ""), kind="fp", where="global")
-    workspace.board.write_text(f'(kicad_pcb (footprint "Parts:Widget" (model "{path}")))')
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Widget" (model "{path}")))'
+    )
     return parts
 
 
@@ -603,7 +614,9 @@ def test_an_unregistered_footprint_library_only_needs_its_row(workspace):
     folder = workspace.project / "parts/Mine.pretty"
     workspace.footprint(folder, "Pad", '(model "part.step")')
     (folder / "part.step").write_text("ISO-10303-21;")
-    workspace.board.write_text('(kicad_pcb (footprint "Mine:Pad" (model "part.step")))')
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Mine:Pad" (model "part.step")))'
+    )
     assert verify_project(workspace.root).diagnostics != []
     plan = plan_seal(workspace.root).plan
     assert [change.path.name for change in plan.changes] == ["fp-lib-table"]
@@ -630,7 +643,7 @@ def test_a_path_that_works_for_everybody_is_left_as_it_is(workspace, written):
         (workspace.project / folder / "part.step").write_text("solid")
     here = workspace.machine / "here.step"
     here.write_text("only here")
-    workspace.board.write_text(f"""(kicad_pcb
+    workspace.board.write_text(f"""(kicad_pcb (version 20241229)
         (footprint "Parts:Widget" (model "{written}"))
         (footprint "Parts:Widget" (model "{here.as_posix()}")))""")
 
@@ -811,7 +824,7 @@ def _place(workspace, kind, *libraries):
         return
     names = (f"{name}:{name.removeprefix('Terrarium__')}" for name in libraries)
     placed = " ".join(f'(footprint "{name}")' for name in names)
-    workspace.board.write_text(f"(kicad_pcb {placed})")
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
 
 
 def test_only_copies_that_everybody_has_an_original_of_are_hidden(workspace, monkeypatch):
@@ -832,7 +845,7 @@ def test_a_file_that_is_not_utf8_is_named(workspace):
     source = workspace.machine / "Parts.pretty"
     workspace.footprint(source, "Pad").write_bytes(b'(footprint "Pad" (descr "10 \xb5F"))')
     workspace.table(("Parts", source, ""), kind="fp")
-    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    workspace.board.write_text('(kicad_pcb (version 20241229) (footprint "Parts:Pad"))')
     with pytest.raises(ValueError, match="Pad.kicad_mod isn't UTF-8 text"):
         plan_seal(workspace.root)
 
@@ -841,7 +854,7 @@ def test_a_broken_footprint_file_is_named(workspace):
     source = workspace.machine / "Parts.pretty"
     workspace.footprint(source, "Pad").write_text('(footprint "Pad"')
     workspace.table(("Parts", source, ""), kind="fp")
-    workspace.board.write_text('(kicad_pcb (footprint "Parts:Pad"))')
+    workspace.board.write_text('(kicad_pcb (version 20241229) (footprint "Parts:Pad"))')
     with pytest.raises(WorkflowError, match="cannot read the footprint .*Pad.kicad_mod"):
         plan_seal(workspace.root)
 

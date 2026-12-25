@@ -48,7 +48,8 @@ copies. So if no library here has a part, `seal` takes it from there:
 
 The sheets and the board only get the new library names, as always. The preview and the real run
 name the parts that came from there. If KiCad then says that one of them doesn't match the copy in
-the library, that placement was different from the others before, too.
+the library, that placement was different from the others before, too. KiCad 11 also says it when a
+line of a turned part is a millionth of a millimetre off, which doesn't matter.
 
 `seal` still stops, and says what you can do, when
 

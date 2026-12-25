@@ -5,7 +5,7 @@ from kicad_terrarium.core.definitions import joined, pin_numbers, read_definitio
 
 def _sheet(*units, extra="", name="L:X"):
     drawn = "".join(f'(symbol "X_{index}_1" {pins})' for index, pins in enumerate(units, 1))
-    return f'(kicad_sch (lib_symbols (symbol "{name}" {extra} {drawn})))'
+    return f'(kicad_sch (version 20250114) (lib_symbols (symbol "{name}" {extra} {drawn})))'
 
 
 def _pin(number, name="~", kind="passive"):

@@ -485,7 +485,9 @@ def test_a_plucked_part_is_complete_and_stays_through_a_seal(source, workspace):
 
     workspace.sheet("Terrarium__Parts:A", footprint="Terrarium__Parts:SOT")
     workspace.board.write_text(
-        module.replace('"SOT"', '"Terrarium__Parts:SOT"', 1).join(["(kicad_pcb ", ")"])
+        module.replace('"SOT"', '"Terrarium__Parts:SOT"', 1).join(
+            ["(kicad_pcb (version 20241229) ", ")"]
+        )
     )
     assert verify_project(workspace.root).ok
     assert plan_seal(workspace.root).plan.changes == []
@@ -641,7 +643,9 @@ def test_a_seal_gives_the_board_a_model_that_came_later(source, workspace):
     _pluck(source, workspace.root)
     lost = "../Parts.3dshapes/SOT.step"
     workspace.sheet("Terrarium__Parts:A", footprint="Terrarium__Parts:SOT")
-    workspace.board.write_text(f'(kicad_pcb (footprint "Terrarium__Parts:SOT" {_model(lost)}))')
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Terrarium__Parts:SOT" {_model(lost)}))'
+    )
     model.with_suffix(".away").rename(model)
     _pluck(source, workspace.root)
     assert not verify_project(workspace.root).ok
@@ -674,7 +678,9 @@ def test_the_footprint_that_only_the_design_names_comes_along(
         f' (property "Footprint" "{footprint}"))'
         for number, footprint in enumerate(placed, 1)
     )
-    workspace.root.write_text(f'(kicad_sch (lib_symbols (symbol "Parts:A")) {parts})')
+    workspace.root.write_text(
+        f'(kicad_sch (version 20250114) (lib_symbols (symbol "Parts:A")) {parts})'
+    )
 
     chosen = choose_source(workspace.root, "A")
     seen = Previews(chosen.library).look("A", "")
@@ -794,7 +800,7 @@ def test_a_part_from_a_subfolder_gets_the_first_name_of_its_library_back(workspa
     _pluck(vault, workspace.root, "B")
     copy = "Terrarium__sensors__Air"
     workspace.root.write_text(
-        f'(kicad_sch (lib_symbols (symbol "{copy}:A") (symbol "{copy}:B"))'
+        f'(kicad_sch (version 20250114) (lib_symbols (symbol "{copy}:A") (symbol "{copy}:B"))'
         f' (symbol (lib_id "{copy}:A") (property "Reference" "U1") (property "Footprint" ""))'
         f' (symbol (lib_id "{copy}:B") (property "Reference" "U2")'
         f' (property "Footprint" "{copy}:SO8")))'

@@ -81,7 +81,7 @@ def test_a_pad_without_a_usable_place_is_an_error(place):
 
 
 def test_a_pad_is_connected_once_any_copy_of_the_part_has_a_net_on_it():
-    copies = """(kicad_pcb
+    copies = """(kicad_pcb (version 20241229)
         (footprint "Parts:Plug" (property "Reference" "J1")
             (pad "1" smd (net 1 "GND")) (pad "2" smd (net "")) (pad "3" smd (net 0 "")) (pad "4")
             (pad "5" smd (net "unconnected-(J1-Pad5)")))

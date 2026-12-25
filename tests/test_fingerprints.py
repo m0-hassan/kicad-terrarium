@@ -289,7 +289,7 @@ def test_other_pads_or_holes_make_another_footprint(old, new):
 
 
 def test_a_footprint_is_the_same_part_wherever_kicad_put_it_on_the_board():
-    board = f"(kicad_pcb {TURNED} {ON_THE_BACK} {PADS})"
+    board = f"(kicad_pcb (version 20241229) {TURNED} {ON_THE_BACK} {PADS})"
     assert fingerprints_on_board(board, "Parts:Uneven") == {footprint_fingerprint(UNEVEN)}
     assert fingerprints_on_board(board, "Parts:Other") == set()
     moved = _changed(board, "(at -1 -0.5 150)", "(at -1 -0.6 150)")
@@ -303,8 +303,8 @@ def test_a_sheet_shows_the_copies_that_its_parts_really_use():
         + edited.replace('(symbol "R" ', '(symbol "R_1" ')
         + edited.replace('(symbol "R" ', '(symbol "Device:C" ')
     )
-    placed = '(symbol (lib_id "Device:R"))'
-    sheet = f'(kicad_sch (lib_symbols {copies}) {placed} (symbol (lib_id "Device:C")))'
+    placed, other = (f'(symbol (lib_id "Device:{name}"))' for name in "RC")
+    sheet = f"(kicad_sch (version 20250114) (lib_symbols {copies}) {placed} {other})"
     assert fingerprints_in_sheet(sheet, "Device:R") == {symbol_fingerprint([RESISTOR])}
     other = _changed(sheet, placed, '(symbol (lib_name "R_1") (lib_id "Device:R"))')
     assert fingerprints_in_sheet(other, "Device:R") == {symbol_fingerprint([edited])}
