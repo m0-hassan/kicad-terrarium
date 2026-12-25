@@ -7,7 +7,7 @@ that each pair is judged once, and checks everything around them.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import cached_property
@@ -33,6 +33,7 @@ from kicad_terrarium.core.footprints import (
     embedded_files,
     linked_library,
     model_words,
+    pad_names,
     placed_parts,
     read_board,
     read_footprint,
@@ -45,6 +46,7 @@ from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.marks import marked_pins
 from kicad_terrarium.core.matching import (
     NO_FOOTPRINT,
     Matcher,
@@ -144,6 +146,7 @@ class _Auditor:
         self.modules: dict[Path, tuple[str, Node]] = {}
         self.matcher = Matcher(self.setup)
         self.matches: dict[object, _Match] = {}
+        self.marks: dict[Path, Mapping[str, Collection[str]]] = {}
         self.datasheets: dict[str, Datasheet | None] = {}
         self.items: list[PlacedSymbol] = []
         self.names = PartNames(())
@@ -667,6 +670,9 @@ class _Auditor:
         if not is_active(item.reference):
             unconnected |= pins.keys() - placement.drawn
         placed = self._placed_pads(copies, pins) if copies is not None else None
+        pads = pad_names(read_footprint(text)) if placed is None and text is not None else placed
+        if pads is not None and not pins.keys() <= unconnected.union(pads):
+            unconnected |= self._marked_pins(placement)
         has_package = datasheet is not None and datasheet.package is not None
         made = self.copies.as_library_parts(copies) if copies is not None and has_package else ()
         pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed, made)
@@ -675,6 +681,16 @@ class _Auditor:
         file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
         self.report.datasheet_parts += datasheet is not None
+
+    def _marked_pins(self, placement: Part) -> frozenset[str]:
+        """The pins that the designer has marked as not connected, in all sheets of a part."""
+        found: set[str] = set()
+        for sheet in {sheet for sheet, _name in placement.copies}:
+            if sheet not in self.marks:
+                places = self.tree.places.get(sheet, ())
+                self.marks[sheet] = marked_pins(read_utf8(sheet), places)
+            found.update(self.marks[sheet].get(placement.item.reference, ()))
+        return frozenset(found)
 
     def _check_matches(self) -> None:
         for match in self.matches.values():

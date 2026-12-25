@@ -24,6 +24,7 @@ from kicad_terrarium.core.overlay import PadDifferences, compare_pads
 from kicad_terrarium.core.pads import (
     Pad,
     is_mounting_pad,
+    is_reversible,
     read_pads,
     runs_clockwise,
     thermal_pad,
@@ -53,7 +54,7 @@ class Pair:
     ``module`` is the footprint's text, or None when this computer doesn't have it.
     ``placed`` are the pads that the part has on the board, or None when it isn't there. Those
     without a pin that somebody has connected on the board aren't among them.
-    ``unconnected`` are the pins that lead nowhere, so they may have no pad.
+    ``unconnected`` are the pins that lead nowhere or are marked so, and may have no pad.
     ``made`` has each version of the pads that the part has on the board, as a library would have
     it. It is only there if the datasheet names a package to compare it with.
     """
@@ -253,6 +254,13 @@ class Matcher:
             return
         wired = [number for number in pair.pins if number not in pair.unconnected]
         missing = [number for number in wired if number not in pads]
+        if not any(map(is_active, references)):
+            reached = {pair.pins[number] for number in wired if number in pads} - {""}
+            missing = [
+                number
+                for number in missing
+                if pair.pins[number] not in reached and not is_mounting_pad(number)
+            ]
         outdated = [number for number in missing if drawn is not None and number in drawn]
         lost = [number for number in missing if number not in outdated]
         if lost:
@@ -266,7 +274,7 @@ class Matcher:
                 "error",
                 "pin-pad-mismatch",
                 f"{_of_symbol(outdated, pair)} no pad on the board's copy of {pair.footprint}, "
-                "but the library's version has it; update the footprint on the board",
+                "but the library's version has it, so the board may be out of date",
             )
         gone = [] if drawn is None else [n for n in wired if n in pads and n not in drawn]
         if gone:
@@ -281,17 +289,25 @@ class Matcher:
             yield from self._unused_pads(pair, pads)
 
     def _unused_pads(self, pair: Pair, pads: Iterable[str]) -> Iterator[Problem]:
+        """The pads after the last pin, and the one in the middle.
+
+        A pad between the others that has no pin is nearly always one that leads nowhere in the
+        chip, and the symbol leaves it out.
+        """
         known = pair.datasheet.pins if pair.datasheet is not None else {}
+        last = max((int(number) for number in pair.pins if number.isdecimal()), default=0)
+        middle = None if pair.module is None else thermal_pad(read_pads(pair.module))
         unused = [
             pad
             for pad in pads
             if pad not in pair.pins
+            and (pad == middle or (pad.isdecimal() and int(pad) > last))
             and not is_mounting_pad(pad)
             and not is_unconnected(known.get(pad, ""))
         ]
         if not pair.pins or not unused:
             return
-        if pair.module is not None and unused == [thermal_pad(read_pads(pair.module))]:
+        if unused == [middle]:
             where = f"pad {unused[0]}, the thermal pad of {pair.footprint.name}"
             advice = ""
         else:
@@ -326,7 +342,7 @@ class Matcher:
             )
 
     def _mirrored(self, pair: Pair, module: str) -> Iterator[Problem]:
-        if not runs_clockwise(read_pads(module)):
+        if not runs_clockwise(read_pads(module)) or is_reversible(module):
             return
         footprint = read_footprint(module)
         words = [footprint.value_of(head) or "" for head in ("descr", "tags")]

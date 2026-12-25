@@ -97,7 +97,8 @@ against a datasheet.`
 
 `kt audit` still finds these on its own:
 
-- pins without a pad, and pads that no pin uses;
+- pins without a pad, unless you have marked them with a cross;
+- pads after the last pin of the symbol, and a thermal pad that no pin uses;
 - diodes and LEDs whose anode is on pin 1, on KiCad's footprints, which have the cathode there;
 - chips whose pads are numbered clockwise, which is typical of a footprint drawn from below.
 

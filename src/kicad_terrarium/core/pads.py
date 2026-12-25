@@ -160,16 +160,28 @@ def _read_pad(node: Node, name: str) -> Pad:
     return Pad(name, x, y, *_reach(width, height, angle), min(holes, default=0.0))
 
 
-def read_pads(text: str) -> list[Pad]:
-    """The named copper pads of a footprint file, as a part on the front meets them.
-
-    A thermal pad often has copper on the back too, which no lead ever touches.
-    """
+def _on_each_side(text: str) -> tuple[list[Pad], list[Pad]]:
+    """The named copper pads that a part on the front meets, and those only on the back."""
     front: list[Pad] = []
     back: list[Pad] = []
     for node in lead_pads(read_footprint(text, everything=True)):
         pads = back if copper_layers(node) == {"B.Cu"} else front
         pads.append(_read_pad(node, node.text() or ""))
+    return front, back
+
+
+def is_reversible(text: str) -> bool:
+    """Whether a footprint has the same pads on both sides, for a part on either of them."""
+    front, back = _on_each_side(text)
+    return not {pad.name for pad in front}.isdisjoint(pad.name for pad in back)
+
+
+def read_pads(text: str) -> list[Pad]:
+    """The named copper pads of a footprint file, as a part on the front meets them.
+
+    A thermal pad often has copper on the back too, which no lead ever touches.
+    """
+    front, back = _on_each_side(text)
     names = {pad.name for pad in front}
     return front + [pad for pad in back if pad.name not in names]
 

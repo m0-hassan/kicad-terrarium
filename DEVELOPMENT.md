@@ -417,18 +417,25 @@ nearly every part:
 
 - A pin of a unit that no sheet has needs no pad, because KiCad connects nothing there either. A
   chip is the exception: it has all of its pins, whichever units the design uses.
+- A pin that somebody marked with KiCad's cross needs no pad. `core.marks` works out where each pin
+  ends, because the file doesn't say which pin a cross belongs to. It ignores a cross at the other
+  end of a wire.
+- A connector or a switch may have the same contact twice. If one pin of a name has a pad, the
+  others of that name need none. A chip needs a pad for each, because every supply pin counts.
 - A pin needs a pad with copper. KiCad takes the number away from pads that only have paste or mask
   and from holes without plating, so nothing can be connected there.
 - `pad-without-pin` is a warning, because many symbols leave out pins that the maker doesn't
-  connect. It only looks at active parts, and at pin headers with more contacts than their symbol.
-  Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or
-  that somebody connected on the board, doesn't count.
+  connect. So it only looks at the pads after the last pin, which can mean a larger package, and at
+  the one in the middle. It only looks at active parts, and at pin headers with more contacts than
+  their symbol. Plugs, switches and coils have tabs that are often left open. A pad that only holds
+  the part, or that somebody connected on the board, doesn't count.
 - `reversed-diode` is an error for KiCad's own footprints and their copies, because pad 1 is always
   the cathode there. A copy has the same description. On any other footprint only the mark on the
   silkscreen says where the cathode is, so there it is a warning.
 - `mirrored-footprint` is a warning, because a few real packages count clockwise. Some of KiCad's do
-  so without saying it, so kt looks first at KiCad's footprint of the same name. Much larger pads
-  are left out: the tabs of a plug say nothing about its numbers.
+  so without saying it, so kt looks first at KiCad's footprint of the same name. A footprint with
+  the same pads on both sides has no right way round. Much larger pads are left out: the tabs of a
+  plug say nothing about its numbers.
 
 ### With a datasheet
 

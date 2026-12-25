@@ -174,6 +174,36 @@ def test_contacts_that_many_designs_leave_open_are_no_finding(
     assert board.codes() == ([("warning", "pad-without-pin")] if warned else [])
 
 
+@pytest.mark.parametrize(
+    ("left_out", "warned"), [("5", True), ("4", False), ("1", False), ("3", False)]
+)
+def test_only_a_pad_after_the_last_pin_can_mean_another_package(board, left_out, warned):
+    pins = {number: name for number, name in AMPLIFIER.items() if number != left_out}
+    board.place("U1", symbol="X", pins=pins, footprint="SOT5", pads=body(SOT5))
+    assert board.codes() == ([("warning", "pad-without-pin")] if warned else [])
+
+
+def test_a_contact_that_the_connector_has_twice_or_that_only_holds_it_needs_no_pad(board):
+    pins = {"A1": "GND", "A2": "D+", "B12": "GND", "MP": "Mount"}
+    pads = body([("A1", 0, 0), ("A2", 3, 0)])
+    board.place("J1", symbol="USB", pins=pins, footprint="USB", pads=pads)
+    assert board.codes() == []
+    pins["B2"] = "D-"
+    board.place("J2", symbol="USB_2", pins=pins, footprint="USB", pads=pads)
+    board.place("U1", symbol="Chip", pins={"A1": "GND", "A3": "GND"}, footprint="USB")
+    messages = [item.message.partition(" on ")[0] for item in board.audit().findings]
+    assert messages == ["J2: pin B2 of USB_2 has no pad", "U1: pin A3 of Chip has no pad"]
+
+
+def test_a_pin_that_is_marked_as_not_connected_needs_no_pad(board):
+    pads = body([("A1", 0, 0)])
+    extra = "(at 10 10 0)"
+    board.place("U1", symbol="X", pins={"A2": "NC"}, footprint="F", pads=pads, extra=extra)
+    assert board.codes() == [("error", "pin-pad-mismatch")]
+    board.placed.append("(no_connect (at 10 10))")
+    assert board.codes() == []
+
+
 def test_a_pad_that_was_connected_on_the_board_needs_no_pin(opamps):
     def placed(pads):
         opamps.make(("U303", "SOT6", SOT6), ("U304", "SOT6", SOT6))
@@ -228,7 +258,7 @@ def test_the_copy_on_the_board_counts_before_the_one_in_the_library(board, libra
 
 
 def test_a_pad_that_only_the_board_or_only_the_library_has_is_explained(board):
-    pins, new = {**SOCKET, "S2": "SHIELD"}, [*OLD, ("S2", 6, 0)]
+    pins, new = {**SOCKET, "S2": "SHELL"}, [*OLD, ("S2", 6, 0)]
     board.place("J1", symbol="USB", pins=pins, footprint="Socket", pads=body(RENAMED))
     board.make(("J1", "Socket", new))
     [finding] = board.audit().findings
@@ -243,7 +273,7 @@ def test_a_pad_that_only_the_board_or_only_the_library_has_is_explained(board):
     assert changed.code == "footprint-changed"
     assert finding.message == (
         "J1: pin S2 of USB has no pad on the board's copy of Parts:Socket, but the library's "
-        "version has it; update the footprint on the board"
+        "version has it, so the board may be out of date"
     )
 
 
