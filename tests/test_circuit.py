@@ -1,6 +1,7 @@
 """The circuit in short form, from netlists as KiCad writes them. KiCad itself isn't needed."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -694,7 +695,7 @@ def test_the_comparison_with_kicad_only_counts_what_there_is(show, tmp_path, mon
     ("said", "reason"),
     [
         ("Loading\nFailed to load schematic", "Failed to load schematic"),
-        ("Failed to load\n23:55:56: Warning: Invalid lock file '/tmp/a'.", "Failed to load"),
+        ("Failed to load\n23:55:56: Error: can't write to file '/tmp/a'.", "Failed to load"),
         ("05:50:14 PM: Font 'A' not found", "05:50:14 PM: Font 'A' not found"),
         ("", "it gave no reason"),
     ],
@@ -707,3 +708,10 @@ def test_a_note_of_kicad_about_itself_doesnt_hide_the_reason(workspace, monkeypa
     with pytest.raises(ValueError) as caught:
         netlist.read_netlist(sheet, SheetTree(), {sheet: sheet.read_text()})
     assert str(caught.value) == f"KiCad can't make a netlist of {sheet.name}: {reason}"
+
+
+def test_no_two_runs_of_kicad_share_a_temporary_folder():
+    ask = ("-c", "import tempfile; print(tempfile.gettempdir())")
+    first, second = netlist._run_all(Path(sys.executable), [ask, ask])
+    assert first != second
+    assert not Path(first).exists() and not Path(second).exists()

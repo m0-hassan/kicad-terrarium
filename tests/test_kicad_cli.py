@@ -535,7 +535,13 @@ def test_the_circuit_is_kicads_and_the_project_stays_as_it_is(kicad, wired, behi
     assert report.netlist.findings is not None
 
 
-def test_kicads_reason_is_passed_on_when_it_has_no_netlist(kicad, wired):
+def test_kicads_reason_is_passed_on_while_another_kicad_starts(kicad, wired, tmp_path, monkeypatch):
+    """The other one's lock file is still empty."""
+    locks = tmp_path / "org.kicad.kicad/instances"
+    locks.mkdir(parents=True)
+    for version in ("10.0", "11.0"):
+        (locks / f"kicad-cli-{version}").touch(0o600)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
     sheet = wired / "board.kicad_sch"
     with pytest.raises(ValueError, match=r"netlist of board\.kicad_sch: Failed to load schematic"):
         strange = "(kicad_sch (version 20250114) (something))"

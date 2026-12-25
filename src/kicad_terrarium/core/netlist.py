@@ -18,7 +18,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from types import MappingProxyType
 
 from kicad_terrarium.core.discover import document_id, doubled_references
@@ -135,25 +135,30 @@ def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator
 
 
 def _run_all(program: Path, runs: Sequence[Sequence[str]]) -> list[str]:
-    """What KiCad says to each of these commands, all given at the same time."""
-    started = [
-        subprocess.Popen(
-            [str(program), *run],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            encoding="utf-8",
-            errors="replace",
-        )
-        for run in runs
-    ]
-    try:
-        return [run.communicate(timeout=_LONGEST_WAIT)[0].strip() for run in started]
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"KiCad gave no answer within {_LONGEST_WAIT} seconds") from None
-    finally:
-        for run in started:
-            run.kill()
+    """What KiCad says to each of these commands, all given at the same time.
+
+    Each has a temporary folder of its own, because two that share a lock file can lose messages.
+    """
+    with TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True) as folder:
+        started = [
+            subprocess.Popen(
+                [str(program), *run],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "TMPDIR": mkdtemp(dir=folder)},
+            )
+            for run in runs
+        ]
+        try:
+            return [run.communicate(timeout=_LONGEST_WAIT)[0].strip() for run in started]
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"KiCad gave no answer within {_LONGEST_WAIT} seconds") from None
+        finally:
+            for run in started:
+                run.kill()
 
 
 def _reason(said: str) -> str:
