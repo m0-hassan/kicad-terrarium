@@ -214,7 +214,7 @@ has the details.
 
 kt is for KiCad 10 and 11. Sealed projects are checked with KiCad itself: same nets, and no missing
 library in its reports. For KiCad 11 this was done with its first release candidate, on a Mac; the
-final version isn't out yet.
+final version isn't out yet, and kt is a beta until it is.
 
 ## Try it on a sample
 

@@ -21,7 +21,7 @@ body:
     attributes:
       label: Versions
       description: What `kt --version` prints, your KiCad version, and your system.
-      placeholder: kicad-terrarium 0.3.0, KiCad 10.0.9, Ubuntu 24.04
+      placeholder: kicad-terrarium 1.0.0b1, KiCad 10.0.9, Ubuntu 24.04
     validations:
       required: true
   - type: textarea

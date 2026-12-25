@@ -154,6 +154,19 @@ def test_the_step_for_kicads_footprints_puts_them_where_kt_looks(workspace, monk
     assert audit_project(workspace.root).findings == []
 
 
-def test_the_two_version_numbers_agree():
-    project = (REPO / "pyproject.toml").read_text()
-    assert f'\nversion = "{__version__}"\n' in project
+@pytest.mark.parametrize(
+    "document, words",
+    [
+        ("pyproject.toml", f'\nversion = "{__version__}"\n'),
+        ("docs/ci.md", f"pip install kicad-terrarium=={__version__}\n"),
+        (".github/ISSUE_TEMPLATE/problem.yml", f" kicad-terrarium {__version__}, KiCad "),
+    ],
+)
+def test_every_place_names_this_version(document, words):
+    assert words in (REPO / document).read_text(encoding="utf-8")
+
+
+def test_the_changelog_begins_with_this_version():
+    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    newest = re.search(r"^## (.+) — ", changelog, re.MULTILINE)
+    assert newest and newest[1] == __version__.replace("b", " beta ")

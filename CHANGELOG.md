@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.3.0 — not released yet
+## 1.0.0 beta 1 — 24 December 2026
 
-The first version for everybody. 0.1.0 and 0.2.0 were for testing.
+The first version for everybody. 1.0.0 follows once KiCad 11 is out and kt is tested with it.
+0.1.0 and 0.2.0 were for testing.
 
 When kt can't be sure that a change is right, it refuses, says why, and leaves every file as it was.
 When `verify` passes, the project opens on another computer with all its parts. kt now also compares
