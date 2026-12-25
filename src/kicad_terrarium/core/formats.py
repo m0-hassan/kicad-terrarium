@@ -24,7 +24,7 @@ from kicad_terrarium.core.discover import (
     read_schematic,
     symbol_name,
 )
-from kicad_terrarium.core.footprints import read_footprint
+from kicad_terrarium.core.footprints import board_footprints, read_board, read_footprint
 from kicad_terrarium.core.sexpr import Node, SExprError, outline, parse
 
 SYMBOL_LIBRARY_VERSIONS = {10: 20251024, 11: 20261130}
@@ -71,6 +71,14 @@ _FOOTPRINT_FORMS = frozenset(
     "fp_text_box table fp_arc fp_circle fp_curve fp_rect fp_line fp_poly fp_ellipse "
     "fp_ellipse_arc image barcode dimension pad model zone group constraint point embedded_fonts "
     "embedded_files component_classes variant custom_property".split()
+)
+
+_BOARD_FORMS = frozenset(
+    "version host generator generator_version general paper page title_block layers setup property "
+    "variants net net_chains net_class gr_arc gr_curve gr_line gr_poly gr_circle gr_rect "
+    "gr_ellipse gr_ellipse_arc image barcode gr_text gr_text_box drill_chart stackup_table "
+    "drill_map table dimension module footprint segment arc group constraint generated via zone "
+    "target point grid_item embedded_fonts embedded_files".split()
 )
 
 _PIN_FORMS = {"pin_names": frozenset({"offset", "hide"}), "pin_numbers": frozenset({"hide"})}
@@ -206,6 +214,18 @@ def _check_pad(pad: Node) -> None:
                 f"KiCad can't read the pad ({written} ...), which needs a number, a kind such as "
                 "smd, and a shape such as rect"
             )
+
+
+def check_board(text: str) -> None:
+    """Raise when KiCad couldn't open a board because of what is in it."""
+    root = read_board(text)
+    kicad_needed(file_version(root), BOARD_VERSIONS)
+    _refuse_stray_words(root, 0, "the board")
+    _refuse_unknown_forms(root, _BOARD_FORMS, "the board")
+    for footprint in board_footprints(root):
+        _refuse_unknown_forms(footprint, _FOOTPRINT_FORMS, "a footprint on the board")
+        for pad in footprint.all("pad"):
+            _check_pad(pad)
 
 
 def read_module(text: str) -> tuple[Node, int]:

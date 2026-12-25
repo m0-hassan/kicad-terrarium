@@ -105,9 +105,9 @@ kt judges a file as KiCad does. These rules come from KiCad's source:
   files, such as the `._` files that macOS leaves on some disks.
 - KiCad draws and connects a placed symbol by its copy in the same sheet. It finds the copy by the
   exact text of `lib_name`, or else of `lib_id`. Without a copy the part loses its pins.
-- If a sheet has one form that KiCad doesn't know, KiCad doesn't open it at all. Its own editor
-  never writes such a sheet, but scripts and AI agents do. `formats.check_sheet` has the forms from
-  KiCad's parser and says what is wrong.
+- If a sheet or a board has one form that KiCad doesn't know, KiCad doesn't open it at all. Its own
+  editors never write such a file, but scripts and AI agents do. `formats.check_sheet` and
+  `formats.check_board` have the forms from KiCad's parsers and say what is wrong.
 - A symbol library starts with its version, and KiCad doesn't load a file that is newer than itself.
   A version such as `2.02412e+07`, which some converters write, is version 2.
 - Library tables are stricter than every other file: no comments, no text before the first bracket,

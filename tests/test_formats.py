@@ -7,6 +7,7 @@ from kicad_terrarium.core.formats import (
     _RULES,
     BOARD_VERSIONS,
     changed_reading,
+    check_board,
     check_sheet,
     kicad_needed,
     library_version_for,
@@ -28,6 +29,7 @@ UUID = "11111111-1111-4111-8111-111111111111"
 SYMBOLS = '(kicad_symbol_lib (version 20241209) (generator "a") {})'
 FOOTPRINT = '(footprint "F" (version 20241229) (generator "a") (layer "F.Cu") {})'
 SHEET = '(kicad_sch (version 20250114) (generator "a") (paper "A4") (lib_symbols {}) {})'
+BOARD = '(kicad_pcb (version 20241229) (generator "a") (general) (paper "A4") (layers) {})'
 PART = '(symbol {} (lib_id "A:A") (at 0 0 0) (unit 1) {})'
 PAD = "(pad {} (at 0 0) (size 1 1) (drill 1) (layers *.Cu))"
 MODEL = "(model {} (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))"
@@ -79,6 +81,36 @@ UNREADABLE_SHEETS = {
     SHEET.format("", PART.format("", '(lib_source "A")')): "(lib_source ...) form in a placed",
     SHEET.format("", '(sheet (at 0 0) (size 9 9) (file "a"))'): "(file ...) form in a placed sheet",
 }
+
+
+KICAD_5_BOARD = """(kicad_pcb (version 20171130) (host pcbnew "(5.1.9)-1") (general) (page A4)
+  (layers (0 F.Cu signal) (31 B.Cu signal)) (module A:F (layer F.Cu) (tedit 5A) (tstamp 5B)))"""
+PLACED = BOARD.format('(footprint "A:F" (layer "F.Cu") (at 0 0) {})')
+READABLE_BOARDS = [
+    BOARD.format('(net 1 "GND") (gr_line (start 0 0) (end 1 1)) (segment (start 0 0) (end 1 1))'),
+    BOARD.format("(net_chains) (grid_item)").replace("20241229", "20261031"),
+    PLACED.format(PAD.format('"1" smd rect') + '(path "/1") (sheetname "/")'),
+    KICAD_5_BOARD,
+]
+UNREADABLE_BOARDS = {
+    BOARD.format("(wire (pts (xy 0 0) (xy 5 0)))"): "(wire ...) form in the board",
+    BOARD.format('(symbol "R1")'): "(symbol ...) form in the board",
+    BOARD.format("; the outline"): "';' in the board",
+    PLACED.format("(symbol_name A)"): "(symbol_name ...) form in a footprint on the board",
+    PLACED.format(PAD.format('"1" smd round')): "the pad (1 smd round ...)",
+    BOARD.replace("20241229", "20991231").format(""): "newer than this version of kt knows",
+}
+
+
+@pytest.mark.parametrize("text", READABLE_BOARDS)
+def test_a_board_that_kicad_opens_is_accepted(text):
+    check_board(text)
+
+
+@pytest.mark.parametrize(("text", "reason"), UNREADABLE_BOARDS.items())
+def test_a_board_that_kicad_cannot_open_is_refused_with_the_reason(text, reason):
+    with pytest.raises(SExprError, match=re.escape(reason)):
+        check_board(text)
 
 
 @pytest.mark.parametrize("text", READABLE)

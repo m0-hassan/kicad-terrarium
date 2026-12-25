@@ -92,7 +92,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `external-simulation-model` | a part's SPICE model is a file outside the project, or its path has backslashes, which only Windows follows |
 | `footprint-changed` | the footprint has other pads or holes on the board than in its library, so updating it would disconnect a pin or move something |
 | `inheritance-cycle` | symbols that extend each other in a circle |
-| `invalid-board` | a board that can't be read |
+| `invalid-board` | a board that KiCad can't open; the message says what is wrong in it |
 | `invalid-datasheet-file` | a datasheet file that kt can't use |
 | `invalid-footprint` | a footprint that can't be read; KiCad then drops the whole library |
 | `invalid-footprint-id` | a footprint name that isn't `Library:Name` |

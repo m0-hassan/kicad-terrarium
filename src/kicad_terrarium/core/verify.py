@@ -14,7 +14,6 @@ from pathlib import Path
 
 from kicad_terrarium.core.discover import (
     cached_symbols,
-    file_version,
     footprint_words,
     parts_by_field,
     placed_symbols,
@@ -32,6 +31,7 @@ from kicad_terrarium.core.footprints import (
 from kicad_terrarium.core.formats import (
     BOARD_VERSIONS,
     SYMBOL_LIBRARY_VERSIONS,
+    check_board,
     kicad_for_schematic,
     kicad_needed,
     read_module,
@@ -239,7 +239,7 @@ class _Verifier:
             return None
         try:
             text = read_utf8(self.files.find(board.name))
-            kicad_needed(file_version(read_board(text)), BOARD_VERSIONS)
+            check_board(text)
         except PathError as error:
             self.note("external-board", f"the board can't travel: {error}", board)
         except (OSError, ValueError) as error:
