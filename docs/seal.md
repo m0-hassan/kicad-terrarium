@@ -360,7 +360,8 @@ knows, but they can't catch every case.
 
 ### Undo a seal
 
-With Git it is easiest: commit before the seal, and go back to that commit.
+With Git it is easiest: commit before the seal, and commit the seal by itself. `git revert` takes
+that commit back, also the files that were new in it.
 
 Without Git, close the project in KiCad, give each `.bak` file that the seal made its old name back,
 and delete what was new: the folder `library/terrarium/`, and a library table if the project had
