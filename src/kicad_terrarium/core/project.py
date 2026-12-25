@@ -73,7 +73,9 @@ def locate_root(root: Path) -> Path:
     if not root.exists():
         raise ProjectError(f"{root} doesn't exist")
     if not root.is_file() or root.suffix != ".kicad_sch":
-        raise ProjectError(f"not a .kicad_sch file: {root}")
+        raise ProjectError(
+            f"{root} isn't a schematic; name the project's folder or its top .kicad_sch"
+        )
     folder = root.absolute().parent.resolve()
     sheet = folder / _name_on_disk(folder / root.name)
     if sheet.is_symlink():
@@ -232,12 +234,14 @@ def find_root(path: Path, called: str = "") -> Path:
     projects = sorted(path.glob("*.kicad_pro"))
     roots = [sheet for sheet in map(root_sheet_of, projects) if sheet.is_file()]
     if len(roots) != 1:
-        raise ProjectError(_why_not_one(path, called or str(path), projects, len(roots)))
+        raise ProjectError(_why_not_one(path, called, projects, len(roots)))
     return roots[0]
 
 
 def _why_not_one(folder: Path, called: str, projects: list[Path], sheets: int) -> str:
-    """Why a folder doesn't stand for one project, and what there is instead."""
+    """Why a folder doesn't stand for one project, and what to name instead."""
+    advice = "; go to the folder of one, or name it after the command" if called else ""
+    called = called or str(folder)
     if sheets:
         names = _some([Path(project.name) for project in projects])
         return f"{called} has {len(projects)} KiCad projects, so name one: {names}"
@@ -248,9 +252,9 @@ def _why_not_one(folder: Path, called: str, projects: list[Path], sheets: int) -
         return f"{called} has schematics but no .kicad_pro, so name the top schematic"
     below = [path.relative_to(folder) for path in _projects_below(folder)]
     if below:
-        there = "there is" if len(below) == 1 else "there are"
-        return f"{called} has no KiCad project itself, but {there} {_some(below)}"
-    return f"{called} has no KiCad project"
+        which = "the one" if len(below) == 1 else "one"
+        return f"{called} has no KiCad project itself, so name {which} below it: {_some(below)}"
+    return f"{called} has no KiCad project{advice}"
 
 
 def _some(projects: list[Path]) -> str:
@@ -259,14 +263,22 @@ def _some(projects: list[Path]) -> str:
     return ", ".join(names[:4] if more else names) + more
 
 
+def has_everything(folder: Path) -> bool:
+    """Whether this is the home folder or one above it.
+
+    A search from there would go through everything that people have, and macOS would ask them
+    about each part of that.
+    """
+    home = Path.home()
+    return folder == home or folder in home.parents
+
+
 def _projects_below(folder: Path) -> list[Path]:
     """The projects in the folders below this one, the nearest first.
 
-    It's a short look for somebody who is one folder too high. From the home folder it would
-    go through everything that people have, and macOS would ask them about each part of that.
+    It's a short look for somebody who is one folder too high.
     """
-    home = Path.home()
-    if folder == home or folder in home.parents:
+    if has_everything(folder):
         return []
     found: list[Path] = []
     waiting = deque([folder])

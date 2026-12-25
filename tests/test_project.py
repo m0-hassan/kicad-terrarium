@@ -152,7 +152,7 @@ def test_a_listed_name_in_other_letter_case_is_only_a_note(workspace):
 def test_a_path_that_is_not_there_is_not_taken_for_a_wrong_file(workspace):
     with pytest.raises(ProjectError, match="gone.kicad_sch doesn't exist"):
         locate_root(workspace.project / "gone.kicad_sch")
-    with pytest.raises(ProjectError, match="not a .kicad_sch file: .*board.kicad_pro"):
+    with pytest.raises(ProjectError, match="board.kicad_pro isn't a schematic; name the"):
         locate_root(workspace.project / "board.kicad_pro")
 
 
@@ -196,12 +196,12 @@ def _projects(folder, *names):
     ("projects", "message"),
     [
         ([], "{} has no KiCad project"),
-        (["hw/a"], "{} has no KiCad project itself, but there is hw/a.kicad_pro"),
+        (["hw/a"], "{} has no KiCad project itself, so name the one below it: hw/a.kicad_pro"),
         (["b/c/d", "a"], "a.kicad_sch"),
         (["a", "b"], "{} has 2 KiCad projects, so name one: a.kicad_pro, b.kicad_pro"),
         (
             ["z/y/deep", *(f"{letter}/x" for letter in "abcdef"), "a-backups/x", ".git/x"],
-            "{} has no KiCad project itself, but there are a/x.kicad_pro, b/x.kicad_pro, "
+            "{} has no KiCad project itself, so name one below it: a/x.kicad_pro, b/x.kicad_pro, "
             "c/x.kicad_pro, d/x.kicad_pro and 3 more",
         ),
     ],
@@ -216,7 +216,9 @@ def test_a_folder_that_is_no_project_says_what_is_there(tmp_path, projects, mess
     for called, name in (("", str(folder)), ("this folder", "this folder")):
         with pytest.raises(ProjectError) as error:
             find_root(folder, called)
-        assert str(error.value) == message.format(name)
+        said, _, advice = str(error.value).partition("; ")
+        assert said == message.format(name)
+        assert bool(advice) is (bool(called) and not projects)
 
 
 def test_a_folder_with_only_half_a_project_says_which_half(tmp_path):
