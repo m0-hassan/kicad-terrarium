@@ -1,9 +1,10 @@
 """Keep the tests away from the developer's own KiCad and Terrarium settings.
 
 kt works out where its own config is when it is imported, so this has to run before
-any test module does. ``kicad-cli`` ignores ``HOME`` on macOS and re-saves its
-settings when it starts, which is why it needs ``KICAD_CONFIG_HOME`` as well. KiCad's
-own libraries are left out, so results don't depend on what is installed.
+any test module does. ``kicad-cli`` ignores ``HOME`` on macOS. It re-saves its settings
+when it starts and makes folders in the user's documents, which is why it needs two
+variables of its own. KiCad's libraries are left out, so results don't depend on what is
+installed.
 """
 
 import atexit
@@ -25,11 +26,11 @@ atexit.register(shutil.rmtree, _SCRATCH, ignore_errors=True)
 os.environ["HOME"] = str(_SCRATCH)
 os.environ["KICAD_CONFIG_HOME"] = str(_SCRATCH / "kicad-config")
 os.environ["KICAD_TERRARIUM_SHARE"] = str(_SCRATCH / "share")
+os.environ["KICAD_DOCUMENTS_HOME"] = str(_SCRATCH / "documents")
 for _name in (
     "XDG_CONFIG_HOME",
     "KICAD_TERRARIUM_CONFIG",
     "KICAD_TERRARIUM_KICAD",
-    "KICAD_DOCUMENTS_HOME",
     "COLORFGBG",
     "NO_COLOR",
     "STY",

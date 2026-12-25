@@ -204,6 +204,7 @@ def test_a_linux_library_folder_names_its_own_version(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows has a list of these folders")
 def test_the_documents_can_be_anywhere_on_windows(tmp_path, monkeypatch):
+    monkeypatch.delenv("KICAD_DOCUMENTS_HOME")
     assert kicad.documents_folder() == Path.home() / "Documents"
     monkeypatch.setenv("OneDrive", str(tmp_path))
     monkeypatch.setattr("winreg.QueryValueEx", lambda *_: (r"%OneDrive%\Documents", 2))
@@ -215,6 +216,7 @@ def test_the_documents_can_be_anywhere_on_windows(tmp_path, monkeypatch):
 def test_flatpak_and_snap_settings_are_found(workspace, monkeypatch, tmp_path, where):
     monkeypatch.setattr(kicad.sys, "platform", "linux")
     monkeypatch.delenv("KICAD_CONFIG_HOME")
+    monkeypatch.delenv("KICAD_DOCUMENTS_HOME")
     monkeypatch.setenv("HOME", str(tmp_path))
     folder = tmp_path / where / "kicad/10.0"
     folder.mkdir(parents=True)
