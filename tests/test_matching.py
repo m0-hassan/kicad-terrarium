@@ -811,3 +811,13 @@ def test_many_wrong_pins_are_named_without_spelling_all_of_them_out(board):
         finding.message
     )
     assert finding.message.endswith("datasheets/X.json, and pins 6 and 7 differ too")
+
+
+@pytest.mark.parametrize("name", [":SOT6", "Parts:SOT/6"])
+def test_a_footprint_name_that_kicad_cannot_read_does_not_stop_the_audit(board, name):
+    board.place("U1", "U2", symbol="OPA320", pins=AMPLIFIER, footprint="SOT5", pads=body(SOT5))
+    board.placed[0] = board.placed[0].replace("Parts:SOT5", name)
+    board.make(("U1", "SOT5", SOT5), ("U2", "SOT5", SOT5))
+    drawn = board.workspace.board.read_text()
+    board.workspace.board.write_text(drawn.replace("Parts:SOT5", name.removeprefix(":"), 1))
+    assert board.codes() == [("error", "invalid-footprint-id")]

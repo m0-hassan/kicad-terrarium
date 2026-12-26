@@ -615,7 +615,7 @@ class _Auditor:
                     "warning",
                 )
             return
-        footprint = FootprintId.parse(item.footprint) if has_pads else NO_FOOTPRINT
+        footprint = _identity(item.footprint) if has_pads else NO_FOOTPRINT
         name, pins, unconnected = item.symbol_id.name, definition.pins, definition.unconnected
         library = [read_footprint(text)] if text is not None else []
         if not is_active(item.reference):
@@ -808,6 +808,14 @@ class _Auditor:
             read_board(read_utf8(self.board))
         except ValueError as error:
             self.note("invalid-board", f"cannot read {self.board.name}: {error}", self.board)
+
+
+def _identity(footprint: str) -> FootprintId:
+    """The footprint that a part names. If KiCad can't read the name, it belongs to no library."""
+    try:
+        return FootprintId.parse(footprint)
+    except ValueError:
+        return FootprintId("", footprint.partition(":")[2])
 
 
 def audit_project(root: Path, level: Level = DEFAULT_LEVEL) -> AuditReport:
