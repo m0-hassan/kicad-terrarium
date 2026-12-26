@@ -26,7 +26,9 @@ _POSITIVE = re.compile(
     r"\+.*|\d+V\d*(_.*)?|\d+\.\d+V(_.*)?|[AD]?V(CC|DD|BUS|BAT|IN|SYS|MOT|M)([^A-Z-].*|IO|A)?",
     re.IGNORECASE,
 )
-_GROUND = re.compile(r"[ADPS]?GND[AD]?\d*([^A-Z].*)?|VSS[AD]?\d*|0V|EARTH", re.IGNORECASE)
+_GROUND = re.compile(
+    r"[ADPS]?GND[AD]?\d*([^A-Z].*)?|VSS[AD]?\d*|0V0?([^A-Z0-9].*)?|EARTH", re.IGNORECASE
+)
 _ONLY_A_SIGNAL = re.compile(
     r"GND|(?<![A-Z])(ADC|DET|DIV|EN|FB|GOOD|MEAS|MON|OK|PG|SEL|SENSE?|SNS)(?![A-Z])",
     re.IGNORECASE,
@@ -84,6 +86,7 @@ def _is_supply(net: str) -> bool:
         not is_unnamed(net)
         and _POSITIVE.fullmatch(name) is not None
         and _ONLY_A_SIGNAL.search(name) is None
+        and not _is_ground(net)
     )
 
 
