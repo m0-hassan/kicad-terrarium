@@ -403,7 +403,7 @@ result; kt never reads them.
 Close the project in KiCad before you run a command that writes, and any other project in the same
 folder too, because both use the same library tables. kt looks for the lock files it knows, but they
 can't catch every case. If KiCad crashed and left one behind, kt goes on, as KiCad does: no KiCad
-may run, and the lock has to be yours or a week old.
+may run, and the lock has to be yours, a week old, or in Git because somebody committed it.
 
 ### Undo a seal
 

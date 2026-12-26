@@ -239,10 +239,19 @@ def test_a_project_file_may_start_with_a_byte_order_mark(workspace):
         require_own_root(workspace.root)
 
 
-@pytest.mark.parametrize("content", ["{", "[]", '{"schematic": {"top_level_sheets": ["x"]}}'])
-def test_an_unreadable_project_file_is_refused(workspace, content):
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("{", "cannot read board.kicad_pro: "),
+        ("[]", "cannot read board.kicad_pro: "),
+        ('{"schematic": {"top_level_sheets": ["x"]}}', "cannot read the sheet list in board"),
+        ("", "board.kicad_pro is empty"),
+        ("version https://git-lfs.github.com/spec/v1\n", "is a Git LFS placeholder.*git lfs pull"),
+    ],
+)
+def test_an_unreadable_project_file_is_refused(workspace, content, message):
     (workspace.project / "board.kicad_pro").write_text(content)
-    with pytest.raises(ProjectError, match="cannot read"):
+    with pytest.raises(ProjectError, match=message):
         require_own_root(workspace.root)
 
 

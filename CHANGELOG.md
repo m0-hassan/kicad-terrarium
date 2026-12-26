@@ -51,7 +51,8 @@ What it no longer says:
 - A footprint whose library isn't named gets the one that is meant.
 - Two projects in one folder can be sealed one after the other, also if they share a sheet. `seal`
   stops while KiCad has the other one open, because both use the same library tables.
-- A lock file that KiCad left behind after a crash no longer stops it.
+- A lock file that KiCad left behind after a crash no longer stops it, nor one that somebody committed
+  to Git by mistake.
 - On a Mac, a project with 3D models from somebody's Linux folders takes seconds, not most of a minute.
 
 The other commands:

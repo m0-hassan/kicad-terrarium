@@ -383,10 +383,12 @@ else may write, delete or back up a file.
 - The plan knows which folders it may change, and the digest of every file that it reads or writes.
   It checks them again just before it starts, and stops if one has changed. Read through the plan
   (`read_text`, `list_folder`), or give it the digest (`guard`, `expect`).
-- It refuses while KiCad has the project open, and tells that by KiCad's lock files. One of them often
-  outlives a crash, and stopped kt for months after it. KiCad takes over a lock of the same user on
-  the same computer if no other KiCad runs (`locks.py`). kt does the same, and also after a week,
-  because a Mac changes its host name with the network. If it can't list the programs, it refuses.
+- It refuses while KiCad has the project open, and tells that by KiCad's lock files. One of them
+  often outlives a crash, and stopped kt for months after it. KiCad takes over a lock of the same
+  user on the same computer if no other KiCad runs (`locks.py`). kt does the same, and also after a
+  week, because a Mac changes its host name with the network. People commit these files by mistake:
+  8 of the 19 refusals on 400 public projects came from that. In a new clone such a lock looks
+  fresh, but Git's index still has its time. If kt can't list the programs, it refuses.
 - It locks these folders against a second kt. The lock is `flock` on the
   folder, so it leaves no file behind. Windows and some network drives don't have it. There a backup
   is never written over, and two identical runs end with the same whole project.

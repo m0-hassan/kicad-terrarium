@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import socket
+import struct
 import subprocess
 import time
 from pathlib import Path, PureWindowsPath
@@ -25,12 +26,13 @@ def is_left_behind(lock: Path) -> bool:
     """Whether KiCad has ended without deleting its lock file, as after a crash.
 
     KiCad itself goes on if the same user on the same computer left it and no other KiCad runs.
-    A lock from elsewhere has to be a week old.
+    A lock from elsewhere has to be a week old, or as somebody has committed it to Git.
     """
     try:
-        if time.time() - lock.stat().st_mtime < _A_WEEK and not _is_ours(lock):
+        is_old = time.time() - lock.stat().st_mtime > _A_WEEK
+        if not (is_old or _is_ours(lock) or _is_committed(lock)):
             return False
-    except OSError:
+    except (OSError, ValueError):
         return False
     return not _kicad_may_run()
 
@@ -42,6 +44,26 @@ def _is_ours(lock: Path) -> bool:
         return written == [getpass.getuser().casefold(), socket.gethostname().casefold()]
     except (OSError, ValueError, KeyError, TypeError):
         return False
+
+
+def _is_committed(lock: Path) -> bool:
+    """Whether Git put the file there and nobody has touched it since.
+
+    Somebody has added it to the project by mistake then. KiCad writes a lock anew each time. Git's
+    index has the time, 54 bytes before the name of the file.
+    """
+    lock = lock.resolve()
+    folder = next((folder for folder in lock.parents if (folder / ".git").exists()), None)
+    if folder is None:
+        return False
+    git = folder / ".git"
+    if git.is_file():
+        git = folder / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+    index = (git / "index").read_bytes()
+    name = lock.relative_to(folder).as_posix().encode()
+    place = index.find(struct.pack(">H", len(name)) + name + b"\0") + 2
+    changed = index[max(place - 54, 0) : max(place - 50, 0)]
+    return changed == struct.pack(">I", int(lock.stat().st_mtime))
 
 
 def _kicad_may_run() -> bool:

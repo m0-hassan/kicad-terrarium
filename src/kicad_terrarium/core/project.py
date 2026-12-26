@@ -24,7 +24,7 @@ from kicad_terrarium.core.discover import (
 from kicad_terrarium.core.formats import check_sheet
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.models import Diagnostic
-from kicad_terrarium.core.portable import PathError, ProjectFiles
+from kicad_terrarium.core.portable import PathError, ProjectFiles, content_problem
 from kicad_terrarium.core.sexpr import SExprError
 
 ReadText = Callable[[Path], str]
@@ -91,7 +91,9 @@ def project_settings(project_file: Path) -> dict[str, Any]:
     try:
         settings = json.loads(read_utf8(project_file).removeprefix("\ufeff"))
     except ValueError as error:
-        raise ProjectError(f"cannot read {project_file.name}: {error}") from error
+        why = content_problem(project_file)
+        about = f"{project_file.name} {why}" if why else f"cannot read {project_file.name}: {error}"
+        raise ProjectError(about) from error
     if not isinstance(settings, dict):
         raise ProjectError(f"cannot read {project_file.name}: it isn't a KiCad project file")
     return settings

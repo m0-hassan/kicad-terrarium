@@ -1,6 +1,7 @@
 import getpass
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -132,6 +133,37 @@ def test_a_lock_that_kicad_left_behind_stops_nothing(
     plan.write(tmp_path / "board.kicad_sch", "new", "write")
     if goes_on:
         assert plan.apply() and lock.is_file()
+    else:
+        with pytest.raises(MutationError, match="KiCad appears to have board.kicad_sch open"):
+            plan.apply()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs Git")
+@pytest.mark.parametrize("place", ["here", "submodule", "not added", "opened since"])
+def test_a_lock_that_somebody_committed_stops_nothing(tmp_path, monkeypatch, place):
+    """In a fresh clone it looks new, although nobody has the project open."""
+    none = subprocess.CompletedProcess([], 0, "/usr/libexec/dock")
+    real = subprocess.run
+    monkeypatch.setattr(locks.platform, "release", lambda: "24.5.0")
+    monkeypatch.setattr(
+        locks.subprocess, "run", lambda run, **more: real(run, **more) if run[0] == "git" else none
+    )
+    project = tmp_path / "with space"
+    project.mkdir()
+    lock = project / "~board.kicad_sch.lck"
+    lock.write_text('{"username": "somebody", "hostname": "lab"}')
+    git = ["git", "init", "-q", "."]
+    if place == "submodule":
+        git[2:2] = ["--separate-git-dir", str(tmp_path / "elsewhere")]
+    subprocess.run(git, cwd=tmp_path, check=True)
+    if place != "not added":
+        subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    if place == "opened since":
+        os.utime(lock, (time.time() - 60, time.time() - 60))
+    plan = OperationPlan(project)
+    plan.write(project / "board.kicad_sch", "new", "write")
+    if place in ("here", "submodule"):
+        assert plan.apply()
     else:
         with pytest.raises(MutationError, match="KiCad appears to have board.kicad_sch open"):
             plan.apply()
