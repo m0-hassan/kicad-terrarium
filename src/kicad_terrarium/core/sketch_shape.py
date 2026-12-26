@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 
+from kicad_terrarium.core.pen import draw_lines
 from kicad_terrarium.core.sketch_pieces import (
     COLUMN,
     DROP,
@@ -23,10 +24,12 @@ from kicad_terrarium.core.sketch_pieces import (
     draw_pin_beside,
     space_beside,
 )
-from kicad_terrarium.core.sketch_symbol import Side, Sketch, SketchPin
+from kicad_terrarium.core.sketch_symbol import Outline, Side, Sketch, SketchPin
 from kicad_terrarium.core.strokes import Canvas, Point, Stroke, limits, rounded
 
 WIDEST_SHAPE, TALLEST_SHAPE, LARGEST_SHAPE = 23, 9, 4
+_TOO_TALL = 1000
+_BETWEEN = 0.1
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,12 @@ class _Shape:
     steps: dict[SketchPin, int]
     columns: int
     rows: int
+
+    def moved(self, across: int, down: int) -> _Shape:
+        """The same on a canvas with this many more columns on the left and rows at the top."""
+        scale = replace(self.scale, left=self.scale.left + across, top=self.scale.top + down)
+        first, last = ((x + across, y + down) for x, y in (self.first, self.last))
+        return _Shape(scale, first, last, self.steps, self.columns + across, self.rows + down)
 
 
 def _label(sketch: Sketch, pin: SketchPin) -> list[tuple[str, int]]:
@@ -116,11 +125,13 @@ def _choose_shape(
 ) -> _Shape | None:
     """The largest whole enlargement that keeps the shape as small as its family.
 
-    A shape that is too tall for the page is cut off. One that is too wide is halved,
-    unless two of its pins would meet. ``wide`` is its width in every terminal, so that it has
-    the same size in all of them.
+    A shape that is too tall for the page is cut off, but no part is as tall as ``_TOO_TALL``.
+    One that is too wide is halved, unless two of its pins would meet. ``wide`` is its width in
+    every terminal, so that it has the same size in all of them.
     """
     high = (bounds[3] - bounds[2]) / ROW
+    if high > _TOO_TALL:
+        return None
     for size in range(LARGEST_SHAPE, 0, -1):
         if size > 1 and (wide * size >= WIDEST_SHAPE or high * size >= TALLEST_SHAPE):
             continue
@@ -131,6 +142,24 @@ def _choose_shape(
     cells = {(pin.side, shape.scale.cell(pin.end)) for pin in sketch.pins}
     apart = len(cells) == len({(pin.side, pin.end) for pin in sketch.pins})
     return shape if apart and shape.columns <= columns else None
+
+
+def _with_room(shape: _Shape, lines: list[Outline], columns: int) -> _Shape:
+    """Room for a dotted edge that lies between two cells, because the outer one gets the dots."""
+    if not lines:
+        return shape
+    strokes = _strokes(shape, lines)
+    left, _right, top, _bottom = limits(point for stroke in strokes for point in stroke.points)
+    if min(left % 1, top % 1) > _BETWEEN and max(left % 1, top % 1) < 1 - _BETWEEN:
+        return shape
+    places = draw_lines(strokes)
+    across, down = (max(0, -min((place[axis] for place in places), default=0)) for axis in (0, 1))
+    return shape.moved(across if shape.columns + across <= columns else 0, down)
+
+
+def _strokes(shape: _Shape, lines: list[Outline]) -> list[Stroke]:
+    at = shape.scale.at
+    return [Stroke(tuple(map(at, line.points)), LINE, line.smooth, line.fill) for line in lines]
 
 
 def _draw_beside(canvas: Canvas, sketch: Sketch, shape: _Shape, pin: SketchPin) -> None:
@@ -174,12 +203,11 @@ def draw_shape(sketch: Sketch, columns: int, rows: int, tall: float) -> Canvas |
     shape = _choose_shape(sketch, (right - left) / COLUMN, limits(points), columns, rows)
     if shape is None:
         return None
+    shape = _with_room(shape, lines, columns)
     canvas, scale = Canvas(shape.columns, shape.rows), shape.scale
     for pin in sketch.pins:
         (_draw_beside if pin.is_beside else _draw_upright)(canvas, sketch, shape, pin)
-    canvas.strokes += [
-        Stroke(tuple(map(scale.at, line.points)), LINE, line.smooth, line.fill) for line in lines
-    ]
+    canvas.strokes += _strokes(shape, lines)
     draw_characters(canvas)
     beside = [pin for pin in sketch.pins if pin.is_beside]
     for pin in beside if sketch.names else ():

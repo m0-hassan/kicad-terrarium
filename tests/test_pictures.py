@@ -113,6 +113,17 @@ def test_the_moving_fern_does_not_send_the_picture_again(browse):
     assert kt.finish() == 0
 
 
+@pytest.mark.parametrize("cell", [(9, 19), (0, 0)])
+def test_a_late_answer_of_the_terminal_is_no_key(browse, cell):
+    """It begins like Esc, which would leave the browser, and the shell would get the rest."""
+    kt = browse(cell=cell)
+    kt.wait_for(b"SDA")
+    kt.type(b"\x1b_Gi=1;OK\x1b\\\x1b[6;19;9t\x1b]11;rgb:0000/0000/0000\x1b\\\x1b[?62;22c")
+    kt.type(b"jj\r")
+    assert kt.finish() == 0
+    assert b"Sun" in kt.shown.split(SHELL)[1]
+
+
 BROKEN = f"""
 import kicad_terrarium.commands.view as view
 def press(*_):

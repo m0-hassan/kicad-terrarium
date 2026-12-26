@@ -30,6 +30,8 @@ makes some mistakes that a review found.
   a folder with the ending `.kicad_symdir`.
 - The next step that a command suggests names your project if you are in another folder.
 - `kt browse` shows the folder of projects that have the same name.
+- A slow connection no longer closes `kt browse`, which took a late answer of the terminal for the key
+  Esc.
 - `circuit --json` only has the parts that you asked for.
 
 ## 1.0.0 beta 3 — 25 December 2026

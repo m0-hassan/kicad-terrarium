@@ -389,3 +389,38 @@ def test_round_lines_have_no_corners():
         assert max(turns) < math.radians(3)
     assert arc.points[0] == pytest.approx((-5, 0)) and arc.points[-1] == pytest.approx((5, 0))
     assert curve.points[len(curve.points) // 2] == pytest.approx((4, 6))
+
+
+def bezier(*points):
+    return f"(bezier (pts {' '.join(f'(xy {x} {y})' for x, y in points)}))"
+
+
+def test_a_curve_without_a_width_is_drawn_as_a_line():
+    flat = bezier((0, 0), (0, 2), (0, 4), (0, 0))
+    assert drawn(sketch(symbol("Chip", units={"0_1": flat, "1_1": PINS}))) is not None
+
+
+def test_a_dotted_edge_between_two_rows_or_columns_is_not_cut_off():
+    """The outer cell gets the dots of such an edge, so the canvas has to begin there."""
+    line = "(polyline (pts (xy 0 8.89) (xy -7.62 8.89) (xy -7.62 -8.89) (xy 0 -8.89)))"
+    bend = "(arc (start 0 8.89) (mid 8.89 0) (end 0 -8.89))"
+    pins = "".join(pin(-12.7, y, 0, "", n) for n, y in enumerate((7.62, 2.54, -2.54, -7.62), 1))
+    rows = drawn(sketch(symbol("Gate", units={"0_1": line + bend, "1_1": pins}), name="Gate"))
+    first, second, *_others, last = rows.splitlines()
+    assert first.strip()[1:5] == "⣀⣀⣀⣀" and last.strip()[1:5] == "⠉⠉⠉⠉"
+    assert second.startswith("1 ────")
+
+
+@pytest.mark.parametrize(("x", "y", "angle"), [(0, 1e6, 270), (0, -1e6, 90), (1e6, 0, 180)])
+def test_a_pin_far_away_is_cut_off_where_the_drawing_ends(x, y, angle):
+    ring = "(circle (center 0 0) (radius 2.54))"
+    found = sketch(symbol("Chip", units={"0_1": ring, "1_1": pin(x, y, angle, "A", 1)}))
+    canvas = draw_sketch(found, 60, 20)
+    assert canvas is not None
+    left, right, top, bottom = limits(p for stroke in canvas.strokes for p in stroke.points)
+    assert min(left, top) >= -3 and right <= canvas.columns + 3 and bottom <= canvas.rows + 3
+
+
+def test_a_shape_as_high_as_a_house_has_no_drawing():
+    line = "(polyline (pts (xy 0 0) (xy 0 1000000) (xy 1 0)))"
+    assert drawn(sketch(symbol("Chip", units={"0_1": line, "1_1": PINS}))) is None

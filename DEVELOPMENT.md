@@ -566,6 +566,8 @@ too weak. `terminal.py` asks the terminal for its background:
 - Keys that are waiting belong to the shell, so then kt doesn't ask. Those that arrive during the
   question go back into the terminal. Many Linux systems forbid that (`TIOCSTI`), and there they are
   lost.
+- An answer can come after kt has stopped waiting, for example over a slow connection. It begins
+  like the key Esc, so the browser looks at what follows at once, and drops the whole answer.
 - kt doesn't ask from the background either, or while another program uses the terminal. Two kt at
   once would mix up their answers and could leave the terminal without echo, so the first one locks
   it.
@@ -619,6 +621,10 @@ character by one, so nothing moves.
 
 A shape can consist of several lines that KiCad doesn't connect, such as two halves of a circle. So
 the pen looks at where they end: lines that go around something together count as one shape.
+
+A dotted edge that lies exactly between two rows gets its dots from the outer one, so that opposite
+sides look the same. The canvas then begins one row higher. A pin that is far away from the body is
+cut off where the canvas ends, and a shape that is taller than 2.5 metres has no drawing.
 
 Dots lie on a grid, so a circle of dots is never perfect. Three things make it look round:
 

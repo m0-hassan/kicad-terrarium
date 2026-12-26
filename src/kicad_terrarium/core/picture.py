@@ -224,7 +224,9 @@ def paint(canvas: Canvas, size: CellSize, inks: Inks) -> Picture:
     """
     thickness = max(1, round(size.width / _THIN))
     left, right, top, bottom = _around(canvas.strokes, size, thickness / 2)
-    bottom = max(top + 1, min(bottom, canvas.reach))
+    left, right = max(left, -1), min(right, canvas.columns + 1)
+    top = max(top, -1)
+    right, bottom = max(left + 1, right), max(top + 1, min(bottom, canvas.reach))
     sheet = _Sheet(
         (right - left) * size.width, (bottom - top) * size.height, thickness, len(inks.lines)
     )

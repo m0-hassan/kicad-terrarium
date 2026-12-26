@@ -14,6 +14,7 @@ LEAD = 4
 DROP = 2
 LINE, PIN, NUMBER, NAME = range(4)
 _POINTS_OF_A_RING = 48
+_OUTSIDE = 2
 _OUTWARD: dict[Side, Point] = {
     "left": (-1, 0),
     "right": (1, 0),
@@ -30,8 +31,20 @@ def space_beside(sketch: Sketch, side: Side) -> int:
     return LEAD + (max(len(pin.number) for pin in pins) + 1 if sketch.numbers else 0)
 
 
+def _near(canvas: Canvas, point: Point) -> Point:
+    """The point, or the nearest one that is hardly outside. It keeps a level line level."""
+    x, y = point
+    return min(max(x, -_OUTSIDE), canvas.columns + _OUTSIDE), min(
+        max(y, -_OUTSIDE), canvas.rows + _OUTSIDE
+    )
+
+
 def draw_pin(canvas: Canvas, pin: SketchPin, inner: Point, outer: Point) -> None:
-    """A pin from the body to its free end. An inverted one begins with a ring, a column wide."""
+    """A pin from the body to its free end. An inverted one begins with a ring, a column wide.
+
+    A pin can be far away from the body. What is outside the canvas isn't drawn.
+    """
+    inner, outer = _near(canvas, inner), _near(canvas, outer)
     if pin.inverted:
         across, down = _OUTWARD[pin.side]
         x, y = inner[0] + across / 2, inner[1] + down / 2

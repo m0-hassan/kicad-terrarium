@@ -9,6 +9,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
+from string import ascii_letters
 from typing import Any
 
 from kicad_terrarium.commands.pictures import Pictures
@@ -42,6 +43,12 @@ _CAPTION = 5
 _UNCUT = 200
 _PAUSE_AFTER, _SETTLED_AFTER = 90.0, 1.0
 _FRAME = 100
+_AT_ONCE = 10
+_ENDS_OF_ANSWERS = {
+    "_": frozenset("\\"),
+    "]": frozenset("\\\x07"),
+    "[": frozenset(ascii_letters + "~"),
+}
 _WINDOWS = os.name == "nt"
 _STYLES = {tones.LINE: PLAIN, tones.PIN: PIN, tones.NUMBER: QUIET, tones.NAME: PLAIN}
 _MODELS = {
@@ -104,7 +111,9 @@ def _sketch(part: SymbolSource) -> Sketch | None:
 @lru_cache(maxsize=8)
 def _picture(part: SymbolSource, columns: int, rows: int, tall: float) -> Canvas | None:
     sketch = _sketch(part)
-    return None if sketch is None else draw_sketch(sketch, columns, rows, tall)
+    with suppress(ValueError, ArithmeticError):
+        return None if sketch is None else draw_sketch(sketch, columns, rows, tall)
+    return None
 
 
 def _draw_header(page: Page, target: str) -> None:
@@ -394,7 +403,7 @@ def _press(browser: Browser, view: View, key: int | str, curses: Any) -> tuple[b
     return False, None
 
 
-def _read_key(window: Any) -> int | str | None:
+def _next_key(window: Any) -> int | str | None:
     """The next key, or None if there was none in time. Some builds of curses know only bytes."""
     import curses
 
@@ -406,6 +415,28 @@ def _read_key(window: Any) -> int | str | None:
     except curses.error:
         return None
     return typed
+
+
+def _read_key(window: Any) -> int | str | None:
+    """What somebody has pressed, or None for nothing and for a late answer of the terminal.
+
+    kt has asked the terminal about itself before, and doesn't wait for long. An answer begins
+    like the key Esc, but goes on at once.
+    """
+    import curses
+
+    key = _next_key(window)
+    if key != "\x1b":
+        return key
+    window.timeout(_AT_ONCE)
+    kind = _next_key(window)
+    if kind not in _ENDS_OF_ANSWERS:
+        if kind is not None:
+            curses.unget_wch(kind) if isinstance(kind, str) else curses.ungetch(kind)
+        return key
+    while (part := _next_key(window)) is not None and part not in _ENDS_OF_ANSWERS[kind]:
+        pass
+    return None
 
 
 def _spell(text: str, encoding: str) -> str:

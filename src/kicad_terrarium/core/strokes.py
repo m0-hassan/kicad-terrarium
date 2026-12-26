@@ -70,7 +70,7 @@ def round_shape(points: Sequence[Point]) -> Round | None:
     """What a curve goes around if that is a whole circle."""
     left, right, top, bottom = limits(points)
     wide, high = (right - left) / 2, (bottom - top) / 2
-    if math.dist(points[0], points[-1]) > _LOOSE * wide or not high:
+    if not wide or not high or math.dist(points[0], points[-1]) > _LOOSE * wide:
         return None
     x, y = (left + right) / 2, (top + bottom) / 2
     far = [math.hypot((a - x) / wide, (b - y) / high) for a, b in points]
