@@ -321,10 +321,10 @@ class Matcher:
         lacks = f"{pair.symbol} has no pin for"
         if unused == [middle]:
             yield (
-                "warning",
+                "question",
                 "pad-without-pin",
                 f"{lacks} pad {middle}, the thermal pad of {pair.footprint.name}, so nothing "
-                "connects there",
+                "connects there. Does the datasheet want it connected?",
             )
         else:
             yield (

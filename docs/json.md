@@ -121,7 +121,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |
 | `package-mismatch` | the footprint isn't the package that the datasheet file names |
 | `package-not-compared` | this computer lacks KiCad's own footprint for that package, or its file is damaged |
-| `pad-without-pin` | the thermal pad of a chip has no pin in the symbol; also a question, for pads after the last pin |
+| `pad-without-pin` | a question: the symbol has no pin for the thermal pad of a chip, or for pads after the last pin |
 | `pin-map-not-checked` | a part with a KiCad 11 pin map, which `audit` can't judge |
 | `pin-name-differs` | a pin has another name in the datasheet file, or none in the symbol |
 | `pin-pad-mismatch` | a pin without a pad |

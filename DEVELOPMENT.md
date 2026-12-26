@@ -425,9 +425,10 @@ as wrong: on hundreds of public projects, most answers were harmless.
   others of that name need none. A chip needs a pad for each, because every supply pin counts.
 - A pin needs a pad with copper. KiCad takes the number away from pads that only have paste or mask
   and from holes without plating, so nothing can be connected there.
-- `pad-without-pin` is a warning for the thermal pad. Many symbols leave out pins that the maker
-  doesn't connect, so any other pad is a question, and only after the last pin, where it can mean a
-  larger package. It only looks at active parts, and at pin headers with more contacts than their
+- `pad-without-pin` is a question. Most makers want the thermal pad on ground, some leave the choice
+  to you, and a few forbid any connection. Many symbols leave out pins that lead nowhere in the
+  chip, so of the other pads only those after the last pin count: they can mean a larger package. It
+  only looks at active parts, and at pin headers with more contacts than their
   symbol. Plugs, switches and coils have tabs that are often left open. A pad that only holds the
   part, or that somebody connected on the board, doesn't count.
 - `reversed-diode` is an error for KiCad's own footprints and their copies, because pad 1 is always

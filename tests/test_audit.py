@@ -72,6 +72,35 @@ def test_a_pin_that_leads_nowhere_needs_no_pad(workspace):
     assert _codes(workspace) == []
 
 
+def test_a_unit_only_counts_as_its_own_copy_of_the_symbol_has_it(workspace):
+    def copy(name, inner, second):
+        units = "".join(
+            f'(symbol "{inner}_{unit}_1" (pin passive line (number "{number}")))'
+            for unit, number in ((1, "1"), (2, second))
+        )
+        return f'(symbol "{name}" {units})'
+
+    placed = " ".join(
+        f'(symbol {kept} (lib_id "Parts:S") (unit {unit}) (property "Reference" "U1")'
+        ' (property "Footprint" "Parts:F"))'
+        for unit, kept in ((1, ""), (2, '(lib_name "S_1")'))
+    )
+    folder = workspace.project / "library/Parts.pretty"
+    workspace.footprint(folder, "F", '(pad "1" smd rect) (pad "2" smd rect)')
+    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
+
+    def codes(first, second):
+        workspace.root.write_text(
+            f"(kicad_sch (version 20250114) (lib_symbols {copy('Parts:S', 'S', first)}"
+            f" {copy('S_1', 'S_1', second)}) {placed})"
+        )
+        report = audit_project(workspace.root)
+        return [finding.code for finding in report.findings if "pin" in finding.message]
+
+    assert codes("0", "2") == []
+    assert codes("2", "0") == ["pin-pad-mismatch"]
+
+
 def test_the_units_of_a_part_are_checked_together(workspace):
     _part(workspace, cache={"Parts:R": "1", "R_1": "2"})
     text = workspace.root.read_text()

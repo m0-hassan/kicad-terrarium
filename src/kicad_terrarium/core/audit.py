@@ -640,9 +640,7 @@ class _Auditor:
         """
         item, text = placement.item, None
         module = self._module(placement)
-        copies = (
-            self.placed.get((item.reference, item.footprint)) if ":" in item.footprint else None
-        )
+        copies = self._copies(item)
         if module is not None and module.is_file():
             text = self._read_module(item, module)
             module = module if text is not None else None
@@ -689,6 +687,18 @@ class _Auditor:
         file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
         self.report.datasheet_parts += datasheet is not None
+
+    def _copies(self, item: PlacedSymbol) -> list[Node] | None:
+        """The part's footprints on the board, also if they don't say which library they are from.
+
+        Scripts often leave the library out.
+        """
+        _library, linked, name = item.footprint.partition(":")
+        if not linked:
+            return None
+        return self.placed.get((item.reference, item.footprint)) or self.placed.get(
+            (item.reference, name)
+        )
 
     def _has_other_mark(self, copies: list[Node], text: str) -> bool:
         """Whether the silkscreen of a diode is another one on the board than in the library."""

@@ -140,9 +140,21 @@ def test_a_missing_pin_for_the_thermal_pad_is_named_as_such(board):
     thermal = [*SOT5, ("6", 0, 0)]
     pads = body(SOT5) + body(thermal[-1:], width=2, height=2)
     board.place("U1", symbol="X", pins=AMPLIFIER, footprint="F", pads=pads)
+    report = board.audit()
+    [question] = report.questions
+    assert not report.findings
+    assert "pad 6, the thermal pad of F, so nothing connects there. Does" in question.message
+
+
+def test_a_footprint_on_the_board_counts_without_the_name_of_its_library(board):
+    board.place("J1", symbol="J", pins={"1": "A", "S1": "SHIELD"}, footprint="USB", pads=body([]))
+    board.make(("J1", "USB", [("1", 0, 0), ("S1", 5, 0)]))
+    drawn = board.workspace.board.read_text()
+    board.workspace.board.write_text(drawn.replace("Parts:USB", "USB"))
     [finding] = board.audit().findings
-    assert "pad 6, the thermal pad of F, so nothing connects there" in finding.message
-    assert finding.level == "warning"
+    assert (finding.level, finding.code) == ("warning", "footprint-changed")
+    board.workspace.board.write_text(drawn.replace("Parts:USB", "Other"))
+    assert board.codes() == [("error", "pin-pad-mismatch")]
 
 
 def test_mounting_pads_and_parts_without_pins_need_no_pin(board):
