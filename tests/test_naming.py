@@ -1,0 +1,109 @@
+"""Footprints that the design names without a library."""
+
+import pytest
+
+from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.workflows import plan_seal
+
+PAD = '(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))'
+
+
+@pytest.fixture
+def named(workspace):
+    """A project with a part whose footprint field can say anything, on the board or not."""
+
+    def make(*parts, board=()):
+        symbols = "".join(
+            f'(symbol (lib_id "Foo:A") (property "Reference" "{reference}")'
+            f' (property "Footprint" "{footprint}"))'
+            for reference, footprint in parts
+        )
+        workspace.root.write_text(
+            f'(kicad_sch (version 20250114) (lib_symbols (symbol "Foo:A")) {symbols})'
+        )
+        placed = "".join(
+            f'(footprint "{footprint}" (layer "F.Cu") (at 1 1)'
+            f' (property "Reference" "{reference}") {PAD})'
+            for reference, footprint in board
+        )
+        if board:
+            workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
+        workspace.table(("Foo", workspace.library(workspace.machine / "Foo.kicad_sym", "A"), ""))
+
+    return make
+
+
+def _seal(workspace):
+    result = plan_seal(workspace.root)
+    result.plan.apply()
+    assert plan_seal(workspace.root).plan.changes == []
+    return result
+
+
+@pytest.mark.parametrize("written", ["SOT", ":SOT"])
+def test_the_board_says_which_library_a_footprint_is_from(workspace, named, written):
+    named(("U1", written), ("U2", "Mine:SOT"), board=[("U1", "Mine:SOT"), ("U2", "Mine:SOT")])
+    result = _seal(workspace)
+    assert result.named_footprints == {written: "Terrarium__Mine:SOT"}
+    assert not result.left_footprints
+    assert workspace.root.read_text().count('"Terrarium__Mine:SOT"') == 2
+    assert verify_project(workspace.root).diagnostics == []
+
+
+@pytest.mark.parametrize("written", ["SOT", ":SOT"])
+@pytest.mark.parametrize("placed", ["SOT", ":SOT"])
+def test_a_copy_without_a_library_gets_one_of_kts_own(workspace, named, written, placed):
+    named(("U1", written), board=[("U1", placed), ("H1", "LOGO")])
+    result = _seal(workspace)
+    assert result.named_footprints == {written: "Terrarium__Board:SOT"}
+    assert '"Terrarium__Board:SOT"' in workspace.board.read_text()
+    assert '(footprint "LOGO"' in workspace.board.read_text()
+    assert (workspace.project / "library/terrarium/footprints/Board.pretty/SOT.kicad_mod").is_file()
+    assert verify_project(workspace.root).diagnostics == []
+
+
+def test_without_a_board_the_only_library_with_that_name_is_meant(workspace, named):
+    """KiCad takes the first one of any name, and that can be another one on every computer."""
+    named(("U1", "SOT"), ("U2", "Both"))
+    rows = []
+    for library, names in {"One": ["SOT", "Both"], "Two": ["Both"]}.items():
+        folder = workspace.machine / f"{library}.pretty"
+        for name in names:
+            workspace.footprint(folder, name)
+        rows.append((library, folder, ""))
+    workspace.table(*rows, kind="fp", where="global")
+    result = _seal(workspace)
+    assert result.named_footprints == {"SOT": "Terrarium__One:SOT"}
+    assert list(result.left_footprints) == ["Both"] and '"Both"' in workspace.root.read_text()
+
+
+@pytest.mark.parametrize(
+    "board",
+    [
+        [("U1", "One:SOT"), ("U2", "Two:SOT")],
+        [("U1", "One:SOT"), ("U2", "SOT")],
+        [("U1", "One:QFN"), ("U2", "One:QFN")],
+        [("U3", "One:SOT"), ("U4", "Two:SOT")],
+    ],
+)
+def test_what_is_not_clear_stays_and_is_named(workspace, named, board):
+    named(("U1", "SOT"), ("U2", "SOT"), board=board)
+    result = _seal(workspace)
+    assert (result.named_footprints, list(result.left_footprints)) == ({}, ["SOT"])
+    assert result.left_footprints["SOT"].parts == ("U1", "U2")
+    assert workspace.root.read_text().count('"SOT"') == 2
+
+
+def test_a_part_that_is_not_placed_yet_gets_what_another_one_has(workspace, named):
+    named(("U1", "SOT"), board=[("U3", "One:SOT")])
+    assert _seal(workspace).named_footprints == {"SOT": "Terrarium__One:SOT"}
+    assert verify_project(workspace.root).diagnostics == []
+
+
+def test_a_copy_that_does_not_help_leaves_the_name_alone(workspace, named):
+    named(("U1", "SOT"), board=[("U1", "SOT")])
+    text = workspace.board.read_text()
+    workspace.board.write_text(text.replace("(version 20241229)", "(version 20171130)"))
+    result = _seal(workspace)
+    assert (result.named_footprints, list(result.left_footprints)) == ({}, ["Board:SOT", "SOT"])
+    assert '"SOT"' in workspace.root.read_text() and '"SOT"' in workspace.board.read_text()

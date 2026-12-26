@@ -278,6 +278,10 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
             {"footprint": footprint, "parts": list(left.parts), "reason": left.reason}
             for footprint, left in result.left_footprints.items()
         ],
+        "named_footprints": [
+            {"footprint": footprint, "name": name}
+            for footprint, name in result.named_footprints.items()
+        ],
         "recovered": _taken(result, lambda item: item.recovered),
         "different": _taken(result, lambda item: item.different),
         **plan_data(result.plan, root.parent, dry_run=dry_run),

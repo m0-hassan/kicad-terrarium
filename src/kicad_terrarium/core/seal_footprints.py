@@ -22,7 +22,8 @@ from kicad_terrarium.core.kinds import FOOTPRINTS
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX, first_name
 from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.model_files import model_name
-from kicad_terrarium.core.models import FootprintId, by_library
+from kicad_terrarium.core.models import by_library
+from kicad_terrarium.core.naming import full_names, name_in_sheet, name_on_board, why_unreadable
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
@@ -39,22 +40,12 @@ from kicad_terrarium.core.sources import (
     plan_sources,
 )
 from kicad_terrarium.core.stock import StockLibraries
-from kicad_terrarium.core.tables import validate_library_nickname
 
 
 def _used_footprints(sheets: Mapping[Path, str], board: str | None) -> list[str]:
     """The names of the footprints that the sheets and the board use."""
     ids = [word.text for text in sheets.values() for word in footprint_words(text)]
     return ids + (board_footprint_ids(board) if board is not None else [])
-
-
-def _unreadable(footprint: str) -> str:
-    """Why no library can have a footprint of this name, or nothing if one can."""
-    try:
-        validate_library_nickname(FootprintId.parse(footprint).library)
-    except ValueError as error:
-        return str(error)
-    return ""
 
 
 def _file_of(folder: Path | None, footprint: str) -> Path | None:
@@ -102,8 +93,9 @@ class FootprintSeal:
 
     ``wanted`` has the names of the used footprints by library, without those in ``left``, which
     stay as they are. They name no library, or an earlier plan found them ``lost``, for the reason
-    that is given there. This one adds more. With ``stock``, the libraries that KiCad itself ships
-    stay outside.
+    that is given there. This one adds more. ``named`` has the full name of each that the design
+    names without a library, and ``sheets`` and ``board`` have it already. With ``stock``, the
+    libraries that KiCad itself ships stay outside.
     """
 
     def __init__(
@@ -115,26 +107,30 @@ class FootprintSeal:
         stock: StockLibraries | None,
         lost: Mapping[str, str],
     ) -> None:
-        self.sheets = sheets
         self.plan = plan
         self.project_file = project_file_of(root)
         self.board_file = self.project_file.with_suffix(".kicad_pcb")
         plan.guard(self.board_file)
         self.board = plan.read_text(self.board_file) if self.board_file.is_file() else None
+        self.tables = SourceTables(FOOTPRINTS, setup, plan)
+        self.lost = dict(lost)
+        folders = {name: library.path for name, library in self.tables.visible.libraries.items()}
         try:
-            used = _used_footprints(sheets, self.board)
+            self.named = full_names(sheets, self.board, folders, keep=self.lost)
+            if self.board is not None:
+                self.board = name_on_board(self.board, self.named)
+            self.sheets = {sheet: name_in_sheet(text, self.named) for sheet, text in sheets.items()}
+            used = _used_footprints(self.sheets, self.board)
         except SExprError as error:
             raise WorkflowError(f"cannot read {self.board_file.name}: {error}") from error
-        self.lost = dict(lost)
-        reasons = {name: _unreadable(name) for name in used} | self.lost
-        parts = parts_by_field(sheets, "footprint")
+        reasons = {name: why_unreadable(name) for name in used} | self.lost
+        parts = parts_by_field(self.sheets, "footprint")
         self.left = {
             name: LeftFootprint(tuple(sorted(parts.get(name, []), key=number_order)), reason)
             for name, reason in sorted(reasons.items())
             if reason
         }
         self.wanted = by_library(name for name in used if name not in self.left)
-        self.tables = SourceTables(FOOTPRINTS, setup, plan)
         self.copies = FootprintCopies(self.board)
         boards = [self.board] if self.board is not None else []
         drifted = self.tables.installed.drifted(self.wanted, self.copies) if stock else {}
@@ -394,7 +390,7 @@ class FootprintSeal:
 
         def portable_path(footprint: str, model: str) -> str:
             library, _colon, part = footprint.partition(":")
-            library = "" if _unreadable(footprint) else library
+            library = "" if why_unreadable(footprint) else library
             name = self.sources.renamed.get(library, library)
             name = library if footprint in self.left else name
             beside = folders.get(library, self.tables.project_dir)

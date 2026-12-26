@@ -83,7 +83,8 @@ class SealResult:
 
     ``found_models`` has the new path for each of those that did, until the seal found the model
     under its name in the project, or among KiCad's own. ``left_footprints`` are those that
-    kt couldn't copy, by their names.
+    kt couldn't copy, by their names. ``named_footprints`` has the new name for each that didn't say
+    which library it is from.
     """
 
     plan: OperationPlan
@@ -96,6 +97,7 @@ class SealResult:
     missing_models: tuple[str, ...]
     found_models: Mapping[str, str]
     left_footprints: Mapping[str, LeftFootprint]
+    named_footprints: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -438,7 +440,7 @@ def _plan_seal(
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
 
     footprints = FootprintSeal(project.sheet, sheets, plan, setup, stock, lost)
-    symbols = SymbolSeal(sheets, wanted, plan, setup, stock, footprints.name_after)
+    symbols = SymbolSeal(footprints.sheets, wanted, plan, setup, stock, footprints.name_after)
     libraries = symbols.write_libraries()
     symbols.write_table()
 
@@ -462,6 +464,7 @@ def _plan_seal(
         tuple(sorted(footprints.models.missing)),
         dict(sorted(footprints.models.corrected.items())),
         footprints.left,
+        {name: footprints.name_after(full) for name, full in footprints.named.items()},
     )
     return result, footprints.lost
 
