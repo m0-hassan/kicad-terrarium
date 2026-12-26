@@ -56,14 +56,18 @@ def _transistor(pins: Mapping[str, str], package: str) -> str | None:
     return None
 
 
-def fitting_symbol(symbol: str, package: str) -> str | None:
-    """What KiCad calls its general symbol of the same kind with the right order for a package."""
+def fitting_symbol(symbol: str, package: str, *, has_tab: bool = False) -> str | None:
+    """What KiCad calls its general symbol of the same kind with the right order for a package.
+
+    With ``has_tab``, the footprint has a pad 4. It is the same as the leg in the middle.
+    """
     kind, found = _KIND.search(symbol), _PACKAGE.match(package)
     if kind is None or found is None:
         return None
     legs = "MOSFETs" if kind[1].upper().endswith("MOS") else "bipolar transistors"
     orders = ORDERS[legs].get(found[0])
-    return f"Q_{kind[1].upper()}{kind[2] or ''}_{orders[0]}" if orders else None
+    order = orders[0] + (orders[0][1] if has_tab else "") if orders else ""
+    return f"Q_{kind[1].upper()}{kind[2] or ''}_{order}" if order else None
 
 
 def wrong_order(pins: Mapping[str, str], package: str) -> str | None:

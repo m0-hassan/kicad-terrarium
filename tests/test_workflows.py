@@ -429,6 +429,23 @@ def test_a_symbol_from_the_web_asks_for_the_footprint_that_is_used(
     assert plan_seal(workspace.root).plan.changes == []
 
 
+@pytest.mark.parametrize("asked", ["Pads:SOT", "Package_TO_SOT_SMD:SOT"])
+def test_a_library_that_was_copied_or_is_kicads_isnt_lost(workspace, asked):
+    """After the first seal, no table has it any more. The next one mustn't see a lost one there."""
+    symbols = workspace.library(workspace.machine / "Foo.kicad_sym", _asking("A", asked))
+    workspace.table(("Foo", symbols, ""))
+    for library in ("Pads", "More"):
+        workspace.footprint(workspace.machine / f"{library}.pretty", "SOT")
+        workspace.footprint(workspace.machine / f"{library}.pretty", "QFN")
+    rows = [(name, workspace.machine / f"{name}.pretty", "") for name in ("Pads", "More")]
+    workspace.table(*rows, kind="fp")
+    placed = [_placed("Foo:A", "More:SOT"), _placed("Foo:A", "Pads:QFN")]
+    _sheet_of(workspace, [_asking("Foo:A", asked)], placed)
+    plan_seal(workspace.root).plan.apply()
+    assert _asking("Terrarium__Foo:A", asked) in workspace.root.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
 def test_a_seal_from_before_gets_the_new_names_of_the_footprints(default_footprints):
     workspace = default_footprints
     _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "Pads:SOT")])

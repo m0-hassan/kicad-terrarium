@@ -55,6 +55,11 @@ def test_which_symbol_of_kicads_fits_the_package(symbol, package, fitting):
     assert fitting_symbol(symbol, package) == fitting
 
 
+def test_a_footprint_whose_tab_is_pad_4_needs_a_symbol_with_four_pins():
+    assert fitting_symbol("PNP", "SOT-223", has_tab=True) == "Q_PNP_BCEC"
+    assert fitting_symbol("Q_NMOS_GSD", "TO-263-2", has_tab=True) == "Q_NMOS_GDSD"
+
+
 def test_the_orders_are_those_of_every_transistor_that_kicad_has():
     content = read_list(KNOWN_PARTS)
     seen = {}
@@ -95,7 +100,10 @@ def test_audit_says_that_a_symbol_is_for_another_package(
         for number, name in _pins(names).items()
     )
     name = symbol.partition(":")[2]
-    pads = "".join(f'(pad "{number}" smd rect (at {number} 0) (size 0.5 0.5))' for number in "1234")
+    numbers = "1234" if "Crystal" in name else "123"
+    pads = "".join(
+        f'(pad "{number}" smd rect (at {number} 0) (size 0.5 0.5))' for number in numbers
+    )
     workspace.board.write_text(
         f"""(kicad_pcb (version 20241229) (footprint "{footprint}"
         (property "Reference" "Q1") {pads}))"""

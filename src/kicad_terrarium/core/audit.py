@@ -50,6 +50,7 @@ from kicad_terrarium.core.known_parts import (
     pins_of_known_part,
 )
 from kicad_terrarium.core.library import registered_library, source_definitions
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.marks import PinEnds, pin_ends, pins_along_a_wire
 from kicad_terrarium.core.matching import (
     NO_FOOTPRINT,
@@ -92,7 +93,7 @@ from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
 _ONLY_SIMULATED = {"Simulation_SPICE", "pspice"}
 _OFTEN_BESIDE_THE_BOARD = re.compile(r"(J|P|CN|CONN?|SW|M|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??")
-_PLUG = re.compile(r"Connector\w*:(?!TestPoint)")
+_PLUG = re.compile(rf"({TERRARIUM_LIBRARY_PREFIX})?Connector\w*:(?!TestPoint)")
 _MARK = re.compile(r"Fiducial", re.IGNORECASE)
 
 
@@ -509,7 +510,8 @@ class _Auditor:
         if not footprint:
             symbol = placement.item.symbol_id
             has_pins = definition is None or bool(definition.pins)
-            if is_placed or not has_pins or symbol.library in _ONLY_SIMULATED:
+            is_simulated = symbol.library.removeprefix(TERRARIUM_LIBRARY_PREFIX) in _ONLY_SIMULATED
+            if is_placed or is_simulated or not has_pins:
                 return None
             is_plug = _PLUG.match(str(symbol)) or _OFTEN_BESIDE_THE_BOARD.fullmatch(reference)
             if self._has_layout and is_plug:

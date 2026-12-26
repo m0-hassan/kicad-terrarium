@@ -155,6 +155,29 @@ def test_what_covers_a_footprint_without_a_library_never_stops_silently(workspac
     assert verify_project(workspace.root).ok
 
 
+def test_the_advice_for_a_pattern_without_a_colon_fits_what_it_covers(workspace):
+    """It can mean the beginning of a library's name as well as a footprint without a library."""
+    _without_a_library(workspace)
+    advice = {
+        "Pad*": "write 'Terrarium__Board:Pad[*]' in",
+        "P*": "write each new name in",
+        "Parts*": "no longer cover Parts:Pad .* write the library's full name",
+    }
+    workspace.footprint(workspace.machine / "Parts.pretty", "Pad")
+    workspace.table(("Parts", workspace.machine / "Parts.pretty", ""), kind="fp")
+    part = (
+        '(symbol (lib_id "Foo:A") (property "Reference" "U2") (property "Footprint" "Parts:Pad"))'
+    )
+    workspace.root.write_text(workspace.root.read_text().rstrip().removesuffix(")") + part + ")")
+    rules = workspace.root.with_suffix(".kicad_dru")
+    for pattern, say in advice.items():
+        rules.write_text(f"(version 1)\n(rule r (condition \"A.Library_Link == '{pattern}'\"))\n")
+        _refused(workspace, say)
+    rules.write_text(rules.read_text().replace("Parts*", "Terrarium__Parts*"))
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).ok
+
+
 @pytest.mark.parametrize("instead", ["Terrarium__Board:Pad", "*Pad"])
 def test_a_component_class_for_a_footprint_without_a_library_needs_its_new_name(workspace, instead):
     _without_a_library(workspace)

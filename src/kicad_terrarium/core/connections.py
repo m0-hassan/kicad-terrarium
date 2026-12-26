@@ -14,12 +14,13 @@ from functools import partial
 
 from kicad_terrarium.core.matching import (
     Problem,
+    in_rows,
     listed,
     number_order,
     numbered,
-    shortened,
     works_both_ways,
 )
+from kicad_terrarium.core.models import DiagnosticLevel
 from kicad_terrarium.core.netlist import Netlist, NetPart, Pin, is_unnamed
 
 _POSITIVE = re.compile(
@@ -48,7 +49,8 @@ _FROM_THE_CHIP = re.compile(r"MISO|CIPO", re.IGNORECASE)
 _INTO_IT = re.compile(r"S?DI|SI|S?DIN", re.IGNORECASE)
 _OUT_OF_IT = re.compile(r"S?DO|SO|S?DOUT", re.IGNORECASE)
 _CHOSEN = re.compile(r"N?S?CS\d?[NB]?|N?SS[NB]?|N?CE[NB]?|SYNC|SEL|LOAD", re.IGNORECASE)
-_MAYBE_INPUTS = {"input", "passive", "unspecified"}
+_PORT = re.compile(r"[PR][A-L]\d+|P\d+|GP(IO)?\d+|IO\d+", re.IGNORECASE)
+_NO_DIRECTION = {"passive", "unspecified"}
 _SPI_LINE = re.compile(r"(MOSI|COPI)|MISO|CIPO", re.IGNORECASE)
 _QWIIC = re.compile(r"QWIIC|STEMMA[ _-]?QT", re.IGNORECASE)
 _LIKE_QWIIC = re.compile(r"[SB]M04B-SRSS|AFC10-S04|1X04_1MM", re.IGNORECASE)
@@ -56,7 +58,9 @@ _SMALL_PLUG = re.compile(rf"JST|{_LIKE_QWIIC.pattern}", re.IGNORECASE)
 _ONLY_A_PLUG = re.compile(
     rf"({_QWIIC.pattern})([ _-]?(CONN|PLUG|SOCKET|SMD|RA)\w*)*", re.IGNORECASE
 )
-_SURELY_A_SUPPLY = re.compile(r"\d+V|V(CC|DD|BUS|BAT|SYS|MOT)|\+(BAT|\d)", re.IGNORECASE)
+_SURELY_A_SUPPLY = re.compile(
+    r"\d+V|V(CC|DD|BUS|BAT|SYS|MOT)|\+(BAT|HV|PWR|V(DC)?$|\d)", re.IGNORECASE
+)
 _USB_PINS = (
     re.compile(r"(USB_?|U)?D[P+]", re.IGNORECASE),
     re.compile(r"(USB_?|U)?D[MN-]", re.IGNORECASE),
@@ -132,9 +136,9 @@ def _grounds(part: NetPart) -> list[Pin]:
 
 def _names_of(parts: list[NetPart]) -> str:
     """Q1 (BC847), or Q1 and Q2 (BC847) if both have the same value."""
-    values = {part.value for part in parts if part.value.strip("~ ")}
-    names = shortened(sorted((part.reference for part in parts), key=number_order))
-    return f"{names} ({min(values)})" if len(values) == 1 else names
+    [value, *others] = {part.value.strip("~ ") for part in parts}
+    names = in_rows(part.reference for part in parts)
+    return f"{names} ({value})" if value and not others else names
 
 
 class _Connections:
@@ -210,20 +214,27 @@ class _Connections:
             yield "error", "supply-mixed-up", self._pins_on(sorted(wrong, key=part.pins.index))
 
     def _find_joined_supplies(self) -> dict[str, list[NetPart]]:
-        """Supplies that several kinds of parts have their ground on, so that both are one net."""
+        """Supplies that several kinds of parts have their ground on, so that both are one net.
+
+        If more parts have it on a real ground, each of these is wrong for itself.
+        """
         users: dict[str, list[NetPart]] = defaultdict(list)
+        right = 0
         for part in self.parts:
-            for net in {pin.net for pin in _grounds(part) if _is_supply(pin.net)}:
+            nets = {pin.net for pin in _grounds(part)}
+            right += any(map(_is_ground, nets))
+            for net in filter(_is_supply, nets):
                 users[net].append(part)
         return {
             net: parts
             for net, parts in users.items()
             if len({part.symbol for part in parts}) >= _FEWEST_ON_A_JOINED_NET
+            and len(parts) > right
         }
 
     def _joined_supplies(self) -> Iterator[Problem]:
         for net, parts in self.joined.items():
-            names = shortened(sorted((part.reference for part in parts), key=number_order))
+            names = in_rows(part.reference for part in parts)
             yield (
                 "error",
                 "supply-mixed-up",
@@ -260,7 +271,15 @@ class _Connections:
         A pin called SDI is an input. On a chip that somebody else selects, it belongs on MOSI, but
         on the one that selects the others, it belongs on MISO.
         """
-        is_selected = self._is_selected(part)
+        level = self._selected(part)
+        if pins := self._swapped_spi(part, has_inputs=level == "error"):
+            yield "error", "swapped-lines", self._pins_on(pins)
+        elif level == "question" and (pins := self._swapped_spi(part, has_inputs=True)):
+            what = f"{self._pins_on(pins)}. That is right only for the chip that selects the others"
+            yield "question", "swapped-lines", f"{what}. Is it that one?"
+
+    def _swapped_spi(self, part: NetPart, *, has_inputs: bool) -> list[Pin]:
+        """The pins on the wrong data line. With ``has_inputs``, SDI is one from MOSI."""
         into, out = (
             [
                 pin
@@ -268,7 +287,7 @@ class _Connections:
                 if _spi_lines(pin.net) == {line}
                 and (
                     names.fullmatch(_first_name(pin))
-                    or (is_selected and others.fullmatch(_first_name(pin)))
+                    or (has_inputs and others.fullmatch(_first_name(pin)))
                 )
             ]
             for names, others, line in (
@@ -276,18 +295,25 @@ class _Connections:
                 (_FROM_THE_CHIP, _OUT_OF_IT, "to"),
             )
         )
-        if all(any(self._others(pin.net, part) for pin in pins) for pins in (into, out)):
-            yield "error", "swapped-lines", self._pins_on([*into, *out])
+        is_used = all(any(self._others(pin.net, part) for pin in pins) for pins in (into, out))
+        return [*into, *out] if is_used else []
 
-    def _is_selected(self, part: NetPart) -> bool:
-        """Whether another chip selects this one. A bridge from USB selects others itself."""
+    def _selected(self, part: NetPart) -> DiagnosticLevel | None:
+        """How sure it is that another chip selects this one: an error, a question, or not at all.
+
+        A symbol from the web often doesn't say that the pin is an input. Then it can also be a
+        bridge from USB, which selects others itself. One of a processor's many names says nothing.
+        """
+        kinds: set[str] = set()
+        for pin in part.pins:
+            words = re.split(r"[^A-Z0-9]+", pin.name.upper())
+            if any(map(_CHOSEN.fullmatch, words)) and not any(map(_PORT.fullmatch, words)):
+                kinds.add(pin.kind)
+        if "input" in kinds:
+            return "error"
         if all(any(line.fullmatch(_first_name(pin)) for pin in part.pins) for line in _USB_PINS):
-            return False
-        return any(
-            pin.kind in _MAYBE_INPUTS
-            and any(map(_CHOSEN.fullmatch, re.split(r"[^A-Z0-9]+", pin.name.upper())))
-            for pin in part.pins
-        )
+            return None
+        return "question" if kinds & _NO_DIRECTION else None
 
     def _qwiic(self, part: NetPart) -> Iterator[Problem]:
         """The order that the cables of SparkFun and Adafruit have for I2C and its power.
@@ -423,7 +449,7 @@ class _Connections:
             for net in same if fed else ():
                 users = {reference for reference, _pin in self.netlist.nets[net]} & fitted.keys()
                 if net not in fed and users:
-                    names = shortened(sorted(users, key=number_order))
+                    names = in_rows(users)
                     yield (
                         "error",
                         "split-supply",

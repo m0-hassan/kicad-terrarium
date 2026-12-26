@@ -191,13 +191,14 @@ KiCad has it in memory, and puts its identifier before the paths of all parts. T
 the same names as on the board, with the sheet's name from the project file.
 
 **Projects that share a folder** share the library tables and kt's copies, so `seal` reads what the
-others use (`core.neighbours`). It stops while KiCad has one of them open, or if it can't read a
-project file, because that one may list sheets whose parts would be deleted. Two projects can even
-open the same sheet. A sheet belongs to the project that is named after it, or else to the first
-that opens it, and `root_sheet_of` looks for one that only this project opens. If there is none, as
-for a second layout of the same schematic, kt names the other project and stops. The board of the
-second one keeps its names when the first is sealed. macOS leaves `._board.kicad_pro` beside a file
-on some disks; `project_files` leaves those out.
+others use (`core.neighbours`). A library also stays in the table while one of them names one of its
+footprints without a library, because it would be gone there. `seal` stops while KiCad has one of
+them open, or if it can't read a project file, because that one may list sheets whose parts would be
+deleted. Two projects can even open the same sheet. A sheet belongs to the project that is named
+after it, or else to the first that opens it, and `root_sheet_of` looks for one that only this
+project opens. If there is none, as for a second layout of the same schematic, kt names the other
+project and stops. The board of the second one keeps its names when the first is sealed. macOS
+leaves `._board.kicad_pro` beside a file on some disks; `project_files` leaves those out.
 
 **Windows.** A project that kt seals on Windows has the same bytes as on a Mac.
 
@@ -225,7 +226,11 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
 - Only the links to these parts change: `lib_id` and the symbols' copies in the sheets, the
   `Footprint` fields, and the links on the board. KiCad compares the default footprint of a symbol
   with its library too, so it changes in both places, and only if the project has that footprint
-  afterwards.
+  afterwards. If a symbol asks for a library that is nowhere, the only used footprint of that name is
+  meant. A library that an earlier seal has copied isn't nowhere, although no table has it any more,
+  and neither is KiCad's. Otherwise a second seal would change what the first one wrote
+  (`FootprintSeal.is_nowhere`). If two projects in a folder share the symbol, it keeps what the first
+  one gave it.
 - The project's own libraries stay as they are. A part comes from the library that the project asks
   for, and if a part or a parent is nowhere, the whole plan fails.
 - If two sources disagree about a part with the same name, the plan fails. If all placements have
@@ -392,7 +397,9 @@ else may write, delete or back up a file.
   user on the same computer if no other KiCad runs (`locks.py`). kt does the same, and also after a
   week, because a Mac changes its host name with the network. People commit these files by mistake:
   7 of the 19 refusals on 400 public projects came from that. In a new clone such a lock looks
-  fresh, but Git's index still has its time. If kt can't list the programs, it refuses.
+  fresh. Git has written it if its index has the same time, and its log a clone, a pull or another
+  branch within seconds of that. The index alone isn't enough: `git status` gives it the new time of
+  a lock that KiCad has just written on another computer. If kt can't list the programs, it refuses.
 - It locks these folders against a second kt. The lock is `flock` on the
   folder, so it leaves no file behind. Windows and some network drives don't have it. There a backup
   is never written over, and two identical runs end with the same whole project.
@@ -543,7 +550,7 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | Rule | What it leaves out |
 |---|---|
 | `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply |
-| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD. A symbol from the web may not say what kind of pin it is, but a chip with a USB port is a bridge, and those select others |
+| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others |
 | `reversed-part` | diodes that work both ways, and two back to back that limit a signal. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints |
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
 | `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same, or only the name, it is a question |
@@ -551,8 +558,9 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | `usb-c-resistors` | plugs, sockets without VBUS, and chips that have the resistors inside |
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed |
 
-One mistake is said once. Parts with the same one share a message, and if three kinds of parts have
-their ground on one supply, the two are one net. On one public board that was 15 messages.
+One mistake is said once. Parts with the same one share a message, which names all of them. If three
+kinds of parts have their ground on one supply, and more parts than on the real ground, the two are
+one net. On one public board that was 15 messages.
 
 These rules were tried and dropped, because they mostly accused good boards: pull-ups that are
 missing on I²C, a supply without a capacitor, an LED without a resistor, a coil without a diode, UART

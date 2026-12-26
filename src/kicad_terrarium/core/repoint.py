@@ -15,6 +15,7 @@ from kicad_terrarium.core.discover import (
     read_schematic,
     symbol_name,
 )
+from kicad_terrarium.core.naming import name_alone
 from kicad_terrarium.core.sexpr import Node, Replacement, apply_replacements
 
 _RULE_WORD = re.compile(r'^[ \t]*#.*$|"(?:[^"\\]|\\.)*"|[^\s()"]+', re.MULTILINE)
@@ -154,6 +155,12 @@ class NewNames:
             known = {before} if footprint in self.unnamed else {before, footprint}
             yield known, before, footprint if footprint in self.staying else after
 
+    def is_new(self, written: str) -> bool:
+        """Whether a rule has a library's new name already, also as the start of a pattern."""
+        library, colon, _name = written.partition(":")
+        names = self.libraries.values()
+        return library in names or (not colon and written.startswith(tuple(names)))
+
     def full_name(self, name: str) -> str | None:
         """The new name of a footprint that had no library."""
         for footprint in self.unnamed:
@@ -172,15 +179,23 @@ def _changed_cover(
 ) -> str | None:
     """How a pattern would treat a used footprint once libraries have their new names.
 
-    It ends with what to write there instead.
+    It ends with what to write there instead. A pattern without a colon can still mean the
+    beginning of a library's name.
     """
+    meant = [
+        (name_alone(before) is not None, after.partition(":")[0])
+        for known, before, after in names.before_and_after()
+        if any(_covers(written, name) for name in known)
+    ]
     for known, before, after in names.before_and_after():
         covered = any(_covers(written, name) for name in known)
         if covered != _covers(new, after):
             verb = "no longer" if covered else "suddenly"
             better = f"{full}, or * instead of the library," if covered else full
-            if ":" not in written:
-                better = f"'{after.partition(':')[0]}:{written}'"
+            if any(is_bare for is_bare, _library in meant):
+                libraries = {library for _is_bare, library in meant}
+                is_one = len(libraries) == 1 and all(is_bare for is_bare, _library in meant)
+                better = f"'{libraries.pop()}:{written}'" if is_one else "each new name"
             return (
                 f"'{written}' would {verb} cover {before} under its new name {after}; write "
                 f"{better} {where} and seal again"
@@ -196,7 +211,7 @@ def check_component_classes(rules: Iterable[tuple[str, str]], names: NewNames) -
     for name, rule in rules:
         for named in filter(None, map(_named_library, _LIBRARY_TEXT.finditer(rule))):
             written = named[1]
-            if written.partition(":")[0] in names.libraries.values():
+            if names.is_new(written):
                 continue
             place = "in Board Setup > Component Classes"
             if problem := _changed_cover(written, written, names, "the new name", place):
@@ -225,7 +240,7 @@ def repoint_rules(text: str, names: NewNames) -> str:
             return match[0]
         group, written = named
         library, separator, name = written.partition(":")
-        if library in names.libraries.values() or written in names.staying:
+        if names.is_new(written) or written in names.staying:
             return match[0]
         new = f"{renamed[library]}:{name}" if separator and library in renamed else written
         new = new if separator else names.full_name(written) or written

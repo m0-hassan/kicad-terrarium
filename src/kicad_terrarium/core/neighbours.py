@@ -10,6 +10,7 @@ from kicad_terrarium.core.discover import find_lib_ids, footprint_words
 from kicad_terrarium.core.footprints import board_footprint_ids
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.models import by_library
+from kicad_terrarium.core.naming import name_alone
 from kicad_terrarium.core.project import (
     ProjectError,
     project_schematics,
@@ -24,11 +25,15 @@ Used = Mapping[str, set[str]]
 
 @dataclass(frozen=True)
 class Neighbours:
-    """The parts that other projects in the folder use, by library. A seal leaves them alone."""
+    """The parts that other projects in the folder use, by library. A seal leaves them alone.
+
+    ``without_library`` are the footprints that they name without saying from where.
+    """
 
     names: tuple[str, ...] = ()
     symbols: Used = field(default_factory=dict)
     footprints: Used = field(default_factory=dict)
+    without_library: frozenset[str] = frozenset()
 
     def refuse_change(self, library: str, parts: list[str]) -> None:
         """Raise when a seal would give another project a different version of these parts."""
@@ -65,5 +70,8 @@ def read_neighbours(project_file: Path, plan: OperationPlan) -> Neighbours:
                 f"and kt can't tell which parts that one needs: {error}"
             ) from error
     return Neighbours(
-        tuple(other.name for other in others), by_library(symbols), by_library(footprints)
+        tuple(other.name for other in others),
+        by_library(symbols),
+        by_library(name for name in footprints if name_alone(name) is None),
+        frozenset(name for used in footprints if (name := name_alone(used))),
     )

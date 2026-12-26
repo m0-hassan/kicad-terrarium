@@ -184,6 +184,8 @@ def test_a_symbol_that_only_exists_in_the_simulation_needs_no_footprint(workspac
     _on_board(workspace, ("X1", "Parts:Pad"))
     workspace.root.write_text(text)
     assert _codes(workspace) == []
+    workspace.root.write_text(text.replace("Simulation_SPICE", "Terrarium__Simulation_SPICE"))
+    assert _codes(workspace) == []
     workspace.root.write_text(text.replace("Simulation_SPICE", "Parts"))
     assert _codes(workspace) == ["unassigned-footprint"]
 
@@ -196,7 +198,8 @@ def test_a_part_that_people_wire_by_hand_may_have_no_footprint(workspace):
         workspace.root.write_text(text.replace('"R1"', f'"{reference}"'))
         report = audit_project(workspace.root)
         assert (len(report.questions), len(report.findings)) == (is_question, 1 - is_question)
-    for library, is_question in (("Connector:R", 1), ("Connector:TestPoint_R", 0)):
+    plugs = {"Connector:R": 1, "Terrarium__Connector_Generic:R": 1, "Connector:TestPoint_R": 0}
+    for library, is_question in plugs.items():
         workspace.root.write_text(text.replace("Parts:R", library))
         assert len(audit_project(workspace.root).questions) == is_question
     placement = text[text.index('(symbol (lib_id "Parts:R")') : -1]

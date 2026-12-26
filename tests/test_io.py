@@ -139,27 +139,44 @@ def test_a_lock_that_kicad_left_behind_stops_nothing(
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs Git")
-@pytest.mark.parametrize("place", ["here", "submodule", "not added", "opened since"])
+@pytest.mark.parametrize(
+    "place", ["here", "submodule", "not added", "opened since", "opened since, as Git knows"]
+)
 def test_a_lock_that_somebody_committed_stops_nothing(tmp_path, monkeypatch, place):
-    """In a fresh clone it looks new, although nobody has the project open."""
+    """In a fresh clone it looks new, although nobody has the project open.
+
+    ``git status`` takes the time of a lock that says the same as the committed one, so that alone
+    is no sign that Git has written it.
+    """
     none = subprocess.CompletedProcess([], 0, "/usr/libexec/dock")
     real = subprocess.run
     monkeypatch.setattr(locks.platform, "release", lambda: "24.5.0")
     monkeypatch.setattr(
         locks.subprocess, "run", lambda run, **more: real(run, **more) if run[0] == "git" else none
     )
-    project = tmp_path / "with space"
-    project.mkdir()
-    lock = project / "~board.kicad_sch.lck"
-    lock.write_text('{"username": "somebody", "hostname": "lab"}')
-    git = ["git", "init", "-q", "."]
-    if place == "submodule":
-        git[2:2] = ["--separate-git-dir", str(tmp_path / "elsewhere")]
-    subprocess.run(git, cwd=tmp_path, check=True)
-    if place != "not added":
-        subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
-    if place == "opened since":
-        os.utime(lock, (time.time() - 60, time.time() - 60))
+    first, clone = tmp_path / "first", tmp_path / "clone"
+    (first / "with space").mkdir(parents=True)
+    (first / "with space/a").write_text("")
+    name = "with space/~board.kicad_sch.lck"
+    (first / name).write_text('{"username": "somebody", "hostname": "lab"}')
+
+    def git(folder, *words):
+        who = ("-c", "user.name=somebody", "-c", "user.email=")
+        subprocess.run(["git", *who, *words], cwd=folder, check=True, capture_output=True)
+
+    git(first, "init")
+    git(first, "add", "with space/a" if place == "not added" else ".")
+    git(first, "commit", "-m", "x")
+    apart = [f"--separate-git-dir={tmp_path / 'apart'}"] if place == "submodule" else []
+    git(tmp_path, "clone", *apart, "first", "clone")
+    project, lock = clone / "with space", clone / name
+    if place == "not added":
+        lock.write_text((first / name).read_text())
+    if place.startswith("opened since"):
+        os.utime(lock, (time.time() + 60, time.time() + 60))
+    if place.endswith("as Git knows"):
+        git(clone, "status")
+        git(clone, "commit", "--allow-empty", "-m", "y")
     plan = OperationPlan(project)
     plan.write(project / "board.kicad_sch", "new", "write")
     if place in ("here", "submodule"):

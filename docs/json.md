@@ -141,7 +141,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `skipped-library` | a library that `list` or a search left out |
 | `split-supply` | one voltage has two nets, such as `+3V3` and `+3.3V`, and nothing feeds one of them |
 | `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground |
-| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, or MOSI and MISO |
+| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, or MOSI and MISO; a question if the chip may also be the one that selects the others |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | in `updates`: the library has moved, renamed or closed pins of a symbol since the part was placed, so updating it can disconnect them |
 | `table-cycle` | library tables that include each other |

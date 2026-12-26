@@ -91,7 +91,8 @@ class SymbolSeal:
 
     ``wanted`` has the names of the used symbols by library. With ``stock``, the libraries
     that KiCad itself ships stay outside. ``name_after`` says what a footprint is called after
-    the seal. ``neighbours`` has what other projects in the folder use.
+    the seal, and ``is_nowhere`` whether its library is neither here nor in KiCad. ``neighbours``
+    has what other projects in the folder use.
     """
 
     def __init__(
@@ -102,12 +103,14 @@ class SymbolSeal:
         setup: KicadSetup,
         stock: StockLibraries | None,
         name_after: Callable[[str], str],
+        is_nowhere: Callable[[str], bool],
         neighbours: Neighbours,
     ) -> None:
         self.sheets = sheets
         self.wanted = wanted
         self.plan = plan
         self.name_after = name_after
+        self.is_nowhere = is_nowhere
         self.neighbours = neighbours
         self.tables = SourceTables(SYMBOLS, setup, plan)
         others = neighbours.symbols
@@ -322,17 +325,18 @@ class SymbolSeal:
         """A copied symbol that asks for its footprint by the name that this has after the seal.
 
         ``held`` is the project's own copy. If it only names another library for the footprint,
-        it stays as it is, as long as this project or another one in the folder has a copy of that
-        footprint.
+        it stays as it is, as long as this project or another one in the folder has that footprint.
+        Two projects that share the symbol would change it in turns otherwise.
         """
-        if held is not None and same_part(held, found):
-            asked = own_footprint(held)
-            library, _colon, name = asked.partition(":")
-            is_shared = name in self.neighbours.footprints.get(library, ())
-            is_here = is_shared or self.name_after(asked) == asked
-            if library.startswith(TERRARIUM_LIBRARY_PREFIX) and is_here:
-                return held
         asked = own_footprint(found)
+        if held is not None and same_part(held, found):
+            kept = own_footprint(held)
+            library, _colon, name = kept.partition(":")
+            is_shared = name in self.neighbours.footprints.get(library, ())
+            is_here = is_shared or self.name_after(kept) == kept
+            is_ours = library.startswith(TERRARIUM_LIBRARY_PREFIX)
+            if is_here and (is_ours or self.is_nowhere(asked)):
+                return held
         return asking_for(found, self.name_after(asked)) if asked else found
 
     def _read(self, nickname: str, library: Path) -> dict[str, SymbolDefinition]:

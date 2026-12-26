@@ -82,9 +82,19 @@ def test_ground_and_a_supply_that_are_one_net_are_one_mistake():
     ]
     chips[3] = _part("U4", "1 GND +3V3", "2 VCC GND", "3 IN A", symbol="Lib:Chip4")
     joined, own = _found(*chips)[::-1]
-    assert joined[2].startswith("U1, U2, U3 and 1 more have their pins for ground on +3V3, so")
+    assert joined[2].startswith("U1-U4 have their pins for ground on +3V3, so ground and")
     assert own[2] == "U4: pin 2 (VCC) is on GND"
     assert len(_found(*chips[:2])) == 1
+
+
+def test_a_few_chips_with_their_ground_on_a_supply_join_nothing():
+    """Most of the board has its ground elsewhere, so these are wrong one by one."""
+    names = [f"U{number}" for number in range(1, 10)]
+    swapped = [_part(name, "1 VCC GND", "2 GND +3V3", "3 IN A", symbol=name) for name in names]
+    right = [_part(f"X{name}", "1 GND GND", "2 VCC +3V3", "3 IN A") for name in names]
+    [(_level, _code, message)] = _found(*swapped[:4], *right[:5])
+    assert message == "U1-U4: pin 1 (VCC) is on GND and pin 2 (GND) is on +3V3"
+    assert "are one net" in _found(*swapped[:4], *right[:3])[-1][2]
 
 
 def test_parts_with_the_same_mistake_share_a_message():
@@ -94,6 +104,8 @@ def test_parts_with_the_same_mistake_share_a_message():
     ]
     [(_level, _code, message)] = _found(*lamps)
     assert message.startswith("D1, D2 and D10 (red): the anode leads to ground")
+    more = [_part(f"D{number}", "1 K +5V", "2 A GND", symbol="Device:LED") for number in (3, 4)]
+    assert _found(*lamps, *more)[0][2].startswith("D1-D4 and D10: the anode")
     lamps[0] = _part("D10", "1 K +5V", "2 A GND", value="blue", symbol="Device:LED")
     assert _found(*lamps)[0][2].startswith("D1, D2 and D10: the anode")
 
@@ -135,9 +147,13 @@ def test_two_lines_that_are_swapped(first, second, is_wrong):
         ("INT OUT output", "SDI SDO", False),
         ("CS OUT output", "MOSI MISO", True),
         ("/CS OUT input", "SDI SDO", True),
-        ("CS# OUT passive", "DI DO", True),
-        ("CS_N OUT unspecified", "DI DO", True),
+        ("CS# OUT passive", "DI DO", "question"),
+        ("CS_N OUT unspecified", "DI DO", "question"),
+        ("CS OUT passive", "MOSI MISO", True),
         ("AD0/~{CS} OUT input", "SDI SDO", True),
+        ("RA3/AN3/~{SS} OUT input", "SDI SDO", False),
+        ("SS/PB2 OUT input", "SDI SDO", False),
+        ("P0.12/CS OUT passive", "SDI SDO", False),
         ("SPI_CS OUT input", "SDI SDO", True),
         ("~{SYNC} OUT input", "SDI SDO", True),
         ("CS OUT bidirectional", "SDI SDO", False),
@@ -145,11 +161,17 @@ def test_two_lines_that_are_swapped(first, second, is_wrong):
     ],
 )
 def test_the_chip_that_selects_others_reads_from_miso(select, names, is_wrong):
-    """SDI only means "my input". Which line that is depends on who selects whom."""
+    """SDI only means "my input". Which line that is depends on who selects whom.
+
+    A processor lists the select pin among the names of a port, and can do either.
+    """
     into, out = names.split(" ")
     chip = _part("U1", f"1 {into} SPI_MISO", f"2 {out} SPI_MOSI", f"3 {select}")
     other = _part("U2", "1 DOUT SPI_MISO", "2 DIN SPI_MOSI", "3 IO OUT")
-    assert _codes(chip, other) == ["swapped-lines"] * is_wrong
+    level = is_wrong if isinstance(is_wrong, str) else "error"
+    assert [found[:2] for found in _found(chip, other)] == [(level, "swapped-lines")] * bool(
+        is_wrong
+    )
 
 
 def test_a_bridge_from_usb_selects_other_chips_itself():
@@ -157,6 +179,8 @@ def test_a_bridge_from_usb_selects_other_chips_itself():
     flash = _part("U2", "1 DO SPI_MISO", "2 DI SPI_MOSI", "3 /CS OUT input")
     assert _codes(_part("U1", *pins), flash) == ["swapped-lines"]
     assert _codes(_part("U1", *pins, "4 UD+ A", "5 UD- B"), flash) == []
+    pins = *pins[:2], "3 CS0 OUT input", "4 UD+ A", "5 UD- B"
+    assert _codes(_part("U1", *pins), flash) == ["swapped-lines"]
 
 
 QWIIC = "Conn_01x04 Qwiic", "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal"

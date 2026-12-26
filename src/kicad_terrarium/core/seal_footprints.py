@@ -54,7 +54,7 @@ from kicad_terrarium.core.sources import (
     WorkflowError,
     plan_sources,
 )
-from kicad_terrarium.core.stock import StockLibraries
+from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 
 
 def _used_footprints(sheets: Mapping[Path, str], board: str | None) -> list[str]:
@@ -153,6 +153,8 @@ class FootprintSeal:
             for name, reason in sorted(reasons.items())
             if reason
         }
+        self._unclear = {name for left in self.left if (name := name_alone(left))}
+        self._unclear |= neighbours.without_library
         self.wanted = by_library(name for name in used if name not in self.left)
         self.copies = FootprintCopies(self.board)
         boards = [self.board] if self.board is not None else []
@@ -160,6 +162,7 @@ class FootprintSeal:
         needed = {*neighbours.footprints, *self._maybe_meant(folders)}
         self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted, needed)
         kicad = kicad_for_sheets(sheets.values())
+        self._stock = stock_libraries(kicad)
         self.models = SealedModels(Origin(setup), plan, kicad)
         self._texts: dict[str, str] = {}
 
@@ -168,11 +171,10 @@ class FootprintSeal:
 
         They stay in the table. Without one of them, the next seal would take the other for it.
         """
-        names = [f"{name}.kicad_mod" for left in self.left if (name := name_alone(left))]
         return {
             library
             for library, folder in folders.items()
-            if any((folder / name).is_file() for name in names)
+            if any((folder / f"{name}.kicad_mod").is_file() for name in self._unclear)
         }
 
     def write_libraries(self) -> list[SealedLibrary]:
@@ -264,8 +266,7 @@ class FootprintSeal:
             changed = True
             if before is not None:
                 replaced.append(name)
-        unclear = {name_alone(name) for name in self.left}
-        removed = [name for name in current if name not in {*names, *elsewhere, *unclear}]
+        removed = [name for name in current if name not in {*names, *elsewhere, *self._unclear}]
         if removed:
             group.refuse_change()
         for name in removed:
@@ -416,11 +417,11 @@ class FootprintSeal:
         often names a library that nobody has. Then the only used footprint of that name is meant.
         """
         library, _colon, name = footprint.partition(":")
-        known = {*self.wanted, *self.tables.visible.libraries, *self.tables.visible.problems}
-        if (alone := name_alone(footprint)) is not None or library not in known:
-            used = [place for place, names in self.wanted.items() if (alone or name) in names]
+        if self.is_nowhere(footprint):
+            name = name_alone(footprint) or name
+            used = [place for place, names in self.wanted.items() if name in names]
             if len(used) == 1:
-                return self.name_after(f"{used[0]}:{alone or name}")
+                return self.name_after(f"{used[0]}:{name}")
         source = library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
         moved = self.sources.renamed.get(library)
         for place in (moved,) if moved else (library, TERRARIUM_LIBRARY_PREFIX + source):
@@ -430,6 +431,21 @@ class FootprintSeal:
             return footprint
         row = self.tables.row(library)
         return f"{first_name(library, row.entry if row is not None else None)}:{name}"
+
+    def is_nowhere(self, footprint: str) -> bool:
+        """Whether a footprint names no library, or one that neither this project nor KiCad has.
+
+        One that a seal has copied before still counts, under the name that it had then. Otherwise
+        the next seal would see it in another way than the one that copied it.
+        """
+        if name_alone(footprint) is not None:
+            return True
+        library = footprint.partition(":")[0]
+        visible = self.tables.visible
+        known = {*self.wanted, *visible.libraries, *visible.problems, *self.neighbours.footprints}
+        known |= {name.removeprefix(TERRARIUM_LIBRARY_PREFIX) for name in known}
+        ships = self._stock is not None and self._stock.has_library(FOOTPRINTS.stock, library)
+        return library not in known and not ships
 
     def _will_have(self, library: str, name: str) -> bool:
         """Whether a library in the project has a footprint after the seal.

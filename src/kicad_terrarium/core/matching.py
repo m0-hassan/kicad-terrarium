@@ -137,16 +137,22 @@ def _next(name: str) -> str | None:
     return f"{counted[1]}{int(counted[2]) + 1}" if counted else None
 
 
-def numbered(noun: str, names: Collection[str]) -> str:
-    """The numbers in order. Three or more in a row are written as 1-6 or A1-A6."""
+def in_rows(names: Iterable[str]) -> str:
+    """All of the names in order. Three or more in a row are written as 1-6 or A1-A6."""
     runs: list[list[str]] = []
     for name in sorted(names, key=number_order):
         if runs and _next(runs[-1][-1]) == name:
             runs[-1].append(name)
         else:
             runs.append([name])
-    short = [part for run in runs for part in (run if len(run) < 3 else [f"{run[0]}-{run[-1]}"])]
-    return f"{noun}{'s' if len(names) > 1 else ''} {listed(short)}"
+    return listed(
+        [part for run in runs for part in (run if len(run) < 3 else [f"{run[0]}-{run[-1]}"])]
+    )
+
+
+def numbered(noun: str, names: Collection[str]) -> str:
+    """The numbers in order, after what they are."""
+    return f"{noun}{'s' if len(names) > 1 else ''} {in_rows(names)}"
 
 
 def lost_wires(symbol: str, library: str, pins: Collection[str], lost: LostPins) -> str:
@@ -282,7 +288,9 @@ class Matcher:
 
     def _fitting_symbol(self, pair: Pair) -> str | None:
         """One of KiCad's own symbols to take instead, if it has one."""
-        name = fitting_symbol(pair.symbol.rpartition(":")[2], self._original(pair.footprint).name)
+        pads = pair.placed or (pad_names(read_footprint(pair.module)) if pair.module else ())
+        package = self._original(pair.footprint).name
+        name = fitting_symbol(pair.symbol.rpartition(":")[2], package, has_tab="4" in pads)
         has_it = name and self._stock is not None and self._stock.has_part("symbols", name)
         return name if has_it else None
 

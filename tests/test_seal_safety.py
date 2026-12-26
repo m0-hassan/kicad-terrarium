@@ -182,6 +182,46 @@ def test_two_projects_with_two_footprints_for_one_symbol_dont_undo_each_other(wo
     assert not plan_seal(workspace.root).plan.changes and not plan_seal(other).plan.changes
 
 
+def test_two_projects_with_their_own_footprints_for_one_symbol_dont_undo_each_other(workspace):
+    """The symbol asks for a library that nobody has, so either of the two footprints would do."""
+    symbol = '(symbol "S" (property "Value" "x") (property "Footprint" "Web:Pad"))'
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", symbol)
+    workspace.table(("Foo", source, ""), where="global")
+    for name in ("mine", "yours"):
+        workspace.footprint(workspace.project / f"{name}.pretty", "Pad")
+    rows = [(name, f"${{KIPRJMOD}}/{name}.pretty", "") for name in ("mine", "yours")]
+    workspace.table(*rows, kind="fp")
+    workspace.sheet("Foo:S", footprint="mine:Pad")
+    other = _second_project(workspace)
+    workspace.sheet("Foo:S", footprint="yours:Pad", path=other)
+    plan_seal(workspace.root).plan.apply()
+    plan_seal(other).plan.apply()
+    sealed = workspace.project / "library/terrarium/Foo.kicad_sym"
+    assert '"mine:Pad"' in sealed.read_text()
+    assert not plan_seal(workspace.root).plan.changes and not plan_seal(other).plan.changes
+
+
+def test_a_neighbours_footprint_without_a_library_stays_where_it_is_found(workspace):
+    """Its part says only Two. If Mine left the table, nobody would find that any more."""
+    workspace.table(("Foo", workspace.library(workspace.machine / "Foo.kicad_sym", "A"), ""))
+    parts = workspace.machine / "Mine.pretty"
+    for name in ("One", "Two"):
+        workspace.footprint(parts, name)
+    workspace.table(("Mine", parts, ""), kind="fp")
+    workspace.sheet("Foo:A", footprint="Mine:One")
+    other = _second_project(workspace)
+    workspace.sheet("Foo:A", footprint="Two", path=other)
+    plan_seal(workspace.root).plan.apply()
+    assert plan_seal(other).named_footprints == {"Two": "Terrarium__Mine:Two"}
+    plan_seal(other).plan.apply()
+    copies = workspace.project / "library/terrarium/footprints/Mine.pretty"
+    assert {file.stem for file in copies.iterdir()} == {"One", "Two"}
+    workspace.sheet("Foo:A", footprint="Two", path=other)
+    plan_seal(workspace.root).plan.apply()
+    assert (copies / "Two.kicad_mod").is_file()
+    assert not plan_seal(workspace.root).plan.changes
+
+
 @pytest.mark.parametrize("is_neighbour", [False, True])
 @pytest.mark.parametrize("ending", ["kicad_sch", "kicad_pro"])
 def test_no_sheet_or_neighbour_may_be_open_in_kicad(workspace, is_neighbour, ending):

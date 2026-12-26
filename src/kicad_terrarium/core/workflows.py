@@ -432,8 +432,16 @@ def _plan_seal(
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
 
     footprints = FootprintSeal(project.sheet, sheets, plan, setup, stock, lost, neighbours)
-    named = footprints.sheets, wanted, plan, setup, stock, footprints.name_after
-    symbols = SymbolSeal(*named, neighbours)
+    symbols = SymbolSeal(
+        footprints.sheets,
+        wanted,
+        plan,
+        setup,
+        stock,
+        footprints.name_after,
+        footprints.is_nowhere,
+        neighbours,
+    )
     libraries = symbols.write_libraries()
     symbols.write_table()
 
