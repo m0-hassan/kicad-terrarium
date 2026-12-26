@@ -546,6 +546,9 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | `usb-c-resistors` | plugs, sockets without VBUS, and chips that have the resistors inside |
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed |
 
+One mistake is said once. Parts with the same one share a message, and if three kinds of parts have
+their ground on one supply, the two are one net. On one public board that was 15 messages.
+
 These rules were tried and dropped, because they mostly accused good boards: pull-ups that are
 missing on I²C, a supply without a capacitor, an LED without a resistor, a coil without a diode, UART
 lines that aren't crossed, 3.3 V chips on 5 V, and resistors that meet on a net of their own.

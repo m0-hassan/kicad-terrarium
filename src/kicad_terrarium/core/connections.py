@@ -52,6 +52,7 @@ _LIKE_QWIIC = re.compile(r"[SB]M04B-SRSS|AFC10-S04", re.IGNORECASE)
 _SMALL_PLUG = re.compile(r"JST|QWIIC", re.IGNORECASE)
 _MAYBE_AN_INPUT = re.compile(r"V_?IN", re.IGNORECASE)
 _MOST_CONTACTS = 6
+_FEWEST_ON_A_JOINED_NET = 3
 _ANODE, _CATHODE = {"A", "ANODE"}, {"K", "C", "CATHODE"}
 _LED = re.compile(r"(?<![A-Z])LED(?![A-Z])", re.IGNORECASE)
 _ELECTROLYTIC = re.compile(r"C_Polarized|CP(_|$)", re.IGNORECASE)
@@ -112,6 +113,19 @@ def _first_name(pin: Pin) -> str:
     return re.split(r"[/(]", pin.name.replace("{slash}", "/"))[0].strip("~{} ")
 
 
+def _grounds(part: NetPart) -> list[Pin]:
+    """VSS is ground, except for a chip that has a GND as well: there it can be a supply."""
+    grounds = [pin for pin in part.pins if _GROUND_PIN.fullmatch(_only_name(pin))]
+    return grounds or [pin for pin in part.pins if _LOWEST_PIN.fullmatch(_only_name(pin))]
+
+
+def _names_of(parts: list[NetPart]) -> str:
+    """Q1 (BC847), or Q1 and Q2 (BC847) if both have the same value."""
+    values = {part.value for part in parts if part.value.strip("~ ")}
+    names = shortened(sorted((part.reference for part in parts), key=number_order))
+    return f"{names} ({min(values)})" if len(values) == 1 else names
+
+
 class _Connections:
     def __init__(self, netlist: Netlist) -> None:
         self.netlist = netlist
@@ -123,6 +137,7 @@ class _Connections:
             and part.reference not in netlist.doubled
             and not _NOT_FITTED.fullmatch(part.value.strip())
         ]
+        self.joined = self._find_joined_supplies()
 
     def _called(self, net: str) -> str:
         return self.netlist.labels.get(net, net)
@@ -140,16 +155,20 @@ class _Connections:
                 yield from (pin.net for pin in pins if pin.net not in {"", net})
 
     def check(self) -> Iterator[Problem]:
+        """What is wrong with each part, said once for parts with the same mistake."""
+        found: dict[Problem, list[NetPart]] = defaultdict(list)
         for part in self.parts:
-            name = f"{part.reference} ({part.value})" if part.value.strip("~ ") else part.reference
             rules: tuple[Callable[[NetPart], Iterator[Problem]], ...]
             if len(part.pins) == 2:
                 rules = (self._bridged, self._diode, self._electrolytic)
             else:
                 rules = (self._supply, self._lines, self._spi, self._qwiic, self._usb_c)
             for rule in rules:
-                for level, code, message in rule(part):
-                    yield level, code, f"{name}: {message}"
+                for problem in rule(part):
+                    found[problem].append(part)
+        for (level, code, message), parts in found.items():
+            yield level, code, f"{_names_of(parts)}: {message}"
+        yield from self._joined_supplies()
         yield from self._split_supplies()
         yield from self._lost_grounds()
 
@@ -167,17 +186,39 @@ class _Connections:
         )
 
     def _supply(self, part: NetPart) -> Iterator[Problem]:
-        """VSS is ground, except for a chip that has a GND as well: there it can be a supply."""
-        grounds = [pin for pin in part.pins if _GROUND_PIN.fullmatch(_only_name(pin))]
-        grounds = grounds or [pin for pin in part.pins if _LOWEST_PIN.fullmatch(_only_name(pin))]
+        """A pin for ground on a supply, or the other way round."""
         wrong = [
-            pin
-            for pin in part.pins
-            if (pin in grounds and _is_supply(pin.net))
-            or (_SUPPLY_PIN.fullmatch(_only_name(pin)) and _is_ground(pin.net))
+            *(pin for pin in _grounds(part) if pin.net not in self.joined and _is_supply(pin.net)),
+            *(
+                pin
+                for pin in part.pins
+                if _SUPPLY_PIN.fullmatch(_only_name(pin)) and _is_ground(pin.net)
+            ),
         ]
         if wrong:
-            yield "error", "supply-mixed-up", self._pins_on(wrong)
+            yield "error", "supply-mixed-up", self._pins_on(sorted(wrong, key=part.pins.index))
+
+    def _find_joined_supplies(self) -> dict[str, list[NetPart]]:
+        """Supplies that several kinds of parts have their ground on, so that both are one net."""
+        users: dict[str, list[NetPart]] = defaultdict(list)
+        for part in self.parts:
+            for net in {pin.net for pin in _grounds(part) if _is_supply(pin.net)}:
+                users[net].append(part)
+        return {
+            net: parts
+            for net, parts in users.items()
+            if len({part.symbol for part in parts}) >= _FEWEST_ON_A_JOINED_NET
+        }
+
+    def _joined_supplies(self) -> Iterator[Problem]:
+        for net, parts in self.joined.items():
+            names = shortened(sorted((part.reference for part in parts), key=number_order))
+            yield (
+                "error",
+                "supply-mixed-up",
+                f"{names} have their pins for ground on {self._called(net)}, so ground and "
+                "this supply are one net",
+            )
 
     def _lines(self, part: NetPart) -> Iterator[Problem]:
         """Two lines that are swapped. If only one of the two is, a label may just be odd."""
@@ -293,7 +334,7 @@ class _Connections:
             return
         if first.net and first.net == second.net and _TWO_ENDS.match(part.reference):
             on = self._called(first.net)
-            yield "warning", "bridged-part", f"both ends are on {on}, so it has no effect"
+            yield "warning", "bridged-part", f"both ends are on {on}, which has no effect"
 
     def _diode(self, part: NetPart) -> Iterator[Problem]:
         ends = {pin.name.upper(): pin.net for pin in part.pins}
@@ -307,7 +348,7 @@ class _Connections:
                 yield (
                     "error",
                     "reversed-part",
-                    "its anode leads to ground and its cathode to the supply, so it can't light",
+                    "the anode leads to ground and the cathode to the supply, so nothing lights up",
                 )
         elif _is_supply(anode) and _is_ground(cathode):
             is_fine = works_both_ways(part.value) or works_both_ways(part.symbol)
@@ -317,8 +358,8 @@ class _Connections:
                 yield (
                     "error",
                     "reversed-part",
-                    f"its anode is on {self._called(anode)} and its cathode on "
-                    f"{self._called(cathode)}, so it shorts the supply",
+                    f"the anode is on {self._called(anode)} and the cathode on "
+                    f"{self._called(cathode)}, which shorts the supply",
                 )
 
     def _has_twin_the_other_way(self, part: NetPart, anode: str, cathode: str) -> bool:
@@ -343,7 +384,7 @@ class _Connections:
             yield (
                 "error",
                 "reversed-part",
-                f"its plus side is on {self._called(plus)} and its minus side on "
+                f"the plus side is on {self._called(plus)} and the minus side on "
                 f"{self._called(minus)}",
             )
 

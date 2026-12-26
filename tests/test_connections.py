@@ -70,6 +70,30 @@ def test_the_pins_with_one_mistake_are_named_together():
     assert message == "J1 (USB C): pins A1, A12 and B1 (GND) are on +3V3"
 
 
+def test_ground_and_a_supply_that_are_one_net_are_one_mistake():
+    """Every part that needs ground would have a message of its own otherwise."""
+    chips = [
+        _part(f"U{number}", "1 GND +3V3", "2 VCC +5V", "3 IN A", symbol=f"Lib:Chip{number}")
+        for number in range(1, 5)
+    ]
+    chips[3] = _part("U4", "1 GND +3V3", "2 VCC GND", "3 IN A", symbol="Lib:Chip4")
+    joined, own = _found(*chips)[::-1]
+    assert joined[2].startswith("U1, U2, U3 and 1 more have their pins for ground on +3V3, so")
+    assert own[2] == "U4: pin 2 (VCC) is on GND"
+    assert len(_found(*chips[:2])) == 1
+
+
+def test_parts_with_the_same_mistake_share_a_message():
+    lamps = [
+        _part(f"D{number}", "1 K +5V", "2 A GND", value="red", symbol="Device:LED")
+        for number in (10, 2, 1)
+    ]
+    [(_level, _code, message)] = _found(*lamps)
+    assert message.startswith("D1, D2 and D10 (red): the anode leads to ground")
+    lamps[0] = _part("D10", "1 K +5V", "2 A GND", value="blue", symbol="Device:LED")
+    assert _found(*lamps)[0][2].startswith("D1, D2 and D10: the anode")
+
+
 @pytest.mark.parametrize(
     ("first", "second", "is_wrong"),
     [
@@ -169,7 +193,7 @@ def test_a_usb_c_socket_needs_a_resistor_on_each_of_two_pins():
 def test_a_part_with_both_ends_on_one_net():
     [(level, code, message)] = _found(_resistor("R9", "+3V3", "+3V3"))
     assert (level, code) == ("warning", "bridged-part")
-    assert message == "R9 (10k): both ends are on +3V3, so it has no effect"
+    assert message == "R9 (10k): both ends are on +3V3, which has no effect"
     assert _codes(_resistor("R9", "+3V3", "+3V3", "DNP")) == []
     for value, is_wrong in {"0": 0, "0R": 0, "0 ohm": 0, "0.0": 0, "0R0 0402": 0, "0.1": 1}.items():
         assert _codes(_resistor("R9", "D+", "D+", value)) == ["bridged-part"] * is_wrong
@@ -206,7 +230,7 @@ def test_two_diodes_back_to_back_only_limit_a_signal():
     same = _part("D2", "1 K GND", "2 A VIN", value="1N4148", symbol="Device:D")
     other = _part("D2", "1 K VIN", "2 A GND", value="SMBJ5.0A", symbol="Device:D")
     assert _codes(first, back) == []
-    assert _codes(first, same) == ["reversed-part"] * 2
+    assert _codes(first, same) == ["reversed-part"]
     assert _codes(first, other) == ["reversed-part"]
 
 

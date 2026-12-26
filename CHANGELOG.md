@@ -22,6 +22,7 @@ What `audit` finds now:
 
 What it no longer says:
 
+- The same thing several times: parts with the same wrong connection share a message.
 - What only matters to others, such as missing 3D models or lost libraries, is left to `verify`, and
   so is the option `--level`. Sheets that nothing opens, default footprints, and holes that only have
   another size than in the library are gone too.
