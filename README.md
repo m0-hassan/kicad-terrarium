@@ -122,8 +122,8 @@ agent has noted the datasheet, it knows. It also finds:
 What it can't know for certain it asks, instead of calling it wrong. AI agents that didn't know kt
 checked 45 of the errors that it found in 231 projects from GitHub: [28 were real
 mistakes](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong),
-16 made no difference, and one was false. Swapped pins mostly show only in the datasheet, so for those [your agent reads it
-first](#let-your-ai-agent-do-it).
+16 made no difference, and one was false. Swapped pins mostly show only in the datasheet, so for
+those [your agent reads it first](#let-your-ai-agent-do-it).
 
 ## Seal it
 
