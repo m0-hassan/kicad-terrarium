@@ -229,6 +229,16 @@ def test_another_project_that_kt_cannot_read_is_a_reason_to_stop(workspace):
     _refused(workspace, "board.kicad_pro shares its folder and library tables with other.kicad_pro")
 
 
+@pytest.mark.parametrize("sheet", ["other.kicad_sch", "lamps.kicad_sch"])
+def test_another_project_file_that_kt_cannot_read_is_a_reason_to_stop(workspace, sheet):
+    """It may list sheets whose parts the seal would then delete."""
+    workspace.sheet("Foo:A")
+    _second_project(workspace)
+    (workspace.project / "other.kicad_sch").rename(workspace.project / sheet)
+    (workspace.project / "other.kicad_pro").write_text("<<<<<<< HEAD\n{}")
+    _refused(workspace, "which parts that one needs: cannot read other.kicad_pro")
+
+
 def test_two_used_sources_that_disagree_are_a_conflict(workspace):
     _sealed_project(workspace, _part("A", "old"), shared=[_part("A", "new")])
     workspace.sheet("Foo:A", "Terrarium__Foo:A")

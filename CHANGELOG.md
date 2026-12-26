@@ -51,8 +51,9 @@ What it no longer says:
 - A footprint that no library and no board has is taken from the project's folder, where many
   downloads of single parts stay.
 - A footprint whose library isn't named gets the one that is meant.
-- Two projects in one folder can be sealed one after the other, also if they share a sheet. `seal`
-  stops while KiCad has the other one open, because both use the same library tables.
+- Two projects in one folder can be sealed one after the other, also if they share a sheet, as long
+  as each has one of its own. `seal` stops while KiCad has the other one open, because both use the
+  same library tables.
 - A lock file that KiCad left behind after a crash no longer stops it, nor one that somebody committed
   to Git by mistake.
 - On a Mac, a project with 3D models from somebody's Linux folders takes seconds, not most of a minute.
@@ -60,7 +61,7 @@ What it no longer says:
 The other commands:
 
 - Projects with several top-level sheets, which KiCad 10 allows, work with every command. If one of
-  these sheets is gone, `verify` says so, and `seal` stops.
+  these sheets is gone, `verify` says so, and `seal`, `scan` and `circuit` stop.
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
   characters are higher than usual.

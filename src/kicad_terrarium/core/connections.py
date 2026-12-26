@@ -47,12 +47,20 @@ _TO_THE_CHIP = re.compile(r"MOSI|COPI", re.IGNORECASE)
 _FROM_THE_CHIP = re.compile(r"MISO|CIPO", re.IGNORECASE)
 _INTO_IT = re.compile(r"S?DI|SI|S?DIN", re.IGNORECASE)
 _OUT_OF_IT = re.compile(r"S?DO|SO|S?DOUT", re.IGNORECASE)
-_CHOSEN = re.compile(r"N?S?CS[NB]?|N?SS|N?CE|S?CSN|CSB", re.IGNORECASE)
+_CHOSEN = re.compile(r"N?S?CS\d?[NB]?|N?SS[NB]?|N?CE[NB]?|SYNC|SEL|LOAD", re.IGNORECASE)
+_MAYBE_INPUTS = {"input", "passive", "unspecified"}
 _SPI_LINE = re.compile(r"(MOSI|COPI)|MISO|CIPO", re.IGNORECASE)
 _QWIIC = re.compile(r"QWIIC|STEMMA[ _-]?QT", re.IGNORECASE)
-_LIKE_QWIIC = re.compile(r"[SB]M04B-SRSS|AFC10-S04", re.IGNORECASE)
-_SMALL_PLUG = re.compile(r"JST|QWIIC", re.IGNORECASE)
-_MAYBE_AN_INPUT = re.compile(r"V_?IN", re.IGNORECASE)
+_LIKE_QWIIC = re.compile(r"[SB]M04B-SRSS|AFC10-S04|1X04_1MM", re.IGNORECASE)
+_SMALL_PLUG = re.compile(rf"JST|{_LIKE_QWIIC.pattern}", re.IGNORECASE)
+_ONLY_A_PLUG = re.compile(
+    rf"({_QWIIC.pattern})([ _-]?(CONN|PLUG|SOCKET|SMD|RA)\w*)*", re.IGNORECASE
+)
+_SURELY_A_SUPPLY = re.compile(r"\d+V|V(CC|DD|BUS|BAT|SYS|MOT)|\+(BAT|\d)", re.IGNORECASE)
+_USB_PINS = (
+    re.compile(r"(USB_?|U)?D[P+]", re.IGNORECASE),
+    re.compile(r"(USB_?|U)?D[MN-]", re.IGNORECASE),
+)
 _MOST_CONTACTS = 6
 _FEWEST_ON_A_JOINED_NET = 3
 _ANODE, _CATHODE = {"A", "ANODE"}, {"K", "C", "CATHODE"}
@@ -252,9 +260,7 @@ class _Connections:
         A pin called SDI is an input. On a chip that somebody else selects, it belongs on MOSI, but
         on the one that selects the others, it belongs on MISO.
         """
-        is_selected = any(
-            pin.kind == "input" and _CHOSEN.fullmatch(_first_name(pin)) for pin in part.pins
-        )
+        is_selected = self._is_selected(part)
         into, out = (
             [
                 pin
@@ -273,17 +279,31 @@ class _Connections:
         if all(any(self._others(pin.net, part) for pin in pins) for pins in (into, out)):
             yield "error", "swapped-lines", self._pins_on([*into, *out])
 
+    def _is_selected(self, part: NetPart) -> bool:
+        """Whether another chip selects this one. A bridge from USB selects others itself."""
+        if all(any(line.fullmatch(_first_name(pin)) for pin in part.pins) for line in _USB_PINS):
+            return False
+        return any(
+            pin.kind in _MAYBE_INPUTS
+            and any(map(_CHOSEN.fullmatch, re.split(r"[^A-Z0-9]+", pin.name.upper())))
+            for pin in part.pins
+        )
+
     def _qwiic(self, part: NetPart) -> Iterator[Problem]:
         """The order that the cables of SparkFun and Adafruit have for I2C and its power.
 
-        A whole module can have the same name, but it stands on a pin header.
+        A whole module can have the same name, but it stands on a pin header. So it is only an error
+        if the name and the shape fit, and a question if one of them does.
         """
         place = part.footprint.partition(":")[2]
         text = f"{part.symbol} {part.value} {place}"
         nets = {pin.number: pin.net for pin in part.pins}
         four = [nets.get(number, "") for number in "1234"]
-        is_one = _QWIIC.search(text) is not None and _SMALL_PLUG.search(place) is not None
-        if not (is_one or _LIKE_QWIIC.search(text)) or "" in four or len(nets) > _MOST_CONTACTS:
+        is_named = _QWIIC.search(text) is not None
+        is_one = is_named and _SMALL_PLUG.search(place) is not None
+        may_be_one = any(map(_ONLY_A_PLUG.fullmatch, (part.value.strip(), place)))
+        may_be_one = may_be_one or _LIKE_QWIIC.search(text) is not None
+        if not (is_one or may_be_one) or "" in four or len(nets) > _MOST_CONTACTS:
             return
         places = [
             next((place for place, net in enumerate(four) if says(_short(net))), None)
@@ -355,7 +375,7 @@ class _Connections:
                 )
         elif _is_supply(anode) and _is_ground(cathode):
             is_fine = works_both_ways(part.value) or works_both_ways(part.symbol)
-            if _MAYBE_AN_INPUT.match(_short(anode)):
+            if not _SURELY_A_SUPPLY.search(_short(anode)):
                 is_fine = is_fine or self._has_twin_the_other_way(part, anode, cathode)
             if not is_fine:
                 yield (
@@ -368,7 +388,7 @@ class _Connections:
     def _has_twin_the_other_way(self, part: NetPart, anode: str, cathode: str) -> bool:
         """Whether another diode of the same kind goes back. Two like that limit a signal.
 
-        That only makes sense on an input, which can be called VIN like a supply.
+        That only makes sense on a signal, which can be called +IN or VIN like a supply.
         """
         for reference in self._others(anode, part) & self._others(cathode, part):
             twin = self.netlist.parts[reference]

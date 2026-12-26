@@ -5,6 +5,7 @@ import pytest
 from kicad_terrarium.core.footprints import placed_parts, read_board
 from kicad_terrarium.core.pads import (
     Pad,
+    is_flat_and_clockwise,
     pad_nets,
     read_pads,
     runs_clockwise,
@@ -104,6 +105,16 @@ def test_numbering_direction_needs_one_ring_of_numbered_pads():
     assert not runs_clockwise([replace(pad, name=f"A{pad.name}") for pad in mirrored])
     header = [Pad(str(2 * row + n + 1), n, row, 1, 0.6) for row in range(4) for n in (0, 1)]
     assert not runs_clockwise(header)
+
+
+def test_only_a_thermal_pad_may_have_holes_in_a_footprint_for_the_surface():
+    mirrored = [pad.flipped() for pad in CHIP]
+    assert is_flat_and_clockwise(mirrored)
+    drilled = [replace(pad, hole=True) for pad in mirrored]
+    assert not is_flat_and_clockwise(drilled)
+    vias = [Pad("7", x, 0, 0.5, 0.5, hole=True) for x in (-0.5, 0.5)]
+    assert is_flat_and_clockwise([*mirrored, *vias])
+    assert not is_flat_and_clockwise([*mirrored, *(replace(pad, name="GND") for pad in vias)])
 
 
 def test_the_tabs_of_a_plug_say_nothing_about_its_numbering():

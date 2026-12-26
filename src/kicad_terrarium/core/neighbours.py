@@ -15,6 +15,7 @@ from kicad_terrarium.core.project import (
     project_schematics,
     projects_sharing_folder,
     root_sheet_of,
+    top_level_sheets,
 )
 from kicad_terrarium.core.sources import WorkflowError
 
@@ -48,6 +49,7 @@ def read_neighbours(project_file: Path, plan: OperationPlan) -> Neighbours:
     for other in others:
         board = other.with_suffix(".kicad_pcb")
         try:
+            top_level_sheets(other)
             root = root_sheet_of(other)
             sheets = project_schematics(root, project_file=other) if root.is_file() else []
             plan.protect(other, *sheets)

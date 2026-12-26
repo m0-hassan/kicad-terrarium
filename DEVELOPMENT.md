@@ -191,11 +191,13 @@ KiCad has it in memory, and puts its identifier before the paths of all parts. T
 the same names as on the board, with the sheet's name from the project file.
 
 **Projects that share a folder** share the library tables and kt's copies, so `seal` reads what the
-others use (`core.neighbours`) and stops while KiCad has one of them open. Two projects can even
+others use (`core.neighbours`). It stops while KiCad has one of them open, or if it can't read a
+project file, because that one may list sheets whose parts would be deleted. Two projects can even
 open the same sheet. A sheet belongs to the project that is named after it, or else to the first
-that opens it, and `root_sheet_of` looks for one that only this project opens. If there is none, kt
-names the other project and stops. macOS leaves `._board.kicad_pro` beside a file on some disks;
-`project_files` leaves those out.
+that opens it, and `root_sheet_of` looks for one that only this project opens. If there is none, as
+for a second layout of the same schematic, kt names the other project and stops. The board of the
+second one keeps its names when the first is sealed. macOS leaves `._board.kicad_pro` beside a file
+on some disks; `project_files` leaves those out.
 
 **Windows.** A project that kt seals on Windows has the same bytes as on a Mac.
 
@@ -387,7 +389,7 @@ else may write, delete or back up a file.
   often outlives a crash, and stopped kt for months after it. KiCad takes over a lock of the same
   user on the same computer if no other KiCad runs (`locks.py`). kt does the same, and also after a
   week, because a Mac changes its host name with the network. People commit these files by mistake:
-  8 of the 19 refusals on 400 public projects came from that. In a new clone such a lock looks
+  7 of the 19 refusals on 400 public projects came from that. In a new clone such a lock looks
   fresh, but Git's index still has its time. If kt can't list the programs, it refuses.
 - It locks these folders against a second kt. The lock is `flock` on the
   folder, so it leaves no file behind. Windows and some network drives don't have it. There a backup
@@ -496,7 +498,7 @@ as wrong: on hundreds of public projects, most answers were harmless.
   with the same pads on both sides has no right way round. Much larger pads are left out: the tabs of
   a plug say nothing about its numbers. Modules with holes are left out as well, because their makers
   count as they like. One numbered pad may have holes, and copper on the back: that is how a thermal
-  pad looks.
+  pad looks. `is_flat_and_clockwise` looks at the footprint and at KiCad's own one the same way.
 
 ### KiCad's own symbol for the same part
 
@@ -539,10 +541,10 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | Rule | What it leaves out |
 |---|---|
 | `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply |
-| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip with an input for its selection: the one that selects others reads from MISO |
-| `reversed-part` | diodes that work both ways, and two back to back on a net called VIN, which limit a signal there; LEDs count by their symbol, because many diodes share their footprints |
+| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD. A symbol from the web may not say what kind of pin it is, but a chip with a USB port is a bridge, and those select others |
+| `reversed-part` | diodes that work both ways, and two back to back that limit a signal. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints |
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
-| `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same and not the name, it is a question |
+| `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same, or only the name, it is a question |
 | `lost-ground` | fewer than three capacitors, and those of which one goes to ground or to the case |
 | `usb-c-resistors` | plugs, sockets without VBUS, and chips that have the resistors inside |
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed |

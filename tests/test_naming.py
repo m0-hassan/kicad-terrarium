@@ -62,10 +62,11 @@ def test_a_copy_without_a_library_gets_one_of_kts_own(workspace, named, written,
     assert verify_project(workspace.root).diagnostics == []
 
 
-def test_the_name_of_kts_own_library_is_never_one_of_the_users(workspace, named):
+@pytest.mark.parametrize("flag", ["", "(disabled)"])
+def test_the_name_of_kts_own_library_is_never_one_of_the_users(workspace, named, flag):
     folder = workspace.machine / "board.pretty"
     workspace.footprint(folder, "SOT", PAD.replace("1 1", "9 9"))
-    workspace.table(("board", folder, ""), kind="fp", where="global")
+    workspace.table(("board", folder, flag), kind="fp", where="global")
     named(("U1", "SOT"), board=[("U1", "SOT")])
     assert _seal(workspace).named_footprints == {"SOT": "Terrarium__Board_2:SOT"}
     copies = (workspace.project / "library/terrarium/footprints").rglob("*.kicad_mod")
@@ -85,6 +86,21 @@ def test_without_a_board_the_only_library_with_that_name_is_meant(workspace, nam
     result = _seal(workspace)
     assert result.named_footprints == {"SOT": "Terrarium__One:SOT"}
     assert list(result.left_footprints) == ["Both"] and '"Both"' in workspace.root.read_text()
+
+
+def test_a_name_that_two_libraries_have_stays_unclear_after_a_seal(workspace, named):
+    """If one of them left the table, the next seal would take the other one's footprint."""
+    for library in ("Mine", "Other"):
+        for name in ("SOT", "Both"):
+            workspace.footprint(
+                workspace.machine / f"{library}.pretty", name, f'(descr "{library}")'
+            )
+    workspace.table(("Other", workspace.machine / "Other.pretty", ""), kind="fp", where="global")
+    workspace.table(("Mine", workspace.machine / "Mine.pretty", ""), kind="fp")
+    named(("U1", "Mine:SOT"), ("U2", "Both"))
+    result = _seal(workspace)
+    assert [*result.left_footprints] == [*plan_seal(workspace.root).left_footprints] == ["Both"]
+    assert '"Mine"' in (workspace.project / "fp-lib-table").read_text()
 
 
 @pytest.mark.parametrize("others", [0, 1])

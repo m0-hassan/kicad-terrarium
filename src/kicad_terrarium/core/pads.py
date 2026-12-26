@@ -292,3 +292,13 @@ def runs_clockwise(pads: Sequence[Pad]) -> bool:
         for earlier, later in zip(angles, [*angles[1:], angles[0]], strict=True)
     ]
     return max(steps) < 0 and math.isclose(sum(steps), -math.tau, rel_tol=1e-6)
+
+
+def is_flat_and_clockwise(pads: Sequence[Pad]) -> bool:
+    """Whether a footprint for soldering on the surface has its pads numbered clockwise.
+
+    One numbered contact may have holes, because the thermal pad of a chip often has some.
+    """
+    drilled = {pad.name for pad in pads if pad.hole and pad.name}
+    is_flat = not drilled or (len(drilled) == 1 and min(drilled).isdecimal())
+    return is_flat and runs_clockwise([pad for pad in pads if not pad.hole])

@@ -405,12 +405,23 @@ def find_projects(
 
 
 def projects_sharing_folder(project_file: Path) -> list[Path]:
-    """Other projects in the same folder; KiCad gives them the same library tables."""
+    """Other projects in the same folder; KiCad gives them the same library tables.
+
+    A project file without a sheet or a board is no project. One that can't be read is, because it
+    may list sheets.
+    """
+
+    def has_files(other: Path) -> bool:
+        try:
+            sheets = top_level_sheets(other)[0]
+        except (OSError, ProjectError):
+            return True
+        return any(file.is_file() for file in (*sheets, other.with_suffix(".kicad_pcb")))
+
     return [
         other
         for other in project_files(project_file.parent)
-        if not (project_file.is_file() and other.samefile(project_file))
-        and (root_sheet_of(other).is_file() or other.with_suffix(".kicad_pcb").is_file())
+        if not (project_file.is_file() and other.samefile(project_file)) and has_files(other)
     ]
 
 
@@ -476,7 +487,7 @@ def read_sheet_tree(
     """
     root = root.resolve()
     folder = root.parent
-    project_file = folder / project_file.name if project_file else project_file_of(root)
+    project_file = project_file.resolve() if project_file else project_file_of(root)
     files = ProjectFiles(folder)
     tree = SheetTree(links=files.links)
     seen: set[Path] = set()
@@ -487,15 +498,15 @@ def read_sheet_tree(
     def problem(message: str, path: Path, code: str) -> None:
         tree.problems.append(Diagnostic("error", message, path, code))
 
-    def follow(sheet: str, by: Path) -> Path | None:
+    def follow(sheet: str, by: Path, base: Path) -> Path | None:
         """The file of a sheet that another file names, also if only this computer finds it."""
         kind = "sub-" if by.suffix == root.suffix else "top-level "
         try:
-            found = files.find(sheet, by.parent)
+            found = files.find(sheet, base)
         except PathError as error:
             what = "is missing" if error.code == "missing-path" else "others can't open"
             problem(f"{by.name} has a {kind}sheet that {what}: {error}", by, error.code)
-            found = (by.parent / sheet).resolve()
+            found = (base / sheet).resolve()
             if not (found.is_file() and found.is_relative_to(folder)):
                 tree.complete = False
                 return None
@@ -504,7 +515,7 @@ def read_sheet_tree(
 
     roots: dict[Path, RootSheet] = {}
     for written, called in _roots(root, project_file).items():
-        if sheet := root if written == root.name else follow(written, project_file):
+        if sheet := root if written == root.name else follow(written, project_file, folder):
             roots[sheet] = called
     worklist[:] = reversed(roots)
     while worklist:
@@ -523,7 +534,7 @@ def read_sheet_tree(
             continue
         tree.sheets.append(current)
         for identifier, name in children:
-            if child := follow(name, current):
+            if child := follow(name, current, current.parent):
                 inside.setdefault(current, []).append((identifier, child))
     for sheet, called in roots.items():
         if sheet in tree.sheets:

@@ -386,7 +386,12 @@ How it was counted:
 A refusal changes nothing, exits with code 2, and says what to do next. `seal` stops when:
 
 - the sheet isn't one that the project opens first;
-- two projects share a folder, and one would get another version of a part that both use;
+- a sheet of the project is gone;
+- KiCad has the project open, or another one in the same folder;
+- two projects share a folder, and one would get another version of a part that both use, or kt can't
+  read one of them;
+- a project only opens the sheets of another one, as for a second layout. Name that other project, or
+  better give each its own folder;
 - two libraries define a used part differently and the project uses both;
 - two libraries have names that differ only in upper and lower case, which most disks can't store
   side by side;
@@ -408,7 +413,8 @@ Every command that writes plans the complete change first. A plan
 
 - stays inside the project or the vault, and never writes or deletes through a link;
 - refuses a part name that could mean two different parts, and sheets outside the project;
-- looks for KiCad's lock files beside everything it will change;
+- looks for KiCad's lock files beside everything it will change, and beside the sheets of every
+  project in the folder;
 - keeps a second kt out of the project or vault until it is done;
 - remembers every file it read or will change, and stops if one has changed meanwhile;
 - writes each new file completely and to the disk before it takes the place of the old one;

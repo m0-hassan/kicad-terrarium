@@ -137,7 +137,7 @@ class FootprintSeal:
         self._loose = loose_footprints(setup.project_dir)
         folders = {name: library.path for name, library in self.tables.visible.libraries.items()}
         try:
-            own = free_name(OF_THE_BOARD, folders)
+            own = free_name(OF_THE_BOARD, {*folders, *self.tables.visible.problems})
             self.named = full_names(sheets, self.board, folders, self._loose, self.lost, own)
             self._unnamed = {full for full in self.named.values() if full.startswith(f"{own}:")}
             if self.board is not None:
@@ -157,11 +157,23 @@ class FootprintSeal:
         self.copies = FootprintCopies(self.board)
         boards = [self.board] if self.board is not None else []
         drifted = self.tables.installed.drifted(self.wanted, self.copies) if stock else {}
-        others = neighbours.footprints
-        self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted, others)
+        needed = {*neighbours.footprints, *self._maybe_meant(folders)}
+        self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted, needed)
         kicad = kicad_for_sheets(sheets.values())
         self.models = SealedModels(Origin(setup), plan, kicad)
         self._texts: dict[str, str] = {}
+
+    def _maybe_meant(self, folders: Mapping[str, Path]) -> set[str]:
+        """The libraries that have a footprint which a part names without saying from where.
+
+        They stay in the table. Without one of them, the next seal would take the other for it.
+        """
+        names = [f"{name}.kicad_mod" for left in self.left if (name := name_alone(left))]
+        return {
+            library
+            for library, folder in folders.items()
+            if any((folder / name).is_file() for name in names)
+        }
 
     def write_libraries(self) -> list[SealedLibrary]:
         """Plan every library that the project needs inside, sorted by name."""

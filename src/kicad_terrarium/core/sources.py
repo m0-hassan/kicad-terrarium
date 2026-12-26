@@ -475,7 +475,7 @@ def _add_to_group(
 ) -> None:
     """Send a library kt has to copy or rebuild to its managed counterpart.
 
-    Its row ``stays`` in the table if another project in the folder uses it.
+    Its row ``stays`` in the table if something else needs it.
     """
     nickname, destination, entry = tables.target(used)
     if nickname != used.nickname:
@@ -510,15 +510,15 @@ def plan_sources(
     stock: StockLibraries | None = None,
     documents: Collection[str] = (),
     drifted: Collection[str] = (),
-    neighbours: Collection[str] = (),
+    needed: Collection[str] = (),
 ) -> SealSources:
     """Decide what sealing does with every used library.
 
     ``wanted`` holds the used parts of each library. With ``stock``, the libraries that
     KiCad itself ships stay where they are, unless one of these parts was changed here; see
     ``InstalledLibraries.edited``, which also explains ``documents``. Those in ``drifted``
-    don't stay either, because the design has another version of one of their parts. Other
-    projects in the folder use the libraries in ``neighbours``.
+    don't stay either, because the design has another version of one of their parts. Those that are
+    ``needed`` keep their rows, because another project in the folder uses them, for example.
     """
     table = tables.project_dir / tables.kind.table_name
     if wanted and table.is_file() and not table.resolve().is_relative_to(tables.project_dir):
@@ -539,7 +539,7 @@ def plan_sources(
         if used.case in {SourceCase.OWNED, SourceCase.UNREGISTERED}:
             _keep_owned(tables, used, result)
         else:
-            _add_to_group(tables, used, result, stays=nickname in neighbours)
+            _add_to_group(tables, used, result, stays=nickname in needed)
     for group in result.groups.values():
         group.other_users = tables.other_users(
             group.destination, ignoring={group.nickname, *result.table.removed}

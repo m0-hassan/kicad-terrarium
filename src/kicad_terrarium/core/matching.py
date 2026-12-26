@@ -23,10 +23,10 @@ from kicad_terrarium.core.models import DiagnosticLevel, FootprintId
 from kicad_terrarium.core.overlay import PadDifferences, compare_pads
 from kicad_terrarium.core.pads import (
     Pad,
+    is_flat_and_clockwise,
     is_mounting_pad,
     is_reversible,
     read_pads,
-    runs_clockwise,
     tab,
     thermal_pad,
 )
@@ -240,7 +240,7 @@ class Matcher:
         folders = self._folder.iterdir() if self._folder is not None else ()
         files = [file for folder in folders if (file := folder / f"{name}.kicad_mod").is_file()]
         if files:
-            return any(runs_clockwise(_kicad_pads(file) or ()) for file in files)
+            return any(is_flat_and_clockwise(_kicad_pads(file) or ()) for file in files)
         return self._stock is not None and self._stock.has_part("footprints", name)
 
     def knows(self, package: FootprintId) -> bool:
@@ -432,15 +432,8 @@ class Matcher:
             )
 
     def _mirrored(self, pair: Pair, module: str) -> Iterator[Problem]:
-        """A footprint for soldering on the surface. A module on pins counts as its maker likes.
-
-        One numbered contact may have holes, because the thermal pad of a chip often has some.
-        """
-        pads = read_pads(module)
-        flat = [pad for pad in pads if not pad.hole]
-        drilled = {pad.name for pad in pads if pad.hole and pad.name}
-        is_flat = not drilled or (len(drilled) == 1 and min(drilled).isdecimal())
-        if not is_flat or not runs_clockwise(flat) or is_reversible(module):
+        """A footprint for soldering on the surface. A module on pins counts as its maker likes."""
+        if not is_flat_and_clockwise(read_pads(module)) or is_reversible(module):
             return
         footprint = read_footprint(module)
         words = [footprint.value_of(head) or "" for head in ("descr", "tags")]

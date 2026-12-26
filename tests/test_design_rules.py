@@ -149,10 +149,18 @@ def test_what_covers_a_footprint_without_a_library_never_stops_silently(workspac
     rules = workspace.root.with_suffix(".kicad_dru")
     rules.write_text("(version 1)\n(rule r (condition \"A.Library_Link == 'P*'\"))\n")
     _refused(workspace, "'P[*]' would no longer cover Pad under its new name Terrarium__Board:Pad")
-    rules.unlink()
+    _refused(workspace, "write 'Terrarium__Board:P[*]' in the rule")
+    rules.write_text(rules.read_text().replace("P*", "Terrarium__Board:P*"))
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).ok
+
+
+@pytest.mark.parametrize("instead", ["Terrarium__Board:Pad", "*Pad"])
+def test_a_component_class_for_a_footprint_without_a_library_needs_its_new_name(workspace, instead):
+    _without_a_library(workspace)
     _assign_component_class(workspace, "FOOTPRINT", "Pad")
-    _refused(workspace, "the component class HOT: 'Pad' would no longer cover Pad")
-    _assign_component_class(workspace, "FOOTPRINT", "*Pad")
+    _refused(workspace, "HOT: 'Pad' would no longer cover Pad .* write 'Terrarium__Board:Pad' in")
+    _assign_component_class(workspace, "FOOTPRINT", instead)
     plan_seal(workspace.root).plan.apply()
     assert verify_project(workspace.root).ok
 

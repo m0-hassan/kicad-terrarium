@@ -134,6 +134,14 @@ def test_two_lines_that_are_swapped(first, second, is_wrong):
         ("CS OUT output", "SDI SDO", False),
         ("INT OUT output", "SDI SDO", False),
         ("CS OUT output", "MOSI MISO", True),
+        ("/CS OUT input", "SDI SDO", True),
+        ("CS# OUT passive", "DI DO", True),
+        ("CS_N OUT unspecified", "DI DO", True),
+        ("AD0/~{CS} OUT input", "SDI SDO", True),
+        ("SPI_CS OUT input", "SDI SDO", True),
+        ("~{SYNC} OUT input", "SDI SDO", True),
+        ("CS OUT bidirectional", "SDI SDO", False),
+        ("RESET OUT input", "SDI SDO", False),
     ],
 )
 def test_the_chip_that_selects_others_reads_from_miso(select, names, is_wrong):
@@ -142,6 +150,13 @@ def test_the_chip_that_selects_others_reads_from_miso(select, names, is_wrong):
     chip = _part("U1", f"1 {into} SPI_MISO", f"2 {out} SPI_MOSI", f"3 {select}")
     other = _part("U2", "1 DOUT SPI_MISO", "2 DIN SPI_MOSI", "3 IO OUT")
     assert _codes(chip, other) == ["swapped-lines"] * is_wrong
+
+
+def test_a_bridge_from_usb_selects_other_chips_itself():
+    pins = "1 DIN SPI_MISO", "2 DOUT SPI_MOSI", "3 CS0 OUT unspecified"
+    flash = _part("U2", "1 DO SPI_MISO", "2 DI SPI_MOSI", "3 /CS OUT input")
+    assert _codes(_part("U1", *pins), flash) == ["swapped-lines"]
+    assert _codes(_part("U1", *pins, "4 UD+ A", "5 UD- B"), flash) == []
 
 
 QWIIC = "Conn_01x04 Qwiic", "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal"
@@ -164,6 +179,11 @@ QWIIC = "Conn_01x04 Qwiic", "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm
         ("SCL SDA +3V3 GND", "Sensor", "Qwiic:JST_PH_B4B-PH-K_1x04", []),
         ("SCL SDA +3V3 GND", "BME280 STEMMA QT", "Modules:Adafruit_BME280", []),
         ("SCL SDA +3V3 GND", "STEMMA QT", "Mine:JST_SH_4", ["error"]),
+        ("SCL SDA +3V3 GND", "Qwiic", "Mine:SM04B-SRSS-TB", ["error"]),
+        ("SCL SDA +3V3 GND", "Qwiic", "Mine:1X04_1MM_RA", ["error"]),
+        ("SCL SDA +3V3 GND", "Qwiic connector", "", ["question"]),
+        ("SCL SDA +3V3 GND", "I2C", "Mine:STEMMA_QT", ["question"]),
+        ("SCL SDA +3V3 GND", "Qwiic OLED", "Modules:SparkFun_Qwiic_OLED", []),
     ],
 )
 def test_the_order_of_a_plug_for_qwiic_cables(nets, value, footprint, levels):
@@ -227,20 +247,22 @@ def test_a_diode_the_wrong_way_round(diode, is_wrong):
     assert _codes(diode) == ["reversed-part"] * is_wrong
 
 
-def test_two_diodes_back_to_back_only_limit_a_signal():
-    """An input can be called VIN without being a supply."""
-    first = _diode("VIN", "GND", "1N4148")
-    back = _part("D2", "1 K VIN", "2 A GND", value="1N4148", symbol="Device:D")
-    same = _part("D2", "1 K GND", "2 A VIN", value="1N4148", symbol="Device:D")
-    other = _part("D2", "1 K VIN", "2 A GND", value="SMBJ5.0A", symbol="Device:D")
+@pytest.mark.parametrize("net", ["VIN", "+IN", "AVIN", "CH1/+SIG"])
+def test_two_diodes_back_to_back_only_limit_a_signal(net):
+    """An input can have the name of a supply."""
+    first = _diode(net, "GND", "1N4148")
+    back = _part("D2", f"1 K {net}", "2 A GND", value="1N4148", symbol="Device:D")
+    same = _part("D2", "1 K GND", f"2 A {net}", value="1N4148", symbol="Device:D")
+    other = _part("D2", f"1 K {net}", "2 A GND", value="SMBJ5.0A", symbol="Device:D")
     assert _codes(first, back) == []
     assert _codes(first, same) == ["reversed-part"]
     assert _codes(first, other) == ["reversed-part"]
 
 
-def test_a_second_diode_doesnt_hide_one_that_shorts_the_supply():
-    reverse = _diode("+5V", "GND", "SS34")
-    clamp = _part("D2", "1 K +5V", "2 A GND", value="SS34", symbol="Device:D")
+@pytest.mark.parametrize("net", ["+5V", "3V3", "VBUS", "+BATT"])
+def test_a_second_diode_doesnt_hide_one_that_shorts_the_supply(net):
+    reverse = _diode(net, "GND", "SS34")
+    clamp = _part("D2", f"1 K {net}", "2 A GND", value="SS34", symbol="Device:D")
     assert _codes(reverse, clamp) == ["reversed-part"]
 
 

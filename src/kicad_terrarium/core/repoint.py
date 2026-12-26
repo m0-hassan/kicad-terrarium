@@ -163,13 +163,28 @@ class NewNames:
         return None
 
 
-def _changed_cover(written: str, new: str, names: NewNames) -> str | None:
-    """How a pattern would treat a used footprint once libraries have their new names."""
+def _changed_cover(
+    written: str,
+    new: str,
+    names: NewNames,
+    full: str = "the library's full name",
+    where: str = "in the rule",
+) -> str | None:
+    """How a pattern would treat a used footprint once libraries have their new names.
+
+    It ends with what to write there instead.
+    """
     for known, before, after in names.before_and_after():
         covered = any(_covers(written, name) for name in known)
         if covered != _covers(new, after):
             verb = "no longer" if covered else "suddenly"
-            return f"'{written}' would {verb} cover {before} under its new name {after}"
+            better = f"{full}, or * instead of the library," if covered else full
+            if ":" not in written:
+                better = f"'{after.partition(':')[0]}:{written}'"
+            return (
+                f"'{written}' would {verb} cover {before} under its new name {after}; write "
+                f"{better} {where} and seal again"
+            )
     return None
 
 
@@ -183,11 +198,9 @@ def check_component_classes(rules: Iterable[tuple[str, str]], names: NewNames) -
             written = named[1]
             if written.partition(":")[0] in names.libraries.values():
                 continue
-            if problem := _changed_cover(written, written, names):
-                raise RuleError(
-                    f"the component class {name}: {problem}; write the new name in Board Setup > "
-                    "Component Classes, or * instead of the library, and seal again"
-                )
+            place = "in Board Setup > Component Classes"
+            if problem := _changed_cover(written, written, names, "the new name", place):
+                raise RuleError(f"the component class {name}: {problem}")
 
 
 def repoint_rules(text: str, names: NewNames) -> str:
@@ -217,10 +230,7 @@ def repoint_rules(text: str, names: NewNames) -> str:
         new = f"{renamed[library]}:{name}" if separator and library in renamed else written
         new = new if separator else names.full_name(written) or written
         if problem := _changed_cover(written, new, names):
-            raise RuleError(
-                f"the rule for {problem}; write the library's full name in the rule, or * for "
-                "any library"
-            )
+            raise RuleError(f"the rule for {problem}")
         start, end = (place - match.start() for place in match.span(group))
         return match[0][:start] + new + match[0][end:]
 
