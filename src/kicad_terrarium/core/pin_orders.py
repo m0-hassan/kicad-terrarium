@@ -1,0 +1,63 @@
+"""Pins that are numbered for another package.
+
+A transistor has its three legs in another order in SOT-23 than in TO-92, and a crystal with four
+pads has its ends on opposite corners. KiCad draws and connects either symbol on either footprint.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+
+LEGS = {"bipolar transistors": frozenset("BCE"), "MOSFETs": frozenset("DGS")}
+_WORDS = re.compile("BASE|COLLECTOR|EMITTER|GATE|DRAIN|SOURCE")
+ORDERS: dict[str, dict[str, tuple[str, ...]]] = {
+    "bipolar transistors": {
+        "SOT-23": ("BEC",),
+        "SOT-323": ("BEC",),
+        "SOT-89": ("BCE",),
+        "SOT-223": ("BCE",),
+        "TO-247": ("BCE",),
+    },
+    "MOSFETs": {
+        "SOT-23": ("GSD", "DSG", "SDG"),
+        "SOT-323": ("GSD",),
+        "SOT-223": ("GDS",),
+        "TO-220": ("GDS",),
+        "TO-247": ("GDS",),
+        "TO-252": ("GDS",),
+        "TO-263": ("GDS",),
+    },
+}
+_PACKAGE = re.compile(r"(SOT|TO)-(\d+)(?!-[4-9]|\d)")
+_CRYSTAL = re.compile(r"Crystal_SMD_.*-4Pin", re.IGNORECASE)
+
+
+def _in_order(letters: str) -> str:
+    return ", ".join(letters)
+
+
+def _transistor(pins: Mapping[str, str], package: str) -> str | None:
+    names = [pins.get(number, "").strip("~{} ").upper() for number in "123"]
+    legs = "".join(name[0] if _WORDS.fullmatch(name) else name for name in names)
+    found = _PACKAGE.match(package)
+    if found is None or len(legs) != len(names) or not pins.keys() <= set("1234"):
+        return None
+    for kind, letters in LEGS.items():
+        right = ORDERS[kind].get(found[0], ())
+        if letters == set(legs) and right and legs not in right:
+            return (
+                f"has {_in_order(legs)} on pins 1, 2 and 3, but {kind} in {found[0]} have "
+                f"{_in_order(right[0])} there"
+            )
+    return None
+
+
+def wrong_order(pins: Mapping[str, str], package: str) -> str | None:
+    """What is wrong with a symbol's numbers on one of KiCad's footprints, or None.
+
+    ``pins`` has the name of each pin by its number.
+    """
+    if _CRYSTAL.match(package) and pins.keys() == {"1", "2"}:
+        return "has pins 1 and 2, but a crystal with four pads has its other end on pad 3, not on 2"
+    return _transistor(pins, package)

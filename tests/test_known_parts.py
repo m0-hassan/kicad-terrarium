@@ -57,6 +57,17 @@ def test_a_footprint_of_ones_own_has_to_allow_the_comparison(name, is_compared):
     assert (found is not None) is is_compared
 
 
+def test_a_memory_has_other_pins_in_a_package_with_leads_at_its_ends():
+    names = ["A11", "A9", "A8", "A13", "A14", "A17", "WE", "VDD", "A18", "A16", "A15", "A12"]
+    names += ["A7", "A6", "A5", "A4", "A3", "A2", "A1", "A0", "D0", "D1", "D2", "GND"]
+    names += ["D3", "D4", "D5", "D6", "D7", "CE", "A10", "OE"]
+    pins = {str(number): name for number, name in enumerate(names, 1)}
+    small = FootprintId("Package_SO", "TSOP-I-32_11.8x8mm_P0.5mm")
+    large = FootprintId("Package_DIP", "DIP-32_W15.24mm")
+    assert pins_elsewhere(["SST39SF040"], pins, small, is_kicads=True) is None
+    assert pins_elsewhere(["SST39SF040"], pins, large, is_kicads=True) is not None
+
+
 def test_counting_from_another_number_is_no_mistake():
     """TI calls the lines of this one A1 to A8, and many people A0 to A7."""
     [part] = _known_parts().find("TXB0108PWR")

@@ -75,6 +75,14 @@ def test_the_pins_with_one_mistake_are_named_together():
     [
         ("SDA I2C1_SCL", "SCL I2C1_SDA", True),
         ("D+ USB_D-", "D- USB_D+", True),
+        ("D+ USBD-", "D- USBD+", True),
+        ("DI(IO0) FLASH_MISO", "DO(IO1) FLASH_MOSI", True),
+        ("SDI/SDA MISO", "SDO/SA0 MOSI", True),
+        ("MOSI /Radio/MISO", "MISO /Radio/MOSI", True),
+        ("SDI MOSI", "SDO MISO", False),
+        ("SDI MISO1", "SDO MISO2", False),
+        ("SDI MOSI_MISO", "SDO MISO_MOSI", False),
+        ("PA6/MISO MOSI", "PA7/MOSI MISO", False),
         ("CANH CANL", "CANL CANH", True),
         ("SWDIO SWCLK", "SWCLK SWDIO", True),
         ("SDA SDA", "SCL SCL", False),
@@ -89,6 +97,34 @@ def test_two_lines_that_are_swapped(first, second, is_wrong):
     host = _part("U2", f"1 PA0 {nets[0]}", f"2 PA1 {nets[1]}", "3 PA2 X")
     assert _codes(chip, host) == ["swapped-lines"] * is_wrong
     assert _codes(chip) == []
+
+
+QWIIC = "Conn_01x04 Qwiic", "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal"
+
+
+@pytest.mark.parametrize(
+    ("nets", "value", "footprint", "levels"),
+    [
+        ("GND +3V3 SDA SCL", *QWIIC, []),
+        ("GND +3V3 A B", *QWIIC, []),
+        ("+3V3 GND SDA SCL", *QWIIC, ["error"]),
+        ("GND +3V3 SCL SDA", *QWIIC, ["error"]),
+        ("A B +3V3 GND", *QWIIC, ["error"]),
+        ("A B C D", *QWIIC, []),
+        ("- +3V3 SDA SCL", *QWIIC, []),
+        ("SCL SDA +3V3 GND", "Sensor", QWIIC[1], ["question"]),
+        ("GND +3V3 SDA SCL", "Sensor", QWIIC[1], []),
+        ("TX RX +3V3 GND", "Serial", QWIIC[1], []),
+        ("SCL SDA +3V3 GND", "Sensor", "Connector_JST:JST_PH_B4B-PH-K_1x04", []),
+        ("SCL SDA +3V3 GND", "Sensor", "Qwiic:JST_PH_B4B-PH-K_1x04", []),
+    ],
+)
+def test_the_order_of_a_plug_for_qwiic_cables(nets, value, footprint, levels):
+    pins = [f"{number} Pin_{number} {net}" for number, net in enumerate(nets.split(" "), 1)]
+    found = _found(_part("J1", *pins, "MP MP GND", value=value, footprint=footprint))
+    assert [(level, code) for level, code, _message in found] == [
+        (level, "plug-order") for level in levels
+    ]
 
 
 def _usb(first, second, *, name="USB_C_Receptacle", vbus="VBUS", reference="J1"):

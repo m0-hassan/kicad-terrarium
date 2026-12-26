@@ -31,6 +31,7 @@ from kicad_terrarium.core.pads import (
     thermal_pad,
 )
 from kicad_terrarium.core.pin_names import compare_pins, is_ground, is_thermal_pad
+from kicad_terrarium.core.pin_orders import wrong_order
 from kicad_terrarium.core.stock import stock_libraries
 
 Problem = tuple[DiagnosticLevel, str, str]
@@ -174,7 +175,7 @@ def _of_symbol(pins: Sequence[str], pair: Pair) -> str:
 
 def pins_in_words(pins: Sequence[tuple[str, str, str]], place: str) -> str:
     """The first pins with both of their names, and the numbers of the others."""
-    told = [f"pin {number} ({name}) is {right}" for number, name, right in pins]
+    told = [f"pin {number} ({name}) is {right or 'without a name'}" for number, name, right in pins]
     if len(pins) <= _MOST_SPELLED_OUT + 1:
         return f"{listed(told)} {place}"
     others = numbered("pin", [number for number, _name, _right in pins[_MOST_SPELLED_OUT:]])
@@ -254,7 +255,13 @@ class Matcher:
     def check(self, pair: Pair, references: Sequence[str]) -> Iterator[Problem]:
         """Everything that doesn't match, the footprint's own mistakes first."""
         module, datasheet = pair.module, pair.datasheet
-        yield from self._pads(pair, references)
+        wrong = self.wrong_order(pair.pins, pair.footprint) if datasheet is None else None
+        if wrong:
+            what = f"{pair.symbol} is a symbol for another package. It {wrong}"
+            yield "error", "wrong-pin-order", what
+        for level, code, message in self._pads(pair, references):
+            if not wrong or code != "pad-without-pin":
+                yield level, code, message
         yield from self._reversed_diode(pair)
         if datasheet is not None:
             yield from self._pins(pair, datasheet)
@@ -262,6 +269,14 @@ class Matcher:
             yield from self._package(pair, datasheet, datasheet.package)
         elif module is not None and any(_CHIP.match(reference) for reference in references):
             yield from self._mirrored(pair, module)
+
+    def wrong_order(self, pins: Mapping[str, str], footprint: FootprintId) -> str | None:
+        """What is wrong if the pins have the order of another package.
+
+        Only the pads of a footprint that KiCad ships are sure to be numbered as usual.
+        """
+        original = self._original(footprint)
+        return wrong_order(pins, original.name) if self.knows(original) else None
 
     def _ships(self, footprint: FootprintId, *libraries: str) -> bool:
         """Whether KiCad has a footprint of this name in one of these libraries."""

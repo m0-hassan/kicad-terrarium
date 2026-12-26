@@ -127,17 +127,18 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `pin-name-differs` | a pin has another name in the datasheet file, or none in the symbol |
 | `pin-pad-mismatch` | a pin without a pad |
 | `pins-elsewhere` | the symbol has pins that KiCad's own symbol for the same part to buy has elsewhere, so one of the two is wrong; a question for parts with three pins, which differ between makers |
+| `plug-order` | a plug for Qwiic or STEMMA QT cables whose pins aren't GND, 3.3V, SDA and SCL in this order; a question if only its shape is the same |
 | `project-root` | the sheet is only part of the project in its folder |
 | `reversed-diode` | a diode or LED with its anode on the pad for the cathode; a question if KiCad didn't draw the footprint |
 | `reversed-part` | an LED, a diode or an electrolytic capacitor that is connected the wrong way round |
 | `skipped-library` | a library that `list` or a search left out |
 | `split-supply` | one voltage has two nets, such as `+3V3` and `+3.3V`, and nothing feeds one of them |
 | `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground |
-| `swapped-lines` | two data lines that are swapped, such as SDA and SCL |
+| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, or MOSI and MISO |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | in `updates`: the library has moved, renamed or closed pins of a symbol since the part was placed, so updating it can disconnect them |
 | `table-cycle` | library tables that include each other |
-| `unassigned-footprint` | a part with pins that has no footprint, neither in the schematic nor on the board |
+| `unassigned-footprint` | a part with pins that has no footprint, neither in the schematic nor on the board, although other parts are on it |
 | `unchecked-footprints` | parts that aren't on the board yet and use KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
 | `unchecked-models` | kt has no list of this KiCad version's own 3D models |
 | `unknown-footprint-library` | the footprint library isn't available on this computer, and the part isn't on the board yet |
@@ -150,4 +151,5 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `unsupported-library-type` | a library of another program or service |
 | `unused-datasheet-file` | a datasheet file that belongs to no part |
 | `usb-c-resistors` | a USB-C socket that takes power without its two resistors, so a charger gives none |
+| `wrong-pin-order` | a transistor or crystal whose symbol is numbered for another package than its footprint |
 | `wrong-spelling` | upper and lower case differ from the file on disk |

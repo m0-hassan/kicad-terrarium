@@ -39,6 +39,7 @@ _SHAPES = {
     "contacts on four sides": re.compile(r"QFN|QFP|LCC|LFCSP", re.IGNORECASE),
     "balls": re.compile(r"BGA|WLCSP|DSBGA", re.IGNORECASE),
 }
+_LEADS_AT_ITS_ENDS = re.compile(r"TSOP(?!.?II)", re.IGNORECASE)
 _THROUGH_HOLE = re.compile(r"DIP|SIP|TO.?\d", re.IGNORECASE)
 _ONE_OF_SEVERAL_LINES = re.compile(r"(I/?O|CH|LINE)_?\d*", re.IGNORECASE)
 _MOST_PINS_OF_A_PROTECTION = 10
@@ -226,6 +227,8 @@ def _can_be_compared(
 ) -> bool:
     if len(part.pins.keys() ^ pins.keys()) > 1:
         return False
+    if _LEADS_AT_ITS_ENDS.search(footprint.name):
+        return part.is_meant_for(footprint)
     if is_kicads:
         return part.comes_in(footprint)
     shapes, known = _shapes([footprint.name]), _shapes(part.packages)

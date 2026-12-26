@@ -648,6 +648,8 @@ class _Auditor:
             footprint = FootprintId.parse(item.footprint)
         except ValueError:
             return
+        if self.matcher.wrong_order(definition.pins, footprint):
+            return
         names, is_kicads = self._part_numbers(item), self._is_kicads_footprint(footprint)
         found = pins_elsewhere(
             names,

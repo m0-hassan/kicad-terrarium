@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from functools import partial
 
 from kicad_terrarium.core.matching import (
     Problem,
@@ -40,6 +41,12 @@ _LINES = (
     ("DP", "DM"),
     ("CANH", "CANL"),
 )
+_TO_THE_CHIP = re.compile(r"MOSI|COPI|S?DI|SI|S?DIN", re.IGNORECASE)
+_FROM_THE_CHIP = re.compile(r"MISO|CIPO|S?DO|SO|S?DOUT", re.IGNORECASE)
+_SPI_LINE = re.compile(r"(MOSI|COPI)|MISO|CIPO", re.IGNORECASE)
+_QWIIC = re.compile(r"QWIIC|STEMMA[ _-]?QT", re.IGNORECASE)
+_LIKE_QWIIC = re.compile(r"[SB]M04B-SRSS|AFC10-S04", re.IGNORECASE)
+_MOST_CONTACTS = 6
 _ANODE, _CATHODE = {"A", "ANODE"}, {"K", "C", "CATHODE"}
 _LED = re.compile(r"(?<![A-Z])LED(?![A-Z])", re.IGNORECASE)
 _ELECTROLYTIC = re.compile(r"C_Polarized|CP(_|$)", re.IGNORECASE)
@@ -81,8 +88,19 @@ def _only_name(pin: Pin) -> str:
 
 
 def _says(line: str, name: str) -> bool:
-    """Whether a name has this word, also in USB_D+ or SDA1."""
-    return re.search(rf"(?<![A-Z]){re.escape(line)}(?![A-Z+-])", name.upper()) is not None
+    """Whether a name has this word, also in USB_D+, USBD+ or SDA1."""
+    return re.search(rf"(?<![A-Z])(USB)?{re.escape(line)}(?![A-Z+-])", name.upper()) is not None
+
+
+def _spi_lines(net: str) -> set[str]:
+    """Which data lines of SPI a net is, going by its name: the one to the chips or from them."""
+    found = () if is_unnamed(net) else _SPI_LINE.finditer(_short(net))
+    return {"to" if line[1] else "from" for line in found}
+
+
+def _first_name(pin: Pin) -> str:
+    """DI for DI(IO0), and SDI for SDI/SDA."""
+    return re.split(r"[/(]", pin.name.replace("{slash}", "/"))[0].strip("~{} ")
 
 
 class _Connections:
@@ -115,10 +133,11 @@ class _Connections:
     def check(self) -> Iterator[Problem]:
         for part in self.parts:
             name = f"{part.reference} ({part.value})" if part.value.strip("~ ") else part.reference
+            rules: tuple[Callable[[NetPart], Iterator[Problem]], ...]
             if len(part.pins) == 2:
                 rules = (self._bridged, self._diode, self._electrolytic)
             else:
-                rules = (self._supply, self._lines, self._usb_c)
+                rules = (self._supply, self._lines, self._spi, self._qwiic, self._usb_c)
             for rule in rules:
                 for level, code, message in rule(part):
                     yield level, code, f"{name}: {message}"
@@ -172,6 +191,41 @@ class _Connections:
             and _says(other, net)
             and not _says(own, net)
         )
+
+    def _spi(self, part: NetPart) -> Iterator[Problem]:
+        """The two data lines of SPI. Unlike those of a UART, they never cross."""
+        into, out = (
+            [
+                pin
+                for pin in part.pins
+                if names.fullmatch(_first_name(pin)) and _spi_lines(pin.net) == {line}
+            ]
+            for names, line in ((_TO_THE_CHIP, "from"), (_FROM_THE_CHIP, "to"))
+        )
+        if all(any(self._others(pin.net, part) for pin in pins) for pins in (into, out)):
+            yield "error", "swapped-lines", self._pins_on([*into, *out])
+
+    def _qwiic(self, part: NetPart) -> Iterator[Problem]:
+        """The order that the cables of SparkFun and Adafruit have for I2C and its power."""
+        text = f"{part.symbol} {part.value} {part.footprint.partition(':')[2]}"
+        nets = {pin.number: pin.net for pin in part.pins}
+        four = [nets.get(number, "") for number in "1234"]
+        is_one = _QWIIC.search(text) is not None
+        if not (is_one or _LIKE_QWIIC.search(text)) or "" in four or len(nets) > _MOST_CONTACTS:
+            return
+        places = [
+            next((place for place, net in enumerate(four) if says(_short(net))), None)
+            for says in (_is_ground, partial(_says, "SDA"), partial(_says, "SCL"))
+        ]
+        ground, data, clock = places
+        if ground is None or (ground == 0 and data in {None, 2} and clock in {None, 3}):
+            return
+        what = f"pins 1 to 4 are on {listed([self._called(net) for net in four])}"
+        order = "Qwiic and STEMMA QT cables have GND, 3.3V, SDA and SCL there"
+        if is_one:
+            yield "error", "plug-order", f"{what}, but {order}"
+        elif data is not None and clock is not None:
+            yield "question", "plug-order", f"{what}. {order}. Is it for one of them?"
 
     def _usb_c(self, part: NetPart) -> Iterator[Problem]:
         """A socket that takes power. Its two resistors tell the charger to switch on."""

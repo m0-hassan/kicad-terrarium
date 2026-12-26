@@ -70,6 +70,7 @@ TITLES = {
     "pin-name-differs": "pin names that differ from the datasheet",
     "pin-pad-mismatch": "pins without a pad",
     "pins-elsewhere": "pins that are elsewhere in KiCad's own symbol",
+    "plug-order": "plugs with another order than their cable",
     "project-root": "not the whole project",
     "reversed-diode": "diodes the wrong way round",
     "reversed-part": "parts the wrong way round",
@@ -93,6 +94,7 @@ TITLES = {
     "unsupported-library-type": "libraries that aren't files",
     "unused-datasheet-file": "datasheet files without a part",
     "usb-c-resistors": "USB-C sockets without their resistors",
+    "wrong-pin-order": "symbols for another package",
     "wrong-spelling": "wrong spelling",
 }
 
