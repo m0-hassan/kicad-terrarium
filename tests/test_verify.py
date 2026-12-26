@@ -259,8 +259,6 @@ def test_a_model_is_complete_exactly_when_kicad_finds_it_in_a_clone(complete, mo
     else:
         complete.footprint(library, "Pad", f'(model "{model}")')
     assert _codes(complete) == ({code} if code else set())
-    audited = {item.code for item in audit_project(complete.root).findings}
-    assert code in audited if code else not any("model" in found for found in audited)
 
 
 @pytest.mark.parametrize("library", ["", "Elsewhere:"])

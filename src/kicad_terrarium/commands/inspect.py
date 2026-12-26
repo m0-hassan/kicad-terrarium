@@ -108,7 +108,7 @@ def audit(
     level: Level = LEVEL_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
-    """Check that symbols, footprints and datasheets match, and find lost sheets and models."""
+    """Check that symbols, footprints, datasheets and connections fit together."""
     project = resolve_root(root)
     with fail_on_error("audit project"):
         result = audit_project(project, level)
@@ -126,6 +126,8 @@ def audit(
     if result.symbols:
         checked += f", {result.datasheet_parts or 'none'} of them against a datasheet"
     page.text(f"{checked}.", "dim")
+    if result.unconnected:
+        page.text(f"Their connections weren't checked: {result.unconnected}.", "dim")
     _show_steps(page, root, result.findings, "kt audit", level, cut)
     page.show()
     emit(report.audit_data(project, result, level), ok=not failed)

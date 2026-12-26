@@ -282,7 +282,8 @@ def placed_number(placement: Node, *heads: str) -> int:
 
 def _placed_symbol(placement: Node, blank: set[str], places: Collection[str] = ()) -> PlacedSymbol:
     try:
-        symbol_id = SymbolId.parse(symbol_name(lib_id_word(placement).text))
+        written = symbol_name(lib_id_word(placement).text)
+        symbol_id = SymbolId.parse(written) if ":" in written else SymbolId("", written)
     except SExprError:
         raise
     except ValueError as error:
@@ -313,6 +314,45 @@ def placed_symbols(text: str, places: Collection[str] = ()) -> list[PlacedSymbol
     root = read_schematic(text)
     blank = _means_blank(root)
     return [_placed_symbol(placement, blank, places) for placement in root.all("symbol")]
+
+
+def kept_by_kicad_6(text: str) -> dict[str, dict[str, str]]:
+    """The reference, value and footprint of every part of a project, by the path to it.
+
+    KiCad 6 kept them in the root sheet. They count more than the fields of the parts.
+    """
+    return {
+        path.text() or "": {
+            head: path.value_of(head) or "" for head in ("reference", "value", "footprint")
+        }
+        for instances in read_schematic(text).all("symbol_instances")
+        for path in instances.all("path")
+    }
+
+
+def with_kept_fields(
+    text: str, places: Collection[str], kept: Mapping[str, Mapping[str, str]]
+) -> str:
+    """A sheet of KiCad 6 with the fields that its parts have in the root sheet.
+
+    Of the ``places`` where the project has this sheet, the one that KiCad showed last counts.
+    """
+    replacements: list[Replacement] = []
+    for placement in parse(text, "kicad_sch", everything=True).all("symbol"):
+        fields = dict(map(_field, placement.all("property")))
+        paths = (
+            "/".join(["", *place.split("/")[2:], placement.value_of("uuid") or ""])
+            for place in places
+        )
+        known = [kept[path] for path in paths if path in kept]
+        if not known or placement.first("instances") is not None or "reference" not in fields:
+            continue
+        shown = fields["reference"].text
+        here = next((entry for entry in known if entry["reference"] == shown), known[0])
+        for name, value in here.items():
+            if value and name in fields and fields[name].text != value:
+                replacements.append(fields[name].replaced_by(value))
+    return apply_replacements(text, replacements)
 
 
 Decider = Callable[[PlacedSymbol], str | None]

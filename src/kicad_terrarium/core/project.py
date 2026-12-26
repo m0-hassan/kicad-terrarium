@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
@@ -17,7 +16,9 @@ from kicad_terrarium.core.discover import (
     child_sheet_ids,
     document_id,
     find_lib_ids,
+    kept_by_kicad_6,
     sheet_files,
+    with_kept_fields,
 )
 from kicad_terrarium.core.formats import check_sheet
 from kicad_terrarium.core.io import read_utf8
@@ -27,7 +28,6 @@ from kicad_terrarium.core.sexpr import SExprError
 
 ReadText = Callable[[Path], str]
 
-_EARLIER = re.compile(r"back.?up|archive|history|(?<![a-z])(?:old|draft)s?(?![a-z])", re.IGNORECASE)
 _MOST_FOLDERS = 300
 _MOST_PLACES = 10_000
 
@@ -321,11 +321,6 @@ def is_side_copy(name: str) -> bool:
     return name.endswith("-backups") or name.startswith((".", "_autosave", "_restore_"))
 
 
-def is_earlier_version(relative: Path) -> bool:
-    """Whether a file lies in a folder for earlier versions, going by the folder's name."""
-    return any(_EARLIER.search(folder) for folder in relative.parts[:-1])
-
-
 def own_entries(folder: Path) -> Iterator[Path]:
     """Everything below a project folder except backups and projects of their own."""
     for place, folders, files in os.walk(folder):
@@ -476,6 +471,18 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
         tree.start = _root_id(root.resolve(), read_text(root.resolve()))
         tree.places = _places(root.resolve(), tree.start, inside)
     return tree
+
+
+def read_sheets(tree: SheetTree) -> dict[Path, str]:
+    """The text of every sheet, with what KiCad 6 kept in the root sheet about its parts."""
+    texts = {sheet: read_utf8(sheet) for sheet in tree.sheets}
+    kept = kept_by_kicad_6(next(iter(texts.values()), "(kicad_sch)"))
+    if not kept:
+        return texts
+    return {
+        sheet: with_kept_fields(text, tree.places.get(sheet, ()), kept)
+        for sheet, text in texts.items()
+    }
 
 
 def project_schematics(root: Path, read_text: ReadText = read_utf8) -> list[Path]:

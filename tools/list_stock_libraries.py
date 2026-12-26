@@ -20,6 +20,11 @@ A sheet keeps the symbol that KiCad had when somebody placed it. With ``older`` 
 releases, this writes the pins of KiCad 8 and 9 where they differ from those in the lists:
 
     .venv/bin/python tools/list_stock_libraries.py . older
+
+``audit`` compares a project's own symbols with KiCad's of the same name. This writes what it
+needs for that, the pins and the packages of each part, from the newest release:
+
+    .venv/bin/python tools/list_stock_libraries.py . pins 10.0.9
 """
 
 import gzip
@@ -34,8 +39,10 @@ from itertools import repeat
 from pathlib import Path
 from typing import Any
 
-from kicad_terrarium.core.extract import extends_closure, symbol_blocks
+from kicad_terrarium.core.definitions import default_footprint, footprint_name, pins_of
+from kicad_terrarium.core.extract import extends_closure, symbol_blocks, symbol_definitions
 from kicad_terrarium.core.fingerprints import footprint_fingerprint, symbol_fingerprint
+from kicad_terrarium.core.known_parts import FEWEST_PINS, KNOWN_PARTS
 from kicad_terrarium.core.stock import KICAD_VERSIONS, OLDER_SYMBOLS, stock_libraries
 
 Part = tuple[str, str]
@@ -50,6 +57,13 @@ EARLIER_NAMES = (
     re.compile(r"(?:.+/)?([^/]+)\.3dshapes/([^/]+)\.(?:step|wrl)"),
     re.compile(r"([^/]+)\.pretty/([^/]+)\.kicad_mod"),
 )
+MOST_PINS = 100
+NOT_ONE_PART = re.compile(
+    r"Connector.*|Device|Diode_Bridge|Fiducial|Graphic|Jumper|Mechanical|Motor|power|Relay.*"
+    r"|Simulation_SPICE|Switch|Transformer|Valve"
+)
+NAMED_WRONG = {"Diode:BAV99"}
+FILTERS = re.compile(r'\(property "ki_fp_filters" "([^"]*)"')
 KINDS = {
     "symbols": ("kicad-symbols", ".kicad_symdir", ".kicad_sym"),
     "footprints": ("kicad-footprints", ".pretty", ".kicad_mod"),
@@ -86,10 +100,10 @@ def fingerprints(kind: str, repository: Path, folder: str) -> dict[str, str]:
     files = texts(repository, listing(repository, folder, KINDS[kind][2]))
     if kind == "footprints":
         return {name: footprint_fingerprint(text) for name, text in files.items()}
-    return pins_of(files.values())
+    return pins_by_name(files.values())
 
 
-def pins_of(files: Iterable[str]) -> dict[str, str]:
+def pins_by_name(files: Iterable[str]) -> dict[str, str]:
     """The fingerprint of every symbol in a library, which is one file or several."""
     blocks = {name: block for text in files for name, block in symbol_blocks(text).items()}
     return {
@@ -101,7 +115,7 @@ def pins_of(files: Iterable[str]) -> dict[str, str]:
 def older_pins(repository: Path, library: str, file: str) -> set[tuple[str, str]]:
     """The symbols of one library file that have other pins than in KiCad 10 and 11."""
     lists = [listed for kicad in KICAD_VERSIONS if (listed := stock_libraries(kicad))]
-    found = pins_of([git(repository, "cat-file", "blob", file).decode()])
+    found = pins_by_name([git(repository, "cat-file", "blob", file).decode()])
     return {
         (f"{library}:{name}", pins)
         for name, pins in found.items()
@@ -123,6 +137,49 @@ def write_older(clones: Path) -> None:
         pins[symbol] = pins.get(symbol, "") + fingerprint
     print(", ".join(releases), "have other pins for", len(pins), "symbols")
     write(OLDER_SYMBOLS, pins)
+
+
+def packages_of(blocks: Iterable[str], asked: str | None) -> str:
+    """The filters for the footprints that fit a symbol, and the one that it asks for."""
+    found = [filters for block in blocks for filters in FILTERS.findall(block)]
+    names = [*(found[-1].split() if found else ()), *([footprint_name(asked)] if asked else ())]
+    return " ".join(dict.fromkeys(names))
+
+
+def described(repository: Path, library: str, folder: str) -> dict[str, tuple[str, str]]:
+    """The pins and the packages of each symbol in a library that stands for one part to buy."""
+    files = texts(repository, listing(repository, folder, KINDS["symbols"][2])).values()
+    blocks = {name: block for text in files for name, block in symbol_blocks(text).items()}
+    symbols = {name: item for text in files for name, item in symbol_definitions(text).items()}
+    found = {}
+    for name in blocks:
+        parents = extends_closure({name}, blocks)[0]
+        family = [blocks[item] for item in sorted(parents, key=lambda item: item == name)]
+        pins = pins_of(family)
+        if FEWEST_PINS <= len(pins) <= MOST_PINS and f"{library}:{name}" not in NAMED_WRONG:
+            asked = default_footprint(symbols, name)
+            table = "\n".join(f"{number} {pins[number]}" for number in sorted(pins))
+            found[f"{library}:{name}"] = table, packages_of(family, asked)
+    return found
+
+
+def write_pins(clones: Path, release: str) -> None:
+    """Every part with its pins and packages. Thousands of parts share the same ones."""
+    repository = clones / KINDS["symbols"][0]
+    folders = listing(repository, release, KINDS["symbols"][1])
+    libraries = [name for name in sorted(folders) if not NOT_ONE_PART.fullmatch(name)]
+    with ProcessPoolExecutor() as pool:
+        listed = pool.map(
+            described, repeat(repository), libraries, [folders[name] for name in libraries]
+        )
+        parts = {name: about for found in listed for name, about in found.items()}
+    pins, packages = (list(dict.fromkeys(kinds)) for kinds in zip(*parts.values(), strict=True))
+    places = {
+        name: [pins.index(table), packages.index(fitting)]
+        for name, (table, fitting) in parts.items()
+    }
+    print(len(parts), "parts with", len(pins), "different sets of pins")
+    write(KNOWN_PARTS, {"pins": pins, "packages": packages, "parts": places})
 
 
 def write(name: str, content: dict[str, Any]) -> None:
@@ -264,5 +321,7 @@ def main(clones: Path, releases: list[str]) -> None:
 if __name__ == "__main__":
     if sys.argv[2:] == ["older"]:
         write_older(Path(sys.argv[1]))
+    elif sys.argv[2:3] == ["pins"]:
+        write_pins(Path(sys.argv[1]), sys.argv[3])
     else:
         main(Path(sys.argv[1]), sys.argv[2:])

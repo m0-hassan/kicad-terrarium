@@ -146,7 +146,7 @@ def _single(fingerprints: str) -> set[str]:
     }
 
 
-def _read(name: str) -> dict[str, Any] | None:
+def read_list(name: str) -> dict[str, Any] | None:
     file = resources.files("kicad_terrarium") / f"data/{name}"
     return json.loads(gzip.decompress(file.read_bytes())) if file.is_file() else None
 
@@ -154,13 +154,13 @@ def _read(name: str) -> dict[str, Any] | None:
 @lru_cache(maxsize=len(KICAD_VERSIONS))
 def stock_libraries(kicad: int) -> StockLibraries | None:
     """The list for one major version, or None when this version of kt has none."""
-    content = _read(f"kicad-{kicad}.json.gz")
+    content = read_list(f"kicad-{kicad}.json.gz")
     return StockLibraries(tuple(content["releases"]), content) if content is not None else None
 
 
 @lru_cache(maxsize=1)
 def _older_symbols() -> dict[str, str]:
-    return _read(OLDER_SYMBOLS) or {}
+    return read_list(OLDER_SYMBOLS) or {}
 
 
 def symbol_fingerprints(library: str, name: str) -> set[str]:

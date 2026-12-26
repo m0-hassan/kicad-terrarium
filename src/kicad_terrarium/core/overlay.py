@@ -219,12 +219,13 @@ class Drift:
     """What one version of a footprint has otherwise than another: pads, holes, or both.
 
     A pad is elsewhere or has another number, and a hole is elsewhere or has another size.
-    ``lacks`` says that a pad isn't there at all.
+    ``lacks`` says that a pad isn't there at all, and ``moves`` that anything is elsewhere.
     """
 
     pads: bool
     holes: bool
     lacks: bool
+    moves: bool
 
     @property
     def contacts(self) -> list[str]:
@@ -265,8 +266,10 @@ def compare_versions(own: str, other: str) -> Drift:
         for holes, partners in ((bare, bare_there), (bare_there, bare))
         for hole in holes
     )
+    pads = bool(found.missing or found.extra or found.moved) or renumbered
     return Drift(
-        pads=bool(found.missing or found.extra or found.moved) or renumbered,
+        pads=pads,
         holes=moved or resized or bool(found.no_hole),
         lacks=bool(found.missing),
+        moves=pads or moved,
     )

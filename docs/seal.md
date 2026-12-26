@@ -145,10 +145,13 @@ KiCad has three commands for this:
 2. **File > Export > Footprints** in the board editor does the same with the footprints.
 3. **Tools > Collect And Embed 3D Models**, new in KiCad 10, puts the 3D models into the board file.
 
-If you have downloaded a board and want to change its parts, the first two are all you need. `seal`
-is for your own project before you publish it. It differs in five ways:
+If you have downloaded a board and want to change its parts, the first two are all you need. After
+**New Library...** in the symbol export, click the new library in the list before you press OK.
+KiCad doesn't select it for you, and without a selection it exports nothing and doesn't say so.
 
-- it does everything in one step, and shows the changes first;
+`seal` is for your own project before you publish it. It differs in five ways:
+
+- it does everything in one step, and `--dry-run` shows the changes first;
 - it copies only what others don't have. KiCad's own parts stay linked to KiCad's libraries;
 - the copies stay apart by library, so you can see where a part came from;
 - it names each 3D model that it can't find. KiCad embeds the others and doesn't mention it;

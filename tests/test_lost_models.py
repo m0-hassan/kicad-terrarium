@@ -164,10 +164,9 @@ def test_a_format_that_kicad_cannot_read_gets_no_false_advice(workspace):
 
 def test_every_command_says_what_helps(lost, monkeypatch):
     monkeypatch.chdir(lost.project)
-    for command in ("verify", "audit"):
-        shown = _run(lost, command, code=1)
-        assert "missing on this computer too\n    3D models    Part\n" in shown
-        assert f"kt seal        {ADVICE}\n" in shown
+    shown = _run(lost, "verify", code=1)
+    assert "missing on this computer too\n    3D models    Part\n" in shown
+    assert f"kt seal        {ADVICE}\n" in shown
     assert f"{LOST}\n    kt seal links them once" in _run(lost, "seal", "--dry-run", code=0)
     assert f"kt seal can't fix this.\n  It {ADVICE}.\n" in _run(lost, "seal", code=1)
 

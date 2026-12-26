@@ -39,6 +39,7 @@ NO_FOOTPRINT = FootprintId("", "")
 _DIODE_LIBRARIES = ("Diode_SMD", "Diode_THT", "LED_SMD", "LED_THT")
 _ANODE = {"A", "ANODE"}
 _CATHODE = {"K", "C", "CATHODE"}
+_BOTH_WAYS = re.compile(r"\d(B|BA|C|CA)(?![A-Z\d])", re.IGNORECASE)
 _CHIP = re.compile(r"(U|IC|Q)\d")
 _CONNECTOR = re.compile(r"(J|P|CN|CONN?|USB)\d")
 _ACTIVE_PART = re.compile(r"(U|IC|Q|D|X|Y)\d")
@@ -60,7 +61,8 @@ class Pair:
     ``made`` has each version of the pads that the part has on the board, as a library would have
     it. It is only there if the datasheet names a package to compare it with. ``redrawn`` says
     that the part has another silkscreen on the board, where a diode has its mark. ``shipped``
-    says that KiCad's own symbol asks for this footprint.
+    says that KiCad's own symbol asks for this footprint. ``both_ways`` says that a diode has no
+    right way round, going by the name of the part.
     """
 
     symbol: str
@@ -73,11 +75,17 @@ class Pair:
     made: tuple[str, ...] = ()
     redrawn: bool = False
     shipped: bool = False
+    both_ways: bool = False
 
 
 def is_active(reference: str) -> bool:
     """Whether a part is a chip, a transistor, a diode or a crystal, going by its reference."""
     return _ACTIVE_PART.match(reference) is not None
+
+
+def works_both_ways(name: str) -> bool:
+    """Whether a diode protects against both polarities, going by the end of its order number."""
+    return _BOTH_WAYS.search(name) is not None
 
 
 def begins_with_anode(pins: Mapping[str, str]) -> bool:
@@ -125,7 +133,7 @@ def _next(name: str) -> str | None:
     return f"{counted[1]}{int(counted[2]) + 1}" if counted else None
 
 
-def _counted(noun: str, names: Sequence[str]) -> str:
+def numbered(noun: str, names: Collection[str]) -> str:
     """The numbers in order. Three or more in a row are written as 1-6 or A1-A6."""
     runs: list[list[str]] = []
     for name in sorted(names, key=number_order):
@@ -150,7 +158,7 @@ def lost_wires(symbol: str, library: str, pins: Collection[str], lost: LostPins)
     ):
         if here := [pin for pin in sorted(pins, key=number_order) if pin in group]:
             be = "is" if len(here) == 1 else "are"
-            told.append(f"{_counted('pin', here)}{whose} {be} {what}{where}")
+            told.append(f"{numbered('pin', here)}{whose} {be} {what}{where}")
             whose = where = ""
     sure = "would" if any(pin in {*lost.closed, *lost.gone} for pin in pins) else "could"
     return f"{listed(told)}, so an update {sure} disconnect {'it' if len(pins) == 1 else 'them'}"
@@ -158,7 +166,7 @@ def lost_wires(symbol: str, library: str, pins: Collection[str], lost: LostPins)
 
 def _of_symbol(pins: Sequence[str], pair: Pair) -> str:
     """The start of a sentence about what some pins of the symbol have."""
-    return f"{_counted('pin', pins)} of {pair.symbol} {'has' if len(pins) == 1 else 'have'}"
+    return f"{numbered('pin', pins)} of {pair.symbol} {'has' if len(pins) == 1 else 'have'}"
 
 
 def pins_in_words(pins: Sequence[tuple[str, str, str]], place: str) -> str:
@@ -166,7 +174,7 @@ def pins_in_words(pins: Sequence[tuple[str, str, str]], place: str) -> str:
     told = [f"pin {number} ({name}) is {right}" for number, name, right in pins]
     if len(pins) <= _MOST_SPELLED_OUT + 1:
         return f"{listed(told)} {place}"
-    others = _counted("pin", [number for number, _name, _right in pins[_MOST_SPELLED_OUT:]])
+    others = numbered("pin", [number for number, _name, _right in pins[_MOST_SPELLED_OUT:]])
     return f"{listed(told[:_MOST_SPELLED_OUT])} {place}, and {others} differ too"
 
 
@@ -174,7 +182,7 @@ def _off(noun: str, pads: Sequence[tuple[str, float]]) -> str:
     names = [name for name, _distance in pads]
     farthest = max(distance for _name, distance in pads)
     return (
-        f"{_counted(noun, names)} {'is' if len(names) == 1 else 'are up to'} {farthest:.2f} mm off"
+        f"{numbered(noun, names)} {'is' if len(names) == 1 else 'are up to'} {farthest:.2f} mm off"
     )
 
 
@@ -191,7 +199,7 @@ def pads_in_words(found: PadDifferences) -> str:
         (found.bare, "has no copper under one of its leads", "have no copper under some leads"),
     ):
         if names:
-            parts.append(f"{_counted('pad', names)} {one if len(names) == 1 else many}")
+            parts.append(f"{numbered('pad', names)} {one if len(names) == 1 else many}")
     if found.moved or found.askew:
         parts.append(_off("pad", found.moved + found.askew))
     return ", ".join(parts)
@@ -336,7 +344,7 @@ class Matcher:
             yield (
                 "question",
                 "pin-pad-mismatch",
-                f"{_counted('pin', thermal)} of {pair.symbol} is a thermal pad, but "
+                f"{numbered('pin', thermal)} of {pair.symbol} is a thermal pad, but "
                 f"{pair.footprint.name} has none. Is it the right package?",
             )
 
@@ -372,12 +380,14 @@ class Matcher:
             yield (
                 "question",
                 "pad-without-pin",
-                f"{lacks} {_counted('pad', unused)} of {pair.footprint.name}. Does the datasheet "
+                f"{lacks} {numbered('pad', unused)} of {pair.footprint.name}. Does the datasheet "
                 "say NC there, or is it another package?",
             )
 
     def _reversed_diode(self, pair: Pair) -> Iterator[Problem]:
-        if not begins_with_anode(pair.pins) or not self._ships(pair.footprint, *_DIODE_LIBRARIES):
+        if pair.both_ways or not begins_with_anode(pair.pins):
+            return
+        if not self._ships(pair.footprint, *_DIODE_LIBRARIES):
             return
         if self._is_kicads_diode(pair) and not pair.redrawn:
             yield (
@@ -412,7 +422,7 @@ class Matcher:
         found = compare_pins(pair.pins, datasheet.pins)
         if found.missing or found.extra:
             parts = [
-                f"{_counted('pin', numbers)} {'is' if len(numbers) == 1 else 'are'} only in {place}"
+                f"{numbered('pin', numbers)} {'is' if len(numbers) == 1 else 'are'} only in {place}"
                 for numbers, place in (
                     (found.missing, datasheet.shown),
                     (found.extra, f"the symbol {pair.symbol}"),
@@ -438,7 +448,7 @@ class Matcher:
             yield (
                 "warning",
                 "pin-name-differs",
-                f"the symbol {pair.symbol} has no names for {_counted('pin', found.unnamed)}, so "
+                f"the symbol {pair.symbol} has no names for {numbered('pin', found.unnamed)}, so "
                 f"they can't be compared with {datasheet.shown}",
             )
 

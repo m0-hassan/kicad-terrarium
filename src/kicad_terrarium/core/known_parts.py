@@ -1,0 +1,197 @@
+"""What KiCad's own library says about the pins of a part that a design draws itself.
+
+KiCad ships a symbol for thousands of parts to buy, and people have compared them with their
+datasheets. A design with the same part and other pins has a mistake, or KiCad has one. The
+list comes from KiCad's official repository and is part of kt, see
+``tools/list_stock_libraries.py``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from functools import cached_property, lru_cache
+from typing import Any
+
+from kicad_terrarium.core.models import FootprintId
+from kicad_terrarium.core.pin_names import NamedPin, compare_pins
+from kicad_terrarium.core.stock import read_list
+
+KNOWN_PARTS = "pins-of-parts.json.gz"
+FEWEST_PINS = 3
+_MOST_PINS_OF_A_TRANSISTOR = 5
+_SHORTEST_NAME, _SHORTEST_START, _LONGEST_ENDING = 4, 5, 7
+_NOT_IN_A_NAME = re.compile(r"[\s_-]")
+_MAKER_BEFORE_74 = re.compile(r"[A-Z]{1,4}(?=74[A-Z]{1,4}\d)")
+_TWO_ROWS_OF_LEADS = re.compile(r"[a-z]*(DIP|SO|SOIC|SOJ|SOP)(?![a-z])", re.IGNORECASE)
+_SHAPES = {
+    "leads on two sides": re.compile(r"DIP|SOP|SOIC|SOJ|(?<![A-Z])SO(?![A-Z])", re.IGNORECASE),
+    "contacts on two sides": re.compile(r"DFN|SON(?![A-Z])", re.IGNORECASE),
+    "contacts on four sides": re.compile(r"QFN|QFP|LCC|LFCSP", re.IGNORECASE),
+    "balls": re.compile(r"BGA|WLCSP|DSBGA", re.IGNORECASE),
+}
+_NUMBERS_OF_ITS_OWN = re.compile(
+    r"(LED|Display|RF_Module|MCU_Module|Transistor|Diode|Converter|Sensor|Audio_Module)"
+)
+_A_MODULE = re.compile(r"breakout|module|board|shield|socket|adapter|adafruit", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class KnownPart:
+    """A part as KiCad has it. ``packages`` are its filters for footprints that fit."""
+
+    name: str
+    pins: Mapping[str, str]
+    packages: tuple[str, ...]
+
+    def comes_in(self, footprint: FootprintId) -> bool:
+        """Whether KiCad has these pins for this package.
+
+        A chip has the same pins in every package with as many leads on two sides. A transistor
+        or a small regulator doesn't.
+        """
+        if any(_covers(package, footprint) for package in self.packages):
+            return True
+        if len(self.pins) <= _MOST_PINS_OF_A_TRANSISTOR:
+            return False
+        return not self.packages or (
+            _TWO_ROWS_OF_LEADS.match(footprint.name) is not None
+            and any(map(_TWO_ROWS_OF_LEADS.match, self.packages))
+        )
+
+
+def _covers(package: str, footprint: FootprintId) -> bool:
+    """Whether one of a symbol's filters means a footprint. Few of them name its library."""
+    name = str(footprint) if ":" in package else footprint.name
+    return fnmatchcase(name.casefold(), package.casefold())
+
+
+def _plain(name: str) -> str:
+    """A part's name without what people write differently."""
+    return _MAKER_BEFORE_74.sub("", _NOT_IN_A_NAME.sub("", name).upper(), count=1)
+
+
+def is_part_number(name: str) -> bool:
+    """Whether a name can be that of a part to buy, unlike 10k or LED."""
+    plain = _plain(name)
+    return (
+        len(plain) >= _SHORTEST_NAME
+        and re.search(r"\d", plain) is not None
+        and re.search(r"[A-Z]", plain) is not None
+    )
+
+
+class _KnownParts:
+    def __init__(self, content: dict[str, Any]) -> None:
+        self._pins: list[str] = content["pins"]
+        self._packages: list[str] = content["packages"]
+        self._parts: dict[str, list[int]] = content["parts"]
+        self._names: dict[str, list[str]] = {}
+        for part in self._parts:
+            self._names.setdefault(_plain(part.partition(":")[2]), []).append(part)
+
+    @cached_property
+    def _open_names(self) -> dict[str, list[tuple[str, str]]]:
+        """The names in which an ``x`` stands for any character, by how they begin."""
+        found: dict[str, list[tuple[str, str]]] = {}
+        for part in self._parts:
+            name = part.partition(":")[2]
+            if "x" in name:
+                pattern = _NOT_IN_A_NAME.sub("", name).replace("x", "?").upper()
+                found.setdefault(pattern[:_SHORTEST_NAME], []).append((pattern, part))
+        return found
+
+    def _called(self, name: str) -> list[str]:
+        """KiCad's symbols for a part. The end of an order number names its package or its reel."""
+        plain = _plain(name)
+        if plain in self._names:
+            return self._names[plain]
+        patterns = self._open_names.get(plain[:_SHORTEST_NAME], ())
+        if found := [part for pattern, part in patterns if fnmatchcase(plain, pattern)]:
+            return found
+        for end in range(len(plain) - 1, len(plain) - _LONGEST_ENDING - 1, -1):
+            start = plain[:end]
+            if end < _SHORTEST_START or not re.search(r"\d\d", start):
+                break
+            if start in self._names and not (start[-1:].isdigit() and plain[end].isdigit()):
+                return self._names[start]
+        return []
+
+    def find(self, name: str) -> Iterator[KnownPart]:
+        for part in self._called(name) if is_part_number(name) else ():
+            pins, packages = self._parts[part]
+            table = dict(line.split(" ", 1) for line in self._pins[pins].split("\n"))
+            yield KnownPart(part, table, tuple(self._packages[packages].split()))
+
+
+@lru_cache(maxsize=1)
+def _known_parts() -> _KnownParts:
+    empty: dict[str, Any] = {"pins": [], "packages": [], "parts": {}}
+    return _KnownParts(read_list(KNOWN_PARTS) or empty)
+
+
+def _counts_from_another_number(swapped: Iterable[NamedPin]) -> bool:
+    """Whether somebody only began to count elsewhere, with A1 to A8 instead of A0 to A7."""
+    steps = set()
+    for _number, name, right in swapped:
+        own, other = re.findall(r"\d+", name), re.findall(r"\d+", right)
+        if not own or not other:
+            return False
+        steps.add(int(own[-1]) - int(other[-1]))
+    return len(steps) == 1 and steps <= {-1, 1}
+
+
+def _has_its_own_numbers(part: KnownPart, footprint: FootprintId) -> bool:
+    """Whether the pads of a footprint that somebody drew may have other numbers than the part.
+
+    Then the symbol belongs to this footprint, and KiCad's says nothing about it. That is common
+    for modules, LEDs and transistors. The pads of a chip have the numbers from its datasheet.
+    """
+    return (
+        len(part.pins) <= _MOST_PINS_OF_A_TRANSISTOR
+        or _NUMBERS_OF_ITS_OWN.match(part.name) is not None
+        or _A_MODULE.search(str(footprint)) is not None
+    )
+
+
+def _shapes(names: Iterable[str]) -> set[str]:
+    """The shapes of packages that names tell. A chip can have other pins in another one."""
+    return {shape for name in names for shape, word in _SHAPES.items() if word.search(name)}
+
+
+def _can_be_compared(
+    part: KnownPart, pins: Mapping[str, str], footprint: FootprintId, *, is_kicads: bool
+) -> bool:
+    if len(part.pins.keys() ^ pins.keys()) > 1:
+        return False
+    if is_kicads:
+        return part.comes_in(footprint)
+    shapes, known = _shapes([footprint.name]), _shapes(part.packages)
+    if shapes and known and shapes.isdisjoint(known):
+        return False
+    return not _has_its_own_numbers(part, footprint)
+
+
+def pins_elsewhere(
+    names: Iterable[str], pins: Mapping[str, str], footprint: FootprintId, *, is_kicads: bool
+) -> tuple[KnownPart, tuple[NamedPin, ...]] | None:
+    """The part in KiCad's library with this name, and its pins that a symbol has elsewhere.
+
+    The first name that KiCad knows counts. If several of KiCad's symbols have it, one that
+    agrees is enough. ``is_kicads`` says whether the footprint is one of KiCad's own.
+    """
+    if len(pins) < FEWEST_PINS:
+        return None
+    for name in names:
+        known = [
+            part
+            for part in _known_parts().find(name)
+            if _can_be_compared(part, pins, footprint, is_kicads=is_kicads)
+        ]
+        if known:
+            found = [(part, compare_pins(pins, part.pins).swapped) for part in known]
+            part, swapped = min(found, key=lambda one: len(one[1]))
+            return (part, swapped) if swapped and not _counts_from_another_number(swapped) else None
+    return None

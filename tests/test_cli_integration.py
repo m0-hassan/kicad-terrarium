@@ -189,15 +189,16 @@ def test_audit_excludes_virtual_power_references_after_seal_namespacing(tmp_path
 def test_audit_reports_warning_only_findings_without_failing(tmp_path):
     root = _project(tmp_path / "project", library="Terrarium__power", symbol="GND")
     root.write_text(root.read_text().replace('"U1"', '"#PWR01"'))
-    (root.parent / "alternate.kicad_sch").write_text(
-        '(kicad_sch (version 20250114) (symbol (lib_id "Device:R")))'
+    (root.parent / "datasheets").mkdir()
+    (root.parent / "datasheets/LM358.json").write_text(
+        '{"source": "page 3", "pins": {"1": "OUT", "2": "GND"}}'
     )
 
     result = runner.invoke(app, ["audit", str(root), "--precise"])
 
     assert result.exit_code == 0
     assert "board has something to check" in result.stdout
-    assert "sheets that nothing links to  warning" in result.stdout
+    assert "datasheet files without a part  warning" in result.stdout
 
 
 def test_audit_rejects_path_like_footprint_ids_before_filesystem_lookup(tmp_path):

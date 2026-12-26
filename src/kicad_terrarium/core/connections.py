@@ -1,0 +1,288 @@
+"""Connections that are wrong on nearly every board, and that KiCad's rule check lets pass.
+
+KiCad only knows which kinds of pins may meet. The names of pins and nets say more: a pin
+called GND doesn't belong on +5V. Each rule here comes from mistakes that people described
+when they corrected a published board. ``DEVELOPMENT.md`` says what each one leaves out.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping
+
+from kicad_terrarium.core.matching import (
+    Problem,
+    listed,
+    number_order,
+    numbered,
+    shortened,
+    works_both_ways,
+)
+from kicad_terrarium.core.netlist import Netlist, NetPart, Pin, is_unnamed
+
+_POSITIVE = re.compile(
+    r"\+.*|\d+V\d*(_.*)?|\d+\.\d+V(_.*)?|[AD]?V(CC|DD|BUS|BAT|IN|SYS|MOT|M)([^A-Z-].*|IO|A)?",
+    re.IGNORECASE,
+)
+_GROUND = re.compile(r"[ADPS]?GND[AD]?\d*([^A-Z].*)?|VSS[AD]?\d*|0V|EARTH", re.IGNORECASE)
+_ONLY_A_SIGNAL = re.compile(
+    r"GND|(?<![A-Z])(ADC|DET|DIV|EN|FB|GOOD|MEAS|MON|OK|PG|SEL|SENSE?|SNS)(?![A-Z])",
+    re.IGNORECASE,
+)
+_GROUND_PIN = re.compile(r"[ADPS]?GND[AD]?\d*|VSS[AD]?\d*", re.IGNORECASE)
+_SUPPLY_PIN = re.compile(r"[AD]?V(CC|DD)(A|IO|\d)*|VCCIO|VDDIO|V\+", re.IGNORECASE)
+_LINES = (
+    ("SDA", "SCL"),
+    ("SWDIO", "SWCLK"),
+    ("D+", "D-"),
+    ("DP", "DM"),
+    ("CANH", "CANL"),
+)
+_ANODE, _CATHODE = {"A", "ANODE"}, {"K", "C", "CATHODE"}
+_LED = re.compile(r"(?<![A-Z])LED(?![A-Z])", re.IGNORECASE)
+_ELECTROLYTIC = re.compile(r"C_Polarized|CP(_|$)", re.IGNORECASE)
+_RESISTOR = re.compile(r"R\d")
+_TWO_ENDS = re.compile(r"(R|C|L|FB|F|D)\d")
+_CHIP = re.compile(r"(U|IC|Q|D)\d")
+_VOLTAGE = re.compile(r"\+?(\d+)(?:V(\d*)|\.(\d+)V)", re.IGNORECASE)
+_FEEDS = re.compile(r"(J|P|X|CN|CON|BT|BAT|TP|H|L|FB|F|Q|T|JP|SW|S|K|M|MOD|A|NT|PS)\d")
+_FEEDS_BY_SYMBOL = re.compile(r"Conn|Jumper|Switch|SW_|Battery|TestPoint", re.IGNORECASE)
+_FEEDS_A_DIODE = re.compile(r"(J|P|X|CN|CON|USB|BT|BAT|L|FB|F|T|JP|SW|S|K|U)\d")
+_GIVES_POWER = re.compile(r"OUT|VO|SW|LX|REG|\d+V", re.IGNORECASE)
+_OUTPUTS = {"power_out", "output"}
+_NOT_FITTED = re.compile(r"DN[PIF]|N\.?C|N/?[AF]|NO.?POP", re.IGNORECASE)
+_ALMOST_NOTHING = re.compile(r"0*[.,]?0*\d?\s*(R|m|Ω|ohms?)?\d*", re.IGNORECASE)
+
+
+def _short(net: str) -> str:
+    return net.rpartition("/")[2]
+
+
+def _is_supply(net: str) -> bool:
+    """Whether a net's name says that it is a supply above ground."""
+    name = _short(net)
+    return (
+        not is_unnamed(net)
+        and _POSITIVE.fullmatch(name) is not None
+        and _ONLY_A_SIGNAL.search(name) is None
+    )
+
+
+def _is_ground(net: str) -> bool:
+    return _GROUND.fullmatch(_short(net)) is not None
+
+
+def _only_name(pin: Pin) -> str:
+    """A pin's name, or nothing if it lists several, because then any of them may count."""
+    name = pin.name.replace("{slash}", "/").strip()
+    return "" if re.search(r"[/,;|()\s]", name) else name
+
+
+def _says(line: str, name: str) -> bool:
+    """Whether a name has this word, also in USB_D+ or SDA1."""
+    return re.search(rf"(?<![A-Z]){re.escape(line)}(?![A-Z+-])", name.upper()) is not None
+
+
+class _Connections:
+    def __init__(self, netlist: Netlist) -> None:
+        self.netlist = netlist
+        self.parts = [
+            part
+            for part in netlist.parts.values()
+            if part.fitted
+            and part.on_board
+            and part.reference not in netlist.doubled
+            and not _NOT_FITTED.fullmatch(part.value.strip())
+        ]
+
+    def _called(self, net: str) -> str:
+        return self.netlist.labels.get(net, net)
+
+    def _others(self, net: str, part: NetPart) -> set[str]:
+        """The other parts on a net."""
+        return {reference for reference, _pin in self.netlist.nets[net]} - {part.reference}
+
+    def _behind(self, net: str, part: NetPart) -> Iterator[str]:
+        """A net, and what the resistors on it lead to."""
+        yield net
+        for reference in self._others(net, part):
+            pins = self.netlist.parts[reference].pins
+            if _RESISTOR.match(reference) and len(pins) == 2:
+                yield from (pin.net for pin in pins if pin.net not in {"", net})
+
+    def check(self) -> Iterator[Problem]:
+        for part in self.parts:
+            name = f"{part.reference} ({part.value})" if part.value.strip("~ ") else part.reference
+            if len(part.pins) == 2:
+                rules = (self._bridged, self._diode, self._electrolytic)
+            else:
+                rules = (self._supply, self._lines, self._usb_c)
+            for rule in rules:
+                for level, code, message in rule(part):
+                    yield level, code, f"{name}: {message}"
+        yield from self._split_supplies()
+
+    def _pins_on(self, pins: Iterable[Pin]) -> str:
+        """Each pin with its name and its net, in one row if they share both."""
+        same: dict[tuple[str, str], list[str]] = {}
+        for pin in pins:
+            same.setdefault((pin.name, pin.net), []).append(pin.number)
+        return listed(
+            [
+                f"{numbered('pin', numbers)} ({name}) {'is' if len(numbers) == 1 else 'are'} on "
+                f"{self._called(net)}"
+                for (name, net), numbers in same.items()
+            ]
+        )
+
+    def _supply(self, part: NetPart) -> Iterator[Problem]:
+        wrong = [
+            pin
+            for pin in part.pins
+            if (_GROUND_PIN.fullmatch(_only_name(pin)) and _is_supply(pin.net))
+            or (_SUPPLY_PIN.fullmatch(_only_name(pin)) and _is_ground(pin.net))
+        ]
+        if wrong:
+            yield "error", "supply-mixed-up", self._pins_on(wrong)
+
+    def _lines(self, part: NetPart) -> Iterator[Problem]:
+        """Two lines that are swapped. If only one of the two is, a label may just be odd."""
+        for first, second in _LINES:
+            wrong = [
+                pin
+                for one, other in ((first, second), (second, first))
+                for pin in part.pins
+                if self._is_swapped(pin, one, other) and self._others(pin.net, part)
+            ]
+            if len({pin.net for pin in wrong}) > 1:
+                yield "error", "swapped-lines", self._pins_on(wrong)
+
+    def _is_swapped(self, pin: Pin, own: str, other: str) -> bool:
+        name, net = _only_name(pin), _short(pin.net)
+        return (
+            pin.net != ""
+            and not is_unnamed(pin.net)
+            and _says(own, name)
+            and not _says(other, name)
+            and _says(other, net)
+            and not _says(own, net)
+        )
+
+    def _usb_c(self, part: NetPart) -> Iterator[Problem]:
+        """A socket that takes power. Its two resistors tell the charger to switch on."""
+        pins = {pin.name.upper(): pin for pin in part.pins}
+        if not {"CC1", "CC2", "VBUS"} <= pins.keys() or _CHIP.match(part.reference):
+            return
+        is_plug = "plug" in f"{part.symbol} {part.footprint} {part.value}".casefold()
+        if is_plug or not pins["VBUS"].net:
+            return
+        first, second = pins["CC1"].net, pins["CC2"].net
+        idle = [
+            name
+            for name, net in (("CC1", first), ("CC2", second))
+            if not net or not self._others(net, part)
+        ]
+        if first and first == second:
+            what = "CC1 and CC2 are on one net, so some cables give no power. "
+            what += "Each needs 5.1k of its own to ground"
+        elif len(idle) == 2:
+            what = "CC1 and CC2 lead nowhere, so a USB-C charger gives no power. "
+            what += "A device needs 5.1k to ground on each"
+        elif idle:
+            what = f"{idle[0]} leads nowhere, so a USB-C charger gives no power with the plug one "
+            what += "way round. A device needs 5.1k to ground on CC1 and on CC2"
+        else:
+            return
+        yield "warning", "usb-c-resistors", what
+
+    def _bridged(self, part: NetPart) -> Iterator[Problem]:
+        first, second = part.pins
+        if first.net and first.net == second.net and _TWO_ENDS.match(part.reference):
+            on = self._called(first.net)
+            yield "warning", "bridged-part", f"both ends are on {on}, so it has no effect"
+
+    def _diode(self, part: NetPart) -> Iterator[Problem]:
+        ends = {pin.name.upper(): pin.net for pin in part.pins}
+        anode = next((net for name, net in ends.items() if name in _ANODE), "")
+        cathode = next((net for name, net in ends.items() if name in _CATHODE), "")
+        if not anode or not cathode:
+            return
+        if _LED.search(part.symbol):
+            from_ground = any(map(_is_ground, self._behind(anode, part)))
+            if from_ground and any(map(_is_supply, self._behind(cathode, part))):
+                yield (
+                    "error",
+                    "reversed-part",
+                    "its anode leads to ground and its cathode to the supply, so it can't light",
+                )
+        elif _is_supply(anode) and _is_ground(cathode):
+            if not works_both_ways(part.value) and not works_both_ways(part.symbol):
+                yield (
+                    "error",
+                    "reversed-part",
+                    f"its anode is on {self._called(anode)} and its cathode on "
+                    f"{self._called(cathode)}, so it shorts the supply",
+                )
+
+    def _electrolytic(self, part: NetPart) -> Iterator[Problem]:
+        if not _ELECTROLYTIC.search(part.symbol.partition(":")[2]):
+            return
+        ends = {pin.name if pin.name in {"+", "-"} else pin.number: pin.net for pin in part.pins}
+        plus, minus = ends.get("+") or ends.get("1", ""), ends.get("-") or ends.get("2", "")
+        if _is_ground(plus) and _is_supply(minus):
+            yield (
+                "error",
+                "reversed-part",
+                f"its plus side is on {self._called(plus)} and its minus side on "
+                f"{self._called(minus)}",
+            )
+
+    def _split_supplies(self) -> Iterator[Problem]:
+        """Two nets for one voltage, such as +3V3 and +3.3V, of which nothing feeds one."""
+        nets: dict[float, list[str]] = defaultdict(list)
+        for net in self.netlist.nets:
+            if volts := _VOLTAGE.fullmatch(_short(net)):
+                nets[float(f"{volts[1]}.{volts[2] or volts[3] or 0}")].append(net)
+        fitted: Mapping[str, NetPart] = {part.reference: part for part in self.parts}
+        for same in nets.values():
+            fed = [net for net in same if self._is_fed(net, fitted)]
+            for net in same if fed else ():
+                users = {reference for reference, _pin in self.netlist.nets[net]} & fitted.keys()
+                if net not in fed and users:
+                    names = shortened(sorted(users, key=number_order))
+                    yield (
+                        "error",
+                        "split-supply",
+                        f"{self._called(net)} isn't connected to {self._called(fed[0])}, and "
+                        f"nothing feeds it: {names}",
+                    )
+
+    def _is_fed(self, net: str, fitted: Mapping[str, NetPart]) -> bool:
+        """Whether power can come from any part on a net."""
+        for reference, pin in self.netlist.nets[net]:
+            part = fitted.get(reference)
+            if part is None:
+                continue
+            if _FEEDS.match(reference) or _FEEDS_BY_SYMBOL.search(part.symbol):
+                return True
+            if pin.kind in _OUTPUTS or _GIVES_POWER.search(pin.name):
+                return True
+            if pin.name.upper() in _CATHODE and self._is_fed_by(part, net):
+                return True
+            if _RESISTOR.match(reference) and _ALMOST_NOTHING.fullmatch(part.value.strip()):
+                return True
+        return False
+
+    def _is_fed_by(self, diode: NetPart, net: str) -> bool:
+        """Whether a diode leads power to a net, and doesn't only protect a coil or a pin."""
+        return any(
+            _is_supply(pin.net) or any(map(_FEEDS_A_DIODE.match, self._others(pin.net, diode)))
+            for pin in diode.pins
+            if pin.net not in {"", net}
+        )
+
+
+def check_connections(netlist: Netlist) -> Iterator[Problem]:
+    """What is wrong with the connections, with the level and the code of each finding."""
+    return _Connections(netlist).check()

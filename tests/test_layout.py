@@ -75,7 +75,9 @@ def test_every_documented_code_has_a_title_in_words():
     page = (Path(__file__).parents[1] / "docs/json.md").read_text(encoding="utf-8")
     documented = page.partition("## Problems")[2]
     assert set(re.findall(r"^\| `([a-z-]+)` \|", documented, re.MULTILINE)) == set(TITLES)
-    assert all(len(title) <= 60 and "-" not in title for title in TITLES.values())
+    assert all(
+        len(title) <= 60 and "-" not in title.replace("USB-C", "") for title in TITLES.values()
+    )
 
 
 @pytest.mark.parametrize("columns", [30, 44, 80, 140])

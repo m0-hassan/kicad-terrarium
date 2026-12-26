@@ -138,14 +138,20 @@ def test_seal_keeps_holes_that_were_moved_on_the_board(display, level, turned, s
         (_body(pads=(("1", -2.54, 9.0), ("2", 2.54, 9.0))), "pads"),
         (_body(MOVED, (("1", 1.27, 9.0), ("2", -1.27, 9.0))), "pads and holes"),
         (_body(pads=(*PADS, ("2", 5.0, 9.0))), "pads"),
-        (_body(size=2, bore=1.4), "holes"),
-        (_body(bore=0.6), "holes"),
     ],
 )
-def test_every_other_place_or_drill_counts(display, body, what):
+def test_every_other_place_counts(display, body, what):
     _place(display, _on_front("DS1", body))
     [message] = _told(display)
     assert f"has other {what} on the board" in message and message.endswith(HINT)
+    assert _seal(display)[0].different == (f"Display:{NAME}",)
+
+
+@pytest.mark.parametrize("bore", [{"size": 2, "bore": 1.4}, {"bore": 0.6}])
+def test_another_drill_is_kept_without_a_word(display, bore):
+    """Nothing is lost if somebody updates the part, so it's only worth keeping."""
+    _place(display, _on_front("DS1", _body(**bore)))
+    assert _told(display) == []
     assert _seal(display)[0].different == (f"Display:{NAME}",)
 
 

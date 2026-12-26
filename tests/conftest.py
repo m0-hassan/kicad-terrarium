@@ -209,6 +209,15 @@ def new_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TERM", "xterm-256color")
 
 
+@pytest.fixture(autouse=True)
+def no_kicad_program(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the tests with the real KiCad start its program, so the others are fast everywhere."""
+    from kicad_terrarium.core import netlist
+
+    if request.module.__name__.rpartition(".")[2] != "test_kicad_cli":
+        monkeypatch.setattr(netlist, "kicad_program", lambda: None)
+
+
 @pytest.fixture
 def terminal() -> Callable[..., Terminal]:
     if sys.platform == "win32":

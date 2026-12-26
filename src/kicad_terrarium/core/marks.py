@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 from kicad_terrarium.core.definitions import pin_numbers, unit_and_style
@@ -105,4 +105,57 @@ def pin_ends(text: str, places: Collection[str] = ()) -> Mapping[str, PinEnds]:
                 of_part.joined |= named
             elif end in crosses:
                 of_part.crossed |= named
+    return found
+
+
+def _wires(sheet: Node) -> dict[Spot, Spot]:
+    """The ends of all wires, each with one end that stands for everything they lead to."""
+    leads: dict[Spot, Spot] = {}
+
+    def last(spot: Spot) -> Spot:
+        while leads.setdefault(spot, spot) != spot:
+            spot = leads[spot]
+        return spot
+
+    for wire in sheet.all("wire"):
+        ends = [_spot(point) for points in wire.all("pts") for point in points.all("xy")]
+        for end in ends[1:]:
+            leads[last(end)] = last(ends[0])
+    return {spot: last(spot) for spot in [*leads]}
+
+
+def pins_along_a_wire(
+    text: str, symbol: str, library: Iterable[str], places: Collection[str] = ()
+) -> Mapping[str, set[str]]:
+    """The pins that stay connected although an update of a symbol moves them.
+
+    They end at another place on the same wire then. ``library`` has the symbol as it is there,
+    with all of its parents. The result is by the reference of the part.
+    """
+    sheet = parse(text, "kicad_sch", everything=True)
+    wires = _wires(sheet)
+    kept = {
+        symbol_name(copy.text() or ""): copy
+        for copies in sheet.all("lib_symbols")
+        for copy in copies.all("symbol")
+    }
+    newer = [parse(block, "symbol", everything=True) for block in library]
+    found: dict[str, set[str]] = defaultdict(set)
+    for item, placement in zip(placed_symbols(text, places), sheet.all("symbol"), strict=True):
+        if str(item.symbol_id) != symbol or item.definition not in kept:
+            continue
+        before, after = (
+            {
+                number: end
+                for version in versions
+                for pin, end in _ends(placement, version, item.unit)
+                for number in pin_numbers(pin.value_of("number") or "")
+            }
+            for versions in ([kept[item.definition]], newer)
+        )
+        found[item.reference] |= {
+            number
+            for number in before.keys() & after.keys()
+            if before[number] in wires and wires[before[number]] == wires.get(after[number])
+        }
     return found

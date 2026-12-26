@@ -167,24 +167,27 @@ def _reason(said: str) -> str:
     return ([line for line in lines if not _NOTE.match(line)] or lines or ["it gave no reason"])[-1]
 
 
-def read_netlist(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Netlist:
-    """Ask KiCad for the netlist and its rule check. ``sheets`` has the text of every sheet."""
+def read_netlist(
+    root: Path, tree: SheetTree, sheets: Mapping[Path, str], *, rules: bool = True
+) -> Netlist:
+    """Ask KiCad for the netlist, and for its rule check if ``rules`` says so.
+
+    ``sheets`` has the text of every sheet.
+    """
     program = kicad_program()
     if program is None:
         raise ValueError("this needs KiCad's command line program, kicad-cli, and it wasn't found")
     with _copied(root.resolve(), tree, sheets) as copy:
-        netlist, rules = copy.with_name("kt-netlist.xml"), copy.with_name("kt-rules.json")
+        netlist, checked = copy.with_name("kt-netlist.xml"), copy.with_name("kt-rules.json")
         levels = ("--severity-error", "--severity-warning")
-        said = _run_all(
-            program,
-            (
-                ("sch", "export", "netlist", "--format", "kicadxml", "-o", str(netlist), str(copy)),
-                ("sch", "erc", "--format", "json", *levels, "-o", str(rules), str(copy)),
-            ),
+        runs = (
+            ("sch", "export", "netlist", "--format", "kicadxml", "-o", str(netlist), str(copy)),
+            ("sch", "erc", "--format", "json", *levels, "-o", str(checked), str(copy)),
         )
+        said = _run_all(program, runs if rules else runs[:1])
         if not netlist.is_file():
             raise ValueError(f"KiCad can't make a netlist of {root.name}: {_reason(said[0])}")
-        found = rules.read_text(encoding="utf-8") if rules.is_file() else ""
+        found = checked.read_text(encoding="utf-8") if checked.is_file() else ""
         doubled = doubled_references(sheets, tree.places)
         return parse_netlist(netlist.read_text(encoding="utf-8"), found, doubled)
 

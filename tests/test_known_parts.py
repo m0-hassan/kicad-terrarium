@@ -1,0 +1,110 @@
+"""A design's own symbols, compared with those that KiCad has for the same part to buy."""
+
+import pytest
+
+from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.known_parts import _known_parts, is_part_number, pins_elsewhere
+from kicad_terrarium.core.models import FootprintId
+
+SOIC = FootprintId("Package_SO", "SOIC-8_3.9x4.9mm_P1.27mm")
+NAMES = ("OUT1", "IN1-", "IN1+", "V-", "IN2+", "IN2-", "OUT2", "V+")
+LM358 = {str(number): name for number, name in enumerate(NAMES, 1)}
+SWAPPED = {**LM358, "4": "V+", "8": "V-"}
+
+
+def _names(name):
+    return {part.name for part in _known_parts().find(name)}
+
+
+def test_a_part_is_found_by_its_order_number():
+    assert "Amplifier_Operational:LM358" in _names("LM358")
+    assert "Amplifier_Operational:LM358" in _names("lm358dr2g")
+    assert any("STM32F103C8T" in name for name in _names("STM32F103C8T6"))
+    assert _names("LM35") & _names("LM358") == set()
+    assert _names("LM3585") == set()
+    assert _names("10k") == _names("LED") == set()
+
+
+@pytest.mark.parametrize(
+    ("name", "is_one"),
+    [("LM358", True), ("2N7002", True), ("10k", False), ("100nF 16V", True), ("LED", False)],
+)
+def test_what_can_be_an_order_number(name, is_one):
+    assert is_part_number(name) is is_one
+
+
+def test_pins_that_kicad_has_elsewhere():
+    assert pins_elsewhere(["LM358"], LM358, SOIC, is_kicads=True) is None
+    part, swapped = pins_elsewhere(["unknown", "LM358"], SWAPPED, SOIC, is_kicads=True)
+    assert part.name == "Amplifier_Operational:LM358"
+    assert [(number, name) for number, name, _right in swapped] == [("4", "V+"), ("8", "V-")]
+
+
+def test_another_package_or_another_number_of_pins_says_nothing():
+    sot = FootprintId("Package_TO_SOT_SMD", "SOT-23-8")
+    assert pins_elsewhere(["LM358"], SWAPPED, sot, is_kicads=True) is None
+    fewer = {number: SWAPPED[number] for number in "123456"}
+    assert pins_elsewhere(["LM358"], fewer, SOIC, is_kicads=True) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "is_compared"),
+    [("SOP8_1.27", True), ("MY-LM358", True), ("BGA-8", False), ("LM358_Breakout", False)],
+)
+def test_a_footprint_of_ones_own_has_to_allow_the_comparison(name, is_compared):
+    footprint = FootprintId("Mine", name)
+    found = pins_elsewhere(["LM358"], SWAPPED, footprint, is_kicads=False)
+    assert (found is not None) is is_compared
+
+
+def test_counting_from_another_number_is_no_mistake():
+    """TI calls the lines of this one A1 to A8, and many people A0 to A7."""
+    [part] = _known_parts().find("TXB0108PWR")
+    footprint = FootprintId("Package_SO", "TSSOP-20_4.4x6.5mm_P0.65mm")
+
+    def compared(change):
+        pins = {number: change(name) for number, name in part.pins.items()}
+        return pins_elsewhere(["TXB0108PWR"], pins, footprint, is_kicads=True)
+
+    def from_zero(name):
+        return f"{name[0]}{int(name[1:]) - 1}" if name[1:].isdigit() else name
+
+    assert compared(str) is None and compared(from_zero) is None
+    turned = {"A1": "A2", "A2": "A1"}
+    assert compared(lambda name: turned.get(name, name)) is not None
+
+
+def _place(workspace, pins, value="LM358DR", name="Mine:OpAmp", reference="U1"):
+    drawn = " ".join(
+        f'(pin passive line (at 0 0 0) (length 1) (name "{pin}") (number "{number}"))'
+        for number, pin in pins.items()
+    )
+    stored = f'(symbol "{name}" (symbol "{name.partition(":")[2]}_1_1" {drawn}))'
+    placed = (
+        f'(symbol (lib_id "{name}") (unit 1) (property "Reference" "{reference}")'
+        f' (property "Value" "{value}") (property "Footprint" "{SOIC}"))'
+    )
+    workspace.root.write_text(f"(kicad_sch (version 20250114) (lib_symbols {stored}) {placed})")
+    report = audit_project(workspace.root)
+    found = [*report.findings, *report.questions]
+    return [item for item in found if item.code == "pins-elsewhere"]
+
+
+def test_audit_compares_a_symbol_of_ones_own_with_kicads(workspace):
+    assert _place(workspace, LM358) == []
+    [finding] = _place(workspace, SWAPPED)
+    assert finding.level == "error" and finding.path == workspace.root
+    assert finding.message == (
+        "U1: the symbol OpAmp has other pins than KiCad's own Amplifier_Operational:LM358: "
+        "pin 4 (V+) is V- and pin 8 (V-) is V+ there. One of the two is wrong, and only the "
+        "datasheet says which"
+    )
+    assert _place(workspace, SWAPPED, value="my amplifier") == []
+
+
+def test_a_datasheet_has_the_last_word(workspace):
+    folder = workspace.project / "datasheets"
+    folder.mkdir()
+    listed = ", ".join(f'"{number}": "{name}"' for number, name in SWAPPED.items())
+    (folder / "LM358DR.json").write_text(f'{{"source": "page 3", "pins": {{{listed}}}}}')
+    assert _place(workspace, SWAPPED) == []

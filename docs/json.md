@@ -77,6 +77,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 |---|---|
 | `absolute-path` | a path that only exists on this computer |
 | `backslash-path` | a path written with `\` |
+| `bridged-part` | both ends of a resistor, a coil or another small part are on the same net, so it has no effect |
 | `cache-conflict` | two sheets hold different versions of one library symbol |
 | `datasheet-pin-mismatch` | a pin number that only the symbol or only the datasheet file has |
 | `disabled-library` | a used library is switched off in the table |
@@ -103,7 +104,6 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `invalid-schematic` | a sheet that KiCad can't open; the message says what is wrong in it |
 | `invalid-symbol-id` | a symbol name that isn't `Library:Name` |
 | `invalid-table` | a library table that KiCad can't read |
-| `lost-default-footprint` | symbols whose default footprint other people don't have; it matters when one of them is placed again |
 | `mirrored-footprint` | a question: a chip's pads are numbered clockwise, as if drawn from below |
 | `misplaced-model` | a 3D model whose path leads nowhere, although KiCad comes with it, or a file with its name is in the project |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |
@@ -117,7 +117,6 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `newer-stock-part` | one of KiCad's own parts that older releases don't have yet |
 | `nonportable-model` | a 3D model that only this computer has: others can't follow its path, or it is in KiCad's folder but doesn't come with KiCad |
 | `nonportable-path` | a table path that only works on this computer |
-| `orphaned-sheet` | sheet files with parts that no project here opens |
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |
 | `package-mismatch` | the footprint isn't the package that the datasheet file names |
 | `package-not-compared` | this computer lacks KiCad's own footprint for that package, or its file is damaged |
@@ -125,9 +124,14 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `pin-map-not-checked` | a part with a KiCad 11 pin map, which `audit` can't judge |
 | `pin-name-differs` | a pin has another name in the datasheet file, or none in the symbol |
 | `pin-pad-mismatch` | a pin without a pad |
+| `pins-elsewhere` | the symbol has pins that KiCad's own symbol for the same part to buy has elsewhere, so one of the two is wrong; a question for parts with three pins, which differ between makers |
 | `project-root` | the sheet is only part of the project in its folder |
 | `reversed-diode` | a diode or LED with its anode on the pad for the cathode; a question if KiCad didn't draw the footprint |
+| `reversed-part` | an LED, a diode or an electrolytic capacitor that is connected the wrong way round |
 | `skipped-library` | a library that `list` or a search left out |
+| `split-supply` | one voltage has two nets, such as `+3V3` and `+3.3V`, and nothing feeds one of them |
+| `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground |
+| `swapped-lines` | two data lines that are swapped, such as SDA and SCL |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | the library has moved, renamed or closed pins of a symbol since the part was placed, so updating the symbol can disconnect them |
 | `table-cycle` | library tables that include each other |
@@ -143,4 +147,5 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `unsupported-library-format` | a library that isn't stored as KiCad files |
 | `unsupported-library-type` | a library of another program or service |
 | `unused-datasheet-file` | a datasheet file that belongs to no part |
+| `usb-c-resistors` | a USB-C socket that takes power without its two resistors, so a charger gives none |
 | `wrong-spelling` | upper and lower case differ from the file on disk |

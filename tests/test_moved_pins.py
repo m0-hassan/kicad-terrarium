@@ -111,6 +111,25 @@ def test_the_default_leaves_the_part_to_kicad_and_audit_warns(kicad):
     assert CliRunner().invoke(app, ["audit", str(kicad.root)]).exit_code == 1
 
 
+@pytest.mark.parametrize(
+    ("lines", "keeps_it"),
+    [
+        (["(xy 0 -2.54) (xy 0 -3.81)"], True),
+        (["(xy 0 -2.54) (xy 5 -2.54)"], False),
+        (["(xy 0 -2.54) (xy 5 -2.54)", "(xy 5 -2.54) (xy 0 -3.81)"], True),
+        (["(xy 0 -2.54) (xy 5 -2.54)", "(xy 6 -2.54) (xy 0 -3.81)"], False),
+    ],
+)
+def test_a_pin_that_moves_along_its_wire_loses_nothing(kicad, lines, keeps_it):
+    """A longer pin often ends where the wire leads to, so KiCad joins the two again."""
+    text = kicad.root.read_text().rstrip().removesuffix(")")
+    placed = text.replace('(lib_id "Device:R")', '(lib_id "Device:R") (at 0 0 0)')
+    wires = " ".join(f"(wire (pts {line}))" for line in lines)
+    kicad.root.write_text(f"{placed} {wires})")
+    [finding] = _found(kicad)
+    assert finding.message.startswith("R1: pin 2 of R is" if keeps_it else "R1: pins 1 and 2 of R")
+
+
 def test_kicads_library_is_not_even_read_while_the_design_has_its_pins(kicad, monkeypatch):
     def refuse(*_arguments):
         raise AssertionError

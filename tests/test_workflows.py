@@ -403,8 +403,6 @@ def test_a_sealed_symbol_asks_for_the_footprint_in_the_project(default_footprint
     assert _asking("Terrarium__Foo:B", "Pads:QFN") in sheet
     assert _asking("Device:R", "Pads:SOT") in sheet
     assert not any(item.replaced for item in result.libraries)
-    [lost] = [item for item in audit_project(workspace.root).findings if "lost" in item.code]
-    assert lost.message.startswith("Terrarium__Foo:B: placed again, it asks for Pads:QFN")
     assert plan_seal(workspace.root).plan.changes == []
 
 

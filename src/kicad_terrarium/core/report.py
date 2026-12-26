@@ -81,6 +81,7 @@ def audit_data(root: Path, report: AuditReport, level: Level) -> Data:
         "level": level.value,
         "placed_parts": report.symbols,
         "datasheet_parts": report.datasheet_parts,
+        "unchecked_connections": report.unconnected or None,
         "problems": diagnostics_data(report.findings, root.parent),
         "questions": diagnostics_data(report.questions, root.parent),
     }

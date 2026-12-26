@@ -11,7 +11,7 @@ from typing import Literal
 
 @dataclass(frozen=True, order=True)
 class SymbolId:
-    """A KiCad symbol's stable ``library:name`` identity."""
+    """A KiCad symbol's stable ``library:name`` identity. One from a script may have no library."""
 
     library: str
     name: str
@@ -24,7 +24,7 @@ class SymbolId:
         return cls(library, name)
 
     def __str__(self) -> str:
-        return f"{self.library}:{self.name}"
+        return f"{self.library}:{self.name}" if self.library else self.name
 
 
 @dataclass(frozen=True, order=True)

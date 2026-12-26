@@ -27,7 +27,6 @@ from kicad_terrarium.core.discover import placed_symbols
 from kicad_terrarium.core.fingerprints import copied_symbol
 from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.installed import kicads_own
-from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
@@ -35,7 +34,7 @@ from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.models import Diagnostic, PlacedSymbol, SymbolId
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.portable import existing_spelling
-from kicad_terrarium.core.project import read_sheet_tree, root_to_check
+from kicad_terrarium.core.project import read_sheet_tree, read_sheets, root_to_check
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.stock import stock_libraries, symbol_fingerprints
 
@@ -169,7 +168,7 @@ def datasheet_worklist(root: Path) -> Worklist:
     """The parts of a project that are worth a datasheet file, those of its own first."""
     root, notes = root_to_check(root)
     tree = read_sheet_tree(root)
-    texts = {sheet: read_utf8(sheet) for sheet in tree.sheets}
+    texts = read_sheets(tree)
     units = (
         unit
         for sheet, text in texts.items()

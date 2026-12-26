@@ -1,0 +1,215 @@
+"""Connections that are wrong on nearly every board, and what looks like one but isn't."""
+
+import pytest
+
+from kicad_terrarium.core import netlist
+from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.connections import check_connections
+from kicad_terrarium.core.netlist import Netlist, NetPart, Pin
+
+
+def _part(reference, *pins, value="", symbol="Lib:Part", footprint="", fitted=True):
+    """A part with its pins, each written as "number name net" or "number name net type"."""
+    read = []
+    for pin in pins:
+        number, name, net, *kind = pin.split(" ")
+        read.append(Pin(number, name, *(kind or ["passive"]), net.replace("-", "", net == "-")))
+    return NetPart(reference, value, footprint, symbol, "/", fitted, True, tuple(read))
+
+
+def _resistor(reference, one, other, value="10k"):
+    return _part(reference, f"1 ~ {one}", f"2 ~ {other}", value=value, symbol="Device:R")
+
+
+def _found(*parts):
+    nets: dict[str, list] = {}
+    for part in parts:
+        for pin in part.pins:
+            if pin.net:
+                nets.setdefault(pin.net, []).append((part.reference, pin))
+    circuit = Netlist({part.reference: part for part in parts}, nets, {}, None, {}, ())
+    return [(level, code, message) for level, code, message in check_connections(circuit)]
+
+
+def _codes(*parts):
+    return [code for _level, code, _message in _found(*parts)]
+
+
+@pytest.mark.parametrize(
+    ("name", "net", "is_wrong"),
+    [
+        ("GND", "+3V3", True),
+        ("AGND", "/Power/+5V", True),
+        ("VSS", "VCC", True),
+        ("VCC", "GND", True),
+        ("VDDIO", "AGND", True),
+        ("GND", "GND", False),
+        ("VCC", "+5V", False),
+        ("GND", "VBUS_DET", False),
+        ("GND", "VCC_EN", False),
+        ("GND/VSEL", "+3V3", False),
+        ("VOUT", "GND", False),
+        ("GND", "Net-(U1-GND)", False),
+    ],
+)
+def test_supply_and_ground_mixed_up(name, net, is_wrong):
+    chip = _part("U1", f"1 {name} {net}", "2 OUT A", "3 IN B")
+    assert _codes(chip) == ["supply-mixed-up"] * is_wrong
+
+
+def test_the_pins_with_one_mistake_are_named_together():
+    pins = [f"{number} GND +3V3" for number in ("A1", "A12", "B1")]
+    [(level, _code, message)] = _found(_part("J1", *pins, value="USB C"))
+    assert level == "error"
+    assert message == "J1 (USB C): pins A1, A12 and B1 (GND) are on +3V3"
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "is_wrong"),
+    [
+        ("SDA I2C1_SCL", "SCL I2C1_SDA", True),
+        ("D+ USB_D-", "D- USB_D+", True),
+        ("CANH CANL", "CANL CANH", True),
+        ("SWDIO SWCLK", "SWCLK SWDIO", True),
+        ("SDA SDA", "SCL SCL", False),
+        ("SDA SCL", "SCL CLOCK", False),
+        ("SDA/MOSI SCL", "SCL/SCK SDA", False),
+        ("SDA SDA_SCL", "SCL SCL_SDA", False),
+    ],
+)
+def test_two_lines_that_are_swapped(first, second, is_wrong):
+    chip = _part("U1", f"1 {first}", f"2 {second}", "3 VCC +5V")
+    nets = first.split(" ")[1], second.split(" ")[1]
+    host = _part("U2", f"1 PA0 {nets[0]}", f"2 PA1 {nets[1]}", "3 PA2 X")
+    assert _codes(chip, host) == ["swapped-lines"] * is_wrong
+    assert _codes(chip) == []
+
+
+def _usb(first, second, *, name="USB_C_Receptacle", vbus="VBUS", reference="J1"):
+    pins = f"A4 VBUS {vbus}", f"A5 CC1 {first}", f"B5 CC2 {second}"
+    return _part(reference, *pins, symbol=f"Connector:{name}")
+
+
+def test_a_usb_c_socket_needs_a_resistor_on_each_of_two_pins():
+    pull = [_resistor("R1", "A", "GND", "5.1k"), _resistor("R2", "B", "GND", "5.1k")]
+    assert _codes(_usb("A", "B"), *pull) == []
+    [(level, code, message)] = _found(_usb("-", "-"))
+    assert (level, code) == ("warning", "usb-c-resistors")
+    assert "CC1 and CC2 lead nowhere" in message
+    assert "CC2 leads nowhere" in _found(_usb("A", "B"), pull[0])[0][2]
+    assert "are on one net" in _found(_usb("A", "A"), pull[0])[0][2]
+    assert _codes(_usb("-", "-", name="USB_C_Plug")) == []
+    assert _codes(_usb("-", "-", vbus="-")) == []
+    assert _codes(_usb("-", "-", reference="U1")) == []
+
+
+def test_a_part_with_both_ends_on_one_net():
+    [(level, code, message)] = _found(_resistor("R9", "+3V3", "+3V3"))
+    assert (level, code) == ("warning", "bridged-part")
+    assert message == "R9 (10k): both ends are on +3V3, so it has no effect"
+    assert _codes(_resistor("R9", "+3V3", "+3V3", "DNP")) == []
+    assert _codes(_resistor("H1", "GND", "GND")) == []
+    assert _codes(_resistor("R9", "-", "-")) == []
+    assert _codes(_part("R9", "1 ~ A", "2 ~ A", fitted=False)) == []
+
+
+def _diode(anode, cathode, value="", symbol="Device:D"):
+    return _part("D1", f"1 K {cathode}", f"2 A {anode}", value=value, symbol=symbol)
+
+
+@pytest.mark.parametrize(
+    ("diode", "is_wrong"),
+    [
+        (_diode("+5V", "GND"), True),
+        (_diode("GND", "+5V"), False),
+        (_diode("+5V", "+3V3"), False),
+        (_diode("+5V", "GND", "SMBJ5.0CA"), False),
+        (_diode("+5V", "GND", "SMBJ5.0A"), True),
+        (_diode("GND", "+5V", "TVS", "Device:D_Filled"), False),
+        (_diode("GND", "+5V", "red", "Device:LED"), True),
+        (_diode("+5V", "GND", "red", "Device:LED"), False),
+    ],
+)
+def test_a_diode_the_wrong_way_round(diode, is_wrong):
+    assert _codes(diode) == ["reversed-part"] * is_wrong
+
+
+def test_the_resistor_of_an_led_doesnt_hide_its_direction():
+    resistor = _resistor("R1", "+3V3", "K1", "1k")
+    assert _codes(_diode("GND", "K1", "red", "Device:LED"), resistor) == ["reversed-part"]
+    assert _codes(_diode("K1", "GND", "red", "Device:LED"), resistor) == []
+
+
+def test_an_electrolytic_the_wrong_way_round():
+    def capacitor(plus, minus, symbol="Device:C_Polarized"):
+        return _part("C1", f"1 ~ {plus}", f"2 ~ {minus}", symbol=symbol)
+
+    assert _codes(capacitor("GND", "+9V")) == ["reversed-part"]
+    assert _codes(capacitor("+9V", "GND")) == []
+    assert _codes(capacitor("GND", "+9V", "Device:C")) == []
+
+
+REGULATOR = _part("U2", "1 VI VBUS power_in", "2 VO +3.3V power_out", "3 GND GND power_in")
+SENSOR = _part("U5", "1 VDD +3V3 power_in", "2 GND GND", "3 SDA SDA")
+
+
+def test_one_voltage_on_two_nets():
+    [(level, code, message)] = _found(REGULATOR, SENSOR)
+    assert (level, code) == ("error", "split-supply")
+    assert message == "+3V3 isn't connected to +3.3V, and nothing feeds it: U5"
+    assert _codes(SENSOR) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _part("J4", "1 Pin_1 +3V3", "2 Pin_2 GND"),
+        _part("PWR_SEL1", "1 A +3V3", "2 C X", "3 B Y", symbol="Jumper:Jumper_3"),
+        _resistor("R3", "+3.3V", "+3V3", "0R"),
+        _part("D7", "1 K +3V3", "2 A VBUS", symbol="Device:D_Schottky"),
+        _part("U9", "1 VOUT +3V3", "2 GND GND", "3 VIN VBUS"),
+    ],
+)
+def test_a_second_net_with_a_source_of_its_own_is_fine(source):
+    assert _codes(REGULATOR, SENSOR, source) == []
+
+
+@pytest.mark.parametrize(
+    "consumer",
+    [
+        _resistor("R3", "SDA", "+3V3", "4.7k"),
+        _part("D7", "1 K +3V3", "2 A COIL", symbol="Device:D"),
+        _part("C7", "1 ~ +3V3", "2 ~ GND", symbol="Device:C"),
+    ],
+)
+def test_a_pull_up_or_a_diode_for_a_coil_feeds_nothing(consumer):
+    assert _codes(REGULATOR, SENSOR, consumer) == ["split-supply"]
+
+
+def test_a_shared_reference_says_nothing():
+    """KiCad joins two parts with one reference, so nobody knows which pin is on which net."""
+    part = _part("R9", "1 ~ A", "2 ~ A")
+    nets = {"A": [("R9", pin) for pin in part.pins]}
+    assert [*check_connections(Netlist({"R9": part}, nets, {}, None, {"R9": 2}, ()))] == []
+
+
+def test_audit_says_why_it_couldnt_check_the_connections(workspace, monkeypatch):
+    workspace.sheet()
+    report = audit_project(workspace.root)
+    assert "kicad-cli" in report.unconnected and report.findings == []
+    part = _resistor("R1", "GND", "GND")
+    nets = {"GND": [("R1", pin) for pin in part.pins]}
+    asked = {}
+
+    def read(root, tree, sheets, *, rules=True):
+        asked["rules"] = rules
+        return Netlist({"R1": part}, nets, {}, None, {}, ())
+
+    monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", read)
+    report = audit_project(workspace.root)
+    assert report.unconnected == "" and asked == {"rules": False}
+    assert [finding.code for finding in report.findings] == ["bridged-part"]
+    monkeypatch.setattr(netlist, "kicad_program", lambda: None)
+    extra = '(sheet (property "Sheetname" "S") (property "Sheetfile" "gone.kicad_sch"))'
+    workspace.sheet(extra=extra)
+    assert audit_project(workspace.root).unconnected == "a sheet is missing or can't be read"
