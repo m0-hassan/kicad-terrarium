@@ -57,8 +57,8 @@ answers.
 |---|---|
 | Read and edit KiCad's files | `sexpr`, `measures`, `formats`, `extract`, `definitions`, `discover`, `footprints`, `repoint` |
 | Find projects, sheets and libraries | `project`, `library`, `tables`, `kicad`, `resolve`, `portable`, `model_files`, `scan` |
-| Know KiCad's own parts | `stock`, `fingerprints`, `installed` |
-| Check a project | `verify`, `audit`, `parts`, `matching`, `pads`, `overlay`, `pin_names`, `datasheets`, `worklist` |
+| Know KiCad's own parts | `stock`, `fingerprints`, `installed`, `known_parts` |
+| Check a project | `verify`, `audit`, `parts`, `matching`, `connections`, `marks`, `pads`, `overlay`, `pin_names`, `datasheets`, `worklist` |
 | Show the circuit | `netlist`, `circuit`, `parity` |
 | Seal | `kinds`, `sources`, `managed`, `seal_symbols`, `seal_footprints`, `seal_models`, `recover`, `placement` |
 | Copy single parts | `companions`, `browse` |
@@ -378,21 +378,29 @@ else may write, delete or back up a file.
 
 ## What `audit` compares
 
-`core.audit` finds the parts, and `core.matching` judges each symbol on its footprint once.
+`core.audit` finds the parts, `core.matching` judges each symbol on its footprint once, and
+`core.connections` looks at what the parts lead to.
+
+**Only what decides whether the board works.** Files that others don't have are the business of
+`verify`: 3D models, paths, default footprints. `audit` used to repeat them, and to name sheets that
+nothing opens. In an answer key for 92 of its messages, made by somebody who didn't know the rules,
+none of these led to a change.
 
 **The board's copy counts.** KiCad copies a footprint into the board when a part is placed, and that
 copy gets made. The library can change later, so kt compares the pins with the board's copy as soon
 as there is one. If the library has other pads or holes by now, the warning `footprint-changed` says
 what an update would do. `overlay.compare_versions` doesn't line the two versions up, because KiCad
 puts the new one exactly where the old one was. A new shape or size of a pad doesn't count, because
-KiCad has redrawn many of its own. It has also renumbered the shields of many connectors. An unused
+KiCad has redrawn many of its own, and neither does a drill of another size, because nothing gets
+lost. `seal` keeps both. KiCad has also renumbered the shields of many connectors. An unused
 one has nothing to lose, and one with a net is reported as a pin that would lose its pad.
 
 **Symbols change too.** An update replaces the sheet's copy of a symbol and leaves the wires where
 they are. `fingerprints.disconnected` finds the pins that would lose their wire, and
 `symbol-changed` names them. It is a warning, because the design is right until somebody updates it.
 The board says which pins matter: one without a net has nothing to lose, and one that lands on
-another pin of its net stays connected. A pin whose type has become `no_connect` loses its wire too,
+another pin of its net stays connected. So does one that moves along its own wire, as many did when
+KiCad made its pins longer (`marks.pins_along_a_wire`). A pin whose type has become `no_connect` loses its wire too,
 because KiCad joins such a pin with nothing.
 
 **All units are one part.** An op-amp can have its amplifiers on one sheet and its supply on
@@ -401,14 +409,10 @@ the same.
 
 **What a part is called.** A sheet can belong to two projects, or be used several times, and each
 use has references of its own. They are in `instances`, beside the path to the sheet. The field
-`Reference` only has what KiCad showed last.
-
-**The default footprint.** Somebody who places a symbol again gets the footprint that its library
-asks for, not the one in the sheet's older copy, so that is the one to check. KiCad's own symbols
-are left out, because a new KiCad has new names for some footprints.
-
-**Earlier versions** in a project's folder aren't worth a warning. kt recognises them by names such
-as `old`, `archive` or `backup`.
+`Reference` only has what KiCad showed last. KiCad 6 kept the reference, the value and the footprint
+of every part in the root sheet, and the fields in the sheets can be empty or old. `read_sheets` puts
+them back into the text, so nothing after it has to know. With that, kt reads the same footprints as
+KiCad's netlist for all 62,000 parts of 630 public projects.
 
 ### Without a datasheet
 
@@ -445,7 +449,8 @@ as wrong: on hundreds of public projects, most answers were harmless.
   Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or
   that somebody connected on the board, doesn't count.
 - `reversed-diode` is an error for KiCad's own footprints and their copies, because pad 1 is always
-  the cathode there. A copy has the same description. On any other footprint only the mark on the
+  the cathode there. A copy has the same description. A diode that works both ways, such as
+  SMBJ5.0CA, has no wrong way round. On any other footprint only the mark on the
   silkscreen says where the cathode is, so there it is a question. That also goes for a footprint of
   KiCad's whose silkscreen somebody has changed on the board.
 - `mirrored-footprint` is a question, because a few real packages count clockwise. It is typical of a
@@ -453,6 +458,47 @@ as wrong: on hundreds of public projects, most answers were harmless.
   clockwise without saying so, so kt looks first at KiCad's footprint of the same name. A footprint
   with the same pads on both sides has no right way round. Much larger pads are left out: the tabs of
   a plug say nothing about its numbers.
+
+### KiCad's own symbol for the same part
+
+`core.known_parts` looks for a symbol of the user's own in KiCad's library, by the order number, the
+value or the name of the symbol. KiCad has thousands of parts, and people have compared them with
+their datasheets, so this finds a wrong pin without one. The message doesn't say who is right,
+because KiCad's library has mistakes, too. `NAMED_WRONG` in `tools/list_stock_libraries.py` lists
+those that we know. In KiCad 10 that is BAV99, whose pin 1 is an anode.
+
+- The end of an order number names the package or the reel, so `LM358DR2G` is KiCad's LM358. An `x` in
+  KiCad's name stands for any character.
+- A chip has the same numbers in every package with leads on two sides. In any other package KiCad's
+  filters for the symbol have to allow the footprint.
+- Modules, displays, LEDs, transistors and sensors on a footprint of the user's own are left out: its
+  pads can have numbers that nobody else uses.
+- Three pins are only a question, because makers order the pins of a transistor differently.
+- Somebody who counts from 0 and not from 1 has made no mistake.
+- A datasheet file has the last word.
+
+`data/pins-of-parts.json.gz` comes from the same tool: `tools/list_stock_libraries.py . pins 10.0.9`.
+Renew it with every new release of KiCad's libraries.
+
+### What the parts lead to
+
+KiCad's rule check only knows which kinds of pins may meet. The names say more. `core.connections`
+has a rule only if it holds on nearly every board, because one false alarm costs more trust than a
+found mistake brings. The netlist comes from `kicad-cli`, which works while kt checks the parts.
+Without KiCad, `audit` says that nobody looked at the connections.
+
+| Rule | What it leaves out |
+|---|---|
+| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply |
+| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part |
+| `reversed-part` | diodes that work both ways; LEDs count by their symbol, because many diodes share their footprints |
+| `bridged-part` | parts that aren't fitted, and everything but small parts with two ends |
+| `usb-c-resistors` | plugs, sockets without VBUS, and chips that have the resistors inside |
+| `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed |
+
+These rules were tried and dropped, because they mostly accused good boards: pull-ups that are
+missing on I²C, a supply without a capacitor, an LED without a resistor, a coil without a diode, UART
+lines that aren't crossed, and the order of a transistor's pins.
 
 ### With a datasheet
 

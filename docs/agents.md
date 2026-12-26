@@ -45,14 +45,15 @@ Ask for it in your own words:
 > Correct what you found, and check again.
 
 1. **`circuit`** shows what every pin leads to, part by part. The agent compares that with the
-   datasheets and finds what is connected wrongly. kt doesn't judge the connections itself.
+   datasheets and finds what is connected wrongly.
 2. **`prepare_audit`** lists the parts that are worth a closer look: symbols and footprints that
    don't come with KiCad, and general symbols such as `Q_NMOS_GSD`. For each one it has the
    references, the order number, the link to the datasheet, and the file for the agent's notes.
 3. The agent reads the datasheets and writes the pins and the package into these files. It takes
    them from the PDF and not from your symbol, because kt compares the two.
-4. **`audit`** compares every symbol, footprint and note, and judges them. The answer names each
-   mistake and the parts that have it.
+4. **`audit`** compares every symbol, footprint and note, and judges them. It also finds connections
+   that are wrong on nearly every board, such as SDA and SCL swapped. The answer names each mistake
+   and the parts that have it.
 5. The agent corrects the schematic or the board and calls `audit` again.
 
 The notes are small files in the folder `datasheets`. They stay in the project, and every later
@@ -224,7 +225,7 @@ kt it called them worth checking. It also missed the wide package with kt, and T
 | `circuit` | what every pin of every part leads to, as plain text |
 | `verify` | whether every symbol, footprint and 3D model is in the project or comes with KiCad |
 | `prepare_audit` | the parts to look up in their datasheets, and where to note what they say |
-| `audit` | symbols, footprints and datasheets that don't match, lost footprints, sheets and models |
+| `audit` | symbols, footprints and datasheets that don't match, and connections that can't be right |
 | `scan` | the sheets of a project, and the symbols it uses from each library |
 | `list_projects` | the projects in the folders that you gave `kt init` |
 | `list_symbols` | the symbols in your vault, a library or a project; it can search by name |

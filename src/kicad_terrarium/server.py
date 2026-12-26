@@ -202,11 +202,12 @@ def prepare_audit(project: str) -> Data:
 
 
 def audit(project: str, level: LevelName = "portable") -> Data:
-    """Find symbols and footprints that don't match, and lost footprints, sheets and models.
+    """Find symbols and footprints that don't match, and connections that can't be right.
 
     It also compares every part that has a datasheet file with what the file says; see
     prepare_audit. "questions" are what kt can't decide without the datasheet, so look them up.
-    This is not KiCad's ERC or DRC and doesn't judge the circuit.
+    "unchecked_connections" says why nobody looked at the connections, if so. This doesn't replace
+    KiCad's ERC and DRC, or a comparison of the circuit with the datasheets.
     """
 
     def work() -> tuple[bool, Data]:
@@ -321,7 +322,7 @@ TOOLS: tuple[tuple[str, Callable[..., Data | str]], ...] = (
     ("Show the circuit in short form", circuit),
     ("Check that a project is complete", verify),
     ("List the datasheets to read before an audit", prepare_audit),
-    ("Check parts, pads, sheets and models", audit),
+    ("Check parts, pads and connections", audit),
     ("List used libraries", scan),
     ("List projects", list_projects),
     ("List symbols", list_symbols),

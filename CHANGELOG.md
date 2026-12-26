@@ -2,8 +2,21 @@
 
 ## 1.0.0 beta 4 — 25 December 2026
 
-Symbols look clean in every terminal, `audit` accuses much less without reason, and kt no longer
-makes some mistakes that a review found.
+`audit` finds more real mistakes and says much less that leads nowhere, symbols look clean in every
+terminal, and kt no longer makes some mistakes that a review found.
+
+- **`audit` compares your symbols with KiCad's**, even if you drew or downloaded them. It finds a part by
+  its order number among about 18,000 and names the pins that KiCad has elsewhere.
+- **`audit` looks at the connections**: supply and ground mixed up, SDA and SCL or another pair of lines
+  swapped, LEDs, diodes and electrolytic capacitors the wrong way round, parts with both ends on one
+  net, USB-C sockets without their resistors, and one voltage on two nets that aren't connected. It
+  asks KiCad's `kicad-cli` for them, and says so if that isn't there.
+- `audit` leaves to `verify` what only matters to others: 3D models. It no longer names sheets that
+  nothing opens, default footprints, or holes that only have another size than in the library.
+- `audit` and `prepare_audit` read what KiCad 6 kept in the root sheet about all parts. In some of
+  these projects every part seemed to have no footprint.
+- `audit` no longer warns about a pin of a changed symbol that stays on its wire, or about the
+  direction of a diode that works both ways. It also checks sheets whose symbols name no library.
 
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where

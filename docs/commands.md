@@ -10,7 +10,7 @@
 | `scan` | Show the libraries and symbols that a project uses |
 | `fit` | Fill in empty footprints of resistors and capacitors by fixed rules |
 | `circuit` | Show what every pin of every part leads to, in short form |
-| `audit` | Check that symbols, footprints and datasheets match, and find lost sheets and models |
+| `audit` | Check that symbols, footprints, datasheets and connections fit together |
 | `seal` | Copy used symbols, footprints, and 3D models that others don't have into the project |
 | `verify` | Check that every used symbol, footprint, and 3D model is in the project or comes with KiCad |
 | `mcp` | Give an AI agent the checks and previews as tools |

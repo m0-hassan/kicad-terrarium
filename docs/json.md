@@ -28,6 +28,7 @@ project are relative to it.
 - **`audit`**: `project`, `level`, `placed_parts`, `datasheet_parts` (how many of them were
   compared with a [datasheet file](datasheets.md)), `problems`, and `questions`: what kt can't decide
   without the datasheet. They look like problems with the `level` `question`, and don't count as such.
+  `unchecked_connections` says why the connections weren't checked, or is null if they were.
 - **`circuit`**: `project`, `remarks` (sentences on why this may not be the whole circuit), `parts`,
   `board_differences` (a list of sentences, or null if no part is on a board yet), `rule_check` (what
   KiCad's ERC found, with `code`, `level`, `message` and `places`), and `texts` on the sheets. A part

@@ -98,7 +98,13 @@ against a datasheet.`
 `kt audit` still finds these on its own:
 
 - pins without a pad, if something is attached to them in the schematic;
-- diodes and LEDs whose anode is on pin 1, on KiCad's footprints, which have the cathode there.
+- diodes and LEDs whose anode is on pin 1, on KiCad's footprints, which have the cathode there;
+- pins that KiCad's own symbol for the same part has elsewhere. KiCad knows about 18,000 parts, and kt
+  finds yours by its order number, its value or the name of its symbol;
+- supply and ground mixed up, swapped lines such as SDA and SCL, LEDs, diodes and electrolytic
+  capacitors the wrong way round, parts with both ends on one net, USB-C sockets without their two
+  resistors, and one voltage on two nets that aren't connected. For these kt needs KiCad's
+  `kicad-cli`, and says so if it isn't there.
 
 It also asks you about what it can't decide:
 
@@ -115,4 +121,4 @@ It also asks you about what it can't decide:
 - mistakes in the note itself;
 - neighbouring sizes such as 0603 and 0805, because the part fits both;
 - a part's height and outline, or how its 3D model is turned;
-- whether the circuit is right.
+- whether the rest of the circuit is right.

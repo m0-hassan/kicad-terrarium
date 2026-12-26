@@ -87,7 +87,8 @@ back.
 
 `seal` saves your version in the project and links the part to it, with either level. It does this
 for a footprint from KiCad's libraries if a pad or a hole is elsewhere or was added, if a pad has
-another number, or if a hole has another size. `audit` names these parts before. KiCad's version stays
+another number, or if a hole has another size. `audit` names the parts whose pads or holes are
+elsewhere. KiCad's version stays
 
 - if only the drawing or the shape of a pad is different. KiCad has redrawn many of its footprints;
 - if the board has the footprint in several versions;
@@ -197,11 +198,8 @@ folder yourself, `verify` says so on your computer, because others don't have it
 warns, but still passes.
 
 `audit` asks another question: does the design fit together? It looks for symbols without a
-footprint, footprints and models that can't be found, sheets that the project doesn't use, and
-[symbols, footprints and datasheets](datasheets.md) that don't match. In a sealed project it also
-warns when a symbol asks for a footprint that others don't have. `seal` only copies footprints that
-the design uses, so this happens if you gave the part another one. It matters only when somebody
-places this symbol again. Only errors make `audit` fail; warnings don't.
+footprint, footprints that can't be found, [symbols, footprints and datasheets](datasheets.md) that
+don't match, and connections that can't be right. Only errors make `audit` fail; warnings don't.
 
 ## How many projects have this problem?
 
