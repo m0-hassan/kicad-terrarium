@@ -77,6 +77,25 @@ def test_without_a_board_the_only_library_with_that_name_is_meant(workspace, nam
     assert list(result.left_footprints) == ["Both"] and '"Both"' in workspace.root.read_text()
 
 
+@pytest.mark.parametrize("others", [0, 1])
+def test_a_library_and_the_projects_copy_of_it_are_one(workspace, named, others):
+    """Even if another library makes the name unclear, the copy stays where a part may mean it."""
+    folders = {"Pads": "PADS"} | ({"More": "MORE"} if others else {})
+    for library, note in folders.items():
+        for name in ("SOT", "QFN"):
+            workspace.footprint(workspace.machine / f"{library}.pretty", name, f'(descr "{note}")')
+    rows = [(name, workspace.machine / f"{name}.pretty", "") for name in folders]
+    workspace.table(*rows, kind="fp", where="global")
+    named(("U1", "Pads:SOT"), ("U2", "Pads:QFN"))
+    _seal(workspace)
+    text = workspace.root.read_text()
+    workspace.root.write_text(text.replace("Terrarium__Pads:SOT", "SOT"))
+    result = _seal(workspace)
+    assert result.named_footprints == ({} if others else {"SOT": "Terrarium__Pads:SOT"})
+    assert [*result.left_footprints] == ["SOT"] * others
+    assert (workspace.project / "library/terrarium/footprints/Pads.pretty/SOT.kicad_mod").is_file()
+
+
 @pytest.mark.parametrize(
     "board",
     [

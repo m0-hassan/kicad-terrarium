@@ -7,7 +7,7 @@ from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
 from kicad_terrarium.core.footprints import board_footprints, placed_parts, read_board
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.models import FootprintId
 from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import own_entries
@@ -27,7 +27,7 @@ def why_unreadable(footprint: str) -> str:
     return ""
 
 
-def _alone(footprint: str) -> str | None:
+def name_alone(footprint: str) -> str | None:
     """The name of a footprint whose library is missing, or None if it names one."""
     library, colon, name = footprint.partition(":")
     return (name if colon else library) if not library or not colon else None
@@ -60,30 +60,32 @@ def full_names(
     KiCad takes such a footprint from the first library that has one of that name, which can be
     another one on every computer. The board often still knows where its copy is from. If the part
     isn't there, the only footprint of that name is meant, whether another part has it or one of
-    the ``libraries``. If none has it, one of the ``loose`` files in the project's folder is. That
-    and a copy on the board that has no library either belong to libraries of kt's own,
-    ``IN_THE_FOLDER`` and ``OF_THE_BOARD``. Names that stay unclear are left out, and so are those
-    that would become one of ``keep``.
+    the ``libraries``. A library and the project's own copy of it count as one. If none has it,
+    one of the ``loose`` files in the project's folder is. That and a copy on the board that has no
+    library either belong to libraries of kt's own, ``IN_THE_FOLDER`` and ``OF_THE_BOARD``. Names
+    that stay unclear are left out, and so are those that would become one of ``keep``.
     """
     written = parts_by_field(sheets, "footprint")
-    bare = {name: parts for name, parts in written.items() if _alone(name) is not None}
+    bare = {name: parts for name, parts in written.items() if name_alone(name) is not None}
     if not bare:
         return {}
     placed: dict[str, set[str]] = {}
     for reference, footprint in placed_parts(read_board(board)) if board else ():
         placed.setdefault(reference, set()).add(footprint)
-    used = {name for name in (*written, *set().union(*placed.values())) if _alone(name) is None}
+    used = {name for name in (*written, *set().union(*placed.values())) if name_alone(name) is None}
     found: dict[str, str] = {}
     for bare_name, parts in bare.items():
-        name = _alone(bare_name)
+        name = name_alone(bare_name)
         copies = set().union(*(placed.get(part, ()) for part in parts))
-        meant = {copy if _alone(copy) is None else f"{OF_THE_BOARD}:{name}" for copy in copies}
+        meant = {copy if name_alone(copy) is None else f"{OF_THE_BOARD}:{name}" for copy in copies}
         if not copies:
             meant = {other for other in used if other.partition(":")[2] == name} | {
                 f"{library}:{name}"
                 for library, folder in libraries.items()
                 if (folder / f"{name}.kicad_mod").is_file()
             }
+            copied = (other for other in meant if other.startswith(TERRARIUM_LIBRARY_PREFIX))
+            meant -= {other.removeprefix(TERRARIUM_LIBRARY_PREFIX) for other in copied}
             if not meant and name in loose:
                 meant = {f"{IN_THE_FOLDER}:{name}"}
         if len(meant) != 1:
@@ -107,11 +109,11 @@ def name_in_sheet(text: str, names: Mapping[str, str]) -> str:
 
 def name_on_board(text: str, names: Mapping[str, str]) -> str:
     """A board whose copies without a library are from ``OF_THE_BOARD``, if a part asks for it."""
-    own = {_alone(name): full for name, full in names.items() if _is_from_board(full)}
+    own = {name_alone(name): full for name, full in names.items() if _is_from_board(full)}
     if not own:
         return text
     heads = [word for item in board_footprints(read_board(text)) for word in item.words[:1]]
-    full = {word.text: own[name] for word in heads if (name := _alone(word.text)) in own}
+    full = {word.text: own[name] for word in heads if (name := name_alone(word.text)) in own}
     return _renamed(text, heads, full)
 
 

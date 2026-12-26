@@ -26,6 +26,7 @@ from kicad_terrarium.core.models import by_library
 from kicad_terrarium.core.naming import (
     full_names,
     loose_footprints,
+    name_alone,
     name_in_sheet,
     name_on_board,
     why_unreadable,
@@ -209,7 +210,8 @@ class FootprintSeal:
     def _build(self, group: SealGroup) -> SealedLibrary:
         """Build a library of kt's own with exactly the footprints that the project uses.
 
-        Another project in the folder keeps those that it uses.
+        Another project in the folder keeps those that it uses. One that a part may mean, although
+        it names no library, stays as well.
         """
         elsewhere = self.neighbours.footprints.get(group.nickname, set())
         names = sorted(set().union(*(self.wanted[member.nickname] for member in group.members)))
@@ -241,7 +243,8 @@ class FootprintSeal:
             changed = True
             if before is not None:
                 replaced.append(name)
-        removed = [name for name in current if name not in names and name not in elsewhere]
+        unclear = {name_alone(name) for name in self.left}
+        removed = [name for name in current if name not in {*names, *elsewhere, *unclear}]
         if removed:
             group.refuse_change()
         for name in removed:
