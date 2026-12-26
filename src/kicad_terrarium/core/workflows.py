@@ -35,13 +35,13 @@ from kicad_terrarium.core.library import (
 )
 from kicad_terrarium.core.managed import managed_description
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol
+from kicad_terrarium.core.neighbours import read_neighbours
 from kicad_terrarium.core.portable import are_twins, existing_spelling
 from kicad_terrarium.core.project import (
     ProjectRoot,
     locate_root,
     project_file_of,
     project_schematics,
-    projects_sharing_folder,
     require_own_root,
 )
 from kicad_terrarium.core.resolve import resolve_library_details
@@ -382,17 +382,6 @@ def plan_sprout(
     )
 
 
-def _refuse_shared_folder(project: ProjectRoot, plan: OperationPlan) -> None:
-    plan.list_folder(project.sheet.parent, "*.kicad_pro")
-    others = projects_sharing_folder(project.project_file)
-    if others:
-        raise WorkflowError(
-            f"{project.project_file.name} shares its folder and library tables with "
-            f"{', '.join(path.name for path in others)}, so sealing one could remove parts the "
-            "other uses; give each project its own folder first"
-        )
-
-
 def _parts_of_kicad(sheets: Mapping[Path, str]) -> StockLibraries:
     """What the KiCad version that this project needs ships itself."""
     kicad = 0
@@ -433,14 +422,15 @@ def _plan_seal(
 ) -> tuple[SealResult, dict[str, str]]:
     """A plan that leaves the lost footprints alone, and these with the ones that it found."""
     project, plan = _open_project(root)
-    _refuse_shared_folder(project, plan)
+    neighbours = read_neighbours(project.project_file, plan)
     sheets = _read_sheets(project, plan)
     wanted = used_symbols(sheets)
     setup = find_setup(project.sheet)
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
 
-    footprints = FootprintSeal(project.sheet, sheets, plan, setup, stock, lost)
-    symbols = SymbolSeal(footprints.sheets, wanted, plan, setup, stock, footprints.name_after)
+    footprints = FootprintSeal(project.sheet, sheets, plan, setup, stock, lost, neighbours)
+    named = footprints.sheets, wanted, plan, setup, stock, footprints.name_after
+    symbols = SymbolSeal(*named, neighbours)
     libraries = symbols.write_libraries()
     symbols.write_table()
 

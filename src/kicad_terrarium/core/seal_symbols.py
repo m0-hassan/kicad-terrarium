@@ -28,6 +28,7 @@ from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.models import SymbolId, by_library
+from kicad_terrarium.core.neighbours import Neighbours
 from kicad_terrarium.core.recover import RecoveryError, SymbolCopies
 from kicad_terrarium.core.repoint import (
     CacheConflictError,
@@ -90,7 +91,7 @@ class SymbolSeal:
 
     ``wanted`` has the names of the used symbols by library. With ``stock``, the libraries
     that KiCad itself ships stay outside. ``name_after`` says what a footprint is called after
-    the seal.
+    the seal. ``neighbours`` has what other projects in the folder use.
     """
 
     def __init__(
@@ -101,13 +102,16 @@ class SymbolSeal:
         setup: KicadSetup,
         stock: StockLibraries | None,
         name_after: Callable[[str], str],
+        neighbours: Neighbours,
     ) -> None:
         self.sheets = sheets
         self.wanted = wanted
         self.plan = plan
         self.name_after = name_after
+        self.neighbours = neighbours
         self.tables = SourceTables(SYMBOLS, setup, plan)
-        self.sources = plan_sources(self.tables, wanted, stock, sheets.values())
+        others = neighbours.symbols
+        self.sources = plan_sources(self.tables, wanted, stock, sheets.values(), (), others)
         self.copies = SymbolCopies(sheets)
         self.asked: dict[str, str] = {}
 
@@ -158,7 +162,10 @@ class SymbolSeal:
         self.plan.write(library, text, f"add what {nickname} lacks")
 
     def _build(self, group: SealGroup) -> SealedLibrary:
-        """Build a library of kt's own with exactly the symbols that the project uses."""
+        """Build a library of kt's own with exactly the symbols that the project uses.
+
+        Another project in the folder keeps those that it uses.
+        """
         exists = group.destination.exists()
         current = self._read(group.nickname, group.destination) if exists else {}
         pools = {
@@ -166,6 +173,7 @@ class SymbolSeal:
             for member in group.members
         }
         chosen, recovered, different = self._choose(group, current, pools)
+        chosen |= self._for_neighbours(group.nickname, chosen, current)
         refuse_unsupported(chosen, "seal")
         for member in group.members:
             for name in self.wanted[member.nickname]:
@@ -200,6 +208,17 @@ class SymbolSeal:
             removed=tuple(sorted(set(current) - set(chosen))),
             replaced=tuple(sorted(replaced)),
         )
+
+    def _for_neighbours(
+        self, library: str, chosen: Definitions, current: Definitions
+    ) -> dict[str, SymbolDefinition]:
+        """What else a library of kt's own has to keep for the other projects in the folder."""
+        used = self.neighbours.symbols.get(library, set()) & current.keys()
+        needed, _missing = pluck_symbols(current, used)
+        shared = needed.keys() & chosen.keys()
+        changed = [name for name in shared if not same_part(chosen[name], needed[name])]
+        self.neighbours.refuse_change(library, changed)
+        return {name: item for name, item in needed.items() if name not in chosen}
 
     def _choose(
         self, group: SealGroup, current: Definitions, pools: Mapping[str, Definitions]

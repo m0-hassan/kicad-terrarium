@@ -468,8 +468,13 @@ def _keep_owned(tables: SourceTables, used: UsedLibrary, result: SealSources) ->
     )
 
 
-def _add_to_group(tables: SourceTables, used: UsedLibrary, result: SealSources) -> None:
-    """Send a library kt has to copy or rebuild to its managed counterpart."""
+def _add_to_group(
+    tables: SourceTables, used: UsedLibrary, result: SealSources, *, stays: bool
+) -> None:
+    """Send a library kt has to copy or rebuild to its managed counterpart.
+
+    Its row ``stays`` in the table if another project in the folder uses it.
+    """
     nickname, destination, entry = tables.target(used)
     if nickname != used.nickname:
         result.renamed[used.nickname] = nickname
@@ -489,8 +494,9 @@ def _add_to_group(tables: SourceTables, used: UsedLibrary, result: SealSources) 
         raise WorkflowError(f"{nickname}: its sources lead to different project destinations")
     group.members.append(used)
     group.edited += result.edited.get(used.nickname, [])
-    if used.case is SourceCase.PROJECT_ROW or (
-        used.case is SourceCase.MISSING and tables.leads_out(used.row)
+    if not stays and (
+        used.case is SourceCase.PROJECT_ROW
+        or (used.case is SourceCase.MISSING and tables.leads_out(used.row))
     ):
         group.dropped.append(used.nickname)
         result.table.removed.add(used.nickname)
@@ -502,13 +508,15 @@ def plan_sources(
     stock: StockLibraries | None = None,
     documents: Collection[str] = (),
     drifted: Collection[str] = (),
+    neighbours: Collection[str] = (),
 ) -> SealSources:
     """Decide what sealing does with every used library.
 
     ``wanted`` holds the used parts of each library. With ``stock``, the libraries that
     KiCad itself ships stay where they are, unless one of these parts was changed here; see
     ``InstalledLibraries.edited``, which also explains ``documents``. Those in ``drifted``
-    don't stay either, because the design has another version of one of their parts.
+    don't stay either, because the design has another version of one of their parts. Other
+    projects in the folder use the libraries in ``neighbours``.
     """
     table = tables.project_dir / tables.kind.table_name
     if wanted and table.is_file() and not table.resolve().is_relative_to(tables.project_dir):
@@ -529,7 +537,7 @@ def plan_sources(
         if used.case in {SourceCase.OWNED, SourceCase.UNREGISTERED}:
             _keep_owned(tables, used, result)
         else:
-            _add_to_group(tables, used, result)
+            _add_to_group(tables, used, result, stays=nickname in neighbours)
     for group in result.groups.values():
         group.other_users = tables.other_users(
             group.destination, ignoring={group.nickname, *result.table.removed}

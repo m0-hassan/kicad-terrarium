@@ -135,7 +135,7 @@ def component_class_rules(project_file: Path) -> list[tuple[str, str]]:
     return rules
 
 
-def _top_level_sheets(project_file: Path) -> tuple[dict[Path, str], list[str]]:
+def top_level_sheets(project_file: Path) -> tuple[dict[Path, str], list[str]]:
     """Every root sheet KiCad opens for a project, and remarks about the list.
 
     Each sheet has the identifier that the project file gives it, if there is one. Older project
@@ -170,7 +170,7 @@ def _top_level_sheets(project_file: Path) -> tuple[dict[Path, str], list[str]]:
 def root_sheet_of(project_file: Path) -> Path:
     """The sheet that a project opens first. Since KiCad 10 it may have a name of its own."""
     with suppress(OSError, ProjectError):
-        return next(iter(_top_level_sheets(project_file)[0]))
+        return next(iter(top_level_sheets(project_file)[0]))
     return project_file.with_suffix(".kicad_sch")
 
 
@@ -183,7 +183,7 @@ def project_file_of(sheet: Path) -> Path:
     others = (path for path in sorted(sheet.parent.glob("*.kicad_pro")) if path != named)
     for project_file in (named, *others):
         with suppress(OSError, ProjectError):
-            if any(root.samefile(sheet) for root in _top_level_sheets(project_file)[0]):
+            if any(root.samefile(sheet) for root in top_level_sheets(project_file)[0]):
                 return project_file
     return named
 
@@ -210,7 +210,7 @@ def require_own_root(root: Path) -> ProjectRoot:
             f"{project_file.name} is a link to {project_file.resolve()}; "
             "run kt on that project instead"
         )
-    sheets, notes = _top_level_sheets(project_file)
+    sheets, notes = top_level_sheets(project_file)
     if len(sheets) > 1:
         raise ProjectError(
             f"{project_file.name} has {len(sheets)} top-level sheets "
@@ -396,7 +396,7 @@ class SheetTree:
 def _root_id(root: Path, text: str) -> str:
     """The identifier of a root sheet. The project file's one counts more than its own."""
     with suppress(OSError, ProjectError):
-        for sheet, identifier in _top_level_sheets(project_file_of(root))[0].items():
+        for sheet, identifier in top_level_sheets(project_file_of(root))[0].items():
             if identifier and sheet.samefile(root):
                 return identifier
     return document_id(text)

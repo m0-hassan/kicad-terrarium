@@ -24,6 +24,7 @@ from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.model_files import model_name
 from kicad_terrarium.core.models import by_library
 from kicad_terrarium.core.naming import full_names, name_in_sheet, name_on_board, why_unreadable
+from kicad_terrarium.core.neighbours import Neighbours
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
@@ -95,7 +96,8 @@ class FootprintSeal:
     stay as they are. They name no library, or an earlier plan found them ``lost``, for the reason
     that is given there. This one adds more. ``named`` has the full name of each that the design
     names without a library, and ``sheets`` and ``board`` have it already. With ``stock``, the
-    libraries that KiCad itself ships stay outside.
+    libraries that KiCad itself ships stay outside. ``neighbours`` has what other projects in the
+    folder use.
     """
 
     def __init__(
@@ -106,8 +108,10 @@ class FootprintSeal:
         setup: KicadSetup,
         stock: StockLibraries | None,
         lost: Mapping[str, str],
+        neighbours: Neighbours,
     ) -> None:
         self.plan = plan
+        self.neighbours = neighbours
         self.project_file = project_file_of(root)
         self.board_file = self.project_file.with_suffix(".kicad_pcb")
         plan.guard(self.board_file)
@@ -134,7 +138,8 @@ class FootprintSeal:
         self.copies = FootprintCopies(self.board)
         boards = [self.board] if self.board is not None else []
         drifted = self.tables.installed.drifted(self.wanted, self.copies) if stock else {}
-        self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted)
+        others = neighbours.footprints
+        self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted, others)
         kicad = kicad_for_sheets(sheets.values())
         self.models = SealedModels(Origin(setup), plan, kicad)
         self._texts: dict[str, str] = {}
@@ -187,7 +192,11 @@ class FootprintSeal:
         )
 
     def _build(self, group: SealGroup) -> SealedLibrary:
-        """Build a library of kt's own with exactly the footprints that the project uses."""
+        """Build a library of kt's own with exactly the footprints that the project uses.
+
+        Another project in the folder keeps those that it uses.
+        """
+        elsewhere = self.neighbours.footprints.get(group.nickname, set())
         names = sorted(set().union(*(self.wanted[member.nickname] for member in group.members)))
         current = {
             path.name.removesuffix(".kicad_mod"): path
@@ -211,11 +220,13 @@ class FootprintSeal:
             if before == text.encode("utf-8"):
                 continue
             group.refuse_change(adding=before is None)
+            if before is not None and name in elsewhere:
+                self.neighbours.refuse_change(group.nickname, [name])
             self.plan.write(file, text, f"seal {group.nickname}:{name}")
             changed = True
             if before is not None:
                 replaced.append(name)
-        removed = [name for name in current if name not in names]
+        removed = [name for name in current if name not in names and name not in elsewhere]
         if removed:
             group.refuse_change()
         for name in removed:
@@ -226,7 +237,7 @@ class FootprintSeal:
             FOOTPRINTS,
             group.nickname,
             len(names),
-            len(names),
+            len(elsewhere.intersection(current).union(names)),
             changed or bool(removed),
             group.sources,
             origins=group.origins,

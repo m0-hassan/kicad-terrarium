@@ -95,10 +95,64 @@ def test_a_project_with_several_top_level_sheets_is_refused(workspace):
     _refused(workspace, "2 top-level sheets", ProjectError)
 
 
-def test_two_projects_in_one_folder_are_refused(workspace):
-    workspace.sheet(path=workspace.project / "other.kicad_sch")
-    (workspace.project / "other.kicad_pro").write_text("{}")
-    _refused(workspace, "shares its folder and library tables with other.kicad_pro")
+def _second_project(workspace, *symbols, footprint=""):
+    """Another project in the same folder. KiCad gives both the same library tables."""
+    sheet = workspace.sheet(*symbols, path=workspace.project / "other.kicad_sch")
+    sheet.with_suffix(".kicad_pro").write_text("{}")
+    if footprint:
+        placed = f'(footprint "{footprint}" (property "Reference" "R1") (pad "1" smd rect))'
+        board = sheet.with_suffix(".kicad_pcb")
+        board.write_text(f"(kicad_pcb (version 20241229) {placed})")
+    return sheet
+
+
+def test_two_projects_in_one_folder_are_sealed_one_after_the_other(workspace):
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B", "C")
+    workspace.table(("Foo", source, ""))
+    parts = workspace.machine / "Parts.pretty"
+    for name in ("One", "Two"):
+        workspace.footprint(parts, name, '(pad "1" smd rect)')
+    workspace.table(("Parts", parts, ""), kind="fp")
+    both = ("Foo", "Parts")
+    workspace.sheet("Foo:A", "Foo:B")
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Parts:One" (pad "1" smd rect)))'
+    )
+    other = _second_project(workspace, "Foo:B", "Foo:C", footprint="Parts:Two")
+
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).ok
+    tables = [workspace.project / name for name in ("sym-lib-table", "fp-lib-table")]
+    assert '(name "Foo")' in tables[0].read_text() and '(name "Parts")' in tables[1].read_text()
+    plan_seal(other).plan.apply()
+    assert not any(f'(name "{name}")' in tables[name == "Parts"].read_text() for name in both)
+    assert verify_project(workspace.root).ok and verify_project(other).ok
+    sealed = workspace.project / "library/terrarium/Foo.kicad_sym"
+    assert symbol_blocks(sealed.read_text()).keys() == {"A", "B", "C"}
+    folder = workspace.project / "library/terrarium/footprints/Parts.pretty"
+    assert {path.stem for path in folder.iterdir()} == {"One", "Two"}
+    assert not plan_seal(workspace.root).plan.changes and not plan_seal(other).plan.changes
+
+    workspace.sheet("Terrarium__Foo:A")
+    plan_seal(workspace.root).plan.apply()
+    assert symbol_blocks(sealed.read_text()).keys() == {"A", "B", "C"}
+    workspace.sheet("Terrarium__Foo:C", path=other)
+    plan_seal(workspace.root).plan.apply()
+    assert symbol_blocks(sealed.read_text()).keys() == {"A", "C"}
+
+
+def test_a_seal_never_changes_what_another_project_in_the_folder_uses(workspace):
+    sealed = _sealed_project(workspace, _part("A", "old"), shared=[_part("A", "new")])
+    workspace.sheet("Foo:A")
+    _second_project(workspace, "Terrarium__Foo:A")
+    before = sealed.read_text()
+    _refused(workspace, "another version of A, and other.kicad_pro in the same folder uses that")
+    assert sealed.read_text() == before
+
+
+def test_another_project_that_kt_cannot_read_is_a_reason_to_stop(workspace):
+    _second_project(workspace).write_text("(kicad_sch")
+    _refused(workspace, "board.kicad_pro shares its folder and library tables with other.kicad_pro")
 
 
 def test_two_used_sources_that_disagree_are_a_conflict(workspace):

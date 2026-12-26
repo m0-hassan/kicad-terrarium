@@ -1,0 +1,65 @@
+"""What the other projects in a folder use. KiCad gives them all the same library tables."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from kicad_terrarium.core.discover import find_lib_ids, footprint_words
+from kicad_terrarium.core.footprints import board_footprint_ids
+from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.models import by_library
+from kicad_terrarium.core.project import (
+    ProjectError,
+    project_schematics,
+    projects_sharing_folder,
+    top_level_sheets,
+)
+from kicad_terrarium.core.sources import WorkflowError
+
+Used = Mapping[str, set[str]]
+
+
+@dataclass(frozen=True)
+class Neighbours:
+    """The parts that other projects in the folder use, by library. A seal leaves them alone."""
+
+    names: tuple[str, ...] = ()
+    symbols: Used = field(default_factory=dict)
+    footprints: Used = field(default_factory=dict)
+
+    def refuse_change(self, library: str, parts: list[str]) -> None:
+        """Raise when a seal would give another project a different version of these parts."""
+        if parts:
+            raise WorkflowError(
+                f"{library} would get another version of {', '.join(sorted(parts))}, and "
+                f"{' or '.join(self.names)} in the same folder uses that too; give each project "
+                "its own folder first"
+            )
+
+
+def read_neighbours(project_file: Path, plan: OperationPlan) -> Neighbours:
+    """Read the other projects in the folder. Each has to be readable, or a seal could harm it."""
+    plan.list_folder(project_file.parent, "*.kicad_pro")
+    symbols: list[str] = []
+    footprints: list[str] = []
+    others = projects_sharing_folder(project_file)
+    for other in others:
+        board = other.with_suffix(".kicad_pcb")
+        try:
+            roots = [sheet for sheet in top_level_sheets(other)[0] if sheet.is_file()]
+            for sheet in {part for root in roots for part in project_schematics(root)}:
+                text = plan.read_text(sheet)
+                symbols += find_lib_ids(text)
+                footprints += [word.text for word in footprint_words(text)]
+            if board.is_file():
+                footprints += board_footprint_ids(plan.read_text(board))
+        except (OSError, ValueError, ProjectError) as error:
+            raise WorkflowError(
+                f"{project_file.name} shares its folder and library tables with {other.name}, "
+                f"and kt can't tell which parts that one needs: {error}"
+            ) from error
+    return Neighbours(
+        tuple(other.name for other in others), by_library(symbols), by_library(footprints)
+    )
