@@ -232,3 +232,7 @@ def test_the_size_of_a_character_follows_the_font(monkeypatch, window, before, n
     monkeypatch.setattr("kicad_terrarium.terminal._window", lambda: window)
     found = cell_size(CellSize(*before) if before else None)
     assert found == (CellSize(*now) if now else None)
+
+
+def test_the_shape_of_a_character_is_compared_with_the_usual_one():
+    assert [CellSize(10, high).tall for high in (18, 20, 25)] == [0.9, 1.0, 1.25]

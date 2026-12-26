@@ -9,7 +9,7 @@ belongs to one line, so that two lines never melt into an odd letter. The lines 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -17,6 +17,7 @@ Point = tuple[float, float]
 
 ACROSS = 2
 DOWN = 4
+_LOOSE = 0.1
 
 
 class Fill(Enum):
@@ -42,6 +43,15 @@ class Stroke:
 
 
 @dataclass(frozen=True)
+class Round:
+    """A circle, or one that is wider or higher because of the shape of the characters."""
+
+    middle: Point
+    wide: float
+    high: float
+
+
+@dataclass(frozen=True)
 class Cell:
     """One character, how bright it is from 0 to 1, and which line it belongs to."""
 
@@ -54,6 +64,29 @@ def limits(points: Iterable[Point]) -> tuple[float, float, float, float]:
     """The smallest and the largest x of some points, and then the same for y."""
     across, up = zip(*points, strict=True)
     return min(across), max(across), min(up), max(up)
+
+
+def round_shape(points: Sequence[Point]) -> Round | None:
+    """What a curve goes around if that is a whole circle."""
+    left, right, top, bottom = limits(points)
+    wide, high = (right - left) / 2, (bottom - top) / 2
+    if math.dist(points[0], points[-1]) > _LOOSE * wide or not high:
+        return None
+    x, y = (left + right) / 2, (top + bottom) / 2
+    far = [math.hypot((a - x) / wide, (b - y) / high) for a, b in points]
+    return Round((x, y), wide, high) if min(far) > 1 - _LOOSE and max(far) < 1 + _LOOSE else None
+
+
+def rounded(points: list[Point], tall: float) -> list[Point]:
+    """A circle that looks like one if a character is ``tall`` times as high as twice its width.
+
+    It only grows, so that the lines that end at it still reach it. Other curves stay as they are.
+    """
+    shape = round_shape(points)
+    if shape is None or tall <= 0:
+        return points
+    (x, y), across, down = shape.middle, max(1.0, tall), max(1.0, 1 / tall)
+    return [(x + (a - x) * across, y + (b - y) * down) for a, b in points]
 
 
 def _character(dots: int) -> str:

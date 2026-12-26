@@ -23,13 +23,14 @@ from kicad_terrarium.core.sketch_symbol import read_sketch as read_sketch
 from kicad_terrarium.core.strokes import Canvas
 
 
-def draw_sketch(sketch: Sketch, columns: int, rows: int) -> Canvas | None:
+def draw_sketch(sketch: Sketch, columns: int, rows: int, tall: float = 1) -> Canvas | None:
     """The drawing, or None if the part is too wide. One with too many rows ends with dots.
 
+    ``tall`` says how much higher a character is than twice its width, so that circles are round.
     Every character has its tone from ``core.sketch_pieces``: ``LINE``, ``PIN``, ``NUMBER`` or
     ``NAME``.
     """
     body = chip_body(sketch)
     if body is not None:
         return draw_chip(sketch, body, columns, rows)
-    return draw_shape(sketch, columns, rows)
+    return draw_shape(sketch, columns, rows, tall)

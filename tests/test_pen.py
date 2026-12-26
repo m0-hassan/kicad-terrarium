@@ -59,23 +59,49 @@ def test_a_box_with_a_leaning_line_in_it_stays_a_box():
     assert text.splitlines()[0] == "┌─────┐" and text.splitlines()[2] == "└─────┘"
 
 
-@pytest.mark.parametrize("high", [1.0, 1.5, 2.0, 2.25, 2.5, 3.0])
-def test_a_round_shape_is_a_thin_closed_line_as_wide_as_the_shape(high):
-    cells = draw_lines([ring(8, 4, 2 * high, high)])
-    dots = {
+def dots_of(stroke):
+    return {
         (2 * column + across, 4 * row + down)
-        for (column, row), cell in cells.items()
+        for (column, row), cell in draw_lines([stroke]).items()
         for across, column_of_dots in enumerate(((1, 2, 4, 64), (8, 16, 32, 128)))
         for down, dot in enumerate(column_of_dots)
         if ord(cell.char) & dot
     }
+
+
+@pytest.mark.parametrize("high", [1.0, 1.5, 2.0, 2.25, 2.5, 3.0, 4.1, 5.7])
+def test_a_round_shape_is_a_thin_closed_line_as_wide_as_the_shape(high):
+    dots = dots_of(ring(8, 4, 2 * high, high))
     for axis in (0, 1):
         places = [dot[axis] for dot in dots]
         assert min(places) + max(places) == 31
-        assert max(places) - min(places) + 1 == pytest.approx(8 * high, abs=1)
+        assert (max(places) - min(places)) / 2 == pytest.approx(4 * high, abs=0.5)
     for x, y in dots:
         around = {(x + a, y + b) for a in (-1, 0, 1) for b in (-1, 0, 1)} & dots
-        assert 3 <= len(around) <= 4
+        assert len(around) == 3
+
+
+@pytest.mark.parametrize("wide", [1, 1.06, 1.2])
+@pytest.mark.parametrize("high", [1.0, 1.6, 2.2, 2.9, 4.4])
+@pytest.mark.parametrize("middle", [(9.5, 6.5), (9.3, 6.4), (9.75, 6.6)])
+def test_a_round_shape_looks_the_same_from_all_sides(middle, high, wide):
+    dots = dots_of(ring(*middle, 2 * high * wide, high))
+    x, y = (min(dot[axis] for dot in dots) + max(dot[axis] for dot in dots) for axis in (0, 1))
+    assert dots == {(x - a, b) for a, b in dots} == {(a, y - b) for a, b in dots}
+    if wide == 1:
+        assert dots == {((x + 2 * b - y) / 2, (y + 2 * a - x) / 2) for a, b in dots}
+
+
+def test_a_filled_circle_has_a_dot_everywhere_inside_its_line():
+    line, area = (dots_of(ring(8, 4, 6, 3, fill=fill)) for fill in (Fill.NOTHING, Fill.SOLID))
+    assert line < area
+    for x, y in area:
+        row = [a for a, b in line if b == y]
+        assert min(row) <= x <= max(row)
+    assert len(area) == sum(
+        max(a for a, b in line if b == y) - min(a for a, b in line if b == y) + 1
+        for y in {b for _a, b in line}
+    )
 
 
 @pytest.mark.parametrize(

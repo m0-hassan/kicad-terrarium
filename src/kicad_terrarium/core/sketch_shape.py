@@ -7,7 +7,7 @@ still meet the rows.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from kicad_terrarium.core.sketch_pieces import (
     COLUMN,
@@ -24,7 +24,7 @@ from kicad_terrarium.core.sketch_pieces import (
     space_beside,
 )
 from kicad_terrarium.core.sketch_symbol import Side, Sketch, SketchPin
-from kicad_terrarium.core.strokes import Canvas, Point, Stroke, limits
+from kicad_terrarium.core.strokes import Canvas, Point, Stroke, limits, rounded
 
 WIDEST_SHAPE, TALLEST_SHAPE, LARGEST_SHAPE = 23, 9, 4
 
@@ -112,14 +112,15 @@ def _plan_shape(sketch: Sketch, bounds: tuple[float, float, float, float], size:
 
 
 def _choose_shape(
-    sketch: Sketch, bounds: tuple[float, float, float, float], columns: int, rows: int
+    sketch: Sketch, wide: float, bounds: tuple[float, float, float, float], columns: int, rows: int
 ) -> _Shape | None:
     """The largest whole enlargement that keeps the shape as small as its family.
 
     A shape that is too tall for the page is cut off. One that is too wide is halved,
-    unless two of its pins would meet.
+    unless two of its pins would meet. ``wide`` is its width in every terminal, so that it has
+    the same size in all of them.
     """
-    wide, high = (bounds[1] - bounds[0]) / COLUMN, (bounds[3] - bounds[2]) / ROW
+    high = (bounds[3] - bounds[2]) / ROW
     for size in range(LARGEST_SHAPE, 0, -1):
         if size > 1 and (wide * size >= WIDEST_SHAPE or high * size >= TALLEST_SHAPE):
             continue
@@ -159,20 +160,25 @@ def _draw_name(canvas: Canvas, scale: _Scale, pin: SketchPin) -> None:
         canvas.text(start, row, pin.name, NAME, NAME)
 
 
-def draw_shape(sketch: Sketch, columns: int, rows: int) -> Canvas | None:
+def draw_shape(sketch: Sketch, columns: int, rows: int, tall: float) -> Canvas | None:
     """The shape with its pins. A part with too many rows ends with dots, and None is too wide."""
-    points = [point for line in sketch.lines for point in line.points]
-    points = points or [pin.end for pin in sketch.pins]
-    shape = _choose_shape(sketch, limits(points), columns, rows) if points else None
+    drawn = [line for line in sketch.lines if len(line.points) > 1]
+    lines = [
+        replace(line, points=rounded(line.points, tall)) if line.smooth else line for line in drawn
+    ]
+    ends = [] if drawn else [pin.end for pin in sketch.pins]
+    before, points = ([p for line in some for p in line.points] or ends for some in (drawn, lines))
+    if not points:
+        return None
+    left, right, _bottom, _top = limits(before)
+    shape = _choose_shape(sketch, (right - left) / COLUMN, limits(points), columns, rows)
     if shape is None:
         return None
     canvas, scale = Canvas(shape.columns, shape.rows), shape.scale
     for pin in sketch.pins:
         (_draw_beside if pin.is_beside else _draw_upright)(canvas, sketch, shape, pin)
     canvas.strokes += [
-        Stroke(tuple(map(scale.at, line.points)), LINE, line.smooth, line.fill)
-        for line in sketch.lines
-        if len(line.points) > 1
+        Stroke(tuple(map(scale.at, line.points)), LINE, line.smooth, line.fill) for line in lines
     ]
     draw_characters(canvas)
     beside = [pin for pin in sketch.pins if pin.is_beside]

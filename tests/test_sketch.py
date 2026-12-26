@@ -5,7 +5,7 @@ import pytest
 from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.sketch import draw_sketch, read_sketch
 from kicad_terrarium.core.sketch_pieces import LINE, NAME, NUMBER, PIN, words_of
-from kicad_terrarium.core.strokes import Fill
+from kicad_terrarium.core.strokes import Fill, limits
 
 
 def pin(x, y, angle, name, number, shape="line", extra=""):
@@ -242,7 +242,7 @@ def test_round_shapes_are_drawn_along_their_curve():
     circle = "(circle (center 0 0) (radius 5.08))"
     whole = draw_sketch(sketch(symbol("Chip", units={"0_1": circle, "1_1": pins})), 60, 30)
     shared = halves.cells.keys() & whole.cells.keys()
-    assert len(shared) > 0.9 * max(len(halves.cells), len(whole.cells))
+    assert len(shared) > 0.85 * max(len(halves.cells), len(whole.cells))
 
 
 def test_an_arc_without_a_bend_is_a_line():
@@ -329,6 +329,22 @@ def test_a_pin_starts_at_the_line_of_the_body(size):
     assert left.points[1][0] < left.points[0][0] and left.points[1][1] == left.points[0][1]
     assert max(y for _x, y in ring.points) == pytest.approx(min(ys))
     assert above.points[0] == pytest.approx(((min(xs) + max(xs)) / 2, min(ys) - 0.5))
+
+
+@pytest.mark.parametrize("tall", [1.25, 1.0, 0.8])
+def test_a_circle_is_round_whatever_shape_the_characters_have(tall):
+    circle = "(circle (center 0 0) (radius 5.08))(polyline (pts (xy -5.08 0) (xy 5.08 0)))"
+    pins = pin(0, 10.16, 270, "", 1)
+    part = sketch(symbol("Chip", units={"0_1": circle, "1_1": pins}))
+    canvas = draw_sketch(part, 60, 30, tall)
+    around, plate = [stroke for stroke in canvas.strokes if stroke.tone == LINE]
+    left, right, top, bottom = limits(around.points)
+    assert right - left == pytest.approx(2 * tall * (bottom - top))
+    assert left <= plate.points[0][0] + 1e-6 and plate.points[1][0] <= right + 1e-6
+    drawn = [place for place, cell in canvas.cells.items() if cell.tone == LINE]
+    assert left >= 0 and right <= canvas.columns
+    assert min(column for column, _row in drawn) == math.floor(left + 0.3)
+    assert max(column for column, _row in drawn) == math.ceil(right - 0.3) - 1
 
 
 def lines_of(body):

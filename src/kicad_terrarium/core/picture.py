@@ -33,6 +33,11 @@ class CellSize:
     width: int
     height: int
 
+    @property
+    def tall(self) -> float:
+        """How high it is, compared with twice its width."""
+        return self.height / (2 * self.width)
+
 
 @dataclass(frozen=True)
 class Inks:

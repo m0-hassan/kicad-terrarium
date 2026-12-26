@@ -33,7 +33,7 @@ from kicad_terrarium.core.pen import SIMPLE
 from kicad_terrarium.core.sketch import Sketch, draw_sketch, read_sketch
 from kicad_terrarium.core.strokes import Canvas
 from kicad_terrarium.presentation import GOLD, GREENS, GREY, counted
-from kicad_terrarium.terminal import ask_for_pictures
+from kicad_terrarium.terminal import ask_for_pictures, cell_size
 
 SMALLEST = (38, 8)
 TWO_SIDES = 64
@@ -58,11 +58,15 @@ class TerminalError(RuntimeError):
 
 @dataclass
 class View:
-    """What a page shows besides the list. With ``pictures`` the lines of a part are left out."""
+    """What a page shows besides the list. With ``pictures`` the lines of a part are left out.
+
+    ``tall`` is how high a character of this terminal is, compared with twice its width.
+    """
 
     target: str
     fern: bool = True
     pictures: bool = False
+    tall: float = 1.0
     typing: bool = False
     breeze: Breeze = field(default_factory=Breeze)
     time: float = 0.0
@@ -76,7 +80,7 @@ class View:
         side = _side(columns, rows)
         if side is None:
             return
-        shown = _shown(browser, side, self.fern)
+        shown = _shown(browser, side, self)
         self.low = min(1.0, max(0.0, self.low + (-2 if shown else 2) * passed))
         target = stand(side.columns, side.rows, shown.room if shown else (0,) * side.rows)
         share = 1 - math.exp(-passed / 0.15)
@@ -98,9 +102,9 @@ def _sketch(part: SymbolSource) -> Sketch | None:
 
 
 @lru_cache(maxsize=8)
-def _picture(part: SymbolSource, columns: int, rows: int) -> Canvas | None:
+def _picture(part: SymbolSource, columns: int, rows: int, tall: float) -> Canvas | None:
     sketch = _sketch(part)
-    return None if sketch is None else draw_sketch(sketch, columns, rows)
+    return None if sketch is None else draw_sketch(sketch, columns, rows, tall)
 
 
 def _draw_header(page: Page, target: str) -> None:
@@ -252,7 +256,7 @@ def _stage(side: _Side) -> tuple[int, int]:
 
 
 @lru_cache(maxsize=32)
-def _arrange(part: SymbolSource, side: _Side, fern: bool) -> _Shown | None:
+def _arrange(part: SymbolSource, side: _Side, fern: bool, tall: float) -> _Shown | None:
     """Give every part the same place, so that neither the words nor the fern jump about.
 
     The picture stands in the middle of a stage, with the caption under it and the root of
@@ -263,9 +267,9 @@ def _arrange(part: SymbolSource, side: _Side, fern: bool) -> _Shown | None:
     if sketch is None:
         return None
     top, floor = _stage(side)
-    picture = _picture(part, side.columns - 1, _UNCUT)
+    picture = _picture(part, side.columns - 1, _UNCUT, tall)
     if picture is None or picture.rows > floor - 1:
-        picture = _picture(part, side.columns - 1, floor + 1)
+        picture = _picture(part, side.columns - 1, floor + 1, tall)
         floor += 2 if picture is not None else 0
     root = root_column(side.columns, side.rows) if fern else side.columns + 5
     caption = side.rows - floor - 1
@@ -285,15 +289,17 @@ def _arrange(part: SymbolSource, side: _Side, fern: bool) -> _Shown | None:
     return _Shown(picture, left - min(drawn), row, floor + 1, lines, tuple(room))
 
 
-def _shown(browser: Browser, side: _Side, fern: bool) -> _Shown | None:
+def _shown(browser: Browser, side: _Side, view: View) -> _Shown | None:
     """What there is to see of the selected part."""
     item = browser.selected
-    return _arrange(item.part, side, fern) if item is not None and item.part else None
+    if item is None or item.part is None:
+        return None
+    return _arrange(item.part, side, view.fern, view.tall)
 
 
 def _draw_side(page: Page, browser: Browser, view: View, side: _Side) -> None:
     """The fern, and in front of it the selected part."""
-    shown = _shown(browser, side, view.fern)
+    shown = _shown(browser, side, view)
     if view.fern:
         canvas = Canvas(side.columns, side.rows)
         room = shown.room if shown else None
@@ -431,7 +437,9 @@ def run_browser(
         if _WINDOWS:
             window.encoding = "utf-8"
         styles = _styles(curses, theme, colors)
-        browser, view = Browser(root), View(target, fern=fern, pictures=cell is not None)
+        size = cell or cell_size()
+        tall = size.tall if size is not None else 1.0
+        browser, view = Browser(root), View(target, fern, cell is not None, tall)
         began = touched = time.monotonic()
         while True:
             now = time.monotonic()

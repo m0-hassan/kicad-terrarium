@@ -614,6 +614,14 @@ character by one, so nothing moves.
 A shape can consist of several lines that KiCad doesn't connect, such as two halves of a circle. So
 the pen looks at where they end: lines that go around something together count as one shape.
 
+Dots lie on a grid, so a circle of dots is never perfect. Three things make it look round:
+
+- Its dots are the same on all sides. For that, its middle moves by up to half a dot.
+- Its flat ends at the top and the side are a little shorter than they would be by rounding alone.
+- A character isn't always twice as high as it is wide. `CellSize.tall` says how much it differs, if
+  the terminal tells its size, and the circle grows in one direction by as much. That also makes it
+  round in a picture. Everything else stays on the grid.
+
 A terminal that can show pictures, such as Ghostty or Kitty, gets the lines of a drawing as one,
 behind its own text. All others get the characters, and the page is the same in both.
 

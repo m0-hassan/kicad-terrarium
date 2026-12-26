@@ -19,8 +19,10 @@ from kicad_terrarium.core.strokes import (
     Cell,
     Fill,
     Point,
+    Round,
     Stroke,
     limits,
+    round_shape,
 )
 
 Place = tuple[int, int]
@@ -44,6 +46,7 @@ _THIN_HIGH, _THIN_WIDE = 1.2, 1.6
 _TIE = 0.06
 _MARGIN = 0.3
 _FINER = 4
+_INSIDE, _MOST_INSIDE = 0.02, 0.2
 
 
 def _plain_dots(char: int) -> str:
@@ -231,6 +234,54 @@ class _Dots:
                     yield column, row
 
 
+def _step(away: float, first: float) -> int:
+    """Which dot is nearest to a distance from the middle, if the first one is ``first`` away."""
+    return max(0, math.floor(away - first + 0.5))
+
+
+def _quarter(wide: float, high: float, first: float) -> list[Place]:
+    """The dots from the top of a circle to its side, counted from its middle.
+
+    Where it is flat, each column has the nearest dot, and where it is steep, each row. A curve
+    that runs slightly further inside than its outermost dots has shorter flat ends, which looks
+    rounder.
+    """
+    inside = min(_MOST_INSIDE, _INSIDE * min(wide, high))
+
+    def beside(way: int, long: float, other: float) -> int:
+        share = min(1.0, (first + way) / (long - inside))
+        return _step((other - inside) * math.sqrt(1 - share**2), first)
+
+    far = math.hypot(wide, high)
+    flat = [(x, beside(x, wide, high)) for x in range(int(max(0, wide**2 / far - first)) + 1)]
+    steep = [(beside(y, high, wide), y) for y in range(int(max(0, high**2 / far - first)) + 1)]
+    (x, y), (last, low) = flat[-1], steep[-1]
+    if last > x + 1 or low < y - 1:
+        flat.append((min(x + 1, last), max(y - 1, low)))
+    return _without_stairs(flat + steep[::-1])
+
+
+def _ring(shape: Round, solid: bool) -> Iterator[Place]:
+    """The dots of a circle, the same on all of its sides.
+
+    That only works if its middle is a dot or lies between four of them.
+    """
+    middle = shape.middle[0] * ACROSS, shape.middle[1] * DOWN
+    places = {
+        0.0: [math.floor(value) + 0.5 for value in middle],
+        0.5: [float(round(value)) for value in middle],
+    }
+    first = min((0.5, 0.0), key=lambda way: math.dist(places[way], middle))
+    x, y = places[first]
+    high = max(first, math.ceil(shape.high * DOWN - first - 0.5 - _TIE) + first)
+    wide = first + _step(high * shape.wide * ACROSS / (shape.high * DOWN), first)
+    for column, row in _quarter(wide, high, first):
+        left, right = math.floor(x - first - column), math.floor(x + first + column)
+        for down in {math.floor(y - first - row), math.floor(y + first + row)}:
+            for across in range(left, right + 1) if solid else (left, right):
+                yield across, down
+
+
 def _halves(start: float, end: float, corners: tuple[bool, bool]) -> Iterator[tuple[int, int]]:
     """The cells that a line covers, each with 1 for its first half, 2 for its second, or 3.
 
@@ -333,7 +384,10 @@ def draw_lines(strokes: Sequence[Stroke]) -> dict[Place, Cell]:
             marks[mark[0]] = Cell(mark[1], stroke.tone, 0)
         elif number in dotted:
             shape = _Dots(stroke)
-            for column, row in chain(shape.line(), shape.area()):
+            circle = round_shape(stroke.points) if stroke.smooth else None
+            solid = stroke.fill is Fill.SOLID
+            line = chain(shape.line(), shape.area()) if circle is None else _ring(circle, solid)
+            for column, row in line:
                 place = column // ACROSS, row // DOWN
                 dots[place] |= _DOTS[row % DOWN][column % ACROSS]
                 tones[place] = stroke.tone

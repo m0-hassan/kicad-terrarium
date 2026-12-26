@@ -5,7 +5,8 @@
 Symbols look clean in every terminal, and kt no longer makes some mistakes that a review found.
 
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
-  pictures, such as Ghostty or Kitty, you see a sharp drawing.
+  pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
+  characters are higher than usual.
 - `seal` only changes the names of libraries in your design rules. It also renamed a net or a group
   that had the same name as a library.
 - `seal` stops at a lost symbol whose copies in the sheets differ in a pin of the type "unconnected".
