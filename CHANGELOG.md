@@ -1,9 +1,9 @@
 # Changelog
 
-## Not released yet
+## 1.0.0 beta 4 — 25 December 2026
 
-Symbols look clean in every terminal, `audit` accuses much less without reason, and kt no longer makes
-some mistakes that a review found.
+Symbols look clean in every terminal, `audit` accuses much less without reason, and kt no longer
+makes some mistakes that a review found.
 
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
@@ -22,8 +22,8 @@ some mistakes that a review found.
 - What only the datasheet can tell is a question now, in a list of its own (`questions` in JSON): a
   thermal pad without a pin, pads after the last pin, pads that run clockwise, and diodes on
   footprints that KiCad didn't draw.
-- `audit` also notices a mirrored footprint if some of its pads are larger than the others. That is a
-  typical mistake of AI agents, and KiCad's checks don't see it.
+- `audit` also notices a mirrored footprint if some of its pads are larger than the others. Small AI
+  models often draw them that way, and KiCad's checks don't notice it.
 - If a project has its own name for one of KiCad's footprint libraries, `pluck` and `sprout` now write
   KiCad's name into the copied symbol. The old one led nowhere in the new place.
 - `verify` notices a row in the library table that leads to a file that KiCad doesn't have, such as
