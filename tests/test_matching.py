@@ -80,7 +80,8 @@ class Board:
         return audit_project(self.workspace.root)
 
     def codes(self):
-        return [(item.level, item.code) for item in self.audit().findings]
+        report = self.audit()
+        return [(item.level, item.code) for item in [*report.findings, *report.questions]]
 
 
 @pytest.fixture
@@ -127,10 +128,12 @@ def test_a_loose_copy_beside_the_part_does_not_count():
 
 
 def test_a_pad_that_no_pin_uses_is_pointed_out_once_for_all_parts(opamps):
-    [finding] = opamps.audit().findings
-    assert (finding.level, finding.code) == ("warning", "pad-without-pin")
-    assert finding.message.startswith("U303 and U304: OPA320 has no pin for pad 6 of SOT6, ")
-    assert finding.path.name == "SOT6.kicad_mod"
+    report = opamps.audit()
+    [question] = report.questions
+    assert not report.findings
+    assert (question.level, question.code) == ("question", "pad-without-pin")
+    assert question.message.startswith("U303 and U304: OPA320 has no pin for pad 6 of SOT6. ")
+    assert question.path.name == "SOT6.kicad_mod"
 
 
 def test_a_missing_pin_for_the_thermal_pad_is_named_as_such(board):
@@ -139,7 +142,7 @@ def test_a_missing_pin_for_the_thermal_pad_is_named_as_such(board):
     board.place("U1", symbol="X", pins=AMPLIFIER, footprint="F", pads=pads)
     [finding] = board.audit().findings
     assert "pad 6, the thermal pad of F, so nothing connects there" in finding.message
-    assert "right package" not in finding.message
+    assert finding.level == "warning"
 
 
 def test_mounting_pads_and_parts_without_pins_need_no_pin(board):
@@ -171,7 +174,7 @@ def test_contacts_that_many_designs_leave_open_are_no_finding(
     places = [(str(number), number * 3, 0) for number in range(1, pads + 1)]
     pins = {"1": "A", "2": "B"}
     board.place(reference, symbol="X", pins=pins, footprint=footprint, pads=body(places))
-    assert board.codes() == ([("warning", "pad-without-pin")] if warned else [])
+    assert board.codes() == ([("question", "pad-without-pin")] if warned else [])
 
 
 @pytest.mark.parametrize(
@@ -180,7 +183,7 @@ def test_contacts_that_many_designs_leave_open_are_no_finding(
 def test_only_a_pad_after_the_last_pin_can_mean_another_package(board, left_out, warned):
     pins = {number: name for number, name in AMPLIFIER.items() if number != left_out}
     board.place("U1", symbol="X", pins=pins, footprint="SOT5", pads=body(SOT5))
-    assert board.codes() == ([("warning", "pad-without-pin")] if warned else [])
+    assert board.codes() == ([("question", "pad-without-pin")] if warned else [])
 
 
 def test_a_contact_that_the_connector_has_twice_or_that_only_holds_it_needs_no_pad(board):
@@ -211,7 +214,7 @@ def test_a_pad_that_was_connected_on_the_board_needs_no_pin(opamps):
         board.write_text(
             board.read_text().replace('(pad "6" smd', '(pad "6" smd (net "+3V3")', pads)
         )
-        return [item.message.partition(":")[0] for item in opamps.audit().findings]
+        return [item.message.partition(":")[0] for item in opamps.audit().questions]
 
     assert placed(0) == ["U303 and U304"]
     assert placed(1) == ["U304"]
@@ -295,7 +298,7 @@ def test_parts_with_different_copies_on_the_board_are_judged_one_by_one(board):
 def test_every_part_is_named_however_many_there_are(board):
     parts = [f"U{number}" for number in range(1, 41)]
     board.place(*parts, symbol="X", pins=AMPLIFIER, footprint="F", pads=body(SOT6))
-    [finding] = board.audit().findings
+    [finding] = board.audit().questions
     assert finding.message.startswith(f"{', '.join(parts[:-1])} and U40: ")
 
 
@@ -326,7 +329,7 @@ DESCRIBED = '(descr "Diode SMA (DO-214AC)")'
 )
 def test_a_diode_drawn_against_kicads_footprints_is_an_error(board, pins, footprint, reversed_):
     board.place("D1", symbol="D", pins=pins, footprint=footprint, pads=TWO)
-    assert board.codes() == ([("warning", "reversed-diode")] if reversed_ else [])
+    assert board.codes() == ([("question", "reversed-diode")] if reversed_ else [])
     for kicads in ("Diode_SMD", "LED_SMD") if footprint != "My_Diode" else ():
         board.workspace.footprint(board.kicad / f"{kicads}.pretty", footprint, DESCRIBED + TWO)
     board.place("D1", symbol="D", pins=pins, footprint=footprint, pads=DESCRIBED + TWO)
@@ -338,9 +341,32 @@ def test_a_diode_that_only_has_the_name_of_kicads_may_have_its_mark_elsewhere(bo
     board.workspace.footprint(board.kicad / "Diode_SMD.pretty", "D_SMA", DESCRIBED + TWO)
     own = '(descr "cathode on pad 2")' + TWO
     board.place("D1", symbol="D", pins={"1": "A", "2": "K"}, footprint="D_SMA", pads=own)
-    [finding] = board.audit().findings
-    assert (finding.level, finding.code) == ("warning", "reversed-diode")
-    assert "check which pad has the mark" in finding.message
+    [question] = board.audit().questions
+    assert (question.level, question.code) == ("question", "reversed-diode")
+    assert question.message.endswith("Which pad has the mark in this one?")
+
+
+@pytest.mark.parametrize(
+    ("place", "level"), [("-1.5", "error"), ("-1.50", "error"), ("1.5", "question")]
+)
+@pytest.mark.parametrize("library", [True, False])
+def test_a_diode_whose_mark_was_moved_on_the_board_is_only_a_question(board, place, level, library):
+    """The library still has KiCad's footprint, but what gets made is on the board."""
+
+    def drawn(x):
+        line = f'(fp_line (start {x} -1) (end {x} 1) (layer "F.SilkS"))'
+        return f'{DESCRIBED} {line} (fp_line (start 9 0) (end 9 1) (layer "F.Fab")) {TWO}'
+
+    board.workspace.footprint(board.kicad / "Diode_SMD.pretty", "D_SMA", drawn("-1.5"))
+    board.place("D1", symbol="D", pins={"1": "A", "2": "K"}, footprint="D_SMA", pads=drawn("-1.5"))
+    if not library:
+        (board.workspace.project / "library/Parts.pretty/D_SMA.kicad_mod").unlink()
+    board.workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Parts:D_SMA" (at 50 50 90)'
+        f' (property "Reference" "D1") {drawn(place).replace("9", "8")}))'
+    )
+    seen = [seen for seen, code in board.codes() if code == "reversed-diode"]
+    assert seen == [level if library or level != "error" else "question"]
 
 
 CLOCKWISE = [(name, -x, y) for name, x, y in SOT5]
@@ -361,7 +387,7 @@ def test_a_chip_numbered_clockwise_may_be_a_mirror_image(
 ):
     pads = body(CLOCKWISE, extra)
     board.place(reference, symbol="X", pins=AMPLIFIER, footprint=footprint, pads=pads)
-    assert board.codes() == ([("warning", "mirrored-footprint")] if warned else [])
+    assert board.codes() == ([("question", "mirrored-footprint")] if warned else [])
 
 
 @pytest.mark.parametrize(("footprint", "warned"), [("SOT-23-5", False), ("Mine", True)])
@@ -370,7 +396,7 @@ def test_the_numbering_of_kicads_own_footprints_is_trusted(board, footprint, war
     board.workspace.table((library, "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
     board.place("U1", symbol="X", pins=AMPLIFIER, footprint=footprint, pads=body(CLOCKWISE))
     board.placed = [text.replace("Parts:", f"{library}:") for text in board.placed]
-    assert board.codes() == ([("warning", "mirrored-footprint")] if warned else [])
+    assert board.codes() == ([("question", "mirrored-footprint")] if warned else [])
 
 
 def test_a_footprint_that_only_this_kicad_ships_is_trusted_too(board):
@@ -386,13 +412,13 @@ def test_a_footprint_that_only_this_kicad_ships_is_trusted_too(board):
 def test_a_copy_of_a_clockwise_footprint_is_fine_in_any_library(board, places, warned):
     board.workspace.footprint(board.kicad / "Sensor.pretty", "SOT-23-5", body(places))
     board.place("U1", symbol="X", pins=AMPLIFIER, footprint="SOT-23-5", pads=body(CLOCKWISE))
-    assert board.codes() == ([("warning", "mirrored-footprint")] if warned else [])
+    assert board.codes() == ([("question", "mirrored-footprint")] if warned else [])
 
 
 def test_the_datasheet_of_another_version_explains_what_is_wrong(opamps):
     opamps.datasheet("OPA320", {**AMPLIFIER, "5": "SHDN", "6": "V+"})
     found = {item.code: item for item in opamps.audit().findings}
-    assert set(found) == {"pad-without-pin", "datasheet-pin-mismatch", "swapped-pins"}
+    assert set(found) == {"datasheet-pin-mismatch", "swapped-pins"}
     assert "pin 6 is only in datasheets/OPA320.json" in found["datasheet-pin-mismatch"].message
     assert "pin 5 (V+) is SHDN" in found["swapped-pins"].message
     assert found["swapped-pins"].path.name == "OPA320.json"
@@ -631,9 +657,11 @@ def test_a_footprint_that_is_no_text_does_not_stop_the_other_checks(five):
     file = five.workspace.project / "library/Parts.pretty/Broken.kicad_mod"
     five.place("U2", symbol="X", pins=AMPLIFIER, footprint="F", pads=body(SOT6))
     file.write_bytes(b"\xff")
-    broken, *others = five.audit().findings
+    report = five.audit()
+    broken, other = report.findings
     assert broken.code == "invalid-footprint" and "isn't UTF-8 text" in broken.message
-    assert {item.code for item in others} == {"pad-without-pin", "package-mismatch"}
+    assert other.code == "package-mismatch"
+    assert [item.code for item in report.questions] == ["pad-without-pin"]
 
 
 @pytest.mark.parametrize("content", [b"\xff", b'(footprint "SOT-23-5"'])
@@ -659,6 +687,18 @@ def test_a_clean_audit_says_how_much_was_compared_with_a_datasheet(five):
     assert result.exit_code == 0
     assert "has nothing to fix" in result.stdout
     assert "3 parts checked, 2 of them against a datasheet." in result.stdout
+
+
+def test_questions_have_a_list_of_their_own_and_nothing_fails(opamps):
+    opamps.audit()
+    result = CliRunner().invoke(app, ["audit", str(opamps.workspace.root)])
+    assert result.exit_code == 0
+    assert "has something to look up" in result.stdout
+    assert "what kt can't tell\n    U303 and U304: OPA320 has no pin for pad 6" in result.stdout
+    result = CliRunner().invoke(app, ["audit", str(opamps.workspace.root), "--json"])
+    data = json.loads(result.stdout)
+    assert data["ok"] and data["problems"] == []
+    assert [item["level"] for item in data["questions"]] == ["question"]
 
 
 def test_numbers_in_a_row_are_written_as_a_range(board):

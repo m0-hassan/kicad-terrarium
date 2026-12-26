@@ -51,6 +51,7 @@ from kicad_terrarium.core.matching import (
     NO_FOOTPRINT,
     Matcher,
     Pair,
+    begins_with_anode,
     is_active,
     listed,
     lost_wires,
@@ -70,7 +71,7 @@ from kicad_terrarium.core.models import (
     by_library,
 )
 from kicad_terrarium.core.overlay import Drift
-from kicad_terrarium.core.pads import pad_nets
+from kicad_terrarium.core.pads import pad_nets, printed_places
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import (
@@ -107,9 +108,13 @@ def _sealed(footprint: FootprintId) -> FootprintId:
 
 @dataclass
 class AuditReport:
-    """``datasheet_parts`` counts the parts that were compared with a datasheet file."""
+    """``datasheet_parts`` counts the parts that were compared with a datasheet file.
+
+    ``questions`` are what only the datasheet or a look at the footprint can answer.
+    """
 
     findings: list[Diagnostic] = field(default_factory=list)
+    questions: list[Diagnostic] = field(default_factory=list)
     symbols: int = 0
     datasheet_parts: int = 0
 
@@ -675,12 +680,22 @@ class _Auditor:
             unconnected |= self._marked_pins(placement)
         has_package = datasheet is not None and datasheet.package is not None
         made = self.copies.as_library_parts(copies) if copies is not None and has_package else ()
-        pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed, made)
+        redrawn = begins_with_anode(pins) and self._has_other_mark(
+            copies or [], text or self.matcher.kicads_diode(footprint.name)
+        )
+        pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed, made, redrawn)
         drawn = frozenset(pins.items()), unconnected
-        same = (name, drawn, footprint, datasheet and datasheet.path, placed, made)
+        same = (name, drawn, footprint, datasheet and datasheet.path, placed, made, redrawn)
         file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
         self.report.datasheet_parts += datasheet is not None
+
+    def _has_other_mark(self, copies: list[Node], text: str) -> bool:
+        """Whether the silkscreen of a diode is another one on the board than in the library."""
+        if not text:
+            return False
+        texts = (self.board_text[copy.start : copy.end] for copy in copies)
+        return any(printed_places(copy) != printed_places(text) for copy in texts)
 
     def _marked_pins(self, placement: Part) -> frozenset[str]:
         """The pins that the designer has marked as not connected, in all sheets of a part."""
@@ -711,7 +726,11 @@ class _Auditor:
                     path = datasheet.path
                 elif match.pair.placed is not None and code in _ABOUT_PLACED_PADS:
                     path = self.board
-                self.note(code, f"{parts}: {message}", path, level)
+                if level == "question":
+                    asked = Diagnostic(level, f"{parts}: {message}", path, code)
+                    self.report.questions.append(asked)
+                else:
+                    self.note(code, f"{parts}: {message}", path, level)
         for part, datasheet in self.datasheets.items():
             if datasheet is not None and part not in self.names:
                 reason = "no part here has this value, order number or symbol name"

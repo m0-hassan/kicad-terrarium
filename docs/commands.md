@@ -83,9 +83,9 @@ which wires belong together. It gets a temporary copy, so your project stays as 
 
 ## Can `audit` be wrong?
 
-Yes. It compares names, numbers and positions, and your design can have a reason to differ. A pad
-without a pin, for example, can be a tab that is meant to stay open. So a message says what differs
-and where, and the decision is yours.
+Yes. It compares names, numbers and positions, and your design can have a reason to differ. So a
+message says what differs and where, and the decision is yours. What only the datasheet can tell is
+at the end, under "what kt can't tell".
 
 An AI agent has checked messages from 150 public projects one by one, with the files, the board and
 the datasheets, and kt learned from those that were wrong. Other projects will have other cases. If

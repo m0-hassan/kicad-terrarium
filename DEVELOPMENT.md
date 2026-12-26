@@ -413,7 +413,8 @@ as `old`, `archive` or `backup`.
 ### Without a datasheet
 
 Nothing in the files says which package was meant. So a check may only report what is wrong for
-nearly every part:
+nearly every part. What is only odd becomes a question (`AuditReport.questions`), which doesn't count
+as wrong: on hundreds of public projects, most answers were harmless.
 
 - A pin of a unit that no sheet has needs no pad, because KiCad connects nothing there either. A
   chip is the exception: it has all of its pins, whichever units the design uses.
@@ -424,18 +425,20 @@ nearly every part:
   others of that name need none. A chip needs a pad for each, because every supply pin counts.
 - A pin needs a pad with copper. KiCad takes the number away from pads that only have paste or mask
   and from holes without plating, so nothing can be connected there.
-- `pad-without-pin` is a warning, because many symbols leave out pins that the maker doesn't
-  connect. So it only looks at the pads after the last pin, which can mean a larger package, and at
-  the one in the middle. It only looks at active parts, and at pin headers with more contacts than
-  their symbol. Plugs, switches and coils have tabs that are often left open. A pad that only holds
-  the part, or that somebody connected on the board, doesn't count.
+- `pad-without-pin` is a warning for the thermal pad. Many symbols leave out pins that the maker
+  doesn't connect, so any other pad is a question, and only after the last pin, where it can mean a
+  larger package. It only looks at active parts, and at pin headers with more contacts than their
+  symbol. Plugs, switches and coils have tabs that are often left open. A pad that only holds the
+  part, or that somebody connected on the board, doesn't count.
 - `reversed-diode` is an error for KiCad's own footprints and their copies, because pad 1 is always
   the cathode there. A copy has the same description. On any other footprint only the mark on the
-  silkscreen says where the cathode is, so there it is a warning.
-- `mirrored-footprint` is a warning, because a few real packages count clockwise. Some of KiCad's do
-  so without saying it, so kt looks first at KiCad's footprint of the same name. A footprint with
-  the same pads on both sides has no right way round. Much larger pads are left out: the tabs of a
-  plug say nothing about its numbers.
+  silkscreen says where the cathode is, so there it is a question. That also goes for a footprint of
+  KiCad's whose silkscreen somebody has changed on the board.
+- `mirrored-footprint` is a question, because a few real packages count clockwise. It is typical of a
+  script or a small AI model that forgets that KiCad's y axis points down. Some of KiCad's own count
+  clockwise without saying so, so kt looks first at KiCad's footprint of the same name. A footprint
+  with the same pads on both sides has no right way round. Much larger pads are left out: the tabs of
+  a plug say nothing about its numbers.
 
 ### With a datasheet
 

@@ -141,6 +141,14 @@ def _show_messages(page: Layout, messages: Sequence[str], *, precise: bool) -> b
     return cut
 
 
+def show_questions(page: Layout, questions: Iterable[Diagnostic], *, precise: bool = False) -> bool:
+    """What a person has to look up, because kt can't decide it. True if something was left out."""
+    messages = [question.message for question in questions]
+    if messages:
+        page.title("what kt can't tell")
+    return _show_messages(page, messages, precise=precise)
+
+
 def show_findings(
     page: Layout, findings: Iterable[Diagnostic], *, precise: bool = False, parts_first: bool = True
 ) -> bool:

@@ -26,7 +26,8 @@ project are relative to it.
 - **`verify`**: `project`, `level`, `stock_release` (the KiCad release whose library list was
   used, or null), `counts`, `problems`.
 - **`audit`**: `project`, `level`, `placed_parts`, `datasheet_parts` (how many of them were
-  compared with a [datasheet file](datasheets.md)), `problems`.
+  compared with a [datasheet file](datasheets.md)), `problems`, and `questions`: what kt can't decide
+  without the datasheet. They look like problems with the `level` `question`, and don't count as such.
 - **`circuit`**: `project`, `remarks` (sentences on why this may not be the whole circuit), `parts`,
   `board_differences` (a list of sentences, or null if no part is on a board yet), `rule_check` (what
   KiCad's ERC found, with `code`, `level`, `message` and `places`), and `texts` on the sheets. A part
@@ -103,7 +104,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `invalid-symbol-id` | a symbol name that isn't `Library:Name` |
 | `invalid-table` | a library table that KiCad can't read |
 | `lost-default-footprint` | symbols whose default footprint other people don't have; it matters when one of them is placed again |
-| `mirrored-footprint` | a chip's pads are numbered clockwise, as if drawn from below |
+| `mirrored-footprint` | a question: a chip's pads are numbered clockwise, as if drawn from below |
 | `misplaced-model` | a 3D model whose path leads nowhere, although KiCad comes with it, or a file with its name is in the project |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |
 | `missing-footprint` | a used footprint isn't in its library |
@@ -120,12 +121,12 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |
 | `package-mismatch` | the footprint isn't the package that the datasheet file names |
 | `package-not-compared` | this computer lacks KiCad's own footprint for that package, or its file is damaged |
-| `pad-without-pin` | a pad of a chip or a pin header that no pin of the symbol uses |
+| `pad-without-pin` | the thermal pad of a chip has no pin in the symbol; also a question, for pads after the last pin |
 | `pin-map-not-checked` | a part with a KiCad 11 pin map, which `audit` can't judge |
 | `pin-name-differs` | a pin has another name in the datasheet file, or none in the symbol |
 | `pin-pad-mismatch` | a pin without a pad |
 | `project-root` | the sheet is only part of the project in its folder |
-| `reversed-diode` | a diode or LED with its anode on the pad for the cathode |
+| `reversed-diode` | a diode or LED with its anode on the pad for the cathode; a question if KiCad didn't draw the footprint |
 | `skipped-library` | a library that `list` or a search left out |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | the library has moved, renamed or closed pins of a symbol since the part was placed, so updating the symbol can disconnect them |

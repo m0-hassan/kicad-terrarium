@@ -22,6 +22,7 @@ from kicad_terrarium.commands.findings import (
     NOWHERE,
     ONCE_THERE,
     show_findings,
+    show_questions,
     title_of,
 )
 from kicad_terrarium.commands.layout import INDENT, Layout
@@ -112,13 +113,14 @@ def audit(
     with fail_on_error("audit project"):
         result = audit_project(project, level)
     failed = any(finding.level == "error" for finding in result.findings)
-    verdict = "fix" if failed else "check"
+    verdict = "fix" if failed else "check" if result.findings else "look up"
     page = Layout(console())
-    if result.findings:
+    if result.findings or result.questions:
         page.headline(project_name(project), f"has something to {verdict}", ATTENTION)
     else:
         page.headline(project_name(project), "has nothing to fix", GOOD)
     cut = show_findings(page, result.findings, precise=precise)
+    cut |= show_questions(page, result.questions, precise=precise)
     page.gap()
     checked = f"{counted(result.symbols, 'part')} checked"
     if result.symbols:

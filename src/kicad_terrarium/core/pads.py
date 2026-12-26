@@ -20,6 +20,7 @@ _LARGE_ENOUGH = 0.5
 _HOLE_CLEARANCE = 0.2
 _GAP_BETWEEN_PIECES = 0.6
 _CORNERS = {"xy", "start", "mid", "end"}
+_PRINTED = {"fp_line", "fp_poly", "fp_rect", "fp_arc"}
 
 Span = tuple[float, float]
 
@@ -170,6 +171,21 @@ def _on_each_side(text: str) -> tuple[list[Pad], list[Pad]]:
     return front, back
 
 
+def printed_places(text: str) -> frozenset[float]:
+    """How far to the left and right the lines of a footprint's silkscreen reach.
+
+    These places are the same on both sides of a board, because a part is turned over from top to
+    bottom.
+    """
+    found: set[float] = set()
+    for item in read_footprint(text, everything=True).children:
+        layer = item.value_of("layer") or ""
+        if item.head in _PRINTED and layer.endswith((".SilkS", ".Silkscreen")):
+            corners = (corner for corner in item.walk() if corner.head in _CORNERS)
+            found.update(round(_numbers(corner, 1)[0], 2) + 0.0 for corner in corners)
+    return frozenset(found)
+
+
 def is_reversible(text: str) -> bool:
     """Whether a footprint has the same pads on both sides, for a part on either of them."""
     front, back = _on_each_side(text)
@@ -238,14 +254,18 @@ def runs_clockwise(pads: Sequence[Pad]) -> bool:
     middle_x = (min(pad.x for pad in pads) + max(pad.x for pad in pads)) / 2
     middle_y = (min(pad.y for pad in pads) + max(pad.y for pad in pads)) / 2
     largest = _MUCH_LARGER * median_low(pad.area for pad in pads)
+    numbers: set[int] = set()
     outermost: dict[int, tuple[float, float]] = {}
     for pad in pads:
-        if not pad.name.isdecimal() or pad.area > largest:
+        if not pad.name.isdecimal():
+            continue
+        numbers.add(int(pad.name))
+        if pad.area > largest:
             continue
         x, y = pad.x - middle_x, middle_y - pad.y
         place = math.hypot(x, y), math.atan2(y, x)
         outermost[int(pad.name)] = max(place, outermost.get(int(pad.name), place))
-    if not outermost or sorted(outermost) != list(range(1, len(outermost) + 1)):
+    if not outermost or numbers != set(range(1, len(numbers) + 1)):
         return False
     edge = _MIDDLE_OF_A_RING * max(distance for distance, _angle in outermost.values())
     angles = [angle for _number, (distance, angle) in sorted(outermost.items()) if distance > edge]

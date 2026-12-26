@@ -15,8 +15,13 @@ Symbols look clean in every terminal, and kt no longer makes some mistakes that 
   one that it means.
 - A pin needs a pad with copper. `audit` no longer accepts one that only has solder paste, or a hole
   without plating.
-- `audit` calls a diode reversed only if KiCad drew the footprint, or if it is a copy of KiCad's. For
-  any other it asks you to look at the mark.
+- `audit` accuses much less without reason. A pin that you marked with a cross needs no pad, nor does
+  the second contact of a connector. A pad without a pin is only an accusation in the middle of a
+  chip.
+- What only the datasheet can tell is a question now, in a list of its own (`questions` in JSON): pads
+  after the last pin, pads that run clockwise, and diodes on footprints that KiCad didn't draw.
+- `audit` also notices a mirrored footprint if some of its pads are larger than the others. That is a
+  typical mistake of AI agents, and KiCad's checks don't see it.
 - If a project has its own name for one of KiCad's footprint libraries, `pluck` and `sprout` now write
   KiCad's name into the copied symbol. The old one led nowhere in the new place.
 - `verify` notices a row in the library table that leads to a file that KiCad doesn't have, such as

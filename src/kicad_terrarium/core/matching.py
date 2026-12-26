@@ -29,7 +29,7 @@ from kicad_terrarium.core.pads import (
     runs_clockwise,
     thermal_pad,
 )
-from kicad_terrarium.core.pin_names import compare_pins, is_unconnected
+from kicad_terrarium.core.pin_names import compare_pins
 from kicad_terrarium.core.stock import stock_libraries
 
 Problem = tuple[DiagnosticLevel, str, str]
@@ -56,7 +56,8 @@ class Pair:
     without a pin that somebody has connected on the board aren't among them.
     ``unconnected`` are the pins that lead nowhere or are marked so, and may have no pad.
     ``made`` has each version of the pads that the part has on the board, as a library would have
-    it. It is only there if the datasheet names a package to compare it with.
+    it. It is only there if the datasheet names a package to compare it with. ``redrawn`` says
+    that the part has another silkscreen on the board, where a diode has its mark.
     """
 
     symbol: str
@@ -67,11 +68,20 @@ class Pair:
     unconnected: frozenset[str] = frozenset()
     placed: frozenset[str] | None = None
     made: tuple[str, ...] = ()
+    redrawn: bool = False
 
 
 def is_active(reference: str) -> bool:
     """Whether a part is a chip, a transistor, a diode or a crystal, going by its reference."""
     return _ACTIVE_PART.match(reference) is not None
+
+
+def begins_with_anode(pins: Mapping[str, str]) -> bool:
+    """Whether these are the pins of a diode, with the anode first."""
+    if set(pins) != {"1", "2"}:
+        return False
+    first, second = pins["1"].upper(), pins["2"].upper()
+    return bool(first or second) and first in {*_ANODE, ""} and second in {*_CATHODE, ""}
 
 
 def _needs_every_pad(pair: Pair, references: Iterable[str]) -> bool:
@@ -292,7 +302,8 @@ class Matcher:
         """The pads after the last pin, and the one in the middle.
 
         A pad between the others that has no pin is nearly always one that leads nowhere in the
-        chip, and the symbol leaves it out.
+        chip, and the symbol leaves it out. What the datasheet file says about a pad comes from
+        ``_pins``.
         """
         known = pair.datasheet.pins if pair.datasheet is not None else {}
         last = max((int(number) for number in pair.pins if number.isdecimal()), default=0)
@@ -303,30 +314,30 @@ class Matcher:
             if pad not in pair.pins
             and (pad == middle or (pad.isdecimal() and int(pad) > last))
             and not is_mounting_pad(pad)
-            and not is_unconnected(known.get(pad, ""))
+            and pad not in known
         ]
         if not pair.pins or not unused:
             return
+        lacks = f"{pair.symbol} has no pin for"
         if unused == [middle]:
-            where = f"pad {unused[0]}, the thermal pad of {pair.footprint.name}"
-            advice = ""
+            yield (
+                "warning",
+                "pad-without-pin",
+                f"{lacks} pad {middle}, the thermal pad of {pair.footprint.name}, so nothing "
+                "connects there",
+            )
         else:
-            where = f"{_counted('pad', unused)} of {pair.footprint.name}"
-            advice = "; check that this is the right package"
-        yield (
-            "warning",
-            "pad-without-pin",
-            f"{pair.symbol} has no pin for {where}, so nothing connects there{advice}",
-        )
+            yield (
+                "question",
+                "pad-without-pin",
+                f"{lacks} {_counted('pad', unused)} of {pair.footprint.name}. Does the datasheet "
+                "say NC there, or is it another package?",
+            )
 
     def _reversed_diode(self, pair: Pair) -> Iterator[Problem]:
-        if set(pair.pins) != {"1", "2"} or not self._ships(pair.footprint, *_DIODE_LIBRARIES):
+        if not begins_with_anode(pair.pins) or not self._ships(pair.footprint, *_DIODE_LIBRARIES):
             return
-        first, second = pair.pins["1"].upper(), pair.pins["2"].upper()
-        named = first or second
-        if not (named and first in {*_ANODE, ""} and second in {*_CATHODE, ""}):
-            return
-        if self._is_kicads_diode(pair):
+        if self._is_kicads_diode(pair) and not pair.redrawn:
             yield (
                 "error",
                 "reversed-diode",
@@ -335,10 +346,10 @@ class Matcher:
             )
         else:
             yield (
-                "warning",
+                "question",
                 "reversed-diode",
                 f"pin 1 of {pair.symbol} is the anode, but in KiCad's own {pair.footprint.name} "
-                "pad 1 is the cathode; check which pad has the mark in this one",
+                "pad 1 is the cathode. Which pad has the mark in this one?",
             )
 
     def _mirrored(self, pair: Pair, module: str) -> Iterator[Problem]:
@@ -349,10 +360,10 @@ class Matcher:
         says_so = _SAYS_CLOCKWISE.search(" ".join([pair.footprint.name, *words]))
         if not says_so and not self._counts_clockwise(pair.footprint.name):
             yield (
-                "warning",
+                "question",
                 "mirrored-footprint",
                 f"the pads of {pair.footprint.name} are numbered clockwise, and nearly every chip "
-                "counts the other way; check that it wasn't drawn from below",
+                "counts the other way. Was it drawn from below?",
             )
 
     def _pins(self, pair: Pair, datasheet: Datasheet) -> Iterator[Problem]:
@@ -452,12 +463,17 @@ class Matcher:
         if pair.module is None:
             return False
         described = read_footprint(pair.module).value_of("descr")
+        kicads = self.kicads_diode(pair.footprint.name)
+        return bool(described and kicads) and read_footprint(kicads).value_of("descr") == described
+
+    def kicads_diode(self, name: str) -> str:
+        """KiCad's own footprint for a diode or LED, or nothing if this computer has none."""
         for library in _DIODE_LIBRARIES:
-            file = self._file(FootprintId(library, pair.footprint.name))
-            with suppress(OSError, ValueError):
-                if file is not None and described:
-                    return read_footprint(read_utf8(file)).value_of("descr") == described
-        return False
+            file = self._file(FootprintId(library, name))
+            if file is not None:
+                with suppress(OSError, ValueError):
+                    return read_utf8(file)
+        return ""
 
     def _original(self, footprint: FootprintId) -> FootprintId:
         """The footprint of KiCad's that kt has copied, or else the footprint itself."""

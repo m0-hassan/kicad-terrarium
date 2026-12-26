@@ -55,8 +55,10 @@ application circuit. Check for each chip:
 - that supplies, values, unused pins, diodes and capacitors with a plus side are as they should be.
 
 To check every pin and keep the result in the project, call prepare_audit, write what the
-datasheets say into the files that it names, and call audit. If the user wants faults fixed, change
-the project and call the tool that found them again.
+datasheets say into the files that it names, and call audit. Answer each entry of its "questions"
+with the datasheet, too. Do the same after you have drawn a symbol or a footprint: a mirrored one
+passes KiCad's own checks. If the user wants faults fixed, change the project and call the tool that
+found them again.
 To make a project complete for others, call verify, run "kt seal", and call verify again. If a
 3D model is missing on this computer too, get its file, put it into the project's folder under the
 name that it has in the path, and run "kt seal" again.
@@ -203,7 +205,8 @@ def audit(project: str, level: LevelName = "portable") -> Data:
     """Find symbols and footprints that don't match, and lost footprints, sheets and models.
 
     It also compares every part that has a datasheet file with what the file says; see
-    prepare_audit. This is not KiCad's ERC or DRC and doesn't judge the circuit.
+    prepare_audit. "questions" are what kt can't decide without the datasheet, so look them up.
+    This is not KiCad's ERC or DRC and doesn't judge the circuit.
     """
 
     def work() -> tuple[bool, Data]:

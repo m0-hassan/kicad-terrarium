@@ -96,6 +96,9 @@ def test_numbering_direction_needs_one_ring_of_numbered_pads():
     mirrored = [pad.flipped() for pad in CHIP]
     assert runs_clockwise(mirrored)
     assert runs_clockwise([*mirrored, Pad("7", 0, 0, 1, 1)])
+    large = [replace(pad, width=2, height=2) if pad.name == "3" else pad for pad in mirrored]
+    assert runs_clockwise([*large, Pad("7", 0, 0, 1, 1)])
+    assert not runs_clockwise([pad for pad in mirrored if pad.name != "3"])
     assert not runs_clockwise(mirrored[:4])
     assert not runs_clockwise([replace(pad, name=f"A{pad.name}") for pad in mirrored])
     header = [Pad(str(2 * row + n + 1), n, row, 1, 0.6) for row in range(4) for n in (0, 1)]

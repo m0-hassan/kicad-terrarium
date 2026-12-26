@@ -96,7 +96,7 @@ class ResolvedLibrary:
     path: Path
 
 
-DiagnosticLevel = Literal["error", "warning"]
+DiagnosticLevel = Literal["error", "warning", "question"]
 
 
 class Level(str, Enum):
@@ -113,6 +113,7 @@ DEFAULT_LEVEL = Level.PORTABLE
 class Diagnostic:
     """A user-facing fact that carries stable severity and optional context.
 
+    A question is what kt can't decide itself, so it never counts as something wrong.
     ``row`` and ``name`` let a list say things once: findings with the same code and row, such
     as ``symbols``, share a line with all of their names.
     """
