@@ -218,6 +218,7 @@ that had only KiCad's own libraries:
 
 | In a fresh clone | Projects |
 |---|---|
+| a part doesn't come with KiCad: somebody drew or downloaded it | at least 94 |
 | KiCad can't find a library | 61 |
 | KiCad can't find a 3D model | 42 |
 | **at least one of the two** | **67** |
@@ -228,8 +229,8 @@ that had only KiCad's own libraries:
 One project can be in several rows. The part that is missing most often is KiCad's old symbol for a
 USB-C connector, `USB_C_Receptacle_USB2.0`: 10 of the projects still use it.
 
-Together these are 204 libraries, 217 3D models and 96 parts. `kt verify` reports every one of them,
-and it doesn't need KiCad for that.
+What is missing adds up to 204 libraries, 217 3D models and 96 parts. `kt verify` reports every one
+of them, and it doesn't need KiCad for that.
 
 The boards still open, because KiCad keeps a copy of every placed part in the project. But without
 its library a part is hard to change and hard to use again, and without its 3D model it is missing
@@ -239,6 +240,9 @@ How it was counted:
 
 - The numbers are KiCad's own words, not those of kt: its ERC and DRC name the libraries and parts
   that they can't find, and its STEP export names the 3D models.
+- The first row is the exception, because KiCad doesn't count that. kt did, on the next day. A part
+  is in if neither its library nor the part itself has a name that KiCad 10 or 11 knows, so a copy
+  of KiCad's own resistor isn't.
 - The list joins two searches: everything that GitHub finds for "kicad", and every repository in
   which [Sourcegraph](https://sourcegraph.com/search) finds KiCad files. A repository is in if it
   has a schematic and a board with at least 20 parts, saved by KiCad 6 or newer.
