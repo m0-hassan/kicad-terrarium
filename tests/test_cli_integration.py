@@ -662,14 +662,16 @@ def test_seal_names_the_footprints_that_it_cannot_look_up(workspace):
     workspace.sheet("Foo:A", footprint="SOT_28")
     preview = runner.invoke(app, ["seal", str(workspace.root), "--dry-run"])
     assert preview.exit_code == 0
-    title = "footprint names that KiCad can't use, so they stay  warning"
-    assert f"{title}\n    SOT_28       U1\n" in preview.stdout
+    title = "footprints that kt can't copy, so they stay as they are"
+    named = "    SOT_28       U1\n    the footprint 'SOT_28' doesn't say which library it is from\n"
+    assert f"{title}  warning\n{named}" in preview.stdout
     result = runner.invoke(app, ["seal", str(workspace.root)])
     assert result.exit_code == 1
-    assert "U1: the footprint 'SOT_28' doesn't say which library it is from" in result.stdout
-    assert "In KiCad, choose the footprints with unusable names again." in result.stdout
+    assert f"{title}\n{named}" in result.stdout and "names that KiCad" not in result.stdout
+    assert "give these parts another footprint or none, and seal again" in result.stdout
     again = json.loads(runner.invoke(app, ["seal", str(workspace.root), "--json"]).stdout)
-    assert again["unreadable_footprints"] == [{"footprint": "SOT_28", "parts": ["U1"]}]
+    [left] = again["left_footprints"]
+    assert (left["footprint"], left["parts"]) == ("SOT_28", ["U1"])
     assert (again["changes"], len(again["problems"])) == ([], 1)
 
 

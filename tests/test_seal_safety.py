@@ -719,7 +719,9 @@ def test_a_footprint_that_no_library_can_have_does_not_stop_the_seal(workspace, 
         f'(kicad_pcb (version 20241229) (footprint "{footprint}" {model}) (footprint "Parts:Pad"))'
     )
     result = plan_seal(workspace.root)
-    assert result.unreadable_footprints == {footprint: ["U1"]}
+    assert {name: left.parts for name, left in result.left_footprints.items()} == {
+        footprint: ("U1",)
+    }
     result.plan.apply()
     for file in (workspace.root, workspace.board):
         assert file.read_text().count(f'"{footprint}"') == 1
@@ -879,7 +881,8 @@ def test_a_library_on_somebody_elses_computer_leaves_the_table(workspace, place)
     workspace.board.write_text("(kicad_pcb)")
     workspace.sheet("Mine:A", footprint="Pads:SOT")
     shown = re.sub(r"[/\\]", lambda _slash: r"[/\\]", place)
-    _refused(workspace, rf"registers Pads at (\w:)?{shown}.Pads.pretty, which doesn't exist")
+    left = plan_seal(workspace.root).left_footprints["Pads:SOT"]
+    assert re.search(rf"registers Pads at (\w:)?{shown}.Pads.pretty, which doesn't", left.reason)
 
 
 def test_a_library_that_leaves_the_projects_table_is_named(workspace):

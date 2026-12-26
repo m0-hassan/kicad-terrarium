@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from fnmatch import fnmatchcase
 
 from kicad_terrarium.core.definitions import footprint_field, footprint_name
@@ -132,16 +132,19 @@ def _changed_cover(
     mapping: Mapping[str, str],
     used: Iterable[str],
     earlier: Mapping[str, str],
+    staying: Collection[str],
 ) -> str | None:
     """How a pattern would treat a used footprint once libraries have their new names.
 
-    It may still mean a footprint by the name that its library had before an earlier seal.
+    It may still mean a footprint by the name that its library had before an earlier seal. Those
+    that are ``staying`` keep their name.
     """
     former = {new: old for old, new in earlier.items()}
     for footprint in used:
         library, _separator, name = footprint.partition(":")
         before = f"{former.get(library, library)}:{name}"
         after = f"{mapping.get(library, library)}:{name}"
+        after = footprint if footprint in staying else after
         covered = _covers(written, before) or _covers(written, footprint)
         if covered != _covers(new, after):
             verb = "no longer" if covered else "suddenly"
@@ -154,6 +157,7 @@ def check_component_classes(
     mapping: Mapping[str, str],
     used: Iterable[str],
     earlier: Mapping[str, str],
+    staying: Collection[str] = (),
 ) -> None:
     """Refuse new library names that would take parts out of a component class, or add some.
 
@@ -166,7 +170,7 @@ def check_component_classes(
             written = named[1]
             if written.partition(":")[0] in mapping.values():
                 continue
-            if problem := _changed_cover(written, written, mapping, used, earlier):
+            if problem := _changed_cover(written, written, mapping, used, earlier, staying):
                 raise RuleError(
                     f"the component class {name}: {problem}; write the new name in Board Setup > "
                     "Component Classes, or * instead of the library, and seal again"
@@ -174,14 +178,18 @@ def check_component_classes(
 
 
 def repoint_rules(
-    text: str, mapping: Mapping[str, str], used: Iterable[str], earlier: Mapping[str, str]
+    text: str,
+    mapping: Mapping[str, str],
+    used: Iterable[str],
+    earlier: Mapping[str, str],
+    staying: Collection[str] = (),
 ) -> str:
     """Let custom design rules that name a footprint's library follow it to its new nickname.
 
     ``used`` are the footprints of the project under their old names. A pattern that would
     stop covering one of them, or start to, is refused, because the board would then pass a
     check that its designer wanted to fail. A rule that has the new nickname already is what
-    a seal that was cut off has left.
+    a seal that was cut off has left, and one that names a footprint in ``staying`` is right.
 
     ``earlier`` are the new names that libraries got when the project was sealed before. A
     rule that somebody added since then can still have an old name, and means the library that
@@ -200,10 +208,10 @@ def repoint_rules(
             return match[0]
         group, written = named
         library, separator, name = written.partition(":")
-        if library in mapping.values():
+        if library in mapping.values() or written in staying:
             return match[0]
         new = f"{names[library]}:{name}" if separator and library in names else written
-        if problem := _changed_cover(written, new, mapping, used, earlier):
+        if problem := _changed_cover(written, new, mapping, used, earlier, staying):
             raise RuleError(
                 f"the rule for {problem}; write the library's full name in the rule, or * for "
                 "any library"

@@ -45,7 +45,7 @@ from kicad_terrarium.core.project import (
     require_own_root,
 )
 from kicad_terrarium.core.resolve import resolve_library_details
-from kicad_terrarium.core.seal_footprints import FootprintSeal
+from kicad_terrarium.core.seal_footprints import FootprintSeal, LeftFootprint
 from kicad_terrarium.core.seal_models import Origin, SealedModels, VaultModels
 from kicad_terrarium.core.seal_symbols import SymbolSeal, refuse_unsupported, used_symbols
 from kicad_terrarium.core.sizing import Rules, choose_footprint
@@ -82,8 +82,8 @@ class SealResult:
     """``missing_models`` are the paths of 3D models that lead to no file.
 
     ``found_models`` has the new path for each of those that did, until the seal found the model
-    under its name in the project, or among KiCad's own. ``unreadable_footprints`` are names in
-    which KiCad finds no library, each with the parts that have it.
+    under its name in the project, or among KiCad's own. ``left_footprints`` are those that
+    kt couldn't copy, by their names.
     """
 
     plan: OperationPlan
@@ -95,7 +95,7 @@ class SealResult:
     changed_model_files: int
     missing_models: tuple[str, ...]
     found_models: Mapping[str, str]
-    unreadable_footprints: Mapping[str, Sequence[str]]
+    left_footprints: Mapping[str, LeftFootprint]
 
 
 @dataclass(frozen=True)
@@ -415,8 +415,21 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
 
     First come the symbols and then the footprints, each with their libraries and what refers
     to them. The symbols need the new names of the footprints. The sheets refer to both, so
-    they are written at the end.
+    they are written at the end. A footprint that is lost keeps its name. That can change what its
+    library needs, so the plan is made again without it.
     """
+    lost: dict[str, str] = {}
+    while True:
+        result, found = _plan_seal(root, level, lost)
+        if found.keys() == lost.keys():
+            return result
+        lost = found
+
+
+def _plan_seal(
+    root: Path, level: Level, lost: Mapping[str, str]
+) -> tuple[SealResult, dict[str, str]]:
+    """A plan that leaves the lost footprints alone, and these with the ones that it found."""
     project, plan = _open_project(root)
     _refuse_shared_folder(project, plan)
     sheets = _read_sheets(project, plan)
@@ -424,7 +437,7 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     setup = find_setup(project.sheet)
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
 
-    footprints = FootprintSeal(project.sheet, sheets, plan, setup, stock)
+    footprints = FootprintSeal(project.sheet, sheets, plan, setup, stock, lost)
     symbols = SymbolSeal(sheets, wanted, plan, setup, stock, footprints.name_after)
     libraries = symbols.write_libraries()
     symbols.write_table()
@@ -438,7 +451,7 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
 
     for sheet, text in sheets.items():
         plan.write(sheet, text, "use the copied parts")
-    return SealResult(
+    result = SealResult(
         plan,
         setup,
         level,
@@ -448,8 +461,9 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
         changed_model_files,
         tuple(sorted(footprints.models.missing)),
         dict(sorted(footprints.models.corrected.items())),
-        footprints.unreadable,
+        footprints.left,
     )
+    return result, footprints.lost
 
 
 def plan_fit(root: Path, rules: Rules) -> FitResult:

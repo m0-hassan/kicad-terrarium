@@ -34,7 +34,7 @@ from kicad_terrarium.core import report
 from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.footprints import is_stock_model_path
 from kicad_terrarium.core.io import PlannedChange
-from kicad_terrarium.core.kinds import LibraryKind
+from kicad_terrarium.core.kinds import FOOTPRINTS, LibraryKind
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.matching import listed
 from kicad_terrarium.core.model_files import MODELS, model_name
@@ -162,6 +162,33 @@ def _show_new_files(page: Layout, changes: Iterable[PlannedChange], folder: Path
         page.text(in_a_row(beside, None), indent=INDENT)
 
 
+def _show_left(page: Layout, result: SealResult, level: str = "") -> None:
+    """The footprints that keep their names, by the reason why kt can't copy them."""
+    reasons: dict[str, dict[str, str]] = {}
+    for footprint, left in result.left_footprints.items():
+        parts = in_a_row(left.parts) or "on the board"
+        reasons.setdefault(left.reason, {})[footprint] = parts
+    if reasons:
+        page.title("footprints that kt can't copy, so they stay as they are", level)
+    for reason, footprints in reasons.items():
+        page.rows(footprints, indent=INDENT)
+        page.text(reason, "dim", INDENT)
+    if reasons:
+        page.text(
+            "In KiCad, give these parts another footprint or none, and seal again.", "", INDENT
+        )
+
+
+def _is_about(finding: Diagnostic, footprints: Iterable[str]) -> bool:
+    """Whether `verify` found the same as `seal`, which knows more about the reason."""
+    ids = [footprint.partition(":") for footprint in footprints]
+    return (
+        finding.code == "invalid-footprint-id"
+        or (finding.row, finding.name) in {(library, name) for library, _colon, name in ids}
+        or (finding.row == FOOTPRINTS.stock and finding.name in {library for library, *_ in ids})
+    )
+
+
 def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
     """What would change, and where everything comes from."""
     changes, folder = result.plan.changes, project.parent
@@ -200,10 +227,7 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
         page.title("no longer in the library table")
         page.text(in_a_row(dropped), indent=INDENT)
         page.text("They lead out of the project.", "dim", INDENT)
-    if result.unreadable_footprints:
-        page.title("footprint names that KiCad can't use, so they stay", "warning")
-        named = result.unreadable_footprints.items()
-        page.rows({name: in_a_row(parts) or "the board" for name, parts in named}, indent=INDENT)
+    _show_left(page, result, "warning")
     if result.missing_models:
         page.title("3D models that can't be found or read, so their paths stay", "warning")
         for model in result.missing_models:
@@ -238,13 +262,13 @@ def _show_outcome(
     changes = result.plan.changes
     if left:
         page.headline(project_name(project), "isn't complete yet", ATTENTION)
-        show_findings(page, left, parts_first=False)
+        others = [finding for finding in left if not _is_about(finding, result.left_footprints)]
+        show_findings(page, others, parts_first=False)
+        _show_left(page, result)
         page.gap()
         page.text("kt seal can't fix this.", "dim")
         if any(finding.code == "missing-model" for finding in left):
             page.text(f"It links 3D models {ONCE_THERE}.", "dim")
-        if result.unreadable_footprints:
-            page.text("In KiCad, choose the footprints with unusable names again.", "dim")
     else:
         page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)
     if changes:

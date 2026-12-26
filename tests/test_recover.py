@@ -481,22 +481,41 @@ def test_a_library_that_is_switched_off_is_not_lost(lost):
     _refused(lost, "missing footprint Pad; .*switched off")
 
 
-def test_a_footprint_that_is_nowhere_on_the_board_is_refused_with_its_parts(lost):
-    lost.board.write_text(_board())
-    _refused(
-        lost,
-        r"cannot seal missing footprint Pad; Old isn't registered .*; the board has no copy of it "
-        r"either\. If you can't get it back, give U1 another footprint or none in KiCad",
+def test_a_footprint_that_is_nowhere_stays_and_everything_else_is_sealed(lost):
+    """It keeps its name everywhere, although another one of its library gets a new one."""
+    lost.root.write_text(lost.root.read_text().replace('"Old:Pad"', '"Old:Gone"'))
+    lost.board.write_text(_board(_placed("U1", PAD.format(0, 1))))
+    rules = lost.board.with_suffix(".kicad_dru")
+    rule = "(version 1)\n(rule a (condition \"A.Library_Link == 'Old:{}'\"))\n"
+    rules.write_text(rule.format("Gone"))
+    result = _seal(lost)
+    [(name, left)] = result.left_footprints.items()
+    assert (name, left.parts) == ("Old:Gone", ("U1",))
+    assert left.reason.startswith("Old isn't registered in the project's fp-lib-table")
+    assert left.reason.endswith("; the board has no copy of it either")
+    assert [item.recovered for item in result.libraries] == [("Old:Sensor",), ("Old:Pad",)]
+    assert (
+        '"Old:Gone"' in lost.root.read_text() and '"Terrarium__Old:Pad"' in lost.board.read_text()
     )
+    assert rules.read_text() == rule.format("Gone")
+    assert _seal(lost).plan.changes == []
 
 
-def test_a_lost_footprint_that_only_a_design_variant_names_is_refused_too(lost):
+def test_a_lost_footprint_that_only_a_design_variant_names_stays_too(lost):
     variant = (
         '(instances (project "board" (path "/1" (variant (name "B")'
         ' (field (name "Footprint") (value "Old:Other"))))))'
     )
     lost.root.write_text(lost.root.read_text().replace('"Old:Pad")))', f'"Old:Pad") {variant}))'))
-    _refused(lost, "missing footprint Other; .* give its parts another footprint or none in KiCad")
+    result = _seal(lost)
+    assert [(name, left.parts) for name, left in result.left_footprints.items()] == [
+        ("Old:Other", ())
+    ]
+    assert (
+        '"Old:Other"' in lost.root.read_text() and '"Terrarium__Old:Pad"' in lost.root.read_text()
+    )
+    codes = {item.code for item in verify_project(lost.root, Level.PORTABLE).diagnostics}
+    assert codes == {"external-library"}
 
 
 def test_a_symbol_without_a_copy_is_refused(lost):

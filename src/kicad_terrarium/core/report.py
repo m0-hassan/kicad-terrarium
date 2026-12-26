@@ -274,9 +274,9 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
             {"path": written, "file": path.removeprefix(PROJECT_PREFIX)}
             for written, path in result.found_models.items()
         ],
-        "unreadable_footprints": [
-            {"footprint": footprint, "parts": list(parts)}
-            for footprint, parts in result.unreadable_footprints.items()
+        "left_footprints": [
+            {"footprint": footprint, "parts": list(left.parts), "reason": left.reason}
+            for footprint, left in result.left_footprints.items()
         ],
         "recovered": _taken(result, lambda item: item.recovered),
         "different": _taken(result, lambda item: item.different),

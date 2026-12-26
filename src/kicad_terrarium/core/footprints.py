@@ -5,12 +5,11 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from functools import partial
 from pathlib import PurePosixPath
 
 from kicad_terrarium.core.discover import footprint_words, variant_footprints
-from kicad_terrarium.core.models import FootprintId
 from kicad_terrarium.core.sexpr import (
     Node,
     Replacement,
@@ -19,7 +18,6 @@ from kicad_terrarium.core.sexpr import (
     apply_replacements,
     parse,
 )
-from kicad_terrarium.core.tables import validate_library_nickname
 
 EMBEDDED_PREFIX = "kicad-embed://"
 _FOOTPRINT_HEADS = ("footprint", "module")
@@ -138,28 +136,24 @@ def board_footprint_ids(text: str) -> list[str]:
     return [word.text for word in board_footprint_words(text)]
 
 
-def library_of(footprint: str) -> str:
-    """The library in a footprint's name, or nothing if no library file could have that name."""
-    try:
-        return validate_library_nickname(FootprintId.parse(footprint).library)
-    except ValueError:
-        return ""
-
-
-def _repoint(words: Iterable[Word], mapping: dict[str, str]) -> list[Replacement]:
-    """Move footprint IDs to other libraries."""
+def _repoint(
+    words: Iterable[Word], mapping: Mapping[str, str], staying: Collection[str]
+) -> list[Replacement]:
+    """Move footprint IDs to other libraries, except those that are ``staying``."""
     moved: list[Replacement] = []
     for word in words:
-        library = library_of(word.text)
+        library, separator, name = word.text.partition(":")
         new = mapping.get(library, library)
-        if new != library:
-            moved.append(word.replaced_by(new + word.text.removeprefix(library)))
+        if separator and new != library and word.text not in staying:
+            moved.append(word.replaced_by(f"{new}:{name}"))
     return moved
 
 
-def repoint_schematic_footprints(text: str, mapping: dict[str, str]) -> str:
+def repoint_schematic_footprints(
+    text: str, mapping: Mapping[str, str], staying: Collection[str] = ()
+) -> str:
     """Move every footprint a schematic names, including overrides and variants."""
-    return apply_replacements(text, _repoint(footprint_words(text), mapping))
+    return apply_replacements(text, _repoint(footprint_words(text), mapping, staying))
 
 
 def model_words(footprint: Node) -> list[Word]:
@@ -230,10 +224,13 @@ def rewrite_model_paths(text: str, decide: Callable[[str], str]) -> str:
 
 
 def rewrite_board_assets(
-    text: str, library_mapping: dict[str, str], decide: Callable[[str, str], str]
+    text: str,
+    library_mapping: Mapping[str, str],
+    decide: Callable[[str, str], str],
+    staying: Collection[str] = (),
 ) -> str:
     """Move a board's footprint links, and give each 3D model a path by its footprint's ID."""
-    replacements = _repoint(board_footprint_words(text), library_mapping)
+    replacements = _repoint(board_footprint_words(text), library_mapping, staying)
     for footprint in board_footprints(read_board(text)):
         replacements += _new_models(footprint, partial(decide, footprint.text() or ""))
     return apply_replacements(text, replacements)

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
-    library_of,
     model_words,
     read_footprint,
     repoint_schematic_footprints,
@@ -20,9 +20,9 @@ from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import FOOTPRINTS
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX, first_name
-from kicad_terrarium.core.matching import number_order, shortened
+from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.model_files import model_name
-from kicad_terrarium.core.models import by_library
+from kicad_terrarium.core.models import FootprintId, by_library
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
@@ -39,12 +39,22 @@ from kicad_terrarium.core.sources import (
     plan_sources,
 )
 from kicad_terrarium.core.stock import StockLibraries
+from kicad_terrarium.core.tables import validate_library_nickname
 
 
 def _used_footprints(sheets: Mapping[Path, str], board: str | None) -> list[str]:
     """The names of the footprints that the sheets and the board use."""
     ids = [word.text for text in sheets.values() for word in footprint_words(text)]
     return ids + (board_footprint_ids(board) if board is not None else [])
+
+
+def _unreadable(footprint: str) -> str:
+    """Why no library can have a footprint of this name, or nothing if one can."""
+    try:
+        validate_library_nickname(FootprintId.parse(footprint).library)
+    except ValueError as error:
+        return str(error)
+    return ""
 
 
 def _file_of(folder: Path | None, footprint: str) -> Path | None:
@@ -79,12 +89,21 @@ def _refuse_case_twins(wanted: Collection[str], current: Mapping[str, Path]) -> 
         )
 
 
+@dataclass(frozen=True)
+class LeftFootprint:
+    """A used footprint that keeps its name, because kt can't copy it: its parts, and why."""
+
+    parts: tuple[str, ...]
+    reason: str
+
+
 class FootprintSeal:
     """Everything about a project's footprints that ``kt seal`` changes, step by step.
 
-    ``wanted`` has the names of the used footprints by library. ``unreadable`` has those that
-    name no library, with their parts. They stay as they are. With ``stock``, the libraries that
-    KiCad itself ships stay outside.
+    ``wanted`` has the names of the used footprints by library, without those in ``left``, which
+    stay as they are. They name no library, or an earlier plan found them ``lost``, for the reason
+    that is given there. This one adds more. With ``stock``, the libraries that KiCad itself ships
+    stay outside.
     """
 
     def __init__(
@@ -94,6 +113,7 @@ class FootprintSeal:
         plan: OperationPlan,
         setup: KicadSetup,
         stock: StockLibraries | None,
+        lost: Mapping[str, str],
     ) -> None:
         self.sheets = sheets
         self.plan = plan
@@ -105,11 +125,15 @@ class FootprintSeal:
             used = _used_footprints(sheets, self.board)
         except SExprError as error:
             raise WorkflowError(f"cannot read {self.board_file.name}: {error}") from error
-        self.wanted = by_library(name for name in used if library_of(name))
+        self.lost = dict(lost)
+        reasons = {name: _unreadable(name) for name in used} | self.lost
         parts = parts_by_field(sheets, "footprint")
-        self.unreadable = {
-            name: parts.get(name, []) for name in sorted(used) if not library_of(name)
+        self.left = {
+            name: LeftFootprint(tuple(sorted(parts.get(name, []), key=number_order)), reason)
+            for name, reason in sorted(reasons.items())
+            if reason
         }
+        self.wanted = by_library(name for name in used if name not in self.left)
         self.tables = SourceTables(FOOTPRINTS, setup, plan)
         self.copies = FootprintCopies(self.board)
         boards = [self.board] if self.board is not None else []
@@ -141,6 +165,8 @@ class FootprintSeal:
                     raise WorkflowError(f"{used.nickname}: {error}") from error
             if file is None:
                 lost = self._from_board(name, [used.nickname], f"looked in {used.path}")
+                if lost is None:
+                    continue
                 text = self._with_portable_models(lost, used.path, used.nickname, stays=True)
                 place = used.path / f"{name}.kicad_mod"
                 self.plan.write(place, text, f"add what {used.nickname} lacks")
@@ -177,7 +203,10 @@ class FootprintSeal:
         different: list[str] = []
         changed = any(self.sources.renamed.get(name) == group.nickname for name in group.sources)
         for name in names:
-            text, lost, drifted = self._choose(group, name)
+            choice = self._choose(group, name)
+            if choice is None:
+                continue
+            text, lost, drifted = choice
             self._texts[f"{group.nickname}:{name}"] = text
             recovered += lost
             different += drifted
@@ -213,13 +242,14 @@ class FootprintSeal:
             replaced=tuple(replaced),
         )
 
-    def _choose(self, group: SealGroup, name: str) -> tuple[str, list[str], list[str]]:
+    def _choose(self, group: SealGroup, name: str) -> tuple[str, list[str], list[str]] | None:
         """One footprint's sealed text, taken from the library that was asked for it.
 
         The group's other sources only fill gaps, and the board's own copy the last one. Then
         the second result has the footprint's IDs. The third has them if the board has other
         pads or holes than KiCad's version, so that the board's was taken. Two libraries that are
-        both asked for one name have to agree on it, once their model paths are comparable.
+        both asked for one name have to agree on it, once their model paths are comparable. There
+        is no result if the footprint is lost.
         """
         texts: dict[str, str] = {}
         without: list[str] = []
@@ -245,6 +275,8 @@ class FootprintSeal:
                 without.append(member.nickname)
         if without:
             lost = self._from_board(name, without, group.whereabouts)
+            if lost is None:
+                return None
             text = self._with_portable_models(lost, self.tables.project_dir, group.nickname)
             texts |= dict.fromkeys(without, text)
         if len({text.replace("\r\n", "\n") for text in texts.values()}) > 1:
@@ -298,30 +330,21 @@ class FootprintSeal:
         path = self.models.kept_path if stays else self.models.portable_path
         return rewrite_model_paths(text, lambda model: path(model, beside=beside, group=group))
 
-    def _from_board(self, name: str, libraries: Collection[str], whereabouts: str) -> str:
+    def _from_board(self, name: str, libraries: Collection[str], whereabouts: str) -> str | None:
         """The board's own copy of a footprint that no library here has.
 
         ``libraries`` are those that the project takes it from, and ``whereabouts`` says where
-        kt looked for them.
+        kt looked for them. Without a copy that would do, the footprint is lost.
         """
         footprints = [f"{library}:{name}" for library in libraries]
-        place = ", ".join(libraries)
+        reason = f"{whereabouts}; the board has no copy of it either"
         try:
             text = self.copies.library_part(name, footprints)
         except RecoveryError as error:
-            raise WorkflowError(
-                f"{place}: cannot seal the footprint {name}. No library here has it, and {error}"
-            ) from error
-        if text is not None:
-            return text
-        used = parts_by_field(self.sheets, "footprint")
-        parts = [part for footprint in footprints for part in used.get(footprint, [])]
-        named = shortened(sorted(parts, key=number_order)) if parts else "its parts"
-        raise WorkflowError(
-            f"{place}: cannot seal missing footprint {name}; {whereabouts}; the board has no copy "
-            f"of it either. If you can't get it back, give {named} another footprint or none in "
-            "KiCad, and seal again"
-        )
+            text, reason = None, f"no library here has it, and {error}"
+        if text is None:
+            self.lost |= dict.fromkeys(footprints, reason)
+        return text
 
     def name_after(self, footprint: str) -> str:
         """What a footprint is called after the seal.
@@ -356,7 +379,7 @@ class FootprintSeal:
     def repointed_sheets(self, sheets: Mapping[Path, str]) -> dict[Path, str]:
         """These sheets with the new names of the footprint libraries."""
         return {
-            sheet: repoint_schematic_footprints(text, self.sources.renamed)
+            sheet: repoint_schematic_footprints(text, self.sources.renamed, self.left)
             for sheet, text in sheets.items()
         }
 
@@ -370,8 +393,10 @@ class FootprintSeal:
         folders |= {used.nickname: used.path for used in self.sources.owned if used.path}
 
         def portable_path(footprint: str, model: str) -> str:
-            library, part = library_of(footprint), footprint.partition(":")[2]
+            library, _colon, part = footprint.partition(":")
+            library = "" if _unreadable(footprint) else library
             name = self.sources.renamed.get(library, library)
+            name = library if footprint in self.left else name
             beside = folders.get(library, self.tables.project_dir)
             if self.models.is_lost(model, beside):
                 found = self._found_again(f"{name}:{part}", model)
@@ -381,7 +406,7 @@ class FootprintSeal:
             path = self.models.portable_path if copied else self.models.kept_path
             return path(model, beside=beside, group=name or "Board")
 
-        text = rewrite_board_assets(self.board, self.sources.renamed, portable_path)
+        text = rewrite_board_assets(self.board, self.sources.renamed, portable_path, self.left)
         self.plan.write(self.board_file, text, "use the copied footprints and 3D models")
 
     def _found_again(self, footprint: str, lost: str) -> str | None:
@@ -416,12 +441,13 @@ class FootprintSeal:
         used = [
             f"{library}:{name}" for library in self.wanted for name in sorted(self.wanted[library])
         ]
+        used += self.left
         file = self.project_file
         try:
-            check_component_classes(component_class_rules(file), renamed, used, earlier)
+            check_component_classes(component_class_rules(file), renamed, used, earlier, self.left)
             if rules.is_file():
                 file = rules
-                text = repoint_rules(self.plan.read_text(rules), renamed, used, earlier)
+                text = repoint_rules(self.plan.read_text(rules), renamed, used, earlier, self.left)
                 self.plan.write(rules, text, "use the copied footprints in the design rules")
         except RuleError as error:
             raise WorkflowError(f"{file.name}: {error}") from error
