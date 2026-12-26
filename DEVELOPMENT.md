@@ -385,6 +385,8 @@ else may write, delete or back up a file.
   order that lets the next `kt seal` finish the work: libraries, models and design rules, then
   tables, then sheets and board, then removals.
 - Links are never followed below a folder that the plan may change.
+- `seal` looks each path of a 3D model up only once (`Origin.places`). On a Mac, `/home` belongs to the
+  automounter, and one look at a path from Linux takes milliseconds.
 
 ## What `audit` compares
 

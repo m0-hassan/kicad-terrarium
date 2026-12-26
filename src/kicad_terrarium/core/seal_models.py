@@ -6,7 +6,7 @@ import hashlib
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from kicad_terrarium.core.footprints import is_embedded_model_path, is_stock_model_path
@@ -45,12 +45,18 @@ class Origin:
 
     setup: KicadSetup
     in_project: bool = True
+    _known: dict[tuple[str, Path], list[Path]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     def places(self, written: str, beside: Path) -> list[Path]:
         """Where KiCad looks for a 3D model, the project folder before the footprint's library."""
-        folders = (self.setup.project_dir, beside) if self.in_project else (beside,)
-        path = self.setup.with_variable(written.replace("\\", "/"))
-        return list(dict.fromkeys(self.setup.expand(path, folder).resolve() for folder in folders))
+        if (written, beside) not in self._known:
+            folders = (self.setup.project_dir, beside) if self.in_project else (beside,)
+            path = self.setup.with_variable(written.replace("\\", "/"))
+            found = (self.setup.expand(path, folder).resolve() for folder in folders)
+            self._known[written, beside] = list(dict.fromkeys(found))
+        return self._known[written, beside]
 
 
 class ModelCopies(ABC):
