@@ -135,8 +135,9 @@ This includes a footprint that you changed on the board, such as a display with 
 that the next update from KiCad's library can't move them back.
 
 KiCad [can collect parts too](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#what-kicad-can-do-itself),
-in several steps and in two editors, and its symbol export can end without saving anything and
-without telling you. `kt seal` is one command, and says at the end whether something is missing.
+in several steps and in two editors. Somebody has to click through them, because KiCad's command
+line can't do it, and the symbol export can end without saving anything and without telling you.
+`kt seal` is one command, for you or your agent. It says at the end whether something is missing.
 
 KiCad's own parts stay outside, because everyone who has KiCad has them. But a later KiCad version
 can change or drop them. For an archive, or a product that has to last for years, `kt seal --level
