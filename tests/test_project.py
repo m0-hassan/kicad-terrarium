@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -167,6 +168,48 @@ def test_other_projects_in_the_folder_are_found_by_their_own_root(workspace):
     (workspace.project / "leftover.kicad_pro").write_text("{}")
     assert projects_sharing_folder(workspace.project / "board.kicad_pro") == [other]
     assert projects_sharing_folder(workspace.project / "gone.kicad_pro")[-1] == other
+
+
+def test_a_project_goes_by_the_sheet_that_only_it_opens(workspace):
+    lamps = workspace.sheet(path=workspace.project / "lamps.kicad_sch")
+    other = lamps.with_suffix(".kicad_pro")
+    names = ["board.kicad_sch", "lamps.kicad_sch"]
+    listed = [{"filename": name} for name in names]
+    other.write_text(json.dumps({"schematic": {"top_level_sheets": listed}}))
+    assert find_root(other) == lamps
+    assert [sheet.name for sheet in project_schematics(lamps)] == names
+    assert project_schematics(find_root(workspace.project / "board.kicad_pro")) == [workspace.root]
+
+    other.write_text(json.dumps({"schematic": {"top_level_sheets": listed[:1]}}))
+    with pytest.raises(ProjectError, match="the same sheet as board.kicad_pro.*name board.kicad_"):
+        find_root(other)
+
+
+@pytest.mark.parametrize(
+    ("names", "missing"),
+    [
+        (("board.kicad_sch", "gone.kicad_sch"), ["gone.kicad_sch"]),
+        (("two.kicad_sch", "gone.kicad_sch"), []),
+        (("gone.kicad_sch", "lost.kicad_sch"), []),
+    ],
+)
+def test_the_sheet_named_after_the_project_only_replaces_a_missing_one_once(
+    workspace, names, missing
+):
+    workspace.sheet(path=workspace.project / "two.kicad_sch")
+    workspace.list_sheets(*names)
+    tree = read_sheet_tree(workspace.root)
+    assert workspace.root in tree.sheets
+    assert [problem.message.split(": ")[1].split(" ")[0] for problem in tree.problems] == missing
+
+
+def test_what_macos_leaves_beside_a_file_is_no_project(workspace):
+    for name in ("board.kicad_pro", "board.kicad_sch"):
+        (workspace.project / f"._{name}").write_bytes(b"\x00\x05\x16\x07\xff")
+    project_file = workspace.project / "board.kicad_pro"
+    assert find_root(workspace.project) == workspace.root
+    assert projects_sharing_folder(project_file) == []
+    assert project_file_of(workspace.root) == project_file
 
 
 def test_a_listed_name_in_other_letter_case_is_only_a_note(workspace):

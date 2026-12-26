@@ -187,9 +187,12 @@ def printed_places(text: str) -> frozenset[float]:
 
 
 def is_reversible(text: str) -> bool:
-    """Whether a footprint has the same pads on both sides, for a part on either of them."""
+    """Whether a footprint has the same pads on both sides, for a part on either of them.
+
+    A single one says nothing, because the thermal pad of a chip often has copper on the back.
+    """
     front, back = _on_each_side(text)
-    return not {pad.name for pad in front}.isdisjoint(pad.name for pad in back)
+    return len({pad.name for pad in front} & {pad.name for pad in back}) > 1
 
 
 def read_pads(text: str) -> list[Pad]:

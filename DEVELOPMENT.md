@@ -184,9 +184,18 @@ could change another project.
 
 **Several top-level sheets.** Since KiCad 10 a project can open several, listed in its `.kicad_pro`
 with a name and an identifier each. `read_sheet_tree` always follows all of them, whichever one it
-gets. `kicad-cli` takes only one. So for the netlist kt writes one more sheet above them into its
-temporary copy, as KiCad has it in memory, and puts its identifier before the paths of all parts.
-The nets then have the same names as on the board, with the sheet's name from the project file.
+gets. KiCad opens the sheet named after the project in place of one that is gone. Otherwise a listed
+sheet that is gone is an error: without its parts, `seal` would throw their copies away. `kicad-cli`
+takes only one. So for the netlist kt writes one more sheet above them into its temporary copy, as
+KiCad has it in memory, and puts its identifier before the paths of all parts. The nets then have
+the same names as on the board, with the sheet's name from the project file.
+
+**Projects that share a folder** share the library tables and kt's copies, so `seal` reads what the
+others use (`core.neighbours`) and stops while KiCad has one of them open. Two projects can even
+open the same sheet. A sheet belongs to the project that is named after it, or else to the first
+that opens it, and `root_sheet_of` looks for one that only this project opens. If there is none, kt
+names the other project and stops. macOS leaves `._board.kicad_pro` beside a file on some disks;
+`project_files` leaves those out.
 
 **Windows.** A project that kt seals on Windows has the same bytes as on a Mac.
 
@@ -229,7 +238,10 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
 - Design rules that name a library follow it. If a pattern would then cover other footprints, the
   plan fails, because the board would pass a check that its designer wanted to fail. Component
   classes can name footprints too, but they are in the project file, which kt never writes. There
-  the plan fails as well.
+  the plan fails as well. A footprint that had no library until now is only known by its name in such
+  a rule (`NewNames` in `core/repoint.py`).
+- What is only on the board, without a library, gets one called `Board`. If one of the user's
+  libraries has that name already, it is `Board_2`, so the wrong footprint never comes along.
 - In a rule, a net or a group can have the same text as a library. So only the places change where
   KiCad compares with a footprint's name: the property `Library_Link`, `memberOfFootprint`, and the
   functions for courtyards if their text has a colon (`pcbexpr_functions.cpp`).
@@ -479,7 +491,9 @@ as wrong: on hundreds of public projects, most answers were harmless.
   script or a small AI model that forgets that KiCad's y axis points down. Some of KiCad's own count
   clockwise without saying so, so kt looks first at KiCad's footprint of the same name. A footprint
   with the same pads on both sides has no right way round. Much larger pads are left out: the tabs of
-  a plug say nothing about its numbers.
+  a plug say nothing about its numbers. Modules with holes are left out as well, because their makers
+  count as they like. One numbered pad may have holes, and copper on the back: that is how a thermal
+  pad looks.
 
 ### KiCad's own symbol for the same part
 
@@ -522,10 +536,10 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | Rule | What it leaves out |
 |---|---|
 | `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply |
-| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count |
-| `reversed-part` | diodes that work both ways, and two back to back, which limit a signal; LEDs count by their symbol, because many diodes share their footprints |
+| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip with an input for its selection: the one that selects others reads from MISO |
+| `reversed-part` | diodes that work both ways, and two back to back on a net called VIN, which limit a signal there; LEDs count by their symbol, because many diodes share their footprints |
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
-| `plug-order` | plugs that aren't named Qwiic or STEMMA QT: if only the shape is the same, it is a question |
+| `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same and not the name, it is a question |
 | `lost-ground` | fewer than three capacitors, and those of which one goes to ground or to the case |
 | `usb-c-resistors` | plugs, sockets without VBUS, and chips that have the resistors inside |
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed |

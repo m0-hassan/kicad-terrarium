@@ -92,11 +92,28 @@ def test_the_pins_with_one_mistake_are_named_together():
     ],
 )
 def test_two_lines_that_are_swapped(first, second, is_wrong):
-    chip = _part("U1", f"1 {first}", f"2 {second}", "3 VCC +5V")
+    chip = _part("U1", f"1 {first}", f"2 {second}", "3 VCC +5V", "4 ~{CS} SELECT input")
     nets = first.split(" ")[1], second.split(" ")[1]
     host = _part("U2", f"1 PA0 {nets[0]}", f"2 PA1 {nets[1]}", "3 PA2 X")
     assert _codes(chip, host) == ["swapped-lines"] * is_wrong
     assert _codes(chip) == []
+
+
+@pytest.mark.parametrize(
+    ("select", "names", "is_wrong"),
+    [
+        ("CS OUT input", "SDI SDO", True),
+        ("CS OUT output", "SDI SDO", False),
+        ("INT OUT output", "SDI SDO", False),
+        ("CS OUT output", "MOSI MISO", True),
+    ],
+)
+def test_the_chip_that_selects_others_reads_from_miso(select, names, is_wrong):
+    """SDI only means "my input". Which line that is depends on who selects whom."""
+    into, out = names.split(" ")
+    chip = _part("U1", f"1 {into} SPI_MISO", f"2 {out} SPI_MOSI", f"3 {select}")
+    other = _part("U2", "1 DOUT SPI_MISO", "2 DIN SPI_MOSI", "3 IO OUT")
+    assert _codes(chip, other) == ["swapped-lines"] * is_wrong
 
 
 QWIIC = "Conn_01x04 Qwiic", "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal"
@@ -117,6 +134,8 @@ QWIIC = "Conn_01x04 Qwiic", "Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm
         ("TX RX +3V3 GND", "Serial", QWIIC[1], []),
         ("SCL SDA +3V3 GND", "Sensor", "Connector_JST:JST_PH_B4B-PH-K_1x04", []),
         ("SCL SDA +3V3 GND", "Sensor", "Qwiic:JST_PH_B4B-PH-K_1x04", []),
+        ("SCL SDA +3V3 GND", "BME280 STEMMA QT", "Modules:Adafruit_BME280", []),
+        ("SCL SDA +3V3 GND", "STEMMA QT", "Mine:JST_SH_4", ["error"]),
     ],
 )
 def test_the_order_of_a_plug_for_qwiic_cables(nets, value, footprint, levels):
@@ -189,6 +208,12 @@ def test_two_diodes_back_to_back_only_limit_a_signal():
     assert _codes(first, back) == []
     assert _codes(first, same) == ["reversed-part"] * 2
     assert _codes(first, other) == ["reversed-part"]
+
+
+def test_a_second_diode_doesnt_hide_one_that_shorts_the_supply():
+    reverse = _diode("+5V", "GND", "SS34")
+    clamp = _part("D2", "1 K +5V", "2 A GND", value="SS34", symbol="Device:D")
+    assert _codes(reverse, clamp) == ["reversed-part"]
 
 
 def test_the_resistor_of_an_led_doesnt_hide_its_direction():

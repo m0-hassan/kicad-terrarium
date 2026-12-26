@@ -432,9 +432,15 @@ class Matcher:
             )
 
     def _mirrored(self, pair: Pair, module: str) -> Iterator[Problem]:
-        """A footprint for soldering on the surface. A module on pins counts as its maker likes."""
+        """A footprint for soldering on the surface. A module on pins counts as its maker likes.
+
+        One numbered contact may have holes, because the thermal pad of a chip often has some.
+        """
         pads = read_pads(module)
-        if any(pad.hole for pad in pads) or not runs_clockwise(pads) or is_reversible(module):
+        flat = [pad for pad in pads if not pad.hole]
+        drilled = {pad.name for pad in pads if pad.hole and pad.name}
+        is_flat = not drilled or (len(drilled) == 1 and min(drilled).isdecimal())
+        if not is_flat or not runs_clockwise(flat) or is_reversible(module):
             return
         footprint = read_footprint(module)
         words = [footprint.value_of(head) or "" for head in ("descr", "tags")]

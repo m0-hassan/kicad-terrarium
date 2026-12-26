@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 
 from kicad_terrarium.core.definitions import footprint_field, footprint_name
@@ -126,81 +127,84 @@ def _covers(pattern: str, footprint: str) -> bool:
     return fnmatchcase(footprint.casefold(), pattern.casefold().replace("[", "[[]"))
 
 
-def _changed_cover(
-    written: str,
-    new: str,
-    mapping: Mapping[str, str],
-    used: Iterable[str],
-    earlier: Mapping[str, str],
-    staying: Collection[str],
-) -> str | None:
-    """How a pattern would treat a used footprint once libraries have their new names.
+@dataclass(frozen=True)
+class NewNames:
+    """How the footprints of a project are called before and after a seal.
 
-    It may still mean a footprint by the name that its library had before an earlier seal. Those
-    that are ``staying`` keep their name.
+    ``libraries`` has the new name of each library. ``used`` are the footprints under their old
+    names. ``earlier`` are the new names that libraries got when the project was sealed before. A
+    rule that somebody added since then can still have an old name, and means the library that
+    had it. Those that are ``staying`` keep their name. The ``unnamed`` ones had no library on the
+    board until now, and rules only know them by their name alone.
     """
-    former = {new: old for old, new in earlier.items()}
-    for footprint in used:
-        library, _separator, name = footprint.partition(":")
-        before = f"{former.get(library, library)}:{name}"
-        after = f"{mapping.get(library, library)}:{name}"
-        after = footprint if footprint in staying else after
-        covered = _covers(written, before) or _covers(written, footprint)
+
+    libraries: Mapping[str, str]
+    used: Collection[str]
+    earlier: Mapping[str, str] = field(default_factory=dict)
+    staying: Collection[str] = ()
+    unnamed: Collection[str] = ()
+
+    def before_and_after(self) -> Iterator[tuple[set[str], str, str]]:
+        """For each footprint every old name that a rule can have for it, the main one, the new."""
+        former = {new: old for old, new in self.earlier.items()}
+        for footprint in self.used:
+            library, _separator, name = footprint.partition(":")
+            after = f"{self.libraries.get(library, library)}:{name}"
+            before = name if footprint in self.unnamed else f"{former.get(library, library)}:{name}"
+            known = {before} if footprint in self.unnamed else {before, footprint}
+            yield known, before, footprint if footprint in self.staying else after
+
+    def full_name(self, name: str) -> str | None:
+        """The new name of a footprint that had no library."""
+        for footprint in self.unnamed:
+            library, _separator, alone = footprint.partition(":")
+            if alone.casefold() == name.casefold():
+                return f"{self.libraries.get(library, library)}:{alone}"
+        return None
+
+
+def _changed_cover(written: str, new: str, names: NewNames) -> str | None:
+    """How a pattern would treat a used footprint once libraries have their new names."""
+    for known, before, after in names.before_and_after():
+        covered = any(_covers(written, name) for name in known)
         if covered != _covers(new, after):
             verb = "no longer" if covered else "suddenly"
             return f"'{written}' would {verb} cover {before} under its new name {after}"
     return None
 
 
-def check_component_classes(
-    rules: Iterable[tuple[str, str]],
-    mapping: Mapping[str, str],
-    used: Iterable[str],
-    earlier: Mapping[str, str],
-    staying: Collection[str] = (),
-) -> None:
+def check_component_classes(rules: Iterable[tuple[str, str]], names: NewNames) -> None:
     """Refuse new library names that would take parts out of a component class, or add some.
 
-    The conditions are in the project file, which kt never writes. ``earlier`` is explained
-    in ``repoint_rules``.
+    The conditions are in the project file, which kt never writes.
     """
-    used = list(used)
     for name, rule in rules:
         for named in filter(None, map(_named_library, _LIBRARY_TEXT.finditer(rule))):
             written = named[1]
-            if written.partition(":")[0] in mapping.values():
+            if written.partition(":")[0] in names.libraries.values():
                 continue
-            if problem := _changed_cover(written, written, mapping, used, earlier, staying):
+            if problem := _changed_cover(written, written, names):
                 raise RuleError(
                     f"the component class {name}: {problem}; write the new name in Board Setup > "
                     "Component Classes, or * instead of the library, and seal again"
                 )
 
 
-def repoint_rules(
-    text: str,
-    mapping: Mapping[str, str],
-    used: Iterable[str],
-    earlier: Mapping[str, str],
-    staying: Collection[str] = (),
-) -> str:
+def repoint_rules(text: str, names: NewNames) -> str:
     """Let custom design rules that name a footprint's library follow it to its new nickname.
 
-    ``used`` are the footprints of the project under their old names. A pattern that would
-    stop covering one of them, or start to, is refused, because the board would then pass a
-    check that its designer wanted to fail. A rule that has the new nickname already is what
-    a seal that was cut off has left, and one that names a footprint in ``staying`` is right.
-
-    ``earlier`` are the new names that libraries got when the project was sealed before. A
-    rule that somebody added since then can still have an old name, and means the library that
-    had it. If the project uses the original again as well, no single name covers both.
+    A pattern that would stop covering one of the project's footprints, or start to, is refused,
+    because the board would then pass a check that its designer wanted to fail. A rule that has
+    the new nickname already is what a seal that was cut off has left, and one that names a
+    footprint that stays is right. If a sealed project uses the original library again as well, no
+    single name covers both.
 
     Quotes only belong together inside one word of the file. An apostrophe in a rule's name
     doesn't open one, and comments are left alone.
     """
-    used = list(used)
-    kept = {footprint.partition(":")[0] for footprint in used} - mapping.keys()
-    names = {old: new for old, new in earlier.items() if old not in kept} | dict(mapping)
+    kept = {footprint.partition(":")[0] for footprint in names.used} - names.libraries.keys()
+    renamed = {old: new for old, new in names.earlier.items() if old not in kept}
+    renamed |= names.libraries
 
     def follow(match: re.Match[str]) -> str:
         named = _named_library(match)
@@ -208,10 +212,11 @@ def repoint_rules(
             return match[0]
         group, written = named
         library, separator, name = written.partition(":")
-        if library in mapping.values() or written in staying:
+        if library in names.libraries.values() or written in names.staying:
             return match[0]
-        new = f"{names[library]}:{name}" if separator and library in names else written
-        if problem := _changed_cover(written, new, mapping, used, earlier, staying):
+        new = f"{renamed[library]}:{name}" if separator and library in renamed else written
+        new = new if separator else names.full_name(written) or written
+        if problem := _changed_cover(written, new, names):
             raise RuleError(
                 f"the rule for {problem}; write the library's full name in the rule, or * for "
                 "any library"

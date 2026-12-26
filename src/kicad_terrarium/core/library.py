@@ -22,6 +22,7 @@ from kicad_terrarium.core.project import (
     locate_root,
     own_entries,
     placed_ids,
+    project_files,
     read_sheet_tree,
 )
 from kicad_terrarium.core.resolve import resolve_library_details
@@ -76,7 +77,7 @@ def _project_folder(source: Path) -> Path | None:
     """The project that a path stands for, or None for a plain library or vault."""
     if source.is_file() and source.suffix in {".kicad_sch", ".kicad_pro"}:
         return source.parent
-    return source if source.is_dir() and any(source.glob("*.kicad_pro")) else None
+    return source if source.is_dir() and project_files(source) else None
 
 
 def symbol_files(folder: Path) -> tuple[Path, ...]:

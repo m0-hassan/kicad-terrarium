@@ -322,11 +322,15 @@ class SymbolSeal:
         """A copied symbol that asks for its footprint by the name that this has after the seal.
 
         ``held`` is the project's own copy. If it only names another library for the footprint,
-        it stays as it is, as long as the project has a copy of that footprint.
+        it stays as it is, as long as this project or another one in the folder has a copy of that
+        footprint.
         """
         if held is not None and same_part(held, found):
             asked = own_footprint(held)
-            if asked.startswith(TERRARIUM_LIBRARY_PREFIX) and self.name_after(asked) == asked:
+            library, _colon, name = asked.partition(":")
+            is_shared = name in self.neighbours.footprints.get(library, ())
+            is_here = is_shared or self.name_after(asked) == asked
+            if library.startswith(TERRARIUM_LIBRARY_PREFIX) and is_here:
                 return held
         asked = own_footprint(found)
         return asking_for(found, self.name_after(asked)) if asked else found

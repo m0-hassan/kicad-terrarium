@@ -39,7 +39,7 @@ from kicad_terrarium.core.library import LibrarySource
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.model_files import StockModel
 from kicad_terrarium.core.portable import are_twins, existing_spelling
-from kicad_terrarium.core.project import read_sheet_tree, root_sheet_of
+from kicad_terrarium.core.project import project_files, read_sheet_tree, root_sheet_of
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.seal_models import ModelCopies, Origin, SealedModels
 from kicad_terrarium.core.sexpr import Node, SExprError, apply_replacements
@@ -108,7 +108,7 @@ def _first_name(library: str) -> str:
 def _project_around(folder: Path) -> Path | None:
     """The project file in this folder, or in the nearest one above that has one."""
     for place in (folder, *folder.parents):
-        for project_file in sorted(place.glob("*.kicad_pro")):
+        for project_file in project_files(place):
             return project_file
     return None
 

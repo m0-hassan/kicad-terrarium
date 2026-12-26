@@ -41,11 +41,16 @@ _LINES = (
     ("DP", "DM"),
     ("CANH", "CANL"),
 )
-_TO_THE_CHIP = re.compile(r"MOSI|COPI|S?DI|SI|S?DIN", re.IGNORECASE)
-_FROM_THE_CHIP = re.compile(r"MISO|CIPO|S?DO|SO|S?DOUT", re.IGNORECASE)
+_TO_THE_CHIP = re.compile(r"MOSI|COPI", re.IGNORECASE)
+_FROM_THE_CHIP = re.compile(r"MISO|CIPO", re.IGNORECASE)
+_INTO_IT = re.compile(r"S?DI|SI|S?DIN", re.IGNORECASE)
+_OUT_OF_IT = re.compile(r"S?DO|SO|S?DOUT", re.IGNORECASE)
+_CHOSEN = re.compile(r"N?S?CS[NB]?|N?SS|N?CE|S?CSN|CSB", re.IGNORECASE)
 _SPI_LINE = re.compile(r"(MOSI|COPI)|MISO|CIPO", re.IGNORECASE)
 _QWIIC = re.compile(r"QWIIC|STEMMA[ _-]?QT", re.IGNORECASE)
 _LIKE_QWIIC = re.compile(r"[SB]M04B-SRSS|AFC10-S04", re.IGNORECASE)
+_SMALL_PLUG = re.compile(r"JST|QWIIC", re.IGNORECASE)
+_MAYBE_AN_INPUT = re.compile(r"V_?IN", re.IGNORECASE)
 _MOST_CONTACTS = 6
 _ANODE, _CATHODE = {"A", "ANODE"}, {"K", "C", "CATHODE"}
 _LED = re.compile(r"(?<![A-Z])LED(?![A-Z])", re.IGNORECASE)
@@ -198,24 +203,42 @@ class _Connections:
         )
 
     def _spi(self, part: NetPart) -> Iterator[Problem]:
-        """The two data lines of SPI. Unlike those of a UART, they never cross."""
+        """The two data lines of SPI. Unlike those of a UART, they never cross.
+
+        A pin called SDI is an input. On a chip that somebody else selects, it belongs on MOSI, but
+        on the one that selects the others, it belongs on MISO.
+        """
+        is_selected = any(
+            pin.kind == "input" and _CHOSEN.fullmatch(_first_name(pin)) for pin in part.pins
+        )
         into, out = (
             [
                 pin
                 for pin in part.pins
-                if names.fullmatch(_first_name(pin)) and _spi_lines(pin.net) == {line}
+                if _spi_lines(pin.net) == {line}
+                and (
+                    names.fullmatch(_first_name(pin))
+                    or (is_selected and others.fullmatch(_first_name(pin)))
+                )
             ]
-            for names, line in ((_TO_THE_CHIP, "from"), (_FROM_THE_CHIP, "to"))
+            for names, others, line in (
+                (_TO_THE_CHIP, _INTO_IT, "from"),
+                (_FROM_THE_CHIP, _OUT_OF_IT, "to"),
+            )
         )
         if all(any(self._others(pin.net, part) for pin in pins) for pins in (into, out)):
             yield "error", "swapped-lines", self._pins_on([*into, *out])
 
     def _qwiic(self, part: NetPart) -> Iterator[Problem]:
-        """The order that the cables of SparkFun and Adafruit have for I2C and its power."""
-        text = f"{part.symbol} {part.value} {part.footprint.partition(':')[2]}"
+        """The order that the cables of SparkFun and Adafruit have for I2C and its power.
+
+        A whole module can have the same name, but it stands on a pin header.
+        """
+        place = part.footprint.partition(":")[2]
+        text = f"{part.symbol} {part.value} {place}"
         nets = {pin.number: pin.net for pin in part.pins}
         four = [nets.get(number, "") for number in "1234"]
-        is_one = _QWIIC.search(text) is not None
+        is_one = _QWIIC.search(text) is not None and _SMALL_PLUG.search(place) is not None
         if not (is_one or _LIKE_QWIIC.search(text)) or "" in four or len(nets) > _MOST_CONTACTS:
             return
         places = [
@@ -287,8 +310,10 @@ class _Connections:
                     "its anode leads to ground and its cathode to the supply, so it can't light",
                 )
         elif _is_supply(anode) and _is_ground(cathode):
-            is_double = works_both_ways(part.value) or works_both_ways(part.symbol)
-            if not is_double and not self._has_twin_the_other_way(part, anode, cathode):
+            is_fine = works_both_ways(part.value) or works_both_ways(part.symbol)
+            if _MAYBE_AN_INPUT.match(_short(anode)):
+                is_fine = is_fine or self._has_twin_the_other_way(part, anode, cathode)
+            if not is_fine:
                 yield (
                     "error",
                     "reversed-part",
@@ -297,7 +322,10 @@ class _Connections:
                 )
 
     def _has_twin_the_other_way(self, part: NetPart, anode: str, cathode: str) -> bool:
-        """Whether another diode of the same kind goes back. Two like that limit a signal."""
+        """Whether another diode of the same kind goes back. Two like that limit a signal.
+
+        That only makes sense on an input, which can be called VIN like a supply.
+        """
         for reference in self._others(anode, part) & self._others(cathode, part):
             twin = self.netlist.parts[reference]
             ends = {pin.name.upper(): pin.net for pin in twin.pins}

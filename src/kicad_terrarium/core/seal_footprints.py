@@ -24,6 +24,8 @@ from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.model_files import model_name
 from kicad_terrarium.core.models import by_library
 from kicad_terrarium.core.naming import (
+    OF_THE_BOARD,
+    free_name,
     full_names,
     loose_footprints,
     name_alone,
@@ -35,7 +37,12 @@ from kicad_terrarium.core.neighbours import Neighbours
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
-from kicad_terrarium.core.repoint import RuleError, check_component_classes, repoint_rules
+from kicad_terrarium.core.repoint import (
+    NewNames,
+    RuleError,
+    check_component_classes,
+    repoint_rules,
+)
 from kicad_terrarium.core.seal_models import Origin, SealedModels
 from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
@@ -130,9 +137,11 @@ class FootprintSeal:
         self._loose = loose_footprints(setup.project_dir)
         folders = {name: library.path for name, library in self.tables.visible.libraries.items()}
         try:
-            self.named = full_names(sheets, self.board, folders, self._loose, keep=self.lost)
+            own = free_name(OF_THE_BOARD, folders)
+            self.named = full_names(sheets, self.board, folders, self._loose, self.lost, own)
+            self._unnamed = {full for full in self.named.values() if full.startswith(f"{own}:")}
             if self.board is not None:
-                self.board = name_on_board(self.board, self.named)
+                self.board = name_on_board(self.board, self.named, own)
             self.sheets = {sheet: name_in_sheet(text, self.named) for sheet, text in sheets.items()}
             used = _used_footprints(self.sheets, self.board)
         except SExprError as error:
@@ -485,10 +494,11 @@ class FootprintSeal:
         used += self.left
         file = self.project_file
         try:
-            check_component_classes(component_class_rules(file), renamed, used, earlier, self.left)
+            names = NewNames(renamed, used, earlier, self.left, self._unnamed)
+            check_component_classes(component_class_rules(file), names)
             if rules.is_file():
                 file = rules
-                text = repoint_rules(self.plan.read_text(rules), renamed, used, earlier, self.left)
+                text = repoint_rules(self.plan.read_text(rules), names)
                 self.plan.write(rules, text, "use the copied footprints in the design rules")
         except RuleError as error:
             raise WorkflowError(f"{file.name}: {error}") from error

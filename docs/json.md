@@ -27,11 +27,12 @@ project are relative to it.
   used, or null), `counts`, `undrawn_models` (3D models that KiCad's own parts name, although KiCad
   doesn't have them, so they are missing for everybody), `problems`.
 - **`audit`**: `project`, `placed_parts`, `datasheet_parts` (how many of them were compared with a
-  [datasheet file](datasheets.md)), `problems`, `questions`, `updates`, and `unchecked_connections`:
-  why the connections weren't checked, or null if they were. `questions` are what kt can't decide
-  without the datasheet. `updates` are parts that are right as they are, but that an update from the
-  library would change. Both lists have the same fields as `problems`, with the `level` `question` or
-  `note`, and don't count as problems.
+  [datasheet file](datasheets.md)), `problems`, `questions`, `updates`, `without_footprint` (parts
+  that still need one, while the board is empty), and `unchecked_connections`: why the connections
+  weren't checked, or null if they were. `questions` are what kt can't decide without the datasheet.
+  `updates` are parts that are right as they are, but that an update from the library would change.
+  Both lists have the same fields as `problems`, with the `level` `question` or `note`, and don't
+  count as problems.
 - **`circuit`**: `project`, `remarks` (sentences on why this may not be the whole circuit), `parts`,
   `board_differences` (a list of sentences, or null if no part is on a board yet), `rule_check` (what
   KiCad's ERC found, with `code`, `level`, `message` and `places`), and `texts` on the sheets. A part

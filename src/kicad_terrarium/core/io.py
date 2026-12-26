@@ -338,6 +338,10 @@ class OperationPlan:
         self.inputs: dict[Path, str | None] = {}
         self.listings: dict[tuple[Path, str], tuple[str, ...]] = {}
 
+    def protect(self, *files: Path) -> None:
+        """Change nothing while KiCad has one of these files open."""
+        self.protected_projects += tuple(path.resolve() for path in files)
+
     def expect(self, inputs: Mapping[Path, str | None]) -> None:
         """Depend on files that were read elsewhere, given their digests."""
         for path, digest in inputs.items():

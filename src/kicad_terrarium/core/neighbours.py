@@ -49,7 +49,9 @@ def read_neighbours(project_file: Path, plan: OperationPlan) -> Neighbours:
         board = other.with_suffix(".kicad_pcb")
         try:
             root = root_sheet_of(other)
-            for sheet in project_schematics(root) if root.is_file() else ():
+            sheets = project_schematics(root, project_file=other) if root.is_file() else []
+            plan.protect(other, *sheets)
+            for sheet in sheets:
                 text = plan.read_text(sheet)
                 symbols += find_lib_ids(text)
                 footprints += [word.text for word in footprint_words(text)]

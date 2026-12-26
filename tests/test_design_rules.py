@@ -125,6 +125,38 @@ def test_a_component_class_never_loses_its_parts_silently(workspace, kind, condi
         _refused(workspace, "the component class HOT: 'Parts:Pad' would")
 
 
+def _without_a_library(workspace):
+    """A footprint that has no library, neither in the sheet nor on the board."""
+    workspace.table(("Foo", workspace.library(workspace.machine / "Foo.kicad_sym", "A"), ""))
+    workspace.sheet("Foo:A", footprint="Pad")
+    pad = '(property "Reference" "U1") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))'
+    workspace.board.write_text(f'(kicad_pcb (version 20241229) (footprint "Pad" {pad}))')
+
+
+@pytest.mark.parametrize("name", ["Pad", "pad"])
+def test_a_rule_follows_a_footprint_that_gets_a_library(workspace, name):
+    _without_a_library(workspace)
+    rules = workspace.root.with_suffix(".kicad_dru")
+    rules.write_text(f"(version 1)\n(rule r (condition \"A.Library_Link == '{name}'\"))\n")
+    plan_seal(workspace.root).plan.apply()
+    assert "A.Library_Link == 'Terrarium__Board:Pad'" in rules.read_text()
+    assert '(footprint "Terrarium__Board:Pad"' in workspace.board.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
+def test_what_covers_a_footprint_without_a_library_never_stops_silently(workspace):
+    _without_a_library(workspace)
+    rules = workspace.root.with_suffix(".kicad_dru")
+    rules.write_text("(version 1)\n(rule r (condition \"A.Library_Link == 'P*'\"))\n")
+    _refused(workspace, "'P[*]' would no longer cover Pad under its new name Terrarium__Board:Pad")
+    rules.unlink()
+    _assign_component_class(workspace, "FOOTPRINT", "Pad")
+    _refused(workspace, "the component class HOT: 'Pad' would no longer cover Pad")
+    _assign_component_class(workspace, "FOOTPRINT", "*Pad")
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).ok
+
+
 def test_a_seal_that_was_cut_off_after_the_design_rules_can_be_finished(workspace):
     rules = _named_in_rules(workspace, "A.Library_Link == 'Parts:Pad'")
     rules.write_text(rules.read_text().replace("Parts:", "Terrarium__Parts:"))

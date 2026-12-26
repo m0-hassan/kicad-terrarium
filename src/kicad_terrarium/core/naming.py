@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from itertools import chain, count
 from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
@@ -33,6 +34,13 @@ def name_alone(footprint: str) -> str | None:
     return (name if colon else library) if not library or not colon else None
 
 
+def free_name(name: str, libraries: Collection[str]) -> str:
+    """The name itself, or with a number if one of the user's libraries is called like it."""
+    taken = {library.casefold() for library in libraries}
+    numbered = (f"{name}_{number}" for number in count(2))
+    return next(free for free in chain([name], numbered) if free.casefold() not in taken)
+
+
 def loose_footprints(project_dir: Path) -> dict[str, Path]:
     """The footprint files anywhere in a project's folder, by their names, without kt's own copies.
 
@@ -54,6 +62,7 @@ def full_names(
     libraries: Mapping[str, Path],
     loose: Collection[str] = (),
     keep: Collection[str] = (),
+    of_the_board: str = OF_THE_BOARD,
 ) -> dict[str, str]:
     """The names with a library for those footprints of the parts that have none.
 
@@ -62,7 +71,7 @@ def full_names(
     isn't there, the only footprint of that name is meant, whether another part has it or one of
     the ``libraries``. A library and the project's own copy of it count as one. If none has it,
     one of the ``loose`` files in the project's folder is. That and a copy on the board that has no
-    library either belong to libraries of kt's own, ``IN_THE_FOLDER`` and ``OF_THE_BOARD``. Names
+    library either belong to libraries of kt's own, ``IN_THE_FOLDER`` and ``of_the_board``. Names
     that stay unclear are left out, and so are those that would become one of ``keep``.
     """
     written = parts_by_field(sheets, "footprint")
@@ -77,7 +86,7 @@ def full_names(
     for bare_name, parts in bare.items():
         name = name_alone(bare_name)
         copies = set().union(*(placed.get(part, ()) for part in parts))
-        meant = {copy if name_alone(copy) is None else f"{OF_THE_BOARD}:{name}" for copy in copies}
+        meant = {copy if name_alone(copy) is None else f"{of_the_board}:{name}" for copy in copies}
         if not copies:
             meant = {other for other in used if other.partition(":")[2] == name} | {
                 f"{library}:{name}"
@@ -107,15 +116,15 @@ def name_in_sheet(text: str, names: Mapping[str, str]) -> str:
     return _renamed(text, footprint_words(text), names) if names else text
 
 
-def name_on_board(text: str, names: Mapping[str, str]) -> str:
-    """A board whose copies without a library are from ``OF_THE_BOARD``, if a part asks for it."""
-    own = {name_alone(name): full for name, full in names.items() if _is_from_board(full)}
+def name_on_board(text: str, names: Mapping[str, str], of_the_board: str = OF_THE_BOARD) -> str:
+    """A board whose copies without a library are from ``of_the_board``, if a part asks for it."""
+    own = {
+        name_alone(name): full
+        for name, full in names.items()
+        if full.partition(":")[0] == of_the_board
+    }
     if not own:
         return text
     heads = [word for item in board_footprints(read_board(text)) for word in item.words[:1]]
     full = {word.text: own[name] for word in heads if (name := name_alone(word.text)) in own}
     return _renamed(text, heads, full)
-
-
-def _is_from_board(footprint: str) -> bool:
-    return footprint.partition(":")[0] == OF_THE_BOARD

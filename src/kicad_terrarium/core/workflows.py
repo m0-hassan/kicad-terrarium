@@ -121,6 +121,7 @@ def _open_project(root: Path) -> tuple[ProjectRoot, OperationPlan]:
 def _read_sheets(project: ProjectRoot, plan: OperationPlan) -> dict[Path, str]:
     """Every reachable sheet, each remembered as an input of the plan."""
     sheets = project_schematics(project.sheet, plan.read_text)
+    plan.protect(*sheets)
     return {sheet: plan.read_text(sheet) for sheet in sheets}
 
 

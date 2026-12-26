@@ -148,6 +148,73 @@ def test_two_projects_in_one_folder_are_sealed_one_after_the_other(workspace):
     assert symbol_blocks(sealed.read_text()).keys() == {"A", "C"}
 
 
+def test_another_project_that_opens_the_same_sheet_keeps_its_parts(workspace):
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B", "C")
+    workspace.table(("Foo", source, ""))
+    workspace.sheet("Foo:A")
+    other = _second_project(workspace, "Foo:B")
+    both = [{"filename": "board.kicad_sch"}, {"filename": "other.kicad_sch"}]
+    other.with_suffix(".kicad_pro").write_text(
+        json.dumps({"schematic": {"top_level_sheets": both}})
+    )
+    plan_seal(other).plan.apply()
+    plan_seal(workspace.root).plan.apply()
+    sealed = workspace.project / "library/terrarium/Foo.kicad_sym"
+    assert symbol_blocks(sealed.read_text()).keys() == {"A", "B"}
+    assert verify_project(workspace.root).ok and verify_project(other).ok
+    assert not plan_seal(other).plan.changes and not plan_seal(workspace.root).plan.changes
+
+
+def test_two_projects_with_two_footprints_for_one_symbol_dont_undo_each_other(workspace):
+    symbol = '(symbol "S" (property "Value" "x") (property "Footprint" "Parts:One"))'
+    workspace.table(("Foo", workspace.library(workspace.machine / "Foo.kicad_sym", symbol), ""))
+    parts = workspace.machine / "Parts.pretty"
+    for name in ("One", "Two"):
+        workspace.footprint(parts, name, '(pad "1" smd rect)')
+    workspace.table(("Parts", parts, ""), kind="fp")
+    workspace.sheet("Foo:S", footprint="Parts:One")
+    other = _second_project(workspace)
+    workspace.sheet("Foo:S", footprint="Parts:Two", path=other)
+    plan_seal(workspace.root).plan.apply()
+    plan_seal(other).plan.apply()
+    sealed = workspace.project / "library/terrarium/Foo.kicad_sym"
+    assert '"Terrarium__Parts:One"' in sealed.read_text()
+    assert not plan_seal(workspace.root).plan.changes and not plan_seal(other).plan.changes
+
+
+@pytest.mark.parametrize("is_neighbour", [False, True])
+@pytest.mark.parametrize("ending", ["kicad_sch", "kicad_pro"])
+def test_no_sheet_or_neighbour_may_be_open_in_kicad(workspace, is_neighbour, ending):
+    """A window of KiCad would later save its old copy over what kt wrote."""
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B")
+    workspace.table(("Foo", source, ""))
+    workspace.sheet("Foo:A")
+    if is_neighbour:
+        _second_project(workspace, "Foo:B")
+    else:
+        workspace.sheet("Foo:B", path=workspace.project / "other.kicad_sch")
+        workspace.list_sheets("board.kicad_sch", "other.kicad_sch")
+    lock = workspace.project / f"~other.{ending}.lck"
+    lock.write_text("")
+    _refused(workspace, f"KiCad appears to have other.{ending} open", MutationError)
+    lock.unlink()
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).ok
+
+
+def test_a_top_level_sheet_that_is_gone_stops_the_seal(workspace):
+    """Its parts would leave the project's libraries, although it may come back."""
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B")
+    workspace.table(("Foo", source, ""))
+    workspace.sheet("Foo:A")
+    second = workspace.sheet("Foo:B", path=workspace.project / "second.kicad_sch")
+    workspace.list_sheets("board.kicad_sch", "second.kicad_sch")
+    plan_seal(workspace.root).plan.apply()
+    second.rename(workspace.project / "renamed.kicad_sch")
+    _refused(workspace, "has a top-level sheet that is missing: second.kicad_sch")
+    assert [item.code for item in verify_project(workspace.root).diagnostics] == ["missing-path"]
+
+
 def test_a_seal_never_changes_what_another_project_in_the_folder_uses(workspace):
     sealed = _sealed_project(workspace, _part("A", "old"), shared=[_part("A", "new")])
     workspace.sheet("Foo:A")

@@ -75,7 +75,7 @@ electrical rules check shows the loose pins afterwards. This is common: with eve
 KiCad's libraries updated to version 10.0.3, at least one pin lost its net in 45 of [the 100
 most-starred KiCad projects](#how-many-projects-have-this-problem). kt says it before:
 
-- `audit` warns about each part that an update would disconnect, and names the pins or pads.
+- `audit` lists each part that an update would disconnect, and names the pins or pads.
 - `seal --level sealed` takes such a symbol from your sheets, so the project keeps the version that
   it was made with. With the default level KiCad's symbols stay outside. If its library has to come
   along anyway, because one of its parts is gone, the symbols from it are treated in the same way.
@@ -83,7 +83,7 @@ most-starred KiCad projects](#how-many-projects-have-this-problem). kt says it b
 
 The preview and the real run name these parts. If the design itself has a part in two versions, no
 copy fits both. Then KiCad's is taken, and `audit` names the parts that it doesn't fit. A library
-of your own counts as it is, because you may have corrected something there. `audit` warns about it
+of your own counts as it is, because you may have corrected something there. `audit` lists its parts
 too.
 
 ## Footprints that you changed on the board
@@ -120,7 +120,8 @@ The new name goes into the schematics, onto the board, and into custom design ru
 library. The copied symbols ask for the copied footprints, so a part that somebody places again
 still has its footprint. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same
 footprints. It also stops if a component class names the library, because it never changes the
-project file, and says what to write there instead.
+project file, and says what to write there instead. All of that also goes for a footprint that had no
+library before.
 
 Everybody who opens the project finds `Terrarium__Sensors` in KiCad's chooser and can place more of
 its parts. Your complete `Sensors` library stays in your own list. If only the project's table
@@ -399,9 +400,10 @@ Every command that writes plans the complete change first. A plan
 An ignore rule for `*.bak` keeps these copies out of Git. Delete them once you are happy with the
 result; kt never reads them.
 
-Close the project in KiCad before you run a command that writes. kt looks for the lock files it
-knows, but they can't catch every case. If KiCad crashed and left one behind, kt goes on, as KiCad
-does: no KiCad may run, and the lock has to be yours or a week old.
+Close the project in KiCad before you run a command that writes, and any other project in the same
+folder too, because both use the same library tables. kt looks for the lock files it knows, but they
+can't catch every case. If KiCad crashed and left one behind, kt goes on, as KiCad does: no KiCad
+may run, and the lock has to be yours or a week old.
 
 ### Undo a seal
 

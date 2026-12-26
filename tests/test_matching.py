@@ -526,6 +526,25 @@ def test_a_module_on_pins_is_numbered_as_its_maker_likes(board):
     assert board.codes() == []
 
 
+VIA = '(pad "6" thru_hole circle (at {x} 0) (size 0.5 0.5) (drill 0.2) (layers "*.Cu"))'
+BACK = '(pad "6" smd rect (at 0 0) (size 1 1) (layers "B.Cu"))'
+
+
+@pytest.mark.parametrize(
+    ("cooling", "warned"),
+    [
+        (VIA.format(x=0.2), True),
+        (VIA.format(x=0.2) + VIA.format(x=-0.2) + BACK, True),
+        (VIA.format(x=0.2).replace('"6"', '"GND"'), False),
+        (body(CLOCKWISE).replace("F.Cu", "B.Cu"), False),
+    ],
+)
+def test_the_thermal_pad_of_a_mirror_image_may_have_holes_and_copper_behind(board, cooling, warned):
+    pads = body([*CLOCKWISE, ("6", 0, 0)]) + cooling
+    board.place("U1", symbol="X", pins=AMPLIFIER | {"6": "EP"}, footprint="Mine", pads=pads)
+    assert board.codes() == ([("question", "mirrored-footprint")] if warned else [])
+
+
 @pytest.mark.parametrize(("places", "warned"), [(CLOCKWISE, False), (SOT5, True)])
 def test_a_copy_of_a_clockwise_footprint_is_fine_in_any_library(board, places, warned):
     board.workspace.footprint(board.kicad / "Sensor.pretty", "SOT-23-5", body(places))

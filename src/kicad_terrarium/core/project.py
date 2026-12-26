@@ -136,6 +136,15 @@ def component_class_rules(project_file: Path) -> list[tuple[str, str]]:
     return rules
 
 
+def project_files(folder: Path) -> list[Path]:
+    """The project files in a folder. macOS leaves ``._name`` beside each file on some disks."""
+    return sorted(path for path in folder.glob("*.kicad_pro") if not path.name.startswith("."))
+
+
+def _is_same(one: Path, other: Path) -> bool:
+    return one == other or (one.is_file() and other.is_file() and one.samefile(other))
+
+
 class RootSheet(NamedTuple):
     """What a project calls one of the sheets that KiCad opens first."""
 
@@ -147,7 +156,8 @@ def top_level_sheets(project_file: Path) -> tuple[dict[Path, RootSheet], list[st
     """Every root sheet KiCad opens for a project, and remarks about the list.
 
     Older project files have no list and use ``<project>.kicad_sch``. KiCad also uses that file in
-    place of a listed sheet that doesn't exist.
+    place of a listed sheet that doesn't exist. If the list has that file as well, or if only
+    another sheet is there, the missing one is in the result, because the project isn't complete.
     """
     schematic = project_settings(project_file).get("schematic")
     entries = schematic.get("top_level_sheets") if isinstance(schematic, dict) else None
@@ -155,19 +165,25 @@ def top_level_sheets(project_file: Path) -> tuple[dict[Path, RootSheet], list[st
     default = project_file.with_suffix(".kicad_sch")
     sheets: dict[Path, RootSheet] = {}
     notes: list[str] = []
+    listed: list[tuple[str, dict[str, Any]]] = []
     for entry in entries or []:
         filename = entry.get("filename") if isinstance(entry, dict) else None
         if not isinstance(filename, str) or not filename:
             raise ProjectError(f"cannot read the sheet list in {project_file.name}")
+        listed.append((filename, entry))
+    present = [path for name, _entry in listed if (path := project_file.parent / name).is_file()]
+    is_free = default.is_file() and not any(_is_same(default, path) for path in present)
+    for filename, entry in listed:
         sheet = project_file.parent / filename
-        if not sheet.is_file():
-            if not default.is_file():
-                continue
+        if not sheet.is_file() and is_free:
             sheet = default
-        sheet = sheet.with_name(_name_on_disk(sheet))
+        if sheet.is_file():
+            sheet = sheet.with_name(_name_on_disk(sheet))
+        elif not present:
+            continue
         if filename != sheet.name and filename.casefold() == sheet.name.casefold():
             notes.append(f"{project_file.name} lists {filename}, but the file is {sheet.name}")
-        if not any(sheet.samefile(known) for known in sheets):
+        if not any(_is_same(sheet, known) for known in sheets):
             name, identifier = (str(entry.get(key) or "") for key in ("name", "uuid"))
             known = identifier if identifier.strip("0-") else ""
             sheets[sheet] = RootSheet(name or sheet.stem, known)
@@ -175,9 +191,15 @@ def top_level_sheets(project_file: Path) -> tuple[dict[Path, RootSheet], list[st
 
 
 def root_sheet_of(project_file: Path) -> Path:
-    """The sheet that a project opens first. Since KiCad 10 it may have a name of its own."""
-    with suppress(OSError, ProjectError):
-        return next(iter(top_level_sheets(project_file)[0]))
+    """The sheet that stands for a project, which is mostly the one that it opens first.
+
+    Since KiCad 10 it may have a name of its own. Two projects in a folder can open the same sheet,
+    so one that only this project opens comes before all others.
+    """
+    with suppress(OSError, ProjectError, IndexError):
+        opened = [sheet for sheet in top_level_sheets(project_file)[0] if sheet.is_file()]
+        own = (sheet for sheet in opened if _is_same(project_file_of(sheet), project_file))
+        return next(own, None) or opened[0]
     return project_file.with_suffix(".kicad_sch")
 
 
@@ -187,10 +209,10 @@ def project_file_of(sheet: Path) -> Path:
     While no project opens the sheet, this is the file that KiCad would look for.
     """
     named = sheet.with_suffix(".kicad_pro")
-    others = (path for path in sorted(sheet.parent.glob("*.kicad_pro")) if path != named)
+    others = (path for path in project_files(sheet.parent) if path != named)
     for project_file in (named, *others):
         with suppress(OSError, ProjectError):
-            if any(root.samefile(sheet) for root in top_level_sheets(project_file)[0]):
+            if any(_is_same(root, sheet) for root in top_level_sheets(project_file)[0]):
                 return project_file
     return named
 
@@ -204,7 +226,7 @@ def require_own_root(root: Path) -> ProjectRoot:
     sheet = locate_root(root)
     project_file = project_file_of(sheet)
     if not project_file.is_file():
-        owners = sorted(path.name for path in sheet.parent.glob("*.kicad_pro"))
+        owners = [path.name for path in project_files(sheet.parent)]
         if owners:
             raise NotRootError(
                 f"{sheet.name} isn't the root sheet of {' or '.join(owners)}; "
@@ -233,12 +255,25 @@ def find_root(path: Path, called: str = "") -> Path:
     ``called`` is what an error message calls the folder instead of its path.
     """
     if not path.is_dir():
-        return root_sheet_of(path) if path.suffix == ".kicad_pro" else path
-    projects = sorted(path.glob("*.kicad_pro"))
+        return _root_of_file(path) if path.suffix == ".kicad_pro" else path
+    projects = project_files(path)
     roots = [sheet for sheet in map(root_sheet_of, projects) if sheet.is_file()]
     if len(roots) != 1:
         raise ProjectError(_why_not_one(path, called, projects, len(roots)))
     return roots[0]
+
+
+def _root_of_file(project_file: Path) -> Path:
+    """The root sheet of a project file, refusing one that only opens another project's sheets."""
+    sheet = root_sheet_of(project_file)
+    if project_file.is_file() and sheet.is_file():
+        other = project_file_of(sheet)
+        if other.is_file() and not _is_same(other, project_file):
+            raise ProjectError(
+                f"{project_file.name} opens the same sheet as {other.name}, and kt takes "
+                f"{sheet.name} for that project; name {other.name} instead"
+            )
+    return sheet
 
 
 def _why_not_one(folder: Path, called: str, projects: list[Path], sheets: int) -> str:
@@ -306,7 +341,7 @@ def root_to_check(root: Path) -> tuple[Path, list[Diagnostic]]:
     leftover. Its result would be taken for the project's, so there is none.
     """
     sheet = locate_root(root)
-    if not any(sheet.parent.glob("*.kicad_pro")):
+    if not project_files(sheet.parent):
         return sheet, []
     project_file = project_file_of(sheet)
     try:
@@ -329,9 +364,7 @@ def own_entries(folder: Path) -> Iterator[Path]:
     for place, folders, files in os.walk(folder):
         here = Path(place)
         folders[:] = sorted(
-            name
-            for name in folders
-            if not is_side_copy(name) and not any((here / name).glob("*.kicad_pro"))
+            name for name in folders if not is_side_copy(name) and not project_files(here / name)
         )
         yield from (here / name for name in (*folders, *sorted(files)) if not is_side_copy(name))
 
@@ -373,7 +406,7 @@ def projects_sharing_folder(project_file: Path) -> list[Path]:
     """Other projects in the same folder; KiCad gives them the same library tables."""
     return [
         other
-        for other in sorted(project_file.parent.glob("*.kicad_pro"))
+        for other in project_files(project_file.parent)
         if not (project_file.is_file() and other.samefile(project_file))
         and (root_sheet_of(other).is_file() or other.with_suffix(".kicad_pcb").is_file())
     ]
@@ -399,13 +432,13 @@ class SheetTree:
     complete: bool = True
 
 
-def _roots(sheet: Path) -> dict[str, RootSheet]:
+def _roots(sheet: Path, project_file: Path) -> dict[str, RootSheet]:
     """All root sheets of the project that opens this one, with what the project file calls them.
 
     A sheet that no project opens is on its own.
     """
     with suppress(OSError, ProjectError):
-        sheets = top_level_sheets(project_file_of(sheet))[0]
+        sheets = top_level_sheets(project_file)[0]
         found = {Path(os.path.relpath(path, sheet.parent)): it for path, it in sheets.items()}
         if Path(sheet.name) in found:
             return {path.as_posix(): it for path, it in found.items()}
@@ -431,14 +464,17 @@ def _places(
     return found
 
 
-def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
+def read_sheet_tree(
+    root: Path, read_text: ReadText = read_utf8, project_file: Path | None = None
+) -> SheetTree:
     """Follow sub-sheet references from ``root`` and the project's other root sheets.
 
     Each file is listed exactly once. A sheet's file name is relative to the folder of the file
-    that names it.
+    that names it. Without a ``project_file`` it is that of ``project_file_of``.
     """
     root = root.resolve()
     folder = root.parent
+    project_file = folder / project_file.name if project_file else project_file_of(root)
     files = ProjectFiles(folder)
     tree = SheetTree(links=files.links)
     seen: set[Path] = set()
@@ -465,8 +501,8 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
         return found
 
     roots: dict[Path, RootSheet] = {}
-    for written, called in _roots(root).items():
-        if sheet := root if written == root.name else follow(written, project_file_of(root)):
+    for written, called in _roots(root, project_file).items():
+        if sheet := root if written == root.name else follow(written, project_file):
             roots[sheet] = called
     worklist[:] = reversed(roots)
     while worklist:
@@ -513,9 +549,11 @@ def read_sheets(tree: SheetTree) -> dict[Path, str]:
     }
 
 
-def project_schematics(root: Path, read_text: ReadText = read_utf8) -> list[Path]:
+def project_schematics(
+    root: Path, read_text: ReadText = read_utf8, project_file: Path | None = None
+) -> list[Path]:
     """Every sheet of a project that kt may change, or an error when one is unsafe."""
-    tree = read_sheet_tree(root, read_text)
+    tree = read_sheet_tree(root, read_text, project_file)
     if tree.problems:
         raise ProjectError(tree.problems[0].message)
     if tree.links:

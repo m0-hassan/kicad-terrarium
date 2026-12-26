@@ -62,6 +62,16 @@ def test_a_copy_without_a_library_gets_one_of_kts_own(workspace, named, written,
     assert verify_project(workspace.root).diagnostics == []
 
 
+def test_the_name_of_kts_own_library_is_never_one_of_the_users(workspace, named):
+    folder = workspace.machine / "board.pretty"
+    workspace.footprint(folder, "SOT", PAD.replace("1 1", "9 9"))
+    workspace.table(("board", folder, ""), kind="fp", where="global")
+    named(("U1", "SOT"), board=[("U1", "SOT")])
+    assert _seal(workspace).named_footprints == {"SOT": "Terrarium__Board_2:SOT"}
+    copies = (workspace.project / "library/terrarium/footprints").rglob("*.kicad_mod")
+    assert ["9 9" in copy.read_text() for copy in copies] == [False]
+
+
 def test_without_a_board_the_only_library_with_that_name_is_meant(workspace, named):
     """KiCad takes the first one of any name, and that can be another one on every computer."""
     named(("U1", "SOT"), ("U2", "Both"))
