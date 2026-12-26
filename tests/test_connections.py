@@ -82,19 +82,19 @@ def test_ground_and_a_supply_that_are_one_net_are_one_mistake():
     ]
     chips[3] = _part("U4", "1 GND +3V3", "2 VCC GND", "3 IN A", symbol="Lib:Chip4")
     joined, own = _found(*chips)[::-1]
-    assert joined[2].startswith("U1-U4 have their pins for ground on +3V3, so ground and")
+    assert joined[2].startswith("U1, U2, U3 and 1 more have their pins for ground on +3V3, so")
     assert own[2] == "U4: pin 2 (VCC) is on GND"
     assert len(_found(*chips[:2])) == 1
 
 
-def test_a_few_chips_with_their_ground_on_a_supply_join_nothing():
-    """Most of the board has its ground elsewhere, so these are wrong one by one."""
+def test_chips_with_their_ground_on_a_supply_join_nothing_if_there_is_another_ground():
+    """Then these are two nets, and each chip is wrong for itself."""
     names = [f"U{number}" for number in range(1, 10)]
     swapped = [_part(name, "1 VCC GND", "2 GND +3V3", "3 IN A", symbol=name) for name in names]
-    right = [_part(f"X{name}", "1 GND GND", "2 VCC +3V3", "3 IN A") for name in names]
-    [(_level, _code, message)] = _found(*swapped[:4], *right[:5])
-    assert message == "U1-U4: pin 1 (VCC) is on GND and pin 2 (GND) is on +3V3"
-    assert "are one net" in _found(*swapped[:4], *right[:3])[-1][2]
+    right = _part("X1", "1 GND GND", "2 VCC +3V3", "3 IN A")
+    [(_level, _code, message)] = _found(*swapped, right)
+    assert message == "U1-U9: pin 1 (VCC) is on GND and pin 2 (GND) is on +3V3"
+    assert "are one net" in _found(*swapped)[-1][2]
 
 
 def test_parts_with_the_same_mistake_share_a_message():

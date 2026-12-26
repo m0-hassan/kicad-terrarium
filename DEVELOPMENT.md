@@ -559,8 +559,8 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed |
 
 One mistake is said once. Parts with the same one share a message, which names all of them. If three
-kinds of parts have their ground on one supply, and more parts than on the real ground, the two are
-one net. On one public board that was 15 messages.
+kinds of parts have their ground on one supply, and no part has it on a real ground, the two are one
+net. On one public board that was 15 messages.
 
 These rules were tried and dropped, because they mostly accused good boards: pull-ups that are
 missing on I²C, a supply without a capacitor, an LED without a resistor, a coil without a diode, UART

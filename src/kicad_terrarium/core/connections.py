@@ -18,6 +18,7 @@ from kicad_terrarium.core.matching import (
     listed,
     number_order,
     numbered,
+    shortened,
     works_both_ways,
 )
 from kicad_terrarium.core.models import DiagnosticLevel
@@ -216,25 +217,25 @@ class _Connections:
     def _find_joined_supplies(self) -> dict[str, list[NetPart]]:
         """Supplies that several kinds of parts have their ground on, so that both are one net.
 
-        If more parts have it on a real ground, each of these is wrong for itself.
+        If any part has it on a real ground, there are two nets, and each of these is wrong for
+        itself.
         """
         users: dict[str, list[NetPart]] = defaultdict(list)
-        right = 0
         for part in self.parts:
             nets = {pin.net for pin in _grounds(part)}
-            right += any(map(_is_ground, nets))
+            if any(map(_is_ground, nets)):
+                return {}
             for net in filter(_is_supply, nets):
                 users[net].append(part)
         return {
             net: parts
             for net, parts in users.items()
             if len({part.symbol for part in parts}) >= _FEWEST_ON_A_JOINED_NET
-            and len(parts) > right
         }
 
     def _joined_supplies(self) -> Iterator[Problem]:
         for net, parts in self.joined.items():
-            names = in_rows(part.reference for part in parts)
+            names = shortened(sorted((part.reference for part in parts), key=number_order))
             yield (
                 "error",
                 "supply-mixed-up",

@@ -2,6 +2,7 @@
 
 import json
 import re
+import select
 import shlex
 import struct
 import sys
@@ -148,6 +149,7 @@ def test_a_picture_is_sent_whole_even_if_somebody_leaves_meanwhile(browse):
     kt = browse(cell=(40, 84))
     kt.wait_for(DONE)
     kt.type(b"k")
+    select.select([kt._screen], [], [], 30)
     time.sleep(0.5)
     kt.type(b"\x03")
     assert kt.finish() == 130
