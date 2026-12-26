@@ -155,7 +155,7 @@ KiCad doesn't select it for you, and without a selection it exports nothing and 
 - it does everything in one step, and `--dry-run` shows the changes first;
 - it copies only what others don't have. KiCad's own parts stay linked to KiCad's libraries;
 - the copies stay apart by library, so you can see where a part came from;
-- it names each 3D model that it can't find. KiCad embeds the others and doesn't mention it;
+- it names each 3D model of yours that it can't find. KiCad embeds the others and doesn't mention it;
 - each 3D model is a file in the project, and its footprint leads there. An exported footprint
   arrives in your next project without its model. [`kt
   pluck`](settings.md#what-a-part-brings-along) takes the model along.
@@ -189,10 +189,11 @@ A sheet that was written by a script or an AI agent may not open in KiCad at all
 doesn't say why. `verify` does: it names the form or the word that KiCad doesn't accept there.
 
 KiCad's own 3D models are a normal part of its installation, so kt leaves them there. They are on
-the list too, so a model of yours in KiCad's folder isn't taken for one of them. Nearly half of
-KiCad's footprints name a model that doesn't exist yet, and old boards name models that newer
-versions no longer have. kt knows these names and accepts them. If you put such a file into KiCad's
-folder yourself, `verify` says so on your computer, because others don't have it.
+the list too, so a model of yours in KiCad's folder isn't taken for one of them. If you put such a
+file into KiCad's folder yourself, `verify` says so on your computer, because others don't have it.
+
+Nearly half of KiCad's footprints name a model that doesn't exist yet, and old boards name models
+that newer versions no longer have. These are missing for everybody, so `verify` only mentions them.
 
 `seal` doesn't copy SPICE models and drawing sheets. If one lies outside the project, `verify`
 warns, but still passes.

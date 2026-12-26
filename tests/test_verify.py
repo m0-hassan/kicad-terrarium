@@ -5,7 +5,9 @@ import json
 import os
 
 import pytest
+from typer.testing import CliRunner
 
+from kicad_terrarium.cli import app
 from kicad_terrarium.core import sexpr
 from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.verify import verify_project
@@ -341,6 +343,21 @@ def test_only_the_models_that_kicad_ships_can_stay_in_its_folder(
         (complete.machine / mine).write_text("mine")
     complete.board.write_text(MODELLED.format(name))
     assert _codes(complete) == codes
+
+
+def test_models_that_kicad_names_but_lacks_are_mentioned(complete):
+    never, old = "Capacitor_SMD", "Resistors_SMD"
+    part = "C_0603_1608Metric_Pad1.05x0.95mm_HandSolder"
+    drawn = MODELLED.format("Resistor_SMD.3dshapes/R_0603_1608Metric.step")
+    complete.board.write_text(drawn)
+    assert verify_project(complete.root).undrawn_models == ()
+    complete.board.write_text(MODELLED.format(f"{never}.3dshapes/{part}.wrl"))
+    report = verify_project(complete.root)
+    assert report.ok and report.undrawn_models == (part,)
+    shown = CliRunner().invoke(app, ["verify", str(complete.root)])
+    assert shown.exit_code == 0 and "a 3D model that KiCad lacks" in " ".join(shown.stdout.split())
+    complete.board.write_text(MODELLED.format(f"{old}.3dshapes/R_0603.wrl"))
+    assert verify_project(complete.root).undrawn_models == ("R_0603",)
 
 
 def test_the_list_of_models_belongs_to_the_projects_format(complete):

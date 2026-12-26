@@ -179,6 +179,9 @@ def show_counts(page: Layout, result: VerificationReport) -> None:
     elif result.stock_release is not None:
         stock = f"{result.stock_libraries} of the {counted(libraries, 'library')}"
         page.text(f"{stock} come with KiCad {result.stock_release.partition('.')[0]}.", "dim")
+    if undrawn := result.undrawn_models:
+        models = "a 3D model" if len(undrawn) == 1 else "3D models"
+        page.text(f"KiCad's own parts name {models} that KiCad lacks: {shortened(undrawn)}.", "dim")
 
 
 def _show_steps(

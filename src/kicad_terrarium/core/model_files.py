@@ -153,6 +153,7 @@ class ModelChecker:
         self.named = ModelsByName(files.folder)
         self.found: set[Path] = set()
         self.unknown: set[str] = set()
+        self.undrawn: set[str] = set()
 
     def _stock_problem(self, written: str) -> tuple[str, str] | None:
         state = self.stock.classify(written)
@@ -162,6 +163,8 @@ class ModelChecker:
             )
         if state is StockModel.UNKNOWN:
             self.unknown.add(written)
+        if state is StockModel.NAMED:
+            self.undrawn.add(model_name(written))
         return None
 
     def _embedded_problem(

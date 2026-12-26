@@ -24,7 +24,8 @@ project are relative to it.
 ## Fields by command
 
 - **`verify`**: `project`, `level`, `stock_release` (the KiCad release whose library list was
-  used, or null), `counts`, `problems`.
+  used, or null), `counts`, `undrawn_models` (3D models that KiCad's own parts name, although KiCad
+  doesn't have them, so they are missing for everybody), `problems`.
 - **`audit`**: `project`, `placed_parts`, `datasheet_parts` (how many of them were compared with a
   [datasheet file](datasheets.md)), `problems`, `questions`, `updates`, and `unchecked_connections`:
   why the connections weren't checked, or null if they were. `questions` are what kt can't decide

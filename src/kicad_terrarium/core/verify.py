@@ -79,7 +79,10 @@ _KICADS_FOLDER = re.compile(r"\$[{(]KICAD\d*_(?:SYMBOL|TEMPLATE)_DIR[})]/")
 
 @dataclass
 class VerificationReport:
-    """The complete, stable set of facts found by a verification pass."""
+    """The complete, stable set of facts found by a verification pass.
+
+    ``undrawn_models`` are the 3D models that KiCad's own parts name and KiCad doesn't have.
+    """
 
     diagnostics: list[Diagnostic] = field(default_factory=list)
     libraries: int = 0
@@ -87,6 +90,7 @@ class VerificationReport:
     footprint_libraries: int = 0
     footprints: int = 0
     model_files: int = 0
+    undrawn_models: tuple[str, ...] = ()
     level: Level = DEFAULT_LEVEL
     stock_libraries: int = 0
     stock_release: str | None = None
@@ -158,6 +162,7 @@ class _Verifier:
         self._check_board_models(placed)
         self.report.diagnostics += self.models.notes(self.project_file)
         self.report.model_files = len(self.models.found)
+        self.report.undrawn_models = tuple(sorted(self.models.undrawn))
 
     def _is_readable_format(self, sheet: Path) -> bool:
         try:

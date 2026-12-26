@@ -72,6 +72,7 @@ def verify_data(root: Path, report: VerificationReport) -> Data:
             "stock_libraries": report.stock_libraries,
             "custom_models": report.model_files,
         },
+        "undrawn_models": list(report.undrawn_models),
         "problems": diagnostics_data(report.diagnostics, root.parent),
     }
 
