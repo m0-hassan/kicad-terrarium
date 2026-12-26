@@ -37,15 +37,10 @@ class FootprintId:
     @classmethod
     def parse(cls, value: str) -> FootprintId:
         library, separator, name = value.partition(":")
-        if (
-            not separator
-            or not library
-            or not name
-            or name in {".", ".."}
-            or "/" in name
-            or "\\" in name
-        ):
-            raise ValueError(f"invalid footprint ID: {value!r}")
+        if not separator:
+            raise ValueError(f"the footprint {value!r} doesn't say which library it is from")
+        if not library or name in {"", ".", ".."} or "/" in name or "\\" in name:
+            raise ValueError(f"the footprint {value!r} is no name that KiCad can look up")
         return cls(library, name)
 
     def __str__(self) -> str:

@@ -8,6 +8,7 @@ from pathlib import Path
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
+    library_of,
     model_words,
     read_footprint,
     repoint_schematic_footprints,
@@ -21,7 +22,7 @@ from kicad_terrarium.core.kinds import FOOTPRINTS
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX, first_name
 from kicad_terrarium.core.matching import number_order, shortened
 from kicad_terrarium.core.model_files import model_name
-from kicad_terrarium.core.models import FootprintId, by_library
+from kicad_terrarium.core.models import by_library
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError
@@ -38,28 +39,12 @@ from kicad_terrarium.core.sources import (
     plan_sources,
 )
 from kicad_terrarium.core.stock import StockLibraries
-from kicad_terrarium.core.tables import validate_library_nickname
 
 
-def _used_footprints(sheets: Mapping[Path, str], board: str | None) -> dict[str, set[str]]:
-    """The footprints that the sheets and the board use, by library."""
+def _used_footprints(sheets: Mapping[Path, str], board: str | None) -> list[str]:
+    """The names of the footprints that the sheets and the board use."""
     ids = [word.text for text in sheets.values() for word in footprint_words(text)]
-    if board is not None:
-        ids += board_footprint_ids(board)
-    for value in ids:
-        advice = "choose another footprint or none"
-        try:
-            library = FootprintId.parse(value).library
-            advice = "take that footprint from a library without characters like / in its name"
-            validate_library_nickname(library)
-        except ValueError as error:
-            parts = parts_by_field(sheets, "footprint").get(value, [])
-            named = shortened(sorted(parts, key=number_order)) if parts else "the board"
-            raise WorkflowError(
-                f"{named} {'have' if len(parts) > 1 else 'has'} an {error}. In KiCad, {advice}, "
-                "and seal again"
-            ) from error
-    return by_library(ids)
+    return ids + (board_footprint_ids(board) if board is not None else [])
 
 
 def _file_of(folder: Path | None, footprint: str) -> Path | None:
@@ -97,8 +82,9 @@ def _refuse_case_twins(wanted: Collection[str], current: Mapping[str, Path]) -> 
 class FootprintSeal:
     """Everything about a project's footprints that ``kt seal`` changes, step by step.
 
-    ``wanted`` has the names of the used footprints by library. With ``stock``, the libraries
-    that KiCad itself ships stay outside.
+    ``wanted`` has the names of the used footprints by library. ``unreadable`` has those that
+    name no library, with their parts. They stay as they are. With ``stock``, the libraries that
+    KiCad itself ships stay outside.
     """
 
     def __init__(
@@ -116,9 +102,14 @@ class FootprintSeal:
         plan.guard(self.board_file)
         self.board = plan.read_text(self.board_file) if self.board_file.is_file() else None
         try:
-            self.wanted = _used_footprints(sheets, self.board)
+            used = _used_footprints(sheets, self.board)
         except SExprError as error:
             raise WorkflowError(f"cannot read {self.board_file.name}: {error}") from error
+        self.wanted = by_library(name for name in used if library_of(name))
+        parts = parts_by_field(sheets, "footprint")
+        self.unreadable = {
+            name: parts.get(name, []) for name in sorted(used) if not library_of(name)
+        }
         self.tables = SourceTables(FOOTPRINTS, setup, plan)
         self.copies = FootprintCopies(self.board)
         boards = [self.board] if self.board is not None else []
@@ -379,8 +370,7 @@ class FootprintSeal:
         folders |= {used.nickname: used.path for used in self.sources.owned if used.path}
 
         def portable_path(footprint: str, model: str) -> str:
-            library, colon, part = footprint.partition(":")
-            library = library if colon else ""
+            library, part = library_of(footprint), footprint.partition(":")[2]
             name = self.sources.renamed.get(library, library)
             beside = folders.get(library, self.tables.project_dir)
             if self.models.is_lost(model, beside):

@@ -106,7 +106,7 @@ def _read(path: Path) -> Datasheet:
         raise ValueError("package should name one of KiCad's footprints, as Library:Name")
     footprint = FootprintId.parse(package) if package else None
     if footprint is not None and re.search(r"[/\\]", footprint.library):
-        raise ValueError(f"invalid footprint ID: {package!r}")
+        raise ValueError(f"the footprint {package!r} is no name that KiCad can look up")
     return Datasheet(path, pins, footprint)
 
 

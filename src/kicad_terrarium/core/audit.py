@@ -521,13 +521,11 @@ class _Auditor:
             return None
         try:
             link = FootprintId.parse(footprint)
-        except ValueError:
+        except ValueError as error:
             if not is_placed:
-                what = "is no name that KiCad can look up"
-                what = "doesn't say which library it is from" if ":" not in footprint else what
                 self.note(
                     "invalid-footprint-id",
-                    f"{reference}: the footprint {footprint!r} {what}",
+                    f"{reference}: {error}",
                     sheet,
                     row=sheet.name,
                     name=reference,

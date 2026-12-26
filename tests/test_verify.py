@@ -457,7 +457,9 @@ def test_a_note_in_place_of_a_footprint_only_matters_on_the_board(complete):
     assert _codes(complete) == set()
     complete.root.write_text(sheet.format("yes", field))
     report = verify_project(complete.root)
-    assert [item.message for item in report.diagnostics] == ["H1: invalid footprint ID: 'N/A'"]
+    assert [item.message for item in report.diagnostics] == [
+        "H1: the footprint 'N/A' doesn't say which library it is from"
+    ]
 
 
 def _unpack(workspace, *names):

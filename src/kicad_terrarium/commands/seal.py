@@ -200,6 +200,10 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
         page.title("no longer in the library table")
         page.text(in_a_row(dropped), indent=INDENT)
         page.text("They lead out of the project.", "dim", INDENT)
+    if result.unreadable_footprints:
+        page.title("footprint names that KiCad can't use, so they stay", "warning")
+        named = result.unreadable_footprints.items()
+        page.rows({name: in_a_row(parts) or "the board" for name, parts in named}, indent=INDENT)
     if result.missing_models:
         page.title("3D models that can't be found or read, so their paths stay", "warning")
         for model in result.missing_models:
@@ -239,6 +243,8 @@ def _show_outcome(
         page.text("kt seal can't fix this.", "dim")
         if any(finding.code == "missing-model" for finding in left):
             page.text(f"It links 3D models {ONCE_THERE}.", "dim")
+        if result.unreadable_footprints:
+            page.text("In KiCad, choose the footprints with unusable names again.", "dim")
     else:
         page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)
     if changes:

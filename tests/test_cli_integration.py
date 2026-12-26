@@ -655,6 +655,24 @@ def test_seal_says_what_it_could_not_repair(workspace):
     assert "once their files are" not in result.stdout + preview.stdout
 
 
+def test_seal_names_the_footprints_that_it_cannot_look_up(workspace):
+    """One such name kept a whole board from being sealed, although `verify` advised it."""
+    library = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B")
+    workspace.table(("Foo", library, ""), where="global")
+    workspace.sheet("Foo:A", footprint="SOT_28")
+    preview = runner.invoke(app, ["seal", str(workspace.root), "--dry-run"])
+    assert preview.exit_code == 0
+    title = "footprint names that KiCad can't use, so they stay  warning"
+    assert f"{title}\n    SOT_28       U1\n" in preview.stdout
+    result = runner.invoke(app, ["seal", str(workspace.root)])
+    assert result.exit_code == 1
+    assert "U1: the footprint 'SOT_28' doesn't say which library it is from" in result.stdout
+    assert "In KiCad, choose the footprints with unusable names again." in result.stdout
+    again = json.loads(runner.invoke(app, ["seal", str(workspace.root), "--json"]).stdout)
+    assert again["unreadable_footprints"] == [{"footprint": "SOT_28", "parts": ["U1"]}]
+    assert (again["changes"], len(again["problems"])) == ([], 1)
+
+
 def test_seal_only_counts_what_it_copies(workspace):
     """A library of the user stays where it is, and gets a row in the table and what it lacks."""
     workspace.library(workspace.project / "library/Whole.kicad_sym", "A", "B")

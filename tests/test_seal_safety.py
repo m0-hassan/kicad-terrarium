@@ -705,22 +705,29 @@ def test_a_missing_part_comes_with_the_reason(workspace, row, reason):
     _refused(workspace, f"missing definition.*: A; .*{reason}")
 
 
-@pytest.mark.parametrize(
-    ("footprint", "reason"),
-    [
-        ("Parts:", "invalid footprint ID: 'Parts:'. In KiCad, choose another footprint or none"),
-        ("me/Parts:Pad", "unsafe library nickname: 'me/Parts'. In KiCad, take that footprint from"),
-    ],
-)
-def test_a_footprint_that_no_file_can_be_named_after_is_refused(workspace, footprint, reason):
-    symbols = [f"Foo:{name}" for name in "ABCD"]
-    _sealed_project(workspace, *"ABCD")
-    workspace.sheet(symbols[0], footprint=footprint)
-    _refused(workspace, f"^U1 has an {reason}")
-    workspace.sheet(*symbols, footprint=footprint)
-    _refused(workspace, f"^U1, U2, U3 and 1 more have an {reason}")
-    workspace.root.write_text(workspace.root.read_text().replace('"U1"', '"#PWR01"'))
-    _refused(workspace, f"^U2, U3 and U4 have an {reason}")
+@pytest.mark.parametrize("footprint", ["SOT_28", ":SOT_28", "Parts:", "Parts:a/b", "me/Parts:Pad"])
+def test_a_footprint_that_no_library_can_have_does_not_stop_the_seal(workspace, footprint):
+    """Everything else is sealed, and the name stays as it is, on the board too."""
+    _sealed_project(workspace, *"AB")
+    workspace.footprint(workspace.machine / "Parts.pretty", "Pad")
+    workspace.table(("Parts", workspace.machine / "Parts.pretty", ""), kind="fp", where="global")
+    (workspace.machine / "own.step").write_text("solid")
+    workspace.sheet("Foo:A", "Foo:B", footprint="Parts:Pad")
+    workspace.root.write_text(workspace.root.read_text().replace("Parts:Pad", footprint, 1))
+    model = f'(model "{(workspace.machine / "own.step").as_posix()}")'
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "{footprint}" {model}) (footprint "Parts:Pad"))'
+    )
+    result = plan_seal(workspace.root)
+    assert result.unreadable_footprints == {footprint: ["U1"]}
+    result.plan.apply()
+    for file in (workspace.root, workspace.board):
+        assert file.read_text().count(f'"{footprint}"') == 1
+        assert file.read_text().count('"Terrarium__Parts:Pad"') == 1
+    assert "library/terrarium/models/Board/own-" in workspace.board.read_text()
+    [left] = verify_project(workspace.root).diagnostics
+    assert (left.code, left.message.partition(":")[0]) == ("invalid-footprint-id", "U1")
+    assert not plan_seal(workspace.root).plan.changes
 
 
 def test_the_place_a_part_is_copied_from_is_part_of_the_result(workspace):

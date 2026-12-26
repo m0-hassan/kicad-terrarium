@@ -10,6 +10,7 @@ from functools import partial
 from pathlib import PurePosixPath
 
 from kicad_terrarium.core.discover import footprint_words, variant_footprints
+from kicad_terrarium.core.models import FootprintId
 from kicad_terrarium.core.sexpr import (
     Node,
     Replacement,
@@ -18,6 +19,7 @@ from kicad_terrarium.core.sexpr import (
     apply_replacements,
     parse,
 )
+from kicad_terrarium.core.tables import validate_library_nickname
 
 EMBEDDED_PREFIX = "kicad-embed://"
 _FOOTPRINT_HEADS = ("footprint", "module")
@@ -136,14 +138,22 @@ def board_footprint_ids(text: str) -> list[str]:
     return [word.text for word in board_footprint_words(text)]
 
 
+def library_of(footprint: str) -> str:
+    """The library in a footprint's name, or nothing if no library file could have that name."""
+    try:
+        return validate_library_nickname(FootprintId.parse(footprint).library)
+    except ValueError:
+        return ""
+
+
 def _repoint(words: Iterable[Word], mapping: dict[str, str]) -> list[Replacement]:
     """Move footprint IDs to other libraries."""
     moved: list[Replacement] = []
     for word in words:
-        library, separator, name = word.text.partition(":")
+        library = library_of(word.text)
         new = mapping.get(library, library)
-        if separator and new != library:
-            moved.append(word.replaced_by(f"{new}:{name}"))
+        if new != library:
+            moved.append(word.replaced_by(new + word.text.removeprefix(library)))
     return moved
 
 

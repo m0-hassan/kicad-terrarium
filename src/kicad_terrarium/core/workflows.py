@@ -82,7 +82,8 @@ class SealResult:
     """``missing_models`` are the paths of 3D models that lead to no file.
 
     ``found_models`` has the new path for each of those that did, until the seal found the model
-    under its name in the project, or among KiCad's own.
+    under its name in the project, or among KiCad's own. ``unreadable_footprints`` are names in
+    which KiCad finds no library, each with the parts that have it.
     """
 
     plan: OperationPlan
@@ -94,6 +95,7 @@ class SealResult:
     changed_model_files: int
     missing_models: tuple[str, ...]
     found_models: Mapping[str, str]
+    unreadable_footprints: Mapping[str, Sequence[str]]
 
 
 @dataclass(frozen=True)
@@ -446,6 +448,7 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
         changed_model_files,
         tuple(sorted(footprints.models.missing)),
         dict(sorted(footprints.models.corrected.items())),
+        footprints.unreadable,
     )
 
 
