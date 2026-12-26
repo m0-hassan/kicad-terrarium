@@ -206,8 +206,15 @@ def test_a_contact_that_the_connector_has_twice_or_that_only_holds_it_needs_no_p
     pins["B2"] = "D-"
     board.place("J2", symbol="USB_2", pins=pins, footprint="USB", pads=pads)
     board.place("U1", symbol="Chip", pins={"A1": "GND", "A3": "GND"}, footprint="USB")
+    board.place("SW1", symbol="Poles", pins={"A1": "A", "A2": "B", "A4": "A"}, footprint="USB")
+    board.place("J3", symbol="Row", pins={"A1": "Pin", "A2": "Pin", "A5": "Pin"}, footprint="USB")
     messages = [item.message.partition(" on ")[0] for item in board.audit().findings]
-    assert messages == ["J2: pin B2 of USB_2 has no pad", "U1: pin A3 of Chip has no pad"]
+    assert messages == [
+        "J2: pin B2 of USB_2 has no pad",
+        "U1: pin A3 of Chip has no pad",
+        "SW1: pin A4 of Poles has no pad",
+        "J3: pin A5 of Row has no pad",
+    ]
 
 
 def test_a_pin_that_is_marked_as_not_connected_needs_no_pad(board):

@@ -31,8 +31,8 @@ def board_differences(netlist: Netlist, board: str) -> list[str] | None:
     for footprint in board_footprints(read_board(board)):
         placed.setdefault(placed_reference(footprint), []).append(footprint)
     if not placed.keys() & netlist.parts.keys() and not any(
-        pad_names(footprint) and not _is_meant_to_be_alone(footprint)
-        for footprints in placed.values()
+        _is_part(reference, footprint)
+        for reference, footprints in placed.items()
         for footprint in footprints
     ):
         return None
@@ -59,10 +59,28 @@ def _named(pads: Iterable[Pad]) -> list[str]:
     return [".".join(pad) for pad in pads]
 
 
+def _marks(footprint: Node) -> set[str]:
+    marks = footprint.first("attr")
+    return {word.text for word in marks.words} if marks is not None else set()
+
+
 def _is_meant_to_be_alone(footprint: Node) -> bool:
     """Whether somebody said that this footprint, such as a hole, isn't in the schematic."""
-    marks = footprint.first("attr")
-    return marks is not None and any(word.text == "board_only" for word in marks.words)
+    return "board_only" in _marks(footprint)
+
+
+def _is_part(reference: str, footprint: Node) -> bool:
+    """Whether this looks like a part of some schematic, and not like a hole or a logo.
+
+    KiCad calls everything that somebody adds in the board editor ``REF**``.
+    """
+    marks = _marks(footprint)
+    return (
+        reference[-1:].isdecimal()
+        and bool(pad_names(footprint))
+        and "board_only" not in marks
+        and not {"exclude_from_bom", "exclude_from_pos_files"} <= marks
+    )
 
 
 def _pads(board: str, placed: Mapping[str, list[Node]]) -> dict[Pad, list[str]]:

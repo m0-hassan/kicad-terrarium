@@ -421,8 +421,10 @@ as wrong: on hundreds of public projects, most answers were harmless.
 - A pin that somebody marked with KiCad's cross needs no pad. `core.marks` works out where each pin
   ends, because the file doesn't say which pin a cross belongs to. It ignores a cross at the other
   end of a wire.
-- A connector or a switch may have the same contact twice. If one pin of a name has a pad, the
-  others of that name need none. A chip needs a pad for each, because every supply pin counts.
+- A connector may have the same contact twice, as a USB-C socket has for GND. If one pin of a name
+  has a pad, the others of that name need none, unless all pins have the same name. Every other part
+  needs a pad for each: a chip for every supply pin, and the two poles of a switch have the same
+  names, too.
 - A pin needs a pad with copper. KiCad takes the number away from pads that only have paste or mask
   and from holes without plating, so nothing can be connected there.
 - `pad-without-pin` is a question. Most makers want the thermal pad on ground, some leave the choice

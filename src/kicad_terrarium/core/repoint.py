@@ -18,9 +18,9 @@ from kicad_terrarium.core.sexpr import Node, Replacement, apply_replacements
 
 _RULE_WORD = re.compile(r'^[ \t]*#.*$|"(?:[^"\\]|\\.)*"|[^\s()"]+', re.MULTILINE)
 _LIBRARY_TEXT = re.compile(
-    r"""Library_Link\s*[=!]=\s*'(?P<right>[^'\r\n]*)'
-    | '(?P<left>[^'\r\n]*)'(?=\s*[=!]=\s*[AB]\.Library_Link)
-    | (?:memberOfFootprint|(?:inside|intersects)(?:Front|Back)?Courtyard)\s*\(\s*
+    r"""Library_Link[\s)]*[=!]=[\s(]*'(?P<right>[^'\r\n]*)'
+    | '(?P<left>[^'\r\n]*)'(?=[\s)]*[=!]=[\s(]*[AB]\.Library_Link)
+    | (?:memberOfFootprint|(?:inside|intersects)(?:Front|Back)?Courtyard)\s*\([\s(]*
       '(?P<argument>[^'\r\n]*)'
     | '[^'\r\n]*'""",
     re.IGNORECASE | re.VERBOSE,

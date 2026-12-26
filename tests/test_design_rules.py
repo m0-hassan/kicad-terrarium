@@ -51,7 +51,7 @@ def test_design_rules_follow_a_library_to_its_new_name(workspace):
         "A.NetName != 'Parts:Pad'",
         "'Parts:Pad' == A.NetName",
         "A.memberOfSheet('Parts:Pad') || A.memberOfGroup('Parts:Pad')",
-        "A.getField('Parts:Pad') == 'Parts:Pad'",
+        "A.getField('Parts:Pad') == ('Parts:Pad')",
     ],
 )
 def test_a_net_that_is_named_like_a_library_part_keeps_its_name(workspace, condition):
@@ -70,6 +70,9 @@ def test_a_net_that_is_named_like_a_library_part_keeps_its_name(workspace, condi
         "A.intersectsCourtyard('{0}:Pad')",
         "A.insideFrontCourtyard( '{0}:Pad' )",
         "A.memberoffootprint('{0}:Pad') && !B.memberOfFootprint('{0}:Pad')",
+        "A.Library_Link == ('{0}:Pad') || (A.Library_Link) == ( ('{0}:Pad') )",
+        "('{0}:Pad') == A.Library_Link || ( ('{0}:Pad') ) != (B.Library_Link)",
+        "A.memberOfFootprint(('{0}:Pad'))",
     ],
 )
 def test_everything_that_compares_with_a_library_follows_it(workspace, condition):
@@ -103,6 +106,7 @@ def test_a_rule_that_would_cover_other_footprints_stops_the_seal(workspace, patt
     [
         ("FOOTPRINT", "Parts:Pad", False),
         ("CUSTOM", "A.memberOfFootprint('Parts:Pad')", False),
+        ("CUSTOM", "(A.Library_Link) == ('Parts:Pad')", False),
         ("FOOTPRINT-1", "*:Pad", True),
         ("FOOTPRINT", "Terrarium__Parts:Pad", True),
         ("CUSTOM", "A.Reference == 'P*'", True),

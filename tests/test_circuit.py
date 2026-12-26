@@ -420,7 +420,13 @@ def test_another_footprint_and_an_empty_board():
     assert board_differences(parts, _board(_on_board("U1", "Lib:DIP", *pads))) == [
         "U1 has the footprint DIP on the board, not SO"
     ]
-    assert board_differences(parts, _board(_on_board("H1", "Lib:Hole"))) is None
+    hole = "(attr exclude_from_pos_files exclude_from_bom)"
+    for alone in (
+        ("H1", "Lib:Hole"),
+        ("REF**", "Lib:Hole", pads[0]),
+        ("H1", "Lib:Hole", *pads, hole),
+    ):
+        assert board_differences(parts, _board(_on_board(*alone))) is None
 
 
 def test_a_board_whose_parts_all_have_other_names_is_not_empty():

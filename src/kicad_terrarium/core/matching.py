@@ -40,6 +40,7 @@ _DIODE_LIBRARIES = ("Diode_SMD", "Diode_THT", "LED_SMD", "LED_THT")
 _ANODE = {"A", "ANODE"}
 _CATHODE = {"K", "C", "CATHODE"}
 _CHIP = re.compile(r"(U|IC|Q)\d")
+_CONNECTOR = re.compile(r"(J|P|CN|CONN?|USB)\d")
 _ACTIVE_PART = re.compile(r"(U|IC|Q|D|X|Y)\d")
 _ROW_OF_CONTACTS = re.compile(r"_(\d+)x(\d+)(?:_|$)")
 _SAYS_CLOCKWISE = re.compile(r"clockwise|reverse|mirror", re.IGNORECASE)
@@ -265,12 +266,10 @@ class Matcher:
         wired = [number for number in pair.pins if number not in pair.unconnected]
         missing = [number for number in wired if number not in pads]
         if not any(map(is_active, references)):
+            missing = [number for number in missing if not is_mounting_pad(number)]
+        if all(map(_CONNECTOR.match, references)) and len(set(pair.pins.values())) > 1:
             reached = {pair.pins[number] for number in wired if number in pads} - {""}
-            missing = [
-                number
-                for number in missing
-                if pair.pins[number] not in reached and not is_mounting_pad(number)
-            ]
+            missing = [number for number in missing if pair.pins[number] not in reached]
         outdated = [number for number in missing if drawn is not None and number in drawn]
         lost = [number for number in missing if number not in outdated]
         if lost:
