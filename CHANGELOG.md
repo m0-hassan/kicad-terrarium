@@ -14,8 +14,8 @@ What `audit` finds now:
   net, USB-C sockets without their resistors, and one voltage on two nets that aren't connected. It
   asks KiCad's `kicad-cli` for them, and says so if that isn't there.
 - **Pins in another order than in the package**, such as a transistor with base and emitter swapped, a
-  crystal with four pads, or a Qwiic plug the wrong way round. Capacitors that have lost their ground,
-  too.
+  crystal with four pads, or a Qwiic plug the wrong way round. For a transistor it names KiCad's
+  symbol that fits. Capacitors that have lost their ground, too.
 - A mirrored footprint, if some of its pads are larger than the others. Small AI models often draw
   them that way, and KiCad's checks don't notice it.
 - A pin whose pad only has solder paste, or is a hole without plating. It needs copper.
@@ -55,6 +55,10 @@ What it no longer says:
 - Two projects in one folder can be sealed one after the other, also if they share a sheet, as long
   as each has one of its own. `seal` stops while KiCad has the other one open, because both use the
   same library tables.
+- Symbols from the web often ask for a footprint library that nobody has. The project's copies now ask
+  for the footprint that it uses, so you can place them again.
+- If only 3D models are missing, `seal` and `verify` say that, and that the board can be made without
+  them. The exit code is still 1.
 - A lock file that KiCad left behind after a crash no longer stops it, nor one that somebody committed
   to Git by mistake.
 - On a Mac, a project with 3D models from somebody's Linux folders takes seconds, not most of a minute.

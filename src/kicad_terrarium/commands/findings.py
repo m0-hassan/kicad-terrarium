@@ -19,7 +19,8 @@ _NOT_MISSING = {"misplaced-model", "unlisted-library", "unreadable-model", "unst
 _UNREADABLE = "files that can't be read"
 _ONLY_HERE = "paths that only work here"
 _BAD_NAMES = "names that don't say the library"
-_UPDATES = "right, but an update from the library would change it"
+_UPDATES = "an update from the library would change these"
+WITHOUT_MODELS = "The board can be made without 3D models."
 TITLES = {
     "absolute-path": _ONLY_HERE,
     "backslash-path": "paths that only work on Windows",
@@ -100,6 +101,14 @@ TITLES = {
 }
 
 
+def only_lacks_models(findings: Iterable[Diagnostic]) -> str:
+    """What a project lacks if everything but 3D models is there, or nothing."""
+    errors = [finding for finding in findings if finding.level == "error"]
+    if not errors or any(finding.code != "missing-model" for finding in errors):
+        return ""
+    return "a 3D model" if len({finding.name for finding in errors}) == 1 else "3D models"
+
+
 def title_of(finding: Diagnostic) -> str:
     """The list that a finding belongs to."""
     if finding.row in _KINDS and finding.code not in _NOT_MISSING:
@@ -158,7 +167,7 @@ def show_questions(page: Layout, questions: Iterable[Diagnostic], *, precise: bo
 
 
 def show_updates(page: Layout, updates: Sequence[Diagnostic], *, precise: bool = False) -> bool:
-    """Parts that are right, but that an update would change. True if something was left out."""
+    """Parts that an update from the library would change. True if something was left out."""
     if not updates:
         return False
     page.title(_UPDATES)

@@ -102,7 +102,7 @@ board and the datasheets. If a project had the same message several times, they 
 KiCad's own checks don't report 23 of the 31 real mistakes: a transistor whose pins are in another
 order than in its package, a chip whose supply pin is on ground, a sensor whose two data lines are
 swapped. For 212 of the projects `audit` had nothing to say. That doesn't mean that they have no
-mistakes, only that kt found none.
+mistakes, only that kt found none. How many it misses, this doesn't tell.
 
 Where a message made no difference, the design had a reason that kt didn't see. One board uses a USB
 socket for four switches, and another is only a sample of every footprint in a library. Once kt

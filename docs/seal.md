@@ -118,7 +118,8 @@ Terrarium__Sensors:SHT41      the project's copy with the parts it uses
 
 The new name goes into the schematics, onto the board, and into custom design rules that name the
 library. The copied symbols ask for the copied footprints, so a part that somebody places again
-still has its footprint. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same
+still has its footprint. Symbols from the web often ask for a library that nobody has, and `seal`
+corrects that too if the project uses one footprint of that name. `seal` stops if a pattern such as `'Sens*'` would no longer cover the same
 footprints. It also stops if a component class names the library, because it never changes the
 project file, and says what to write there instead. All of that also goes for a footprint that had no
 library before.

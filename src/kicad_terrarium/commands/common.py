@@ -245,6 +245,7 @@ def show_backups(page: Layout, changes: Iterable[PlannedChange]) -> None:
     """Where the old versions are."""
     saved = sum(change.expected_digest is not None for change in changes)
     if saved == 1:
-        page.text("The file that changed has a .bak beside it.", "dim")
+        page.text("The file that changed has a .bak beside it, for you to delete later.", "dim")
     elif saved:
-        page.text(f"The {saved} files that changed have a .bak beside them.", "dim")
+        kept = f"The {saved} files that changed have a .bak beside them"
+        page.text(f"{kept}, for you to delete later.", "dim")

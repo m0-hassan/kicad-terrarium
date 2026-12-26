@@ -21,6 +21,8 @@ from kicad_terrarium.commands.findings import (
     ELSEWHERE,
     NOWHERE,
     ONCE_THERE,
+    WITHOUT_MODELS,
+    only_lacks_models,
     show_findings,
     show_questions,
     show_updates,
@@ -128,6 +130,10 @@ def audit(
     if result.symbols:
         checked += f", {result.datasheet_parts or 'none'} of them against a datasheet"
     page.text(f"{checked}.", "dim")
+    if result.symbols and not result.datasheet_parts:
+        page.text("To find swapped pins, let your agent read the datasheets first.", "dim")
+    if result.symbols:
+        page.text("Run KiCad's own checks too, ERC and DRC.", "dim")
     if waiting := sorted(set(result.without_footprint), key=number_order):
         need = f"{shortened(waiting)} still {'needs' if len(waiting) == 1 else 'need'} a footprint"
         page.text(f"Nothing is on the board yet, and {need}.", "dim")
@@ -157,8 +163,13 @@ def verify(
         page.headline(project_name(project), "is complete", GOOD)
         show_counts(page, result)
     else:
-        page.headline(project_name(project), "isn't complete", ATTENTION)
+        lacks = only_lacks_models(result.diagnostics)
+        what = f"only lacks {lacks}" if lacks else "isn't complete"
+        page.headline(project_name(project), what, ATTENTION)
     cut = show_findings(page, result.diagnostics, precise=precise, parts_first=False)
+    if only_lacks_models(result.diagnostics):
+        page.gap()
+        page.text(WITHOUT_MODELS, "dim")
     _show_steps(page, root, result.diagnostics, "kt verify", level, cut)
     page.show()
     emit(report.verify_data(project, result), ok=result.ok)
@@ -180,8 +191,8 @@ def show_counts(page: Layout, result: VerificationReport) -> None:
         stock = f"{result.stock_libraries} of the {counted(libraries, 'library')}"
         page.text(f"{stock} come with KiCad {result.stock_release.partition('.')[0]}.", "dim")
     if undrawn := result.undrawn_models:
-        models = "a 3D model" if len(undrawn) == 1 else "3D models"
-        page.text(f"KiCad's own parts name {models} that KiCad lacks: {shortened(undrawn)}.", "dim")
+        models = "3D model" if len(undrawn) == 1 else "3D models"
+        page.text(f"KiCad itself lacks the {models} {shortened(undrawn)}.", "dim")
 
 
 def _show_steps(
@@ -199,7 +210,7 @@ def _show_steps(
     codes = {finding.code for finding in findings if finding.level == "error"}
     steps = {}
     if ELSEWHERE in titles:
-        others = "what you have" if NOWHERE in titles else "what is missing"
+        others = "what it finds" if NOWHERE in titles else "what is missing"
         what = "them" if len(titles) == 1 else others
         steps[seal] = f"copies {what} into the project"
     elif codes & {"missing-library", "missing-symbol", "missing-footprint"}:

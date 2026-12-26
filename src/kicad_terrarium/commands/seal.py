@@ -25,7 +25,14 @@ from kicad_terrarium.commands.common import (
     short_path,
     show_backups,
 )
-from kicad_terrarium.commands.findings import ONCE_THERE, by_name, in_a_row, show_findings
+from kicad_terrarium.commands.findings import (
+    ONCE_THERE,
+    WITHOUT_MODELS,
+    by_name,
+    in_a_row,
+    only_lacks_models,
+    show_findings,
+)
 from kicad_terrarium.commands.garden import can_move, play, with_fern
 from kicad_terrarium.commands.inspect import show_counts
 from kicad_terrarium.commands.layout import INDENT, Layout
@@ -275,14 +282,18 @@ def _show_outcome(
     """What was copied, or what is still missing because kt can't help there."""
     changes = result.plan.changes
     if left:
-        page.headline(project_name(project), "isn't complete yet", ATTENTION)
+        lacks = only_lacks_models(left)
+        what = f"only lacks {lacks}" if lacks else "isn't complete yet"
+        page.headline(project_name(project), what, ATTENTION)
         others = [finding for finding in left if not _is_about(finding, result.left_footprints)]
         show_findings(page, others, parts_first=False)
         _show_left(page, result)
         page.gap()
-        page.text("kt seal can't fix this.", "dim")
+        page.text(WITHOUT_MODELS if lacks else "kt seal can't fix this.", "dim")
         if any(finding.code == "missing-model" for finding in left):
-            page.text(f"It links 3D models {ONCE_THERE}.", "dim")
+            page.text(
+                f"{'kt seal links them' if lacks else 'It links 3D models'} {ONCE_THERE}.", "dim"
+            )
     else:
         page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)
     if changes:
@@ -294,6 +305,7 @@ def _show_outcome(
     page.gap()
     if any(change.path.is_relative_to(project.parent / _COPIES) for change in changes):
         page.text(f"The copies are in {_COPIES}.", "dim")
+        page.text(f"In KiCad, their libraries begin with {TERRARIUM_LIBRARY_PREFIX}.", "dim")
     show_backups(page, changes)
     names = {name for found in result.left_out.values() for name in found}
     if names and changes:

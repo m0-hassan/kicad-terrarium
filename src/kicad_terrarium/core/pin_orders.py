@@ -29,6 +29,9 @@ ORDERS: dict[str, dict[str, tuple[str, ...]]] = {
         "TO-263": ("GDS",),
     },
 }
+_KIND = re.compile(
+    r"(?<![A-Z])(NPN|PNP|[NP]MOS)(_Darlington|_BRT|_Depletion)?(?![A-Z])", re.IGNORECASE
+)
 _PACKAGE = re.compile(r"(SOT|TO)-(\d+)(?!-[4-9]|\d)")
 _CRYSTAL = re.compile(r"Crystal_SMD_.*-4Pin", re.IGNORECASE)
 
@@ -51,6 +54,16 @@ def _transistor(pins: Mapping[str, str], package: str) -> str | None:
                 f"{_in_order(right[0])} there"
             )
     return None
+
+
+def fitting_symbol(symbol: str, package: str) -> str | None:
+    """What KiCad calls its general symbol of the same kind with the right order for a package."""
+    kind, found = _KIND.search(symbol), _PACKAGE.match(package)
+    if kind is None or found is None:
+        return None
+    legs = "MOSFETs" if kind[1].upper().endswith("MOS") else "bipolar transistors"
+    orders = ORDERS[legs].get(found[0])
+    return f"Q_{kind[1].upper()}{kind[2] or ''}_{orders[0]}" if orders else None
 
 
 def wrong_order(pins: Mapping[str, str], package: str) -> str | None:

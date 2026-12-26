@@ -355,7 +355,7 @@ def test_models_that_kicad_names_but_lacks_are_mentioned(complete):
     report = verify_project(complete.root)
     assert report.ok and report.undrawn_models == (part,)
     shown = CliRunner().invoke(app, ["verify", str(complete.root)])
-    assert shown.exit_code == 0 and "a 3D model that KiCad lacks" in " ".join(shown.stdout.split())
+    assert shown.exit_code == 0 and f"KiCad itself lacks the 3D model {part}." in shown.stdout
     complete.board.write_text(MODELLED.format(f"{old}.3dshapes/R_0603.wrl"))
     assert verify_project(complete.root).undrawn_models == ("R_0603",)
 

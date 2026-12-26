@@ -406,6 +406,29 @@ def test_a_sealed_symbol_asks_for_the_footprint_in_the_project(default_footprint
     assert plan_seal(workspace.root).plan.changes == []
 
 
+@pytest.mark.parametrize("asked", ["SnapEDA:SOT", "SOT", "Pads:SOT"])
+@pytest.mark.parametrize("others", [0, 1])
+def test_a_symbol_from_the_web_asks_for_the_footprint_that_is_used(
+    default_footprints, asked, others
+):
+    """It often names a library that only its website has. With two of the name, nobody knows."""
+    workspace = default_footprints
+    workspace.library(workspace.machine / "Foo.kicad_sym", _asking("A", asked))
+    workspace.footprint(workspace.machine / "More.pretty", "SOT")
+    rows = [(name, workspace.machine / f"{name}.pretty", "") for name in ("Pads", "More")]
+    workspace.table(*rows, kind="fp", where="machine")
+    placed = [_placed("Foo:A", f"{name}:SOT") for name in ("Pads", "More")[: 1 + others]]
+    _sheet_of(workspace, [_asking("Foo:A", asked)], placed)
+    plan_seal(workspace.root).plan.apply()
+    is_clear = not others or asked == "Pads:SOT"
+    named = "Terrarium__Pads:SOT" if is_clear else asked
+    assert (
+        _asking("A", named) in (workspace.project / "library/terrarium/Foo.kicad_sym").read_text()
+    )
+    assert _asking("Terrarium__Foo:A", named) in workspace.root.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
 def test_a_seal_from_before_gets_the_new_names_of_the_footprints(default_footprints):
     workspace = default_footprints
     _sheet_of(workspace, [_asking("Foo:A", "Pads:SOT")], [_placed("Foo:A", "Pads:SOT")])

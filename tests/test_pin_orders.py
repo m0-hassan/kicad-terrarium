@@ -4,7 +4,7 @@ import pytest
 
 from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.known_parts import KNOWN_PARTS
-from kicad_terrarium.core.pin_orders import LEGS, ORDERS, wrong_order
+from kicad_terrarium.core.pin_orders import LEGS, ORDERS, fitting_symbol, wrong_order
 from kicad_terrarium.core.stock import read_list
 
 SOT_23, CRYSTAL = "Package_TO_SOT_SMD:SOT-23", "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm"
@@ -38,6 +38,21 @@ def _pins(names):
 def test_the_legs_of_a_transistor_have_one_order_in_each_package(names, package, right):
     said = wrong_order(_pins(names), package)
     assert (said is None) if right is None else said.endswith(f" have {right} there")
+
+
+@pytest.mark.parametrize(
+    ("symbol", "package", "fitting"),
+    [
+        ("NPN", "SOT-23", "Q_NPN_BEC"),
+        ("Q_PNP_EBC", "SOT-223", "Q_PNP_BCE"),
+        ("Q_NMOS_Depletion_DGS", "SOT-323_SC-70", "Q_NMOS_Depletion_GSD"),
+        ("Q_PMOS_GSD", "TO-252-2", "Q_PMOS_GDS"),
+        ("2N3906", "SOT-23", None),
+        ("NPN", "TO-92_Inline", None),
+    ],
+)
+def test_which_symbol_of_kicads_fits_the_package(symbol, package, fitting):
+    assert fitting_symbol(symbol, package) == fitting
 
 
 def test_the_orders_are_those_of_every_transistor_that_kicad_has():
@@ -94,3 +109,5 @@ def test_audit_says_that_a_symbol_is_for_another_package(
     report = audit_project(workspace.root)
     found = [*report.findings, *report.questions]
     assert [item.code for item in found if item.code != "pad-without-pin"] == codes
+    helps = any(item.message.endswith("KiCad's Q_NPN_BEC fits") for item in found)
+    assert helps == (bool(codes) and name == "NPN")

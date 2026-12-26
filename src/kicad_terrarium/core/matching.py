@@ -31,7 +31,7 @@ from kicad_terrarium.core.pads import (
     thermal_pad,
 )
 from kicad_terrarium.core.pin_names import compare_pins, is_ground, is_thermal_pad
-from kicad_terrarium.core.pin_orders import wrong_order
+from kicad_terrarium.core.pin_orders import fitting_symbol, wrong_order
 from kicad_terrarium.core.stock import stock_libraries
 
 Problem = tuple[DiagnosticLevel, str, str]
@@ -258,6 +258,8 @@ class Matcher:
         wrong = self.wrong_order(pair.pins, pair.footprint) if datasheet is None else None
         if wrong:
             what = f"{pair.symbol} is a symbol for another package. It {wrong}"
+            if better := self._fitting_symbol(pair):
+                what += f". KiCad's {better} fits"
             yield "error", "wrong-pin-order", what
         for level, code, message in self._pads(pair, references):
             if not wrong or code != "pad-without-pin":
@@ -277,6 +279,12 @@ class Matcher:
         """
         original = self._original(footprint)
         return wrong_order(pins, original.name) if self.knows(original) else None
+
+    def _fitting_symbol(self, pair: Pair) -> str | None:
+        """One of KiCad's own symbols to take instead, if it has one."""
+        name = fitting_symbol(pair.symbol.rpartition(":")[2], self._original(pair.footprint).name)
+        has_it = name and self._stock is not None and self._stock.has_part("symbols", name)
+        return name if has_it else None
 
     def _ships(self, footprint: FootprintId, *libraries: str) -> bool:
         """Whether KiCad has a footprint of this name in one of these libraries."""

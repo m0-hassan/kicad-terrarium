@@ -528,10 +528,10 @@ Renew it with every new release of KiCad's libraries.
 Transistors of one kind have the same order in one package, whoever makes them: nearly all bipolar
 ones in SOT-23 have base, emitter and collector on pins 1, 2 and 3. `core.pin_orders` has these
 orders, and a test compares them with every transistor in KiCad's library. A general symbol such as
-`Q_NPN_BCE` on SOT-23 is wrong then (`wrong-pin-order`). It is one of the most common mistakes that
-pass KiCad's checks. TO-92 isn't in the list, because makers differ there. The same rule knows that a
-crystal with four pads has its ends on 1 and 3. It only looks at KiCad's own footprints, and a
-datasheet file has the last word.
+`Q_NPN_BCE` on SOT-23 is wrong then (`wrong-pin-order`), and the message names the one that fits. It
+is one of the most common mistakes that pass KiCad's checks. TO-92 isn't in the list, because makers
+differ there. The same rule knows that a crystal with four pads has its ends on 1 and 3. It only
+looks at KiCad's own footprints, and a datasheet file has the last word.
 
 ### What the parts lead to
 

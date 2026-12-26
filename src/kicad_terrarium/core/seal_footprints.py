@@ -412,9 +412,15 @@ class FootprintSeal:
         """What a footprint is called after the seal.
 
         That is the name of the project's copy, if it has one then. A copy that nothing uses any
-        more leaves the project, so the footprint has its first name again.
+        more leaves the project, so the footprint has its first name again. A symbol from the web
+        often names a library that nobody has. Then the only used footprint of that name is meant.
         """
         library, _colon, name = footprint.partition(":")
+        known = {*self.wanted, *self.tables.visible.libraries, *self.tables.visible.problems}
+        if (alone := name_alone(footprint)) is not None or library not in known:
+            used = [place for place, names in self.wanted.items() if (alone or name) in names]
+            if len(used) == 1:
+                return self.name_after(f"{used[0]}:{alone or name}")
         source = library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
         moved = self.sources.renamed.get(library)
         for place in (moved,) if moved else (library, TERRARIUM_LIBRARY_PREFIX + source):

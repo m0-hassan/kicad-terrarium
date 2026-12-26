@@ -165,10 +165,20 @@ def test_a_format_that_kicad_cannot_read_gets_no_false_advice(workspace):
 def test_every_command_says_what_helps(lost, monkeypatch):
     monkeypatch.chdir(lost.project)
     shown = _run(lost, "verify", code=1)
+    assert "board only lacks a 3D model\n" in shown
     assert "missing on this computer too\n    3D models    Part\n" in shown
+    assert "The board can be made without 3D models.\n" in shown
     assert f"kt seal        {ADVICE}\n" in shown
     assert f"{LOST}\n    kt seal links them once" in _run(lost, "seal", "--dry-run", code=0)
-    assert f"kt seal can't fix this.\n  It {ADVICE}.\n" in _run(lost, "seal", code=1)
+    shown = _run(lost, "seal", code=1)
+    assert "board only lacks a 3D model\n" in shown
+    assert f"The board can be made without 3D models.\n  kt seal {ADVICE}.\n" in shown.replace(
+        "links them", "links 3D models"
+    )
+    sheet = lost.root.read_text()
+    lost.sheet("Gone:A")
+    assert "board isn't complete\n" in _run(lost, "verify", code=1)
+    lost.root.write_text(sheet)
 
     _add(lost)
     shown = _run(lost, "verify", code=1)
