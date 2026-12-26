@@ -17,7 +17,6 @@ terminal, and kt no longer makes some mistakes that a review found.
   these projects every part seemed to have no footprint.
 - `audit` no longer warns about a pin of a changed symbol that stays on its wire, or about the
   direction of a diode that works both ways. It also checks sheets whose symbols name no library.
-
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
   characters are higher than usual.
