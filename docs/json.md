@@ -81,7 +81,6 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `absolute-path` | a path that only exists on this computer |
 | `backslash-path` | a path written with `\` |
 | `bridged-part` | both ends of a resistor, a coil or another small part are on the same net, so it has no effect |
-| `cache-conflict` | two sheets hold different versions of one library symbol |
 | `datasheet-pin-mismatch` | a pin number that only the symbol or only the datasheet file has |
 | `disabled-library` | a used library is switched off in the table |
 | `duplicate-registration` | one library name with two different paths |

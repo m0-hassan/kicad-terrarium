@@ -31,6 +31,7 @@ from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
 from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.circuit import describe_circuit
+from kicad_terrarium.core.matching import number_order, shortened
 from kicad_terrarium.core.model_files import MODELS
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
 from kicad_terrarium.core.project import ProjectError, require_own_root
@@ -127,9 +128,13 @@ def audit(
     if result.symbols:
         checked += f", {result.datasheet_parts or 'none'} of them against a datasheet"
     page.text(f"{checked}.", "dim")
+    if waiting := sorted(set(result.without_footprint), key=number_order):
+        need = f"{shortened(waiting)} still {'needs' if len(waiting) == 1 else 'need'} a footprint"
+        page.text(f"Nothing is on the board yet, and {need}.", "dim")
     if result.unconnected:
         page.text(f"Their connections weren't checked: {result.unconnected}.", "dim")
-    _show_steps(page, root, result.findings, "kt audit", DEFAULT_LEVEL, cut)
+    bare = result.without_footprint
+    _show_steps(page, root, result.findings, "kt audit", DEFAULT_LEVEL, cut, bare)
     page.show()
     emit(report.audit_data(project, result), ok=not failed)
     if failed:
@@ -183,6 +188,7 @@ def _show_steps(
     command: str,
     level: Level,
     cut: bool,
+    without_footprint: Iterable[str] = (),
 ) -> None:
     """The commands that help with what was found. Sealing takes a whole project."""
     seal = on_project("kt seal", root, level)
@@ -207,7 +213,8 @@ def _show_steps(
         except ProjectError as error:
             steps.clear()
             page.text(f"kt seal can't work here: {error}.", "dim")
-    if any(item.code == "unassigned-footprint" and item.name[:1] in "RC" for item in findings):
+    bare = [item.name for item in findings if item.code == "unassigned-footprint"]
+    if any(name[:1] in {"R", "C"} for name in [*bare, *without_footprint]):
         steps[on_project("kt fit", root)] = "gives resistors and capacitors a footprint"
     if cut:
         steps[f"{on_project(command, root, level)} --precise"] = "shows everything"

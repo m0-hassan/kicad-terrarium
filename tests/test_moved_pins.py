@@ -105,7 +105,7 @@ def test_the_default_leaves_the_part_to_kicad_and_audit_mentions_it(kicad):
     )
     name_part_here(kicad.root, "R1", "R5")
     assert _found(kicad)[0].message.startswith("R5: pins 1 and 2 of R are at another place")
-    assert CliRunner().invoke(app, ["audit", str(kicad.root)]).exit_code == 1
+    assert CliRunner().invoke(app, ["audit", str(kicad.root)]).exit_code == 0
 
 
 @pytest.mark.parametrize(

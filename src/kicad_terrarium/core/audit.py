@@ -74,7 +74,7 @@ from kicad_terrarium.core.models import (
 )
 from kicad_terrarium.core.netlist import Netlist, read_netlist
 from kicad_terrarium.core.overlay import Drift
-from kicad_terrarium.core.pads import pad_nets, printed_places
+from kicad_terrarium.core.pads import is_through_hole, pad_nets, printed_places
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.pin_names import NamedPin
 from kicad_terrarium.core.project import (
@@ -98,6 +98,7 @@ class AuditReport:
 
     ``questions`` are what only the datasheet or a look at the footprint can answer. ``updates``
     are parts that are right, but that the library would change if somebody updated them from it.
+    ``without_footprint`` are the parts that still need a footprint while the board is empty.
     ``unconnected`` says why the connections weren't checked, if so.
     """
 
@@ -106,6 +107,7 @@ class AuditReport:
     updates: list[Diagnostic] = field(default_factory=list)
     symbols: int = 0
     datasheet_parts: int = 0
+    without_footprint: list[str] = field(default_factory=list)
     unconnected: str = ""
 
 
@@ -135,7 +137,7 @@ class _Auditor:
         self.symbols = resolve_library_details(self.setup)
         self.libraries = resolve_library_details(self.setup, table_name="fp-lib-table")
         self.definitions: dict[str, dict[str, SymbolDefinition]] = {}
-        self.modules: dict[Path, tuple[str, Node]] = {}
+        self.modules: dict[str, Node] = {}
         self.matcher = Matcher(self.setup)
         self.matches: dict[object, _Match] = {}
         self.disputed: dict[
@@ -202,7 +204,6 @@ class _Auditor:
 
     def _check_parts(self) -> None:
         kept = {sheet: read_definitions(text) for sheet, text in self.texts.items()}
-        self._check_copies(kept)
         placements = whole_parts(
             item for sheet, known in kept.items() for item in self._placements(sheet, known)
         )
@@ -222,19 +223,6 @@ class _Auditor:
         self._check_updates()
         self._check_moved_pads()
         self._check_board()
-
-    def _check_copies(self, kept: dict[Path, dict[str, Definition]]) -> None:
-        """Sheets that hold different versions of one library symbol."""
-        known: dict[str, set[str]] = {}
-        for sheet, definitions in kept.items():
-            for name, definition in definitions.items():
-                pins = set(definition.pins)
-                if ":" in name and known.setdefault(name, pins) != pins:
-                    self.note(
-                        "cache-conflict",
-                        f"cached definition for {name} differs between sheets",
-                        sheet,
-                    )
 
     def _read_datasheets(self) -> None:
         self.datasheets, problems = read_datasheets(self.root.parent, self.names)
@@ -497,6 +485,11 @@ class _Auditor:
             return None
         return name
 
+    @property
+    def _has_layout(self) -> bool:
+        """Whether anything is on the board. Before that, footprints are still to be chosen."""
+        return bool(self.placed)
+
     def _module(self, placement: Part, *, is_placed: bool) -> Path | None:
         """Where the placement's footprint file is, or None after reporting what is wrong.
 
@@ -511,18 +504,23 @@ class _Auditor:
             has_pins = definition is None or bool(definition.pins)
             if is_placed or not has_pins or symbol.library in _ONLY_SIMULATED:
                 return None
-            self.note(
-                "unassigned-footprint",
-                f"{reference} ({symbol}) has no footprint [{sheet.name}]",
-                sheet,
-                row=sheet.name,
-                name=reference,
-            )
+            if self._has_layout:
+                self.note(
+                    "unassigned-footprint",
+                    f"{reference} ({symbol}) has no footprint [{sheet.name}]",
+                    sheet,
+                    row=sheet.name,
+                    name=reference,
+                )
+            else:
+                self.report.without_footprint.append(reference)
             return None
         try:
             link = FootprintId.parse(footprint)
         except ValueError as error:
-            if not is_placed:
+            if not self._has_layout:
+                self.report.without_footprint.append(reference)
+            elif not is_placed:
                 self.note(
                     "invalid-footprint-id",
                     f"{reference}: {error}",
@@ -538,7 +536,9 @@ class _Auditor:
         elif library is not None and library.path.is_dir():
             folder = library.path
         else:
-            if not is_placed:
+            if not (self._has_layout or FOOTPRINTS.named(link.library, self.root.parent)):
+                self.report.without_footprint.append(reference)
+            elif not is_placed:
                 self.unavailable.setdefault(link.library, []).append(placement)
             return None
         module = folder / f"{link.name}.kicad_mod"
@@ -553,10 +553,10 @@ class _Auditor:
 
     def _read_module(self, item: PlacedSymbol, module: Path, *, is_placed: bool) -> str | None:
         """The footprint's text, or None. It says why if the part isn't on the board either."""
-        reference, library = item.reference, item.footprint.partition(":")[0]
+        reference = item.reference
         try:
             text = read_utf8(module)
-            self.modules[module] = library, read_footprint(text)
+            self.modules[item.footprint] = read_footprint(text)
         except UnicodeError:
             message = f"{reference}: {module.name} isn't UTF-8 text"
         except (OSError, ValueError) as error:
@@ -573,12 +573,16 @@ class _Auditor:
         Without a footprint, its pins can still be compared with its datasheet.
         """
         item, text, copies = placement.item, None, self._copies(placement.item)
-        is_placed = copies is not None or item.footprint in self.renamed
+        others = self._under_another_name(item) if copies is None else None
+        is_placed = copies is not None or others is not None or item.footprint in self.renamed
+        named = item.footprint
         module = self._module(placement, is_placed=is_placed)
         if module is not None and module.is_file():
             text = self._read_module(item, module, is_placed=is_placed)
             module = module if text is not None else None
-        elif module is not None and copies is None:
+        if text is None and others is not None:
+            module, copies, named = None, others, ""
+        elif text is None and module is not None and copies is None:
             self.not_here[item.footprint] += 1
         has_pads, datasheet = module is not None or copies is not None, self._datasheet(item)
         if not has_pads and datasheet is None:
@@ -602,7 +606,7 @@ class _Auditor:
                     "warning",
                 )
             return
-        named = item.footprint or (copies[0].text() if copies else None) or ""
+        named = named or (copies[0].text() if copies else None) or ""
         footprint = _identity(named) if has_pads else NO_FOOTPRINT
         name, pins, unconnected = item.symbol_id.name, definition.pins, definition.unconnected
         library = [read_footprint(text)] if text is not None else []
@@ -645,11 +649,22 @@ class _Auditor:
         except ValueError:
             return
         names, is_kicads = self._part_numbers(item), self._is_kicads_footprint(footprint)
-        found = pins_elsewhere(names, definition.pins, footprint, is_kicads=is_kicads)
+        found = pins_elsewhere(
+            names,
+            definition.pins,
+            footprint,
+            is_kicads=is_kicads,
+            through_hole=not is_kicads and self._is_through_hole(item),
+        )
         if found is not None:
             part, swapped = found
             key = item.symbol_id.name, part.name, len(part.pins) > FEWEST_PINS, swapped
             self.disputed.setdefault(key, []).append((item.reference, placement.sheet))
+
+    def _is_through_hole(self, item: PlacedSymbol) -> bool:
+        """Whether a part goes through the board, going by the board or else by its library."""
+        known = [*(self._copies(item) or ()), self.modules.get(item.footprint)]
+        return known[0] is not None and is_through_hole(known[0])
 
     def _is_kicads_footprint(self, footprint: FootprintId) -> bool:
         library = self._kicads_own(FOOTPRINTS, footprint.library)
@@ -701,11 +716,15 @@ class _Auditor:
         """
         _library, linked, name = item.footprint.partition(":")
         if not linked:
-            found = self.called.get(item.reference, [])
-            return found[0] if len(found) == 1 else None
+            return self._under_another_name(item)
         return self.placed.get((item.reference, item.footprint)) or self.placed.get(
             (item.reference, name)
         )
+
+    def _under_another_name(self, item: PlacedSymbol) -> list[Node] | None:
+        """The footprint with the part's reference on the board, if there is exactly one."""
+        found = self.called.get(item.reference, [])
+        return found[0] if len(found) == 1 else None
 
     @cached_property
     def called(self) -> dict[str, list[list[Node]]]:
@@ -741,7 +760,8 @@ class _Auditor:
         if joined and not isinstance(netlist, str) and reference in netlist.parts:
             if reference not in netlist.doubled:
                 pins = netlist.parts[reference].pins
-                joined -= {pin.number for pin in pins if not pin.net}
+                known = [pin for pin in pins if f"{reference}.{pin.number}" not in netlist.lost]
+                joined -= {pin.number for pin in known if not pin.net}
                 return drawn - joined
         return (drawn if joined else crossed) - joined
 

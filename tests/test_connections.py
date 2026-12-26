@@ -21,13 +21,13 @@ def _resistor(reference, one, other, value="10k"):
     return _part(reference, f"1 ~ {one}", f"2 ~ {other}", value=value, symbol="Device:R")
 
 
-def _found(*parts):
+def _found(*parts, lost=()):
     nets: dict[str, list] = {}
     for part in parts:
         for pin in part.pins:
             if pin.net:
                 nets.setdefault(pin.net, []).append((part.reference, pin))
-    circuit = Netlist({part.reference: part for part in parts}, nets, {}, None, {}, ())
+    circuit = Netlist({part.reference: part for part in parts}, nets, {}, None, {}, tuple(lost))
     return [(level, code, message) for level, code, message in check_connections(circuit)]
 
 
@@ -55,6 +55,12 @@ def _codes(*parts):
 def test_supply_and_ground_mixed_up(name, net, is_wrong):
     chip = _part("U1", f"1 {name} {net}", "2 OUT A", "3 IN B")
     assert _codes(chip) == ["supply-mixed-up"] * is_wrong
+
+
+def test_a_chip_with_vss_and_a_ground_can_have_its_supply_on_vss():
+    bridge = _part("U3", "4 Vs VCC", "8 GND GND", "9 Vss +5V")
+    assert _codes(bridge) == []
+    assert _codes(_part("U3", "4 Vs VCC", "8 GND +5V", "9 Vss +5V")) == ["supply-mixed-up"]
 
 
 def test_the_pins_with_one_mistake_are_named_together():
@@ -99,6 +105,7 @@ def test_a_usb_c_socket_needs_a_resistor_on_each_of_two_pins():
     assert "CC1 and CC2 lead nowhere" in message
     assert "CC2 leads nowhere" in _found(_usb("A", "B"), charger, pull[0])[0][2]
     assert "are on one net" in _found(_usb("A", "A"), charger, pull[0])[0][2]
+    assert _found(_usb("-", "-"), charger, lost=["J1.B5"]) == []
     assert _codes(_usb("-", "-", name="USB_C_Plug"), charger) == []
     assert _codes(_usb("-", "-", reference="U1"), charger) == []
     assert _codes(_usb("-", "-", vbus="-"), charger) == _codes(_usb("-", "-")) == []

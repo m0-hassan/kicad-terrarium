@@ -77,6 +77,7 @@ def test_other_names_are_connected():
         ("SCLK", "SCK"),
         ("C", "Cathode"),
         ("K", "C"),
+        ("Rext/Cext", "RCext"),
         ("TX_N", "TXN"),
     ],
 )

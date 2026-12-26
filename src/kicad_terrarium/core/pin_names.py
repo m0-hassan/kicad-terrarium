@@ -41,6 +41,7 @@ _SAME_WORD = {
     "GROUND": ("GND",),
     "K": ("CATHODE",),
     "PGOOD": ("PG",),
+    "REXT": ("RCEXT",),
     "RST": ("RESET",),
     "RXD": ("RX",),
     "S": ("SOURCE",),
@@ -77,6 +78,21 @@ def is_blank(name: str) -> bool:
 def is_thermal_pad(name: str) -> bool:
     """Whether a name only says that the pin is the thermal pad."""
     return _is_bare_pad(_spellings(name))
+
+
+def is_ground(name: str) -> bool:
+    """Whether a pin is a ground, going by its name."""
+    return _is_ground(_spellings(name))
+
+
+def is_rail(name: str) -> bool:
+    """Whether a pin is a ground or a supply, going by its name."""
+    return is_ground(name) or any(_SUPPLY.fullmatch(word) for word in _spellings(name))
+
+
+def same_name(one: str, other: str) -> bool:
+    """Whether two names can stand for the same pin."""
+    return _agree(_spellings(one), _spellings(other))
 
 
 def _plain(name: str) -> str:

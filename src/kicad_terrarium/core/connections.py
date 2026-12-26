@@ -30,7 +30,8 @@ _ONLY_A_SIGNAL = re.compile(
     r"GND|(?<![A-Z])(ADC|DET|DIV|EN|FB|GOOD|MEAS|MON|OK|PG|SEL|SENSE?|SNS)(?![A-Z])",
     re.IGNORECASE,
 )
-_GROUND_PIN = re.compile(r"[ADPS]?GND[AD]?\d*|VSS[AD]?\d*", re.IGNORECASE)
+_GROUND_PIN = re.compile(r"[ADPS]?GND[AD]?\d*", re.IGNORECASE)
+_LOWEST_PIN = re.compile(r"VSS[AD]?\d*", re.IGNORECASE)
 _SUPPLY_PIN = re.compile(r"[AD]?V(CC|DD)(A|IO|\d)*|VCCIO|VDDIO|V\+", re.IGNORECASE)
 _LINES = (
     ("SDA", "SCL"),
@@ -137,10 +138,13 @@ class _Connections:
         )
 
     def _supply(self, part: NetPart) -> Iterator[Problem]:
+        """VSS is ground, except for a chip that has a GND as well: there it can be a supply."""
+        grounds = [pin for pin in part.pins if _GROUND_PIN.fullmatch(_only_name(pin))]
+        grounds = grounds or [pin for pin in part.pins if _LOWEST_PIN.fullmatch(_only_name(pin))]
         wrong = [
             pin
             for pin in part.pins
-            if (_GROUND_PIN.fullmatch(_only_name(pin)) and _is_supply(pin.net))
+            if (pin in grounds and _is_supply(pin.net))
             or (_SUPPLY_PIN.fullmatch(_only_name(pin)) and _is_ground(pin.net))
         ]
         if wrong:
@@ -177,6 +181,9 @@ class _Connections:
         is_plug = "plug" in f"{part.symbol} {part.footprint} {part.value}".casefold()
         power = pins["VBUS"].net
         if is_plug or not power or not self._others(power, part):
+            return
+        lost = {f"{part.reference}.{pins[name].number}" for name in ("CC1", "CC2")}
+        if not lost.isdisjoint(self.netlist.lost):
             return
         first, second = pins["CC1"].net, pins["CC2"].net
         idle = [

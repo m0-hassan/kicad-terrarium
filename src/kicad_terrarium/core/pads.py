@@ -226,6 +226,19 @@ def thermal_pad(pads: Sequence[Pad]) -> str | None:
     return largest.name if inside else None
 
 
+def tab(pads: Sequence[Pad]) -> str | None:
+    """The name of the pad for the tab of a package, which is at least twice as large as others."""
+    largest = max(pads, key=lambda pad: pad.area, default=None)
+    others = [pad.area for pad in pads if largest is not None and pad.name != largest.name]
+    return largest.name if largest and others and largest.area >= 2 * max(others) else None
+
+
+def is_through_hole(footprint: Node) -> bool:
+    """Whether every pad that a pin can connect to has a hole for it."""
+    kinds = {pad.text(1) for pad in footprint.all("pad") if pad.text()}
+    return kinds == {"thru_hole"}
+
+
 def pad_nets(text: str, copies: list[Node], names: Collection[str]) -> dict[str, set[str]]:
     """The nets of some pads that lead somewhere on the board, which ``text`` is the file of.
 

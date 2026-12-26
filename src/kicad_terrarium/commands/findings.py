@@ -24,7 +24,6 @@ TITLES = {
     "absolute-path": _ONLY_HERE,
     "backslash-path": "paths that only work on Windows",
     "bridged-part": "parts with both ends on one net",
-    "cache-conflict": "symbols that differ between sheets",
     "datasheet-pin-mismatch": "pin numbers that differ from the datasheet",
     "disabled-library": "libraries that are switched off",
     "duplicate-registration": "libraries with two paths",

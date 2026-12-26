@@ -27,9 +27,10 @@ from kicad_terrarium.core.pads import (
     is_reversible,
     read_pads,
     runs_clockwise,
+    tab,
     thermal_pad,
 )
-from kicad_terrarium.core.pin_names import compare_pins, is_thermal_pad
+from kicad_terrarium.core.pin_names import compare_pins, is_ground, is_thermal_pad
 from kicad_terrarium.core.stock import stock_libraries
 
 Problem = tuple[DiagnosticLevel, str, str]
@@ -351,15 +352,23 @@ class Matcher:
             )
 
     def _unused_pads(self, pair: Pair, pads: Iterable[str]) -> Iterator[Problem]:
-        """The pads after the last pin, and the one in the middle.
+        """The pads after the last pin of a footprint that KiCad ships.
 
         A pad between the others that has no pin is nearly always one that leads nowhere in the
         chip, and the symbol leaves it out. So is one for which KiCad's symbol of the same part has
-        no pin either. What the datasheet file says about a pad comes from ``_pins``.
+        no pin either. A pad for cooling is only worth a look if KiCad's symbol has a pin for it, or
+        if nothing else is a ground. Whoever draws a footprint knows which pads the part has. What
+        the datasheet file says about a pad comes from ``_pins``.
         """
+        if not self.knows(self._original(pair.footprint)):
+            return
         known = pair.datasheet.pins if pair.datasheet is not None else {}
         last = max((int(number) for number in pair.pins if number.isdecimal()), default=0)
-        middle = None if pair.module is None else thermal_pad(read_pads(pair.module))
+        drawn = [] if pair.module is None else read_pads(pair.module)
+        middle = thermal_pad(drawn)
+        cooling = {tab(drawn)} - {middle}
+        if any(map(is_ground, pair.pins.values())):
+            cooling.add(middle)
         unused = [
             pad
             for pad in pads
@@ -367,7 +376,7 @@ class Matcher:
             and (pad == middle or (pad.isdecimal() and int(pad) > last))
             and not is_mounting_pad(pad)
             and pad not in known
-            and (pair.needed is None or pad in pair.needed)
+            and (pad not in cooling if pair.needed is None else pad in pair.needed)
         ]
         if not pair.pins or not unused:
             return
@@ -408,7 +417,9 @@ class Matcher:
             )
 
     def _mirrored(self, pair: Pair, module: str) -> Iterator[Problem]:
-        if not runs_clockwise(read_pads(module)) or is_reversible(module):
+        """A footprint for soldering on the surface. A module on pins counts as its maker likes."""
+        pads = read_pads(module)
+        if any(pad.hole for pad in pads) or not runs_clockwise(pads) or is_reversible(module):
             return
         footprint = read_footprint(module)
         words = [footprint.value_of(head) or "" for head in ("descr", "tags")]

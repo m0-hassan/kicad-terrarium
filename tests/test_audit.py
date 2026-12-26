@@ -102,8 +102,19 @@ def test_a_unit_only_counts_as_its_own_copy_of_the_symbol_has_it(workspace):
     assert codes("2", "0") == ["pin-pad-mismatch"]
 
 
+def _on_board(workspace, *parts):
+    """A board with these parts, each given as its reference and its footprint."""
+    pads = '(pad "1" smd) (pad "2" smd)'
+    placed = " ".join(
+        f'(footprint "{name}" (property "Reference" "{reference}") {pads})'
+        for reference, name in parts
+    )
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
+
+
 def test_the_units_of_a_part_are_checked_together(workspace):
     _part(workspace, cache={"Parts:R": "1", "R_1": "2"})
+    _on_board(workspace, ("X1", "Parts:Pad"))
     text = workspace.root.read_text()
     first = text[text.index('(symbol (lib_id "Parts:R")') : -1]
     second = first.replace("(symbol ", '(symbol (lib_name "R_1") ', 1)
@@ -123,6 +134,7 @@ def test_the_units_of_a_part_are_checked_together(workspace):
 
 def test_a_footprint_library_that_is_not_here_is_one_finding(workspace):
     _part(workspace, cache={"Parts:R": "12"})
+    _on_board(workspace, ("X1", "Parts:Pad"))
     placed = "".join(
         f'(symbol (lib_id "Parts:R") (property "Reference" "R{number}")'
         ' (property "Footprint" "Gone:Pad"))'
@@ -169,20 +181,11 @@ def test_a_part_with_a_pin_map_gets_no_verdict_on_its_pads(workspace, pins):
 def test_a_symbol_that_only_exists_in_the_simulation_needs_no_footprint(workspace):
     _part(workspace, cache={"Simulation_SPICE:VDC": "12"}, placed="Simulation_SPICE:VDC")
     text = workspace.root.read_text().replace('"Parts:Pad"', '""')
+    _on_board(workspace, ("X1", "Parts:Pad"))
     workspace.root.write_text(text)
     assert _codes(workspace) == []
     workspace.root.write_text(text.replace("Simulation_SPICE", "Parts"))
     assert _codes(workspace) == ["unassigned-footprint"]
-
-
-def _on_board(workspace, *parts):
-    """A board with these parts, each given as its reference and its footprint."""
-    pads = '(pad "1" smd) (pad "2" smd)'
-    placed = " ".join(
-        f'(footprint "{name}" (property "Reference" "{reference}") {pads})'
-        for reference, name in parts
-    )
-    workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
 
 
 @pytest.mark.parametrize(
@@ -199,13 +202,30 @@ def test_a_footprint_that_is_on_the_board_needs_no_library(workspace, written, c
     _part(workspace, cache={"Parts:R": "12"})
     text = workspace.root.read_text()
     workspace.root.write_text(text.replace('"Parts:Pad"', f'"{written}"'))
+    _on_board(workspace, ("R2", "Parts:Pad"))
     assert _codes(workspace) == [code]
     _on_board(workspace, ("R2", written or "Parts:Pad"))
     assert _codes(workspace) == ([] if written else [code])
-    _on_board(workspace, ("R1", written or "Parts:Pad"))
-    assert _codes(workspace) == []
+    for name in (written, "Elsewhere:Pad"):
+        _on_board(workspace, ("R1", name or "Parts:Pad"))
+        assert _codes(workspace) == []
     workspace.root.write_text(workspace.root.read_text().replace('(number "2")', '(number "3")'))
     assert _codes(workspace) == ["pin-pad-mismatch"]
+
+
+@pytest.mark.parametrize("written", ["", "Pad", "Gone:Pad", "Parts:Other"])
+def test_an_empty_board_needs_no_footprints_yet(workspace, written):
+    """Whoever only draws a circuit so far has chosen no footprints, and that is no mistake."""
+    _part(workspace, cache={"Parts:R": "12"})
+    text = workspace.root.read_text()
+    workspace.root.write_text(text.replace('"Parts:Pad"', f'"{written}"'))
+    for board in (None, "(kicad_pcb (version 20241229))"):
+        if board is not None:
+            workspace.board.write_text(board)
+        report = audit_project(workspace.root)
+        is_wrong = written == "Parts:Other"
+        assert report.without_footprint == ([] if is_wrong else ["R1"])
+        assert [item.code for item in report.findings] == ["missing-footprint"] * is_wrong
 
 
 def test_a_symbol_without_pins_needs_no_footprint(workspace):
@@ -227,6 +247,7 @@ def test_a_library_outside_the_project_is_left_to_verify(workspace):
 def test_what_kicad_6_kept_in_the_root_sheet_counts(workspace):
     """Its parts can have an empty field, or the reference that they had in another project."""
     _part(workspace, cache={"Parts:R": "123"})
+    _on_board(workspace, ("X1", "Parts:Pad"))
     text = workspace.root.read_text().replace("20250114", "20211123").rstrip().removesuffix(")")
     text = text.replace('"Parts:Pad"', '""').replace('"R1"', '"R?"')
     text = text.replace('(lib_id "Parts:R")', '(lib_id "Parts:R") (uuid "a1")')

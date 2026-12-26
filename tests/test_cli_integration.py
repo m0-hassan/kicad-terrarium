@@ -165,8 +165,17 @@ def test_verify_rejects_machine_specific_variables_even_when_they_resolve(tmp_pa
     assert "uses a path variable that other computers don't have" in precise.stdout
 
 
+def _begin_a_layout(root):
+    placed = '(footprint "Parts:Hole" (property "Reference" "H1"))'
+    root.with_suffix(".kicad_pcb").write_text(f"(kicad_pcb (version 20241229) {placed})")
+
+
 def test_audit_reports_unassigned_footprints(tmp_path):
     root = _project(tmp_path / "project")
+    early = runner.invoke(app, ["audit", str(root)])
+    assert early.exit_code == 0 and "board has nothing to fix" in early.stdout
+    assert "Nothing is on the board yet, and U1 still needs a footprint." in early.stdout
+    _begin_a_layout(root)
     result = runner.invoke(app, ["audit", str(root), "--precise"])
     assert result.exit_code == 1
     assert "parts without a footprint" in result.stdout
@@ -174,6 +183,8 @@ def test_audit_reports_unassigned_footprints(tmp_path):
     root.write_text(root.read_text().replace('"U1"', '"R1"'))
     short = runner.invoke(app, ["audit", str(root)])
     assert "    board.kicad_sch   R1\n" in short.stdout and "\n  kt fit " in short.stdout
+    root.with_suffix(".kicad_pcb").unlink()
+    assert "\n  kt fit " in runner.invoke(app, ["audit", str(root)]).stdout
 
 
 def test_audit_excludes_virtual_power_references_after_seal_namespacing(tmp_path):
@@ -203,6 +214,7 @@ def test_audit_reports_warning_only_findings_without_failing(tmp_path):
 
 def test_audit_rejects_path_like_footprint_ids_before_filesystem_lookup(tmp_path):
     root = _project(tmp_path / "project", footprint="Parts:../../private")
+    _begin_a_layout(root)
     result = runner.invoke(app, ["audit", str(root), "--precise"])
     assert result.exit_code == 1
     assert "is no name that KiCad can look up" in result.stdout

@@ -16,7 +16,14 @@ from functools import cached_property, lru_cache
 from typing import Any
 
 from kicad_terrarium.core.models import FootprintId
-from kicad_terrarium.core.pin_names import NamedPin, compare_pins, is_unconnected
+from kicad_terrarium.core.pin_names import (
+    NamedPin,
+    compare_pins,
+    is_blank,
+    is_rail,
+    is_unconnected,
+    same_name,
+)
 from kicad_terrarium.core.stock import read_list
 
 KNOWN_PARTS = "pins-of-parts.json.gz"
@@ -32,6 +39,7 @@ _SHAPES = {
     "contacts on four sides": re.compile(r"QFN|QFP|LCC|LFCSP", re.IGNORECASE),
     "balls": re.compile(r"BGA|WLCSP|DSBGA", re.IGNORECASE),
 }
+_THROUGH_HOLE = re.compile(r"DIP|SIP|TO.?\d", re.IGNORECASE)
 _ONE_OF_SEVERAL_LINES = re.compile(r"(I/?O|CH|LINE)_?\d*", re.IGNORECASE)
 _MOST_PINS_OF_A_PROTECTION = 10
 _NUMBERS_OF_ITS_OWN = re.compile(
@@ -160,6 +168,36 @@ def _only_other_lines(part: KnownPart, swapped: Iterable[NamedPin]) -> bool:
     )
 
 
+def _is_tied(pin: NamedPin, pins: Mapping[str, str], part: KnownPart) -> bool:
+    """Whether somebody named a pin after the rail that it is tied to, such as a FSEL on GND.
+
+    The real pins of that rail are right then, and no other pin has the name from KiCad.
+    """
+    _number, own, right = pin
+    return (
+        is_rail(own)
+        and not any(same_name(right, name) for name in pins.values())
+        and all(
+            same_name(pins.get(number, ""), own)
+            for number, name in part.pins.items()
+            if same_name(name, own)
+        )
+    )
+
+
+def _says_nothing(name: str) -> bool:
+    return is_blank(name) or is_unconnected(name)
+
+
+def _really_swapped(
+    swapped: Iterable[NamedPin], pins: Mapping[str, str], part: KnownPart
+) -> tuple[NamedPin, ...]:
+    """The pins that are elsewhere, if at least one of them has a name here and there."""
+    left = tuple(pin for pin in swapped if not _is_tied(pin, pins, part))
+    named = any(not _says_nothing(own) and not _says_nothing(right) for _pin, own, right in left)
+    return left if named else ()
+
+
 def _has_its_own_numbers(part: KnownPart, footprint: FootprintId) -> bool:
     """Whether the pads of a footprint that somebody drew may have other numbers than the part.
 
@@ -179,7 +217,12 @@ def _shapes(names: Iterable[str]) -> set[str]:
 
 
 def _can_be_compared(
-    part: KnownPart, pins: Mapping[str, str], footprint: FootprintId, *, is_kicads: bool
+    part: KnownPart,
+    pins: Mapping[str, str],
+    footprint: FootprintId,
+    *,
+    is_kicads: bool,
+    through_hole: bool,
 ) -> bool:
     if len(part.pins.keys() ^ pins.keys()) > 1:
         return False
@@ -188,16 +231,25 @@ def _can_be_compared(
     shapes, known = _shapes([footprint.name]), _shapes(part.packages)
     if shapes and known and shapes.isdisjoint(known):
         return False
+    if through_hole and part.packages and not any(map(_THROUGH_HOLE.search, part.packages)):
+        return False
     return not _has_its_own_numbers(part, footprint)
 
 
 def pins_elsewhere(
-    names: Iterable[str], pins: Mapping[str, str], footprint: FootprintId, *, is_kicads: bool
+    names: Iterable[str],
+    pins: Mapping[str, str],
+    footprint: FootprintId,
+    *,
+    is_kicads: bool,
+    through_hole: bool = False,
 ) -> tuple[KnownPart, tuple[NamedPin, ...]] | None:
     """The part in KiCad's library with this name, and its pins that a symbol has elsewhere.
 
     The first name that KiCad knows counts. If several of KiCad's symbols have it, one that
-    agrees is enough. ``is_kicads`` says whether the footprint is one of KiCad's own.
+    agrees is enough. ``is_kicads`` says whether the footprint is one of KiCad's own, and
+    ``through_hole`` whether all of its pads have holes: a chip that only comes without leads for
+    them sits on a module there, which has pins of its own.
     """
     if len(pins) < FEWEST_PINS:
         return None
@@ -205,10 +257,15 @@ def pins_elsewhere(
         known = [
             part
             for part in _known_parts().find(name)
-            if _can_be_compared(part, pins, footprint, is_kicads=is_kicads)
+            if _can_be_compared(
+                part, pins, footprint, is_kicads=is_kicads, through_hole=through_hole
+            )
         ]
         if known:
-            found = [(part, compare_pins(pins, part.pins).swapped) for part in known]
+            found = [
+                (part, _really_swapped(compare_pins(pins, part.pins).swapped, pins, part))
+                for part in known
+            ]
             part, swapped = min(found, key=lambda one: len(one[1]))
             harmless = _counts_from_another_number(swapped) or _only_other_lines(part, swapped)
             return (part, swapped) if swapped and not harmless else None

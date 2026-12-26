@@ -18,6 +18,7 @@ from kicad_terrarium.core.companions import Companion
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.library import LibrarySource
+from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.scan import ScanReport
 from kicad_terrarium.core.sizing import Rules
@@ -80,6 +81,7 @@ def audit_data(root: Path, report: AuditReport) -> Data:
         "project": str(root),
         "placed_parts": report.symbols,
         "datasheet_parts": report.datasheet_parts,
+        "without_footprint": sorted(set(report.without_footprint), key=number_order),
         "unchecked_connections": report.unconnected or None,
         "problems": diagnostics_data(report.findings, root.parent),
         "questions": diagnostics_data(report.questions, root.parent),

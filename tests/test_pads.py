@@ -8,6 +8,7 @@ from kicad_terrarium.core.pads import (
     pad_nets,
     read_pads,
     runs_clockwise,
+    tab,
     thermal_pad,
 )
 
@@ -117,3 +118,10 @@ def test_the_thermal_pad_is_the_large_one_in_the_middle():
     assert thermal_pad([*CHIP, Pad("SH", 4, 0, 3, 3)]) is None
     assert thermal_pad(CHIP) is None
     assert thermal_pad([]) is None
+
+
+def test_the_tab_is_twice_as_large_as_every_other_pad():
+    assert tab([*CHIP[:3], Pad("4", 3, 0, 1.3, 1.5)]) == "4"
+    assert tab([*CHIP[:3], Pad("4", 3, 0, 1.3, 1)]) is None
+    assert tab([*CHIP[:3], Pad("2", 3, 0, 1.3, 3)]) == "2"
+    assert tab(CHIP) is tab(CHIP[:1]) is tab([]) is None

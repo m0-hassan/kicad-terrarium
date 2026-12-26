@@ -83,7 +83,51 @@ def test_the_lines_of_a_protection_chip_are_all_alike():
     assert pins_elsewhere(["SRV05-4"], turned, footprint, is_kicads=True) is not None
 
 
-def _place(workspace, pins, value="LM358DR", name="Mine:OpAmp", reference="U1"):
+def test_a_pin_named_after_the_rail_that_it_is_tied_to():
+    """FSW and DEF of this regulator are settings, and many designs put both on ground."""
+    footprint = FootprintId("Package_DFN_QFN", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm")
+    [part] = _known_parts().find("TPS62130A")
+
+    def compared(**changed):
+        pins = part.pins | {name.removeprefix("p"): right for name, right in changed.items()}
+        return pins_elsewhere(["TPS62130A"], pins, footprint, is_kicads=True)
+
+    assert compared(p7="GND", p8="GND") is None
+    assert compared(p7="GND", p6="FSW") is not None
+    assert compared(p7="GND", p15="EN") is not None
+    assert compared(p4="FB", p5="PG") is not None
+
+
+def test_a_pin_that_leads_nowhere_in_kicads_symbol_is_no_mistake():
+    """WCH uses pin 8 of this one in some batches, and KiCad says NC."""
+    footprint = FootprintId("Package_SO", "SOIC-16_3.9x9.9mm_P1.27mm")
+    [part] = _known_parts().find("CH340C")
+    for name in ("~{OUT}/~{DTR}", "~{DTR}"):
+        assert pins_elsewhere(["CH340C"], {**part.pins, "8": name}, footprint, is_kicads=True) is (
+            None
+        )
+    turned = {**part.pins, "2": "RXD", "3": "TXD"}
+    assert pins_elsewhere(["CH340C"], turned, footprint, is_kicads=True) is not None
+
+
+def test_a_chip_without_leads_for_holes_sits_on_a_module_there():
+    module = FootprintId("Mine", "ADA4898-2")
+    names = ("-Vs", "+In1", "-In1", "Out1", "Out2", "+Vs", "-In2", "+In2", "GND")
+    pins = {str(number): name for number, name in enumerate(names, 1)}
+    for through_hole in (False, True):
+        found = pins_elsewhere(
+            ["ADA4898-2"], pins, module, is_kicads=False, through_hole=through_hole
+        )
+        assert (found is None) is through_hole
+    found = pins_elsewhere(
+        ["LM358"], SWAPPED, FootprintId("Mine", "8 leads"), is_kicads=False, through_hole=True
+    )
+    assert found is not None
+
+
+def _place(
+    workspace, pins, value="LM358DR", name="Mine:OpAmp", reference="U1", footprint=str(SOIC)
+):
     drawn = " ".join(
         f'(pin passive line (at 0 0 0) (length 1) (name "{pin}") (number "{number}"))'
         for number, pin in pins.items()
@@ -91,7 +135,7 @@ def _place(workspace, pins, value="LM358DR", name="Mine:OpAmp", reference="U1"):
     stored = f'(symbol "{name}" (symbol "{name.partition(":")[2]}_1_1" {drawn}))'
     placed = (
         f'(symbol (lib_id "{name}") (unit 1) (property "Reference" "{reference}")'
-        f' (property "Value" "{value}") (property "Footprint" "{SOIC}"))'
+        f' (property "Value" "{value}") (property "Footprint" "{footprint}"))'
     )
     workspace.root.write_text(f"(kicad_sch (version 20250114) (lib_symbols {stored}) {placed})")
     report = audit_project(workspace.root)
@@ -109,6 +153,22 @@ def test_audit_compares_a_symbol_of_ones_own_with_kicads(workspace):
         "datasheet says which"
     )
     assert _place(workspace, SWAPPED, value="my amplifier") == []
+
+
+def test_audit_looks_at_the_pads_of_a_module(workspace):
+    """The board says so, or else the library in the project."""
+    names = ("-Vs", "+In1", "-In1", "Out1", "Out2", "+Vs", "-In2", "+In2", "GND")
+    pins = {str(number): name for number, name in enumerate(names, 1)}
+    folder = workspace.project / "library/Mine.pretty"
+    workspace.table(("Mine", "${KIPRJMOD}/library/Mine.pretty", ""), kind="fp")
+    for kind, is_compared in (("smd", True), ("thru_hole", False)):
+        pads = " ".join(f'(pad "{number}" {kind} rect (at {number} 0))' for number in pins)
+        copy = f'(footprint "Mine:Amp" (property "Reference" "U1") {pads})'
+        for board in ("", copy):
+            workspace.footprint(folder, "Amp", pads)
+            workspace.board.write_text(f"(kicad_pcb (version 20241229) {board})")
+            found = _place(workspace, pins, value="ADA4898-2", footprint="Mine:Amp")
+            assert bool(found) is is_compared
 
 
 def test_a_datasheet_has_the_last_word(workspace):

@@ -368,6 +368,8 @@ def test_audit_without_kicad_still_knows_what_kicad_lacks(kicad, monkeypatch, na
     monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
     _resistor(kicad, footprint=name)
     code = "missing-footprint" if "Homemade" in name else "unknown-footprint-library"
+    placed = '(footprint "Parts:Other" (property "Reference" "X1"))'
+    kicad.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
     assert _found(audit_project(kicad.root)) == [("error", code)]
 
 

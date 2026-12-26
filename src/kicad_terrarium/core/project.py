@@ -456,8 +456,9 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
                 worklist.append(child)
                 inside.setdefault(current, []).append((identifier, child))
             except PathError as error:
+                what = "is missing" if error.code == "missing-path" else "others can't open"
                 problem(
-                    f"{current.name} opens a sub-sheet by a path that is unsafe: {error}",
+                    f"{current.name} has a sub-sheet that {what}: {error}",
                     current,
                     error.code,
                 )
