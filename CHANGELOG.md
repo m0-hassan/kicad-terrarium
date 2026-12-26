@@ -5,18 +5,37 @@
 `audit` finds more real mistakes and says much less that leads nowhere, symbols look clean in every
 terminal, and kt no longer makes some mistakes that a review found.
 
-- **`audit` compares your symbols with KiCad's**, even if you drew or downloaded them. It finds a part by
-  its order number among about 18,000 and names the pins that KiCad has elsewhere.
-- **`audit` looks at the connections**: supply and ground mixed up, SDA and SCL or another pair of lines
+What `audit` finds now:
+
+- **Pins that KiCad has elsewhere.** It compares your symbols with KiCad's, even if you drew or
+  downloaded them. It finds a part by its order number among about 18,000.
+- **Mistakes in the connections**: supply and ground mixed up, SDA and SCL or another pair of lines
   swapped, LEDs, diodes and electrolytic capacitors the wrong way round, parts with both ends on one
   net, USB-C sockets without their resistors, and one voltage on two nets that aren't connected. It
   asks KiCad's `kicad-cli` for them, and says so if that isn't there.
-- `audit` leaves to `verify` what only matters to others: 3D models. It no longer names sheets that
-  nothing opens, default footprints, or holes that only have another size than in the library.
-- `audit` and `prepare_audit` read what KiCad 6 kept in the root sheet about all parts. In some of
-  these projects every part seemed to have no footprint.
-- `audit` no longer warns about a pin of a changed symbol that stays on its wire, or about the
-  direction of a diode that works both ways. It also checks sheets whose symbols name no library.
+- A mirrored footprint, if some of its pads are larger than the others. Small AI models often draw
+  them that way, and KiCad's checks don't notice it.
+- A pin whose pad only has solder paste, or is a hole without plating. It needs copper.
+
+What it no longer says:
+
+- What only matters to others, such as missing 3D models, is left to `verify`. Sheets that nothing
+  opens, default footprints, and holes that only have another size than in the library are gone too.
+- In some projects of KiCad 6, every part seemed to have no footprint. `audit` and `prepare_audit` now
+  read what KiCad 6 kept in the root sheet. Parts whose symbol names no library are checked too, and a
+  footprint name that KiCad can't read no longer stops anything.
+- A pin that nothing leads to needs no pad, nor does the second contact of a connector, or a part that
+  is only an outline on the board. A pin of a changed symbol may move along its wire, and a diode that
+  works both ways has no direction.
+- What only the datasheet can tell is a question now, in a list of its own (`questions` in JSON): a
+  thermal pad without a pin or the other way round, pads after the last pin, several pins of a chip
+  for one contact, pads that run clockwise, and diodes on footprints that KiCad didn't draw.
+- `audit` compares sizes with the pads on your board, not with those in the library, and names the
+  one that it means. It also knows a footprint on the board that doesn't say which library it is from,
+  and an edited unit of a chip that has its own copy of the symbol.
+
+The other commands:
+
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
   characters are higher than usual.
@@ -24,18 +43,6 @@ terminal, and kt no longer makes some mistakes that a review found.
   that had the same name as a library.
 - `seal` stops at a lost symbol whose copies in the sheets differ in a pin of the type "unconnected".
   An update from the wrong one would cut that pin off its wire.
-- `audit` compares sizes with the pads on your board, not with those in the library, and names the
-  one that it means. It also knows a footprint on the board that doesn't say which library it is from.
-- A pin needs a pad with copper. `audit` no longer accepts one that only has solder paste, or a hole
-  without plating.
-- `audit` accuses much less without reason. A pin that nothing leads to needs no pad, nor does the
-  second contact of a connector, or a part that is only an outline on the board. If an edited unit of
-  a chip has its own copy of the symbol, only the pins of that copy count.
-- What only the datasheet can tell is a question now, in a list of its own (`questions` in JSON): a
-  thermal pad without a pin or the other way round, pads after the last pin, several pins of a chip
-  for one contact, pads that run clockwise, and diodes on footprints that KiCad didn't draw.
-- `audit` also notices a mirrored footprint if some of its pads are larger than the others. Small AI
-  models often draw them that way, and KiCad's checks don't notice it.
 - If a project has its own name for one of KiCad's footprint libraries, `pluck` and `sprout` now write
   KiCad's name into the copied symbol. The old one led nowhere in the new place.
 - `verify` notices a row in the library table that leads to a file that KiCad doesn't have, such as
