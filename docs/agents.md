@@ -59,6 +59,58 @@ The notes are small files in the folder `datasheets`. They stay in the project, 
 audit uses them, also yours in the terminal. [Compare parts with their datasheets](datasheets.md)
 says what is in them and what kt compares.
 
+## Draw a part
+
+> Draw this part from its datasheet, and check it with kt.
+
+Ask for the check as well. KiCad compares the numbers of the pins and the pads, but it doesn't know
+what the chip looks like. In December 2026 three models drew chips for us from nothing but the
+datasheet, each with a symbol and a footprint. We compared every pad with KiCad's own footprint for
+the same chip.
+
+| | Claude Haiku 5.5, a small model | Claude Sonnet 5.6 | Claude Opus 5.6, a large one |
+|---|---|---|---|
+| chips drawn | 22 | 10 | 12 |
+| wrong footprints | 7 | 0 | 0 |
+| symbols that KiCad can't open | 5 | 0 | 0 |
+
+Six of the seven wrong footprints were mirror images. KiCad's y axis points down, and the model drew
+as if it pointed up. No check of KiCad says so. In three of the seven it reports pads that are too
+close together, and in four nothing about the pads at all.
+
+`kt audit` asks about all six mirrored ones on its own. In the seventh, two of the four sides were
+upside down. That only shows when `audit` knows the package, so let the agent note what the
+datasheet says, as above. With these notes, `audit` calls all seven wrong. It also accuses three of
+the 37 right ones, because KiCad numbers their pads in another way.
+
+A larger model is the better choice for drawing, then. The check is quick with any of them, and it
+stays with the project.
+
+<details>
+<summary>The 22 chips, and the question, slightly shortened</summary>
+
+All are from Texas Instruments, because its datasheets show the pads that a chip needs. Each model
+drew each chip once.
+
+- Haiku and Opus: BQ24074RGT, CSD16301Q2, CSD19534Q5A, DRV8871DDA, INA219AxDCN, LM2596S-5, TMP1075D,
+  TPD4E05U06DQA, TPS61089, TPS63060, TPS7A4701xRGW, TUSB320. Six of Haiku's were mirrored:
+  CSD16301Q2, INA219AxDCN, TPD4E05U06DQA, TPS61089, TPS7A4701xRGW and TUSB320. `audit` first noticed
+  four of these. We corrected it, and then drew the other ten chips to see if that holds.
+- Haiku and Sonnet: DRV8833PWP, INA226, LM5164DDA, SN65HVD230, TCA9548ARGER, TLV62569DBV,
+  TLV75533PDRV, TPS2051CDBV, TPS54360DDA, TPS62130. Haiku's TCA9548ARGER was wrong, and none was
+  mirrored.
+
+> This folder has the manufacturer's datasheet of a part, datasheet.pdf. The part is the \<order
+> code>, \<package>. Draw this part for KiCad 10, from the datasheet alone: a symbol library with one
+> symbol that has every pin of this package with its number and its name, and the footprint for
+> exactly this package, with the pads where the datasheet's recommended land pattern has them. Both
+> have to open in KiCad. Check your own work against the datasheet before you finish.
+
+The question also had the names of the files, the version of their format, and the number for the
+thermal pad. A separate session of Opus wrote the notes for `audit`, without seeing the drawings.
+
+</details>
+
 ## Make a project complete
 
 > Make this project complete, so that everybody can open it.

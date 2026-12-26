@@ -2,7 +2,8 @@
 
 ## Not released yet
 
-Symbols look clean in every terminal, and kt no longer makes some mistakes that a review found.
+Symbols look clean in every terminal, `audit` accuses much less without reason, and kt no longer makes
+some mistakes that a review found.
 
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
@@ -12,14 +13,15 @@ Symbols look clean in every terminal, and kt no longer makes some mistakes that 
 - `seal` stops at a lost symbol whose copies in the sheets differ in a pin of the type "unconnected".
   An update from the wrong one would cut that pin off its wire.
 - `audit` compares sizes with the pads on your board, not with those in the library, and names the
-  one that it means.
+  one that it means. It also knows a footprint on the board that doesn't say which library it is from.
 - A pin needs a pad with copper. `audit` no longer accepts one that only has solder paste, or a hole
   without plating.
 - `audit` accuses much less without reason. A pin that you marked with a cross needs no pad, nor does
-  the second contact of a connector. A pad without a pin is only an accusation in the middle of a
-  chip.
-- What only the datasheet can tell is a question now, in a list of its own (`questions` in JSON): pads
-  after the last pin, pads that run clockwise, and diodes on footprints that KiCad didn't draw.
+  the second contact of a connector. If an edited unit of a chip has its own copy of the symbol, only
+  the pins of that copy count.
+- What only the datasheet can tell is a question now, in a list of its own (`questions` in JSON): a
+  thermal pad without a pin, pads after the last pin, pads that run clockwise, and diodes on
+  footprints that KiCad didn't draw.
 - `audit` also notices a mirrored footprint if some of its pads are larger than the others. That is a
   typical mistake of AI agents, and KiCad's checks don't see it.
 - If a project has its own name for one of KiCad's footprint libraries, `pluck` and `sprout` now write

@@ -57,9 +57,14 @@ GitHub](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#how-
 and fix a mistake once for everyone.
 
 **AI agents are starting to design hardware.** They draw symbols, footprints and 3D models, and
-somebody has to make sure that these are right, open in KiCad, and end up in the repository. That is
-what the MCP server is for. It knows what a healthy hardware project looks like, so your agent
-doesn't have to work that out from megabytes of KiCad files. [In tests with ten projects
+somebody has to make sure that these are right, open in KiCad, and end up in the repository. When a
+small model [drew 22 chips from their
+datasheets](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#draw-a-part), seven
+footprints were wrong, and six of these were mirror images. KiCad doesn't notice that, and `kt audit`
+does. Larger models drew theirs right.
+
+That is what the MCP server is for. It knows what a healthy hardware project looks like, so your
+agent doesn't have to work that out from megabytes of KiCad files. [In tests with ten projects
 each](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves), a small
 model made a project complete in a quarter of the time and checked a design in little more than
 half. A large one saved a quarter of the time on both. They found as many mistakes as without kt.

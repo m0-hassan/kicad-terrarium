@@ -87,9 +87,12 @@ Yes. It compares names, numbers and positions, and your design can have a reason
 message says what differs and where, and the decision is yours. What only the datasheet can tell is
 at the end, under "what kt can't tell".
 
-An AI agent has checked messages from 150 public projects one by one, with the files, the board and
-the datasheets, and kt learned from those that were wrong. Other projects will have other cases. If
-you find one, please [open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
+In December 2026 we tried it on 390 KiCad projects from GitHub with 5 to 45 stars that kt had never
+seen. An AI agent checked every message about pins and pads, with the files, the board and the
+datasheets. They led to 21 real mistakes, and KiCad doesn't report 11 of these. But three out of four
+messages led nowhere: the board was right, or it made no difference. Most published boards have been
+built and corrected, so there is little left to find in them. kt learned from the messages that were
+wrong, and other projects will have other cases. If you find one, please [open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
 
 ## The levels portable and sealed
 
