@@ -54,6 +54,11 @@ def test_one_cross_marks_all_pins_that_kicad_stacks_there():
     assert crossed(sheet("0", (100, 50), pins=stacked)) >= {"1", "2", "3", "5"}
 
 
+def test_pins_that_end_on_one_spot_are_joined():
+    pins = PINS + ' (pin passive line (at -2.54 1.27 0) (number "14"))'
+    assert pin_ends(sheet("90", pins=pins))["U1"].stacked == {"1": {"1", "14"}, "14": {"1", "14"}}
+
+
 @pytest.mark.parametrize(
     "thing",
     [

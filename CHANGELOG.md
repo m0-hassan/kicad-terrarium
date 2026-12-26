@@ -13,17 +13,25 @@ What `audit` finds now:
   swapped, LEDs, diodes and electrolytic capacitors the wrong way round, parts with both ends on one
   net, USB-C sockets without their resistors, and one voltage on two nets that aren't connected. It
   asks KiCad's `kicad-cli` for them, and says so if that isn't there.
+- **Pins in another order than in the package**, such as a transistor with base and emitter swapped, a
+  crystal with four pads, or a Qwiic plug the wrong way round. Capacitors that have lost their ground,
+  too.
 - A mirrored footprint, if some of its pads are larger than the others. Small AI models often draw
   them that way, and KiCad's checks don't notice it.
 - A pin whose pad only has solder paste, or is a hole without plating. It needs copper.
 
 What it no longer says:
 
-- What only matters to others, such as missing 3D models, is left to `verify`. Sheets that nothing
-  opens, default footprints, and holes that only have another size than in the library are gone too.
+- What only matters to others, such as missing 3D models or lost libraries, is left to `verify`, and
+  so is the option `--level`. Sheets that nothing opens, default footprints, and holes that only have
+  another size than in the library are gone too.
 - In some projects of KiCad 6, every part seemed to have no footprint. `audit` and `prepare_audit` now
   read what KiCad 6 kept in the root sheet. Parts whose symbol names no library are checked too, and a
   footprint name that KiCad can't read no longer stops anything.
+- What an update from the library would change is no warning any more. It is in a quiet list at the
+  end (`updates` in JSON), because the board is right as it is.
+- Parts without a footprint only count once something is on the board. For motors, switches and plugs,
+  which people wire by hand, it is a question. A sheet that is set to stay off the board stays out.
 - A pin that nothing leads to needs no pad, nor does the second contact of a connector, or a part that
   is only an outline on the board. A pin of a changed symbol may move along its wire, and a diode that
   works both ways has no direction.
@@ -50,6 +58,7 @@ The other commands:
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
   characters are higher than usual.
+- `verify` mentions 3D models that KiCad's own parts name, although KiCad doesn't have them.
 - `seal` only changes the names of libraries in your design rules. It also renamed a net or a group
   that had the same name as a library.
 - `seal` stops at a lost symbol whose copies in the sheets differ in a pin of the type "unconnected".
@@ -62,7 +71,8 @@ The other commands:
 - `kt browse` shows the folder of projects that have the same name.
 - A slow connection no longer closes `kt browse`, which took a late answer of the terminal for the key
   Esc.
-- `circuit --json` only has the parts that you asked for.
+- `circuit --json` only has the parts that you asked for. The `format` of the JSON output is 2 now,
+  because `audit` has new lists.
 
 ## 1.0.0 beta 3 — 25 December 2026
 

@@ -152,6 +152,8 @@ def test_a_part_with_both_ends_on_one_net():
     assert (level, code) == ("warning", "bridged-part")
     assert message == "R9 (10k): both ends are on +3V3, so it has no effect"
     assert _codes(_resistor("R9", "+3V3", "+3V3", "DNP")) == []
+    for value, is_wrong in {"0": 0, "0R": 0, "0 ohm": 0, "0.0": 0, "0R0 0402": 0, "0.1": 1}.items():
+        assert _codes(_resistor("R9", "D+", "D+", value)) == ["bridged-part"] * is_wrong
     assert _codes(_resistor("H1", "GND", "GND")) == []
     assert _codes(_resistor("R9", "-", "-")) == []
     assert _codes(_part("R9", "1 ~ A", "2 ~ A", fitted=False)) == []
@@ -176,6 +178,17 @@ def _diode(anode, cathode, value="", symbol="Device:D"):
 )
 def test_a_diode_the_wrong_way_round(diode, is_wrong):
     assert _codes(diode) == ["reversed-part"] * is_wrong
+
+
+def test_two_diodes_back_to_back_only_limit_a_signal():
+    """An input can be called VIN without being a supply."""
+    first = _diode("VIN", "GND", "1N4148")
+    back = _part("D2", "1 K VIN", "2 A GND", value="1N4148", symbol="Device:D")
+    same = _part("D2", "1 K GND", "2 A VIN", value="1N4148", symbol="Device:D")
+    other = _part("D2", "1 K VIN", "2 A GND", value="SMBJ5.0A", symbol="Device:D")
+    assert _codes(first, back) == []
+    assert _codes(first, same) == ["reversed-part"] * 2
+    assert _codes(first, other) == ["reversed-part"]
 
 
 def test_the_resistor_of_an_led_doesnt_hide_its_direction():

@@ -398,8 +398,8 @@ none of these led to a change.
 
 **The board's copy counts.** KiCad copies a footprint into the board when a part is placed, and that
 copy gets made. The library can change later, so kt compares the pins with the board's copy as soon
-as there is one. If the library has other pads or holes by now, the warning `footprint-changed` says
-what an update would do. `overlay.compare_versions` doesn't line the two versions up, because KiCad
+as there is one. If the library has other pads or holes by now, `footprint-changed` says what an
+update would do. The board is right as it is, so this is a note in the quiet list `updates`. `overlay.compare_versions` doesn't line the two versions up, because KiCad
 puts the new one exactly where the old one was. A new shape or size of a pad doesn't count, because
 KiCad has redrawn many of its own, and neither does a drill of another size, because nothing gets
 lost. `seal` keeps both. KiCad has also renumbered the shields of many connectors. An unused
@@ -407,7 +407,7 @@ one has nothing to lose, and one with a net is reported as a pin that would lose
 
 **Symbols change too.** An update replaces the sheet's copy of a symbol and leaves the wires where
 they are. `fingerprints.disconnected` finds the pins that would lose their wire, and
-`symbol-changed` names them. It is a warning, because the design is right until somebody updates it.
+`symbol-changed` names them. That is a note, too, because the design is right until somebody updates it.
 The board says which pins matter: one without a net has nothing to lose, and one that lands on
 another pin of its net stays connected. So does one that moves along its own wire, as many did when
 KiCad made its pins longer (`marks.pins_along_a_wire`). A pin whose type has become `no_connect` loses its wire too,
@@ -433,11 +433,14 @@ as wrong: on hundreds of public projects, most answers were harmless.
 - A pin of a unit that no sheet has needs no pad, because KiCad connects nothing there either. A
   chip is the exception: it has all of its pins, whichever units the design uses.
 - A pin that leads nowhere needs no pad. `core.marks` works out where each pin ends, because the file
-  doesn't say what is attached to it: a wire, a label, a pin of another symbol, or KiCad's cross. It
-  reads one sheet and doesn't follow the wire. On 102,000 pins of 390 public projects it agreed with
-  KiCad's netlist, except for pins that are only stacked on each other. While nothing at all is
-  attached to a part, all of its pins count but the crossed ones, because somebody still has to wire
-  it.
+  doesn't say what is attached to it: a wire, a label, a pin of another symbol, or KiCad's cross. On
+  102,000 pins of 390 public projects it agreed with KiCad's netlist, except for pins that are only
+  stacked on each other. Whether the wire leads to another part, only the netlist says. KiCad can
+  lose a net without a name on its way there (`Netlist.lost`), and such a pin counts as connected.
+- A pin that lies on another one is joined with it in the sheet. If that one has a pad, the first
+  needs none, unless the part is a chip.
+- While nothing at all is attached to a part, all of its pins count but the crossed ones, because
+  somebody still has to wire it.
 - A connector may have the same contact twice, as a USB-C socket has for GND. If one pin of a name
   has a pad, the others of that name need none, unless all pins have the same name. For every other
   part it is a question: a module often has one contact for several pins of its chip, but a chip may
@@ -445,6 +448,13 @@ as wrong: on hundreds of public projects, most answers were harmless.
   letter, such as the `+` of an amplifier, says nothing.
 - A pin that is called a thermal pad is a question if the footprint has none. Many chips come in
   packages with and without one.
+- A part without a footprint only counts once something is on the board. Before that it still has to
+  be chosen, and `without_footprint` lists it. People wire motors, switches, plugs and batteries to
+  a board by hand, so for those it is a question. In 22 judged messages, nearly all the harmless ones
+  were about such parts or an empty board.
+- A sheet can be left off the board as a whole, and so can one above it (`SheetTree.unsoldered`).
+- A part that is on the board already gets made as it is there. Its lost library is the business of
+  `verify`. A part without pins, such as a tab for a panel, needs no library either.
 - A footprint without any copper is only an outline, such as a battery on wires or the front side of a
   key. The part needs no pads there, unless it is a chip.
 - Somebody may have changed a reference on the board only. If a part isn't there, but the same
@@ -490,6 +500,16 @@ those that we know. In KiCad 10 that is BAV99, whose pin 1 is an anode.
 `data/pins-of-parts.json.gz` comes from the same tool: `tools/list_stock_libraries.py . pins 10.0.9`.
 Renew it with every new release of KiCad's libraries.
 
+### The order of the pins in a package
+
+Transistors of one kind have the same order in one package, whoever makes them: nearly all bipolar
+ones in SOT-23 have base, emitter and collector on pins 1, 2 and 3. `core.pin_orders` has these
+orders, and a test compares them with every transistor in KiCad's library. A general symbol such as
+`Q_NPN_BCE` on SOT-23 is wrong then (`wrong-pin-order`). It is one of the most common mistakes that
+pass KiCad's checks. TO-92 isn't in the list, because makers differ there. The same rule knows that a
+crystal with four pads has its ends on 1 and 3. It only looks at KiCad's own footprints, and a
+datasheet file has the last word.
+
 ### What the parts lead to
 
 KiCad's rule check only knows which kinds of pins may meet. The names say more. `core.connections`
@@ -500,15 +520,17 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | Rule | What it leaves out |
 |---|---|
 | `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply |
-| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part |
-| `reversed-part` | diodes that work both ways; LEDs count by their symbol, because many diodes share their footprints |
-| `bridged-part` | parts that aren't fitted, and everything but small parts with two ends |
+| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count |
+| `reversed-part` | diodes that work both ways, and two back to back, which limit a signal; LEDs count by their symbol, because many diodes share their footprints |
+| `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
+| `plug-order` | plugs that aren't named Qwiic or STEMMA QT: if only the shape is the same, it is a question |
+| `lost-ground` | fewer than three capacitors, and those of which one goes to ground or to the case |
 | `usb-c-resistors` | plugs, sockets without VBUS, and chips that have the resistors inside |
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed |
 
 These rules were tried and dropped, because they mostly accused good boards: pull-ups that are
 missing on I²C, a supply without a capacitor, an LED without a resistor, a coil without a diode, UART
-lines that aren't crossed, and the order of a transistor's pins.
+lines that aren't crossed, 3.3 V chips on 5 V, and resistors that meet on a net of their own.
 
 ### With a datasheet
 

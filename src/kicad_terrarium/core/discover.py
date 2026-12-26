@@ -130,6 +130,16 @@ def child_sheet_ids(text: str) -> list[str]:
     ]
 
 
+def unsoldered_child_sheets(text: str) -> set[str]:
+    """The identifiers of the child sheets that are set to be left off the board or unpopulated."""
+    sheets = zip(child_sheet_ids(text), read_schematic(text).all("sheet"), strict=True)
+    return {
+        identifier
+        for identifier, sheet in sheets
+        if _switched_on(sheet, "dnp", False) or not _switched_on(sheet, "on_board", True)
+    } - {""}
+
+
 def document_id(text: str) -> str:
     """The identifier of a schematic file."""
     return outline(text, "kicad_sch", frozenset({"uuid"})).value_of("uuid") or ""

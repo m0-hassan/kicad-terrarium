@@ -2,6 +2,7 @@ import pytest
 
 from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.verify import verify_project
+from kicad_terrarium.core.worklist import datasheet_worklist
 
 
 def _part(workspace, *, cache, placed="Parts:R", extra="", body='(pad "1" smd) (pad "2" smd)'):
@@ -187,6 +188,50 @@ def test_a_symbol_that_only_exists_in_the_simulation_needs_no_footprint(workspac
     assert _codes(workspace) == ["unassigned-footprint"]
 
 
+def test_a_part_that_people_wire_by_hand_may_have_no_footprint(workspace):
+    _part(workspace, cache={"Parts:R": "12"})
+    text = workspace.root.read_text().replace('"Parts:Pad"', '""')
+    _on_board(workspace, ("X1", "Parts:Pad"))
+    for reference, is_question in {"M1": 1, "SW12": 1, "J?": 1, "BT137S-600E1": 0, "R1": 0}.items():
+        workspace.root.write_text(text.replace('"R1"', f'"{reference}"'))
+        report = audit_project(workspace.root)
+        assert (len(report.questions), len(report.findings)) == (is_question, 1 - is_question)
+    placement = text[text.index('(symbol (lib_id "Parts:R")') : -1]
+    others = [placement.replace('"R1"', f'"{name}"') for name in ("M1", "J2")]
+    workspace.root.write_text(text.replace(placement, " ".join(others)))
+    [question] = audit_project(workspace.root).questions
+    assert question.message.startswith("J2 and M1 have no footprint. Are they beside the board?")
+
+
+def test_a_lost_library_only_matters_for_a_part_with_pins(workspace):
+    """The marks for a tool, such as the tabs of a panel, are drawn as parts, too."""
+    for pins, codes in (("12", ["unknown-footprint-library"]), ("", [])):
+        _part(workspace, cache={"Parts:R": pins})
+        _on_board(workspace, ("X1", "Parts:Pad"))
+        text = workspace.root.read_text().replace('"Parts:Pad"', '"Gone:Tab"')
+        workspace.root.write_text(text)
+        assert _codes(workspace) == codes
+
+
+@pytest.mark.parametrize(
+    ("place", "reference", "is_wrong"), [("0 0", "K1", 0), ("0 5", "K1", 1), ("0 0", "U1", 1)]
+)
+def test_a_pin_on_top_of_another_one_needs_no_pad(workspace, place, reference, is_wrong):
+    """KiCad joins the two in the sheet. A chip may need every pad all the same."""
+    _part(workspace, cache={"Parts:R": "12"})
+    drawn = "".join(
+        f'(pin passive line (at {spot} 0) (name "") (number "{number}"))'
+        for number, spot in (("1", "0 0"), ("2", "10 0"), ("14", place))
+    )
+    label = '(label "A" (at {} 0)) (label "B" (at 10 0 0)) (label "C" (at 0 -5 0))'.format("0 0")
+    workspace.root.write_text(
+        f'(kicad_sch (version 20250114) (lib_symbols (symbol "Parts:R" (symbol "R_1_1" {drawn})))'
+        f' {label} (symbol (lib_id "Parts:R") (at 0 0 0) (unit 1)'
+        f' (property "Reference" "{reference}") (property "Footprint" "Parts:Pad")))'
+    )
+    assert _codes(workspace) == ["pin-pad-mismatch"] * is_wrong
+
+
 @pytest.mark.parametrize(
     ("written", "code"),
     [
@@ -266,6 +311,31 @@ def test_what_kicad_6_kept_in_the_root_sheet_counts(workspace):
     assert found("/s1/a1", *fields) == [("pin-pad-mismatch", "R7: ")]
     assert found("/s1/a2", *fields) == [("unassigned-footprint", "R? (")]
     assert found("/s1/a1", *fields[:2]) == [("unassigned-footprint", "R7 (")]
+
+
+def _child(name, *settings):
+    file = f'(property "Sheet name" "S") (property "Sheet file" "{name}.kicad_sch")'
+    return f"(sheet {' '.join(settings)} (uuid {name}{len(settings)}) {file})"
+
+
+@pytest.mark.parametrize(
+    ("children", "is_checked"),
+    [
+        ([_child("part")], 1),
+        ([_child("part", "(on_board no)")], 0),
+        ([_child("part", "(on_board yes)", "(dnp yes)")], 0),
+        ([_child("part"), _child("part", "(on_board no)")], 1),
+        ([_child("middle", "(dnp yes)")], 0),
+        ([_child("middle", "(dnp no)")], 1),
+    ],
+)
+def test_a_sheet_can_be_left_off_the_board_as_a_whole(workspace, children, is_checked):
+    _part(workspace, cache={"Parts:R": "123"})
+    (workspace.project / "part.kicad_sch").write_text(workspace.root.read_text())
+    workspace.sheet(path=workspace.project / "middle.kicad_sch", extra=_child("part"))
+    workspace.sheet(extra=" ".join(children))
+    assert _codes(workspace) == ["pin-pad-mismatch"] * is_checked
+    assert len(datasheet_worklist(workspace.root).candidates) == is_checked
 
 
 def test_a_symbol_without_a_library_is_checked_like_any_other(workspace):

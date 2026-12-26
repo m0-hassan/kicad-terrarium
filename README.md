@@ -34,7 +34,7 @@ a manufacturer, or the whole open-source hardware community.
 
 kt works on your computer and uploads nothing: no account, no cloud.
 
-> **Beta.** When kt can't be sure that a change is safe, it refuses and leaves every file as it was.
+> **Beta.** When kt can't be sure that a change is safe, it doesn't make it and tells you why.
 
 ## Why kicad-terrarium?
 
@@ -113,14 +113,16 @@ agent has noted the datasheet, it knows. It also finds:
 
 - pins without a pad, diodes that would be fitted backwards, and chips whose pads run the wrong way
   round;
-- a symbol of your own whose pins are elsewhere than in KiCad's symbol for the same part;
+- a symbol of your own whose pins are elsewhere than in KiCad's symbol for the same part, and a
+  transistor whose pins are in another order than in its package;
 - connections that KiCad's rule check lets pass: supply and ground mixed up, SDA and SCL swapped, an
   LED or a capacitor the wrong way round, a USB-C socket without its resistors. For these it asks
   KiCad itself, so KiCad has to be installed.
 
-What it can't know for certain it asks, instead of calling it wrong. [Can it be wrong
-anyway?](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong)
-Swapped pins mostly show only in the datasheet, so for those [your agent reads it
+What it can't know for certain it asks, instead of calling it wrong. AI agents that didn't know kt
+checked 45 of the errors that it found in 231 projects from GitHub: [28 were real
+mistakes](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong),
+16 made no difference, and one was false. Swapped pins mostly show only in the datasheet, so for those [your agent reads it
 first](#let-your-ai-agent-do-it).
 
 ## Seal it
@@ -232,8 +234,7 @@ has the details.
 - It doesn't choose a license for your design, and doesn't know that of a part. Some vendors don't
   let you publish their symbols or 3D models, so look at their terms before you do.
 - It doesn't replace KiCad's ERC and DRC, or an engineer who looks at the design.
-- It can't take parts out of database or HTTP libraries, or work on a project with several top-level
-  sheets. It stops and says so.
+- It can't take parts out of database or HTTP libraries. It stops and says so.
 
 ## Supported KiCad versions
 

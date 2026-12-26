@@ -7,8 +7,9 @@ others have all the files.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -90,6 +91,8 @@ from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 
 _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
 _ONLY_SIMULATED = {"Simulation_SPICE", "pspice"}
+_OFTEN_BESIDE_THE_BOARD = re.compile(r"(J|P|CN|CONN?|SW|M|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??")
+_MARK = re.compile(r"Fiducial", re.IGNORECASE)
 
 
 @dataclass
@@ -149,6 +152,7 @@ class _Auditor:
         self.names = PartNames(())
         self.not_here: Counter[str] = Counter()
         self.unavailable: dict[str, list[Part]] = {}
+        self.beside: dict[str, Path] = {}
         self.project_file = project_file_of(root)
         self.board = self.project_file.with_suffix(".kicad_pcb")
         self.board_text = ""
@@ -217,6 +221,7 @@ class _Auditor:
             self._compare_with_kicads(placement)
         self._check_matches()
         self._report_disputed()
+        self._report_beside()
         self._report_unavailable()
         self._report_not_here()
         self._check_edited()
@@ -265,7 +270,8 @@ class _Auditor:
         """The symbols of a sheet that end up on the board."""
         text, places = self.texts[sheet], self.tree.places.get(sheet, ())
         self.items += placed_symbols(text, places)
-        yield from soldered_units(sheet, text, known, places)
+        if sheet not in self.tree.unsoldered:
+            yield from soldered_units(sheet, text, known, places)
 
     def _check_hidden(self, placements: list[Part]) -> None:
         """Libraries here that hide different ones of KiCad's own, which others get instead."""
@@ -504,7 +510,9 @@ class _Auditor:
             has_pins = definition is None or bool(definition.pins)
             if is_placed or not has_pins or symbol.library in _ONLY_SIMULATED:
                 return None
-            if self._has_layout:
+            if self._has_layout and _OFTEN_BESIDE_THE_BOARD.fullmatch(reference):
+                self.beside.setdefault(reference, sheet)
+            elif self._has_layout:
                 self.note(
                     "unassigned-footprint",
                     f"{reference} ({symbol}) has no footprint [{sheet.name}]",
@@ -538,7 +546,7 @@ class _Auditor:
         else:
             if not (self._has_layout or FOOTPRINTS.named(link.library, self.root.parent)):
                 self.report.without_footprint.append(reference)
-            elif not is_placed:
+            elif not is_placed and (definition is None or definition.pins):
                 self.unavailable.setdefault(link.library, []).append(placement)
             return None
         module = folder / f"{link.name}.kicad_mod"
@@ -612,13 +620,14 @@ class _Auditor:
         library = [read_footprint(text)] if text is not None else []
         if not is_active(item.reference):
             unconnected |= pins.keys() - placement.drawn
-            if has_pads and all(map(is_outline, copies or library)):
+            if has_pads and all(map(is_outline, copies or library)) or _MARK.match(footprint.name):
                 unconnected |= frozenset(pins)
         placed = self._placed_pads(copies, pins) if copies is not None else None
         known = [*map(pad_names, library), *([placed] if placed is not None else [])]
         lacking = {pin for pads in known for pin in pins.keys() - {*pads}}
         if not lacking <= unconnected:
-            unconnected |= lacking & self._open_pins(placement)
+            reached = frozenset() if is_active(item.reference) else pins.keys() - lacking
+            unconnected |= lacking & (self._open_pins(placement) | self._joined(placement, reached))
         for copy in self.renamed.get(item.footprint, ()) if copies is None else ():
             unconnected |= lacking.intersection(pad_names(copy))
         has_package = datasheet is not None and datasheet.package is not None
@@ -743,6 +752,22 @@ class _Auditor:
         texts = (self.board_text[copy.start : copy.end] for copy in copies)
         return any(printed_places(copy) != printed_places(text) for copy in texts)
 
+    def _ends(self, placement: Part) -> Iterator[PinEnds]:
+        """What is at the pins of a part, in each sheet that has a unit of it."""
+        for sheet in {sheet for sheet, _name in placement.copies}:
+            if sheet not in self.ends:
+                self.ends[sheet] = pin_ends(self.texts[sheet], self.tree.places.get(sheet, ()))
+            yield self.ends[sheet].get(placement.item.reference, PinEnds())
+
+    def _joined(self, placement: Part, reached: Collection[str]) -> set[str]:
+        """The pins that lie on one that is ``reached``. KiCad connects the two in the sheet."""
+        return {
+            pin
+            for ends in self._ends(placement)
+            for pin, same in ends.stacked.items()
+            if not same.isdisjoint(reached)
+        }
+
     def _open_pins(self, placement: Part) -> set[str]:
         """The pins that lead nowhere in the design.
 
@@ -751,10 +776,7 @@ class _Auditor:
         Then only those count that are marked as not connected.
         """
         drawn, crossed, joined = set[str](), set[str](), set[str]()
-        for sheet in {sheet for sheet, _name in placement.copies}:
-            if sheet not in self.ends:
-                self.ends[sheet] = pin_ends(self.texts[sheet], self.tree.places.get(sheet, ()))
-            ends = self.ends[sheet].get(placement.item.reference, PinEnds())
+        for ends in self._ends(placement):
             drawn |= ends.drawn
             crossed |= ends.crossed
             joined |= ends.joined
@@ -800,6 +822,21 @@ class _Auditor:
                     datasheet.path,
                     "warning",
                 )
+
+    def _report_beside(self) -> None:
+        """One question about the parts that somebody may wire to the board by hand."""
+        if not self.beside:
+            return
+        names = sorted(self.beside, key=number_order)
+        one = len(names) == 1
+        ask = "has no footprint. Is it" if one else "have no footprint. Are they"
+        self.note(
+            "unassigned-footprint",
+            f"{shortened(names)} {ask} beside the board? Then tick 'Exclude from board' in "
+            f"{'its' if one else 'their'} properties",
+            self.beside[names[0]],
+            "question",
+        )
 
     def _report_unavailable(self) -> None:
         """One line for each footprint library that this computer can't open."""

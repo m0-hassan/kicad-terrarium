@@ -85,7 +85,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 |---|---|
 | `absolute-path` | a path that only exists on this computer |
 | `backslash-path` | a path written with `\` |
-| `bridged-part` | both ends of a resistor, a coil or another small part are on the same net, so it has no effect |
+| `bridged-part` | both ends of a resistor, a coil or another small part are on the same net, so it has no effect; not for 0 Ω |
 | `datasheet-pin-mismatch` | a pin number that only the symbol or only the datasheet file has |
 | `disabled-library` | a used library is switched off in the table |
 | `duplicate-registration` | one library name with two different paths |
@@ -144,7 +144,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | in `updates`: the library has moved, renamed or closed pins of a symbol since the part was placed, so updating it can disconnect them |
 | `table-cycle` | library tables that include each other |
-| `unassigned-footprint` | a part with pins that has no footprint, neither in the schematic nor on the board, although other parts are on it |
+| `unassigned-footprint` | a part with pins that has no footprint, neither in the schematic nor on the board, although other parts are on it; a question for motors, switches, plugs and the like, which may be beside the board |
 | `unchecked-footprints` | parts that aren't on the board yet and use KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
 | `unchecked-models` | kt has no list of this KiCad version's own 3D models |
 | `unknown-footprint-library` | the footprint library isn't available on this computer, and the part isn't on the board yet |

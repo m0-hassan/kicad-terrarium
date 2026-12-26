@@ -18,7 +18,7 @@ _NOWHERE = {"missing-library", "missing-model", "unknown-footprint-library"}
 _NOT_MISSING = {"misplaced-model", "unlisted-library", "unreadable-model", "unstored-model"}
 _UNREADABLE = "files that can't be read"
 _ONLY_HERE = "paths that only work here"
-_BAD_NAMES = "names that KiCad can't use"
+_BAD_NAMES = "names that don't say the library"
 _UPDATES = "right, but an update from the library would change it"
 TITLES = {
     "absolute-path": _ONLY_HERE,

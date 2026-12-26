@@ -18,6 +18,7 @@ from kicad_terrarium.core.discover import (
     find_lib_ids,
     kept_by_kicad_6,
     sheet_files,
+    unsoldered_child_sheets,
     with_kept_fields,
 )
 from kicad_terrarium.core.formats import check_sheet
@@ -385,7 +386,8 @@ class SheetTree:
     ``complete`` is false when a sheet couldn't be read, so whatever it uses is
     unknown. ``links`` are file-system links on the way to a sheet. ``places`` has the path of
     identifiers that leads to each use of a sheet. ``roots`` are the sheets that KiCad opens first,
-    what the project calls them. Since KiCad 10 a project can have several.
+    what the project calls them. Since KiCad 10 a project can have several. ``unsoldered`` are those
+    whose parts never get onto the board, because every use of the sheet is set so, or one above it.
     """
 
     sheets: list[Path] = field(default_factory=list)
@@ -393,6 +395,7 @@ class SheetTree:
     links: list[Path] = field(default_factory=list)
     places: dict[Path, list[str]] = field(default_factory=dict)
     roots: dict[Path, RootSheet] = field(default_factory=dict)
+    unsoldered: set[Path] = field(default_factory=set)
     complete: bool = True
 
 
@@ -441,6 +444,7 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
     seen: set[Path] = set()
     worklist: list[Path] = []
     inside: dict[Path, list[tuple[str, Path]]] = {}
+    left_out: set[str] = set()
 
     def problem(message: str, path: Path, code: str) -> None:
         tree.problems.append(Diagnostic("error", message, path, code))
@@ -473,6 +477,7 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
         try:
             text = read_text(current)
             children = [*zip(child_sheet_ids(text), sheet_files(text), strict=True)]
+            left_out |= unsoldered_child_sheets(text)
             check_sheet(text)
         except (SExprError, UnicodeError) as error:
             problem(f"invalid schematic {current.name}: {error}", current, "invalid-schematic")
@@ -488,6 +493,11 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
             tree.roots[sheet] = called._replace(identifier=start)
             for place, paths in _places(sheet, start, inside).items():
                 tree.places.setdefault(place, []).extend(paths)
+    tree.unsoldered = {
+        sheet
+        for sheet, paths in tree.places.items()
+        if all(left_out.intersection(path.split("/")) for path in paths)
+    }
     return tree
 
 

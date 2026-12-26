@@ -24,12 +24,14 @@ class PinEnds:
     """The numbers of the pins that one part has in one sheet.
 
     ``joined`` are those that something is attached to. ``crossed`` are those that somebody
-    marked as not connected, unless something is attached there all the same.
+    marked as not connected, unless something is attached there all the same. ``stacked`` has the
+    pins that end on the same spot, which connects them.
     """
 
     drawn: set[str] = field(default_factory=set)
     crossed: set[str] = field(default_factory=set)
     joined: set[str] = field(default_factory=set)
+    stacked: dict[str, set[str]] = field(default_factory=dict)
 
 
 def _spot(form: Node | None) -> Spot:
@@ -98,13 +100,20 @@ def pin_ends(text: str, places: Collection[str] = ()) -> Mapping[str, PinEnds]:
     attached = _attached(sheet).union(end for end, parts in meeting.items() if parts > 1)
     found: dict[str, PinEnds] = defaultdict(PinEnds)
     for reference, pins in placed:
+        same_spot = defaultdict[Spot, set[str]](set)
         for pin, end in pins:
-            of_part, named = found[reference], pin_numbers(pin.value_of("number") or "")
+            of_part = found[reference]
+            named = pin_numbers(pin.value_of("number") or "")
+            if pin.first("at"):
+                same_spot[end] |= named
             of_part.drawn |= named
             if end in attached or _is_joined_by_name(pin):
                 of_part.joined |= named
             elif end in crosses:
                 of_part.crossed |= named
+        for together in same_spot.values():
+            for number in together if len(together) > 1 else ():
+                found[reference].stacked.setdefault(number, set()).update(together)
     return found
 
 

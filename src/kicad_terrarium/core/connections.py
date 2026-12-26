@@ -63,6 +63,7 @@ _FEEDS_A_DIODE = re.compile(r"(J|P|X|CN|CON|USB|BT|BAT|L|FB|F|T|JP|SW|S|K|U)\d")
 _GIVES_POWER = re.compile(r"OUT|VO|SW|LX|REG|\d+V", re.IGNORECASE)
 _OUTPUTS = {"power_out", "output"}
 _NOT_FITTED = re.compile(r"DN[PIF]|N\.?C|N/?[AF]|NO.?POP", re.IGNORECASE)
+_NOTHING = re.compile(r"0+([.,]0+)?\s*(R0*|Ω|ohms?)?(?![\w.,])", re.IGNORECASE)
 _ALMOST_NOTHING = re.compile(r"0*[.,]?0*\d?\s*(R|m|Ω|ohms?)?\d*", re.IGNORECASE)
 
 
@@ -263,7 +264,10 @@ class _Connections:
         yield "warning", "usb-c-resistors", what
 
     def _bridged(self, part: NetPart) -> Iterator[Problem]:
+        """A part that does nothing. A resistor of 0 ohms has the same net on both ends often."""
         first, second = part.pins
+        if _RESISTOR.match(part.reference) and _NOTHING.match(part.value.strip()):
+            return
         if first.net and first.net == second.net and _TWO_ENDS.match(part.reference):
             on = self._called(first.net)
             yield "warning", "bridged-part", f"both ends are on {on}, so it has no effect"
@@ -283,13 +287,24 @@ class _Connections:
                     "its anode leads to ground and its cathode to the supply, so it can't light",
                 )
         elif _is_supply(anode) and _is_ground(cathode):
-            if not works_both_ways(part.value) and not works_both_ways(part.symbol):
+            is_double = works_both_ways(part.value) or works_both_ways(part.symbol)
+            if not is_double and not self._has_twin_the_other_way(part, anode, cathode):
                 yield (
                     "error",
                     "reversed-part",
                     f"its anode is on {self._called(anode)} and its cathode on "
                     f"{self._called(cathode)}, so it shorts the supply",
                 )
+
+    def _has_twin_the_other_way(self, part: NetPart, anode: str, cathode: str) -> bool:
+        """Whether another diode of the same kind goes back. Two like that limit a signal."""
+        for reference in self._others(anode, part) & self._others(cathode, part):
+            twin = self.netlist.parts[reference]
+            ends = {pin.name.upper(): pin.net for pin in twin.pins}
+            if twin.value == part.value and len(ends) == 2:
+                if all(ends[name] == cathode for name in ends.keys() & _ANODE):
+                    return bool(ends.keys() & _ANODE)
+        return False
 
     def _electrolytic(self, part: NetPart) -> Iterator[Problem]:
         if not _ELECTROLYTIC.search(part.symbol.partition(":")[2]):

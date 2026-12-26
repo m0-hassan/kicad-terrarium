@@ -25,7 +25,7 @@ A part is a symbol [with its footprint and its 3D model](settings.md#what-a-part
   folder, and outside a project it asks which one a part goes into.
 - **`--dry-run`** shows what would change and writes nothing. Every command that writes has it,
   except `browse`, where Enter copies the part at once.
-- **`--level`** says how much has to be inside the project, for `audit`, `seal` and `verify`. See
+- **`--level`** says how much has to be inside the project, for `seal` and `verify`. See
   [below](#the-levels-portable-and-sealed).
 - **`--precise`** shows more: every symbol for `scan`, every part for `fit`, and the full message
   of every finding for `audit` and `verify`.
@@ -50,7 +50,7 @@ They are the same for every command, so scripts and CI can rely on them:
 
 Both count a part once for each schematic file, also when the design uses the same sheet several
 times. For `audit`, all units of a part are one part. It leaves out what doesn't go on the board and
-what isn't fitted (DNP). Once a part is on the board, the board's own copy of the footprint counts,
+what isn't fitted (DNP), also if a whole sheet is set so. Once a part is on the board, the board's own copy of the footprint counts,
 because that is what gets made.
 
 ## The circuit in short form
@@ -87,12 +87,25 @@ Yes. It compares names, numbers and positions, and your design can have a reason
 message says what differs and where, and the decision is yours. What only the datasheet can tell is
 at the end, under "what kt can't tell".
 
-In December 2026 we tried it on 390 KiCad projects from GitHub with 5 to 45 stars that kt had never
-seen. An AI agent checked every message about pins and pads, with the files, the board and the
-datasheets. They led to 21 real mistakes, and KiCad doesn't report 11 of these. But three out of four
-messages led nowhere: the board was right, or it made no difference. Most published boards have been
-built and corrected, so there is little left to find in them. kt learned from the messages that were
-wrong, and other projects will have other cases. If you find one, please [open an issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
+In December 2026 we tried it on 231 KiCad projects from GitHub that kt had never seen, all with one
+or two stars. Boards that many people use have been corrected already, so there is little left to
+find in them. AI agents that didn't know kt's rules checked the messages with the files, the
+board and the datasheets. kt named 103 errors, but 45 of these were in two projects with many parts
+that still had no footprint. So of messages that come in groups, one for each project was checked.
+
+| | checked | a real mistake | true, but it made no difference | false |
+|---|---|---|---|---|
+| Errors | 45 | 28 | 16 | 1 |
+| Warnings | 5 | 2 | 3 | 0 |
+| Questions | 7 | 5 | 2 | 0 |
+
+KiCad's own checks don't report 19 of the 35 real mistakes. In six of them the pins of a transistor
+or a crystal were in another order than in the package. For 189 of the projects `audit` had nothing to say.
+
+Where it was wrong or made no difference, the design had a reason that kt didn't see: a motor that
+is only drawn for the reader, or a whole sheet that stays off the board. kt has learned both since
+then, and other projects will have other reasons. If you find one, please [open an
+issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
 
 ## The levels portable and sealed
 
@@ -110,7 +123,7 @@ libraries change: a new major version removes some footprints and gives others n
 get other pins or move from one library to another. A sealed project keeps the parts it was made
 with, also [those that KiCad has changed](seal.md#parts-that-kicad-has-changed) since then. A
 portable one can get the full copy later: seal it again with `--level sealed`. Use the same level
-for `seal`, `verify` and `audit`.
+for `seal` and `verify`.
 
 **How kt knows KiCad's own parts.** `portable` goes by the names in KiCad's official libraries:
 those of 10.0.0 to 10.0.9, or of the first release candidate for a project saved by KiCad 11. The
