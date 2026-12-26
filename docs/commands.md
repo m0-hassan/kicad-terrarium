@@ -88,24 +88,26 @@ Yes. It compares names, numbers and positions, and your design can have a reason
 message says what differs and where, and the decision is yours. What only the datasheet can tell is
 at the end, under "what kt can't tell".
 
-In December 2026 we tried it on 231 KiCad projects from GitHub that kt had never seen, all with one
+In December 2026 we tried it on 249 KiCad projects from GitHub that kt had never seen, all with one
 or two stars. Boards that many people use have been corrected already, so there is little left to
 find in them. AI agents that didn't know kt's rules checked the messages with the files, the
-board and the datasheets. kt named 103 errors, but 45 of these were in two projects with many parts
-that still had no footprint. So of messages that come in groups, one for each project was checked.
+board and the datasheets. If a project had the same message several times, they checked one of them.
 
 | | checked | a real mistake | true, but it made no difference | false |
 |---|---|---|---|---|
-| Errors | 45 | 28 | 16 | 1 |
-| Warnings | 5 | 2 | 3 | 0 |
-| Questions | 7 | 5 | 2 | 0 |
+| Errors | 33 | 24 | 9 | 0 |
+| Warnings | 7 | 6 | 1 | 0 |
+| Questions | 4 | 1 | 3 | 0 |
 
-KiCad's own checks don't report 19 of the 35 real mistakes. In six of them the pins of a transistor
-or a crystal were in another order than in the package. For 189 of the projects `audit` had nothing to say.
+KiCad's own checks don't report 23 of the 31 real mistakes: a transistor whose pins are in another
+order than in its package, a chip whose supply pin is on ground, a sensor whose two data lines are
+swapped. For 212 of the projects `audit` had nothing to say. That doesn't mean that they have no
+mistakes, only that kt found none.
 
-Where it was wrong or made no difference, the design had a reason that kt didn't see: a motor that
-is only drawn for the reader, or a whole sheet that stays off the board. kt has learned both since
-then, and other projects will have other reasons. If you find one, please [open an
+Where a message made no difference, the design had a reason that kt didn't see. One board uses a USB
+socket for four switches, and another is only a sample of every footprint in a library. Once kt
+misread a name: it took a net called 0V for a supply. That is corrected, and other projects will
+have other surprises. If you find one, please [open an
 issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
 
 ## The levels portable and sealed

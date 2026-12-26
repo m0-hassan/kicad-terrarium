@@ -92,6 +92,7 @@ from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
 _ONLY_SIMULATED = {"Simulation_SPICE", "pspice"}
 _OFTEN_BESIDE_THE_BOARD = re.compile(r"(J|P|CN|CONN?|SW|M|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??")
+_PLUG = re.compile(r"Connector\w*:(?!TestPoint)")
 _MARK = re.compile(r"Fiducial", re.IGNORECASE)
 
 
@@ -510,7 +511,8 @@ class _Auditor:
             has_pins = definition is None or bool(definition.pins)
             if is_placed or not has_pins or symbol.library in _ONLY_SIMULATED:
                 return None
-            if self._has_layout and _OFTEN_BESIDE_THE_BOARD.fullmatch(reference):
+            is_plug = _PLUG.match(str(symbol)) or _OFTEN_BESIDE_THE_BOARD.fullmatch(reference)
+            if self._has_layout and is_plug:
                 self.beside.setdefault(reference, sheet)
             elif self._has_layout:
                 self.note(

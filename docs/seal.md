@@ -211,6 +211,26 @@ warns, but still passes.
 footprint, footprints that can't be found, [symbols, footprints and datasheets](datasheets.md) that
 don't match, and connections that can't be right. Only errors make `audit` fail; warnings don't.
 
+## Does a seal change the board?
+
+No. It gives parts another library, and nothing else about them. On 26 December 2026 we tried that on
+copies of 400 public projects from GitHub, most of them with one or two stars:
+
+| | Projects |
+|---|---|
+| sealed, and nothing is missing any more | 247 |
+| sealed, but something is left that exists nowhere, mostly a 3D model on its designer's computer | 134 |
+| refused, and nothing changed | 19 |
+
+244 of the sealed ones have a board and needed a change. KiCad 10 made their Gerber and drill files
+before and after the seal, 6,336 in all, and they are the same. In four files of one project some
+lines are in another order, but KiCad also changes that order between two runs on the untouched
+board. The netlists are the same too, and what KiCad's rule checks say about copper, holes and
+connections.
+
+Most refusals have a reason in the project: a sheet that KiCad can't open either, a sub-sheet that is
+missing, or files that are still in Git LFS.
+
 ## How many projects have this problem?
 
 These are the 100 KiCad projects with the most stars on GitHub, the boards that most people look at

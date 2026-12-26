@@ -196,6 +196,9 @@ def test_a_part_that_people_wire_by_hand_may_have_no_footprint(workspace):
         workspace.root.write_text(text.replace('"R1"', f'"{reference}"'))
         report = audit_project(workspace.root)
         assert (len(report.questions), len(report.findings)) == (is_question, 1 - is_question)
+    for library, is_question in (("Connector:R", 1), ("Connector:TestPoint_R", 0)):
+        workspace.root.write_text(text.replace("Parts:R", library))
+        assert len(audit_project(workspace.root).questions) == is_question
     placement = text[text.index('(symbol (lib_id "Parts:R")') : -1]
     others = [placement.replace('"R1"', f'"{name}"') for name in ("M1", "J2")]
     workspace.root.write_text(text.replace(placement, " ".join(others)))

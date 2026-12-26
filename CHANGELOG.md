@@ -32,7 +32,8 @@ What it no longer says:
 - What an update from the library would change is no warning any more. It is in a quiet list at the
   end (`updates` in JSON), because the board is right as it is.
 - Parts without a footprint only count once something is on the board. For motors, switches and plugs,
-  which people wire by hand, it is a question. A sheet that is set to stay off the board stays out.
+  which people wire by hand, it is a question, also if a plug's reference doesn't start with J. A
+  sheet that is set to stay off the board stays out.
 - A pin that nothing leads to needs no pad, nor does the second contact of a connector, or a part that
   is only an outline on the board. A pin of a changed symbol may move along its wire, and a diode that
   works both ways has no direction.

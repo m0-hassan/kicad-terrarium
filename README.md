@@ -120,10 +120,11 @@ agent has noted the datasheet, it knows. It also finds:
   KiCad itself, so KiCad has to be installed.
 
 What it can't know for certain it asks, instead of calling it wrong. AI agents that didn't know kt
-checked 45 of the errors that it found in 231 projects from GitHub: [28 were real
+checked the errors that it found in 249 projects from GitHub. Of 33 different ones, [24 were real
 mistakes](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong),
-16 made no difference, and one was false. Swapped pins mostly show only in the datasheet, so for
-those [your agent reads it first](#let-your-ai-agent-do-it).
+and 9 made no difference. KiCad's own checks don't report most of these mistakes. Swapped pins
+mostly show only in the datasheet, so for those [your agent reads it
+first](#let-your-ai-agent-do-it).
 
 ## Seal it
 
@@ -135,6 +136,10 @@ kt seal
 The parts that only you have are now in `library/terrarium/`, and the project uses these copies.
 This includes a footprint that you changed on the board, such as a display with its holes moved, so
 that the next update from KiCad's library can't move them back.
+
+Your board stays the same. We sealed 244 public boards, and [KiCad made the same Gerber and drill
+files](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#does-a-seal-change-the-board)
+for each of them before and after.
 
 KiCad [can collect parts too](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#what-kicad-can-do-itself),
 in several steps and in two editors. Somebody has to click through them, because KiCad's command

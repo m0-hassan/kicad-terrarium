@@ -467,7 +467,8 @@ as wrong: on hundreds of public projects, most answers were harmless.
 - A part without a footprint only counts once something is on the board. Before that it still has to
   be chosen, and `without_footprint` lists it. People wire motors, switches, plugs and batteries to
   a board by hand, so for those it is a question. In 22 judged messages, nearly all the harmless ones
-  were about such parts or an empty board.
+  were about such parts or an empty board. A plug is known by its reference or by the library of its
+  symbol, because a header for a module is often called after the module.
 - A sheet can be left off the board as a whole, and so can one above it (`SheetTree.unsoldered`).
 - A part that is on the board already gets made as it is there. Its lost library is the business of
   `verify`. A part without pins, such as a tab for a panel, needs no library either.
