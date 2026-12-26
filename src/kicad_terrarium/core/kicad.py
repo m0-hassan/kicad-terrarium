@@ -231,6 +231,23 @@ def _saved_settings(homes: list[_Home]) -> list[_Saved]:
     )
 
 
+def copy_settings(folder: Path) -> Path:
+    """A copy of the user's settings in ``folder``, for one run of KiCad.
+
+    KiCad writes its settings each time that it starts, also from the command line.
+    """
+    copy = folder / "settings"
+    copy.mkdir()
+    for saved in _saved_settings(_homes()):
+        name = str(saved.version)
+        for file in ("kicad_common.json", *_TABLES):
+            source, target = saved.home.settings / name / file, copy / name / file
+            if source.is_file() and not target.exists():
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(source.read_bytes())
+    return copy
+
+
 def _saved_by(root: Path) -> KicadVersion | None:
     """The KiCad version that last saved a schematic."""
     try:

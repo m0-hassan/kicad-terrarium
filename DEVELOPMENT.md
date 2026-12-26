@@ -601,6 +601,9 @@ Run `tests/test_kicad_footprints.py` before and after you change one of these li
 - The netlist and the rule check run at the same time, each with a temporary folder of its own.
   Otherwise one can find the other's lock file still empty and print a note about it. On Linux
   that note makes KiCad lose its later messages, because it writes them as wide text.
+  Each also gets a copy of the user's settings (`copy_settings`), because `kicad-cli` saves the last
+  folder in `kicad_common.json` on every run and would create all settings of a version that was never
+  started.
 - The copy has the project file under the name of the root sheet, because `kicad-cli` takes no other
   one. The bus aliases are in it, and the levels of the rule check. It can also list another
   identifier for the root sheet than the sheet has itself. KiCad 10.0.3 then loses every net without a

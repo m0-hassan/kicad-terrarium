@@ -79,7 +79,8 @@ U6 MP1584EN, SOIC-8_3.9x4.9mm_P1.27mm (symbol MP1584EN:MP1584EN)
 Above the parts are the results of KiCad's own rule check (ERC), what is different on the board, and
 the texts on the sheets. `kt circuit . U6 L1` shows only these two parts, and `kt circuit . +5V` what
 is on this net. This is the one command that needs KiCad itself, because only KiCad knows for certain
-which wires belong together. It gets a temporary copy, so your project stays as it is.
+which wires belong together. It gets temporary copies of your project and your settings, so both stay
+as they are.
 
 ## Can `audit` be wrong?
 

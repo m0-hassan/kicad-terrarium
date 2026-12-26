@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 from types import MappingProxyType
 
 from kicad_terrarium.core.discover import document_id, doubled_references
-from kicad_terrarium.core.kicad import kicad_program
+from kicad_terrarium.core.kicad import copy_settings, kicad_program
 from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.project import (
     RootSheet,
@@ -167,8 +167,14 @@ def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator
 def _run_all(program: Path, runs: Sequence[Sequence[str]]) -> list[str]:
     """What KiCad says to each of these commands, all given at the same time.
 
-    Each has a temporary folder of its own, because two that share a lock file can lose messages.
+    Each has a temporary folder of its own, because two that share a lock file can lose messages,
+    and a copy of the settings, because KiCad would write into the user's own.
     """
+
+    def surroundings() -> dict[str, str]:
+        own = mkdtemp(dir=folder)
+        return {**os.environ, "TMPDIR": own, "KICAD_CONFIG_HOME": str(copy_settings(Path(own)))}
+
     with TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True) as folder:
         started = [
             subprocess.Popen(
@@ -178,7 +184,7 @@ def _run_all(program: Path, runs: Sequence[Sequence[str]]) -> list[str]:
                 stderr=subprocess.STDOUT,
                 encoding="utf-8",
                 errors="replace",
-                env={**os.environ, "TMPDIR": mkdtemp(dir=folder)},
+                env=surroundings(),
             )
             for run in runs
         ]

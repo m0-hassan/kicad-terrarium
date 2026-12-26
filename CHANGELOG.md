@@ -59,6 +59,8 @@ The other commands:
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
   characters are higher than usual.
+- `circuit` and `audit` give KiCad a copy of your settings. Before, KiCad wrote into the real ones each
+  time, even while it was open.
 - `verify` mentions 3D models that KiCad's own parts name, although KiCad doesn't have them.
 - `seal` only changes the names of libraries in your design rules. It also renamed a net or a group
   that had the same name as a library.

@@ -734,6 +734,23 @@ def test_a_note_of_kicad_about_itself_doesnt_hide_the_reason(workspace, monkeypa
     assert str(caught.value) == f"KiCad can't make a netlist of {sheet.name}: {reason}"
 
 
+def test_kicad_writes_into_a_copy_of_the_settings(tmp_path, monkeypatch):
+    """It saves the last folder there on every run, and two runs at once could damage the file."""
+    names = ("kicad_common.json", "sym-lib-table", "fp-lib-table", "eeschema.json")
+    for name in names:
+        (tmp_path / "10.0").mkdir(exist_ok=True)
+        (tmp_path / "10.0" / name).write_text("the user's own")
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path))
+    write = (
+        "import os, pathlib; found = pathlib.Path(os.environ['KICAD_CONFIG_HOME'], '10.0')\n"
+        "for file in sorted(found.iterdir()):\n"
+        "    print(file.name, file.read_text()); file.write_text('changed')"
+    )
+    said = netlist._run_all(Path(sys.executable), [("-c", write)] * 2)
+    assert said == ["\n".join(f"{name} the user's own" for name in sorted(names[:3]))] * 2
+    assert {(tmp_path / "10.0" / name).read_text() for name in names} == {"the user's own"}
+
+
 def test_no_two_runs_of_kicad_share_a_temporary_folder():
     ask = ("-c", "import tempfile; print(tempfile.gettempdir())")
     first, second = netlist._run_all(Path(sys.executable), [ask, ask])
