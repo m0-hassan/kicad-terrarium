@@ -106,6 +106,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `invalid-schematic` | a sheet that KiCad can't open; the message says what is wrong in it |
 | `invalid-symbol-id` | a symbol name that isn't `Library:Name` |
 | `invalid-table` | a library table that KiCad can't read |
+| `lost-ground` | capacitors that meet on a net that leads nowhere else, and none of them goes to ground |
 | `mirrored-footprint` | a question: a chip's pads are numbered clockwise, as if drawn from below |
 | `misplaced-model` | a 3D model whose path leads nowhere, although KiCad comes with it, or a file with its name is in the project |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |

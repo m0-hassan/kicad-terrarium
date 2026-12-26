@@ -51,6 +51,9 @@ _ANODE, _CATHODE = {"A", "ANODE"}, {"K", "C", "CATHODE"}
 _LED = re.compile(r"(?<![A-Z])LED(?![A-Z])", re.IGNORECASE)
 _ELECTROLYTIC = re.compile(r"C_Polarized|CP(_|$)", re.IGNORECASE)
 _RESISTOR = re.compile(r"R\d")
+_CAPACITOR = re.compile(r"C\d")
+_FEWEST_IN_A_STAR = 3
+_SHIELD = re.compile(r"CHASSIS|SHIELD|CASE|EARTH|(?<![A-Z])PE(?![A-Z])", re.IGNORECASE)
 _TWO_ENDS = re.compile(r"(R|C|L|FB|F|D)\d")
 _CHIP = re.compile(r"(U|IC|Q|D)\d")
 _VOLTAGE = re.compile(r"\+?(\d+)(?:V(\d*)|\.(\d+)V)", re.IGNORECASE)
@@ -142,6 +145,7 @@ class _Connections:
                 for level, code, message in rule(part):
                     yield level, code, f"{name}: {message}"
         yield from self._split_supplies()
+        yield from self._lost_grounds()
 
     def _pins_on(self, pins: Iterable[Pin]) -> str:
         """Each pin with its name and its net, in one row if they share both."""
@@ -319,6 +323,25 @@ class _Connections:
                         f"{self._called(net)} isn't connected to {self._called(fed[0])}, and "
                         f"nothing feeds it: {names}",
                     )
+
+    def _lost_grounds(self) -> Iterator[Problem]:
+        """Capacitors that meet where nothing else is. A ground was meant there."""
+        fitted = {part.reference: part for part in self.parts}
+        for places in self.netlist.nets.values():
+            parts = [fitted.get(reference) for reference in {name for name, _pin in places}]
+            if len(parts) < _FEWEST_IN_A_STAR or not all(
+                part and _CAPACITOR.match(part.reference) and len(part.pins) == 2 for part in parts
+            ):
+                continue
+            ends = {pin.net for part in parts if part for pin in part.pins}
+            if not any(_is_ground(end) or _SHIELD.search(_short(end)) for end in ends):
+                names = sorted((part.reference for part in parts if part), key=number_order)
+                yield (
+                    "warning",
+                    "lost-ground",
+                    f"{listed(names)} meet on a net that leads nowhere else, and none of them "
+                    "goes to ground",
+                )
 
     def _is_fed(self, net: str, fitted: Mapping[str, NetPart]) -> bool:
         """Whether power can come from any part on a net."""

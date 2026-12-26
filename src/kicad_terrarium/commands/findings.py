@@ -49,6 +49,7 @@ TITLES = {
     "invalid-schematic": _UNREADABLE,
     "invalid-symbol-id": _BAD_NAMES,
     "invalid-table": _UNREADABLE,
+    "lost-ground": "capacitors without a ground",
     "mirrored-footprint": "pads that run the wrong way round",
     "misplaced-model": "in the project or KiCad, but with a path that leads nowhere",
     "missing-cache-symbol": "parts that KiCad can't draw",

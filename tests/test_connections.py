@@ -230,6 +230,21 @@ def test_a_pull_up_or_a_diode_for_a_coil_feeds_nothing(consumer):
     assert _codes(REGULATOR, SENSOR, consumer) == ["split-supply"]
 
 
+def _capacitor(reference, one, other):
+    return _part(reference, f"1 ~ {one}", f"2 ~ {other}", value="100n", symbol="Device:C")
+
+
+def test_capacitors_that_meet_where_nothing_else_is_have_lost_their_ground():
+    star = [_capacitor(f"C{number}", f"+{number}V", "X") for number in (5, 12, 3)]
+    [(level, code, message)] = _found(*star)
+    assert (level, code) == ("warning", "lost-ground")
+    assert message.startswith("C3, C5 and C12 meet on a net that leads nowhere else")
+    assert _codes(*star[:2]) == []
+    assert _codes(*star, _capacitor("C1", "X", "GND")) == []
+    assert _codes(*star, _capacitor("C1", "X", "CHASSIS")) == []
+    assert _codes(*star, _resistor("R1", "X", "A")) == []
+
+
 def test_a_shared_reference_says_nothing():
     """KiCad joins two parts with one reference, so nobody knows which pin is on which net."""
     part = _part("R9", "1 ~ A", "2 ~ A")
