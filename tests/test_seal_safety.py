@@ -1035,3 +1035,27 @@ def test_a_library_that_leaves_the_projects_table_is_named(workspace):
     workspace.table()
     workspace.table(("Mine", mine, ""), where="machine")
     assert [item.dropped for item in plan_seal(workspace.root).libraries] == [()]
+
+
+@pytest.mark.parametrize("others", [0, 1])
+def test_a_library_with_a_dollar_sign_gets_a_file_without_one(workspace, others):
+    """KiCad would take it for a variable in the library table and in the path of a 3D model."""
+    model = workspace.machine / "body.step"
+    model.write_text("ISO-10303-21;")
+    parts = workspace.machine / "Parts.pretty"
+    workspace.footprint(parts, "Pad", f'(pad "1" smd rect) (model "{model.as_posix()}")')
+    workspace.table(("$74", parts, ""), kind="fp")
+    names = ("$74", "_74")[: 1 + others]
+    libraries = [workspace.library(workspace.machine / f"{n}.kicad_sym", "A") for n in range(2)]
+    workspace.table(*((name, path, "") for name, path in zip(names, libraries, strict=False)))
+    workspace.sheet(*(f"{name}:A" for name in names), footprint="$74:Pad")
+    if others:
+        _refused(workspace, r"Terrarium___74 and Terrarium__\$74 would both be _74.kicad_sym")
+        return
+    plan_seal(workspace.root).plan.apply()
+    assert '(lib_id "Terrarium__$74:A")' in workspace.root.read_text()
+    folder = workspace.project / "library/terrarium"
+    assert (folder / "_74.kicad_sym").is_file() and (folder / "footprints/_74.pretty").is_dir()
+    assert len(list(folder.glob("models/Terrarium___74/body*.step"))) == 1
+    assert verify_project(workspace.root).diagnostics == []
+    assert plan_seal(workspace.root).plan.changes == []

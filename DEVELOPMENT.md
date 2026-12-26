@@ -242,6 +242,8 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
   classes can name footprints too, but they are in the project file, which kt never writes. There
   the plan fails as well. A footprint that had no library until now is only known by its name in such
   a rule (`NewNames` in `core/repoint.py`).
+- A dollar sign in a library's name becomes `_` in the name of its file (`named_after`), because KiCad
+  takes it for a variable. The library itself keeps its name.
 - What is only on the board, without a library, gets one called `Board`. If one of the user's
   libraries has that name already, it is `Board_2`, so the wrong footprint never comes along.
 - In a rule, a net or a group can have the same text as a library. So only the places change where

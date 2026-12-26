@@ -28,6 +28,7 @@ from kicad_terrarium.core.portable import (
     ProjectFiles,
     are_twins,
     existing_spelling,
+    named_after,
 )
 from kicad_terrarium.core.resolve import (
     project_rows,
@@ -428,7 +429,8 @@ class SourceTables:
             SourceCase.MISSING,
         }
         nickname = used.nickname if named else terrarium_library_nickname(used.nickname)
-        default = self.project_dir / self.kind.sealed_folder / f"{used.nickname}{self.kind.suffix}"
+        file = named_after(used.nickname) + self.kind.suffix
+        default = self.project_dir / self.kind.sealed_folder / file
         destination, entry = self.claim(nickname, default)
         return nickname, destination, entry
 
@@ -482,6 +484,12 @@ def _add_to_group(
         result.renamed[used.nickname] = nickname
     group = result.groups.get(nickname)
     if group is None:
+        for other in result.groups.values():
+            if other.destination == destination:
+                raise WorkflowError(
+                    f"{nickname} and {other.nickname} would both be {destination.name}; rename one "
+                    "of the two libraries in KiCad"
+                )
         group = SealGroup(
             nickname,
             destination,

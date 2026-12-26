@@ -27,6 +27,7 @@ from kicad_terrarium.core.portable import (
     content_problem,
     existing_spelling,
     fill_in,
+    named_after,
 )
 from kicad_terrarium.core.sources import WorkflowError, project_uri
 from kicad_terrarium.core.tables import validate_library_nickname
@@ -294,7 +295,7 @@ class SealedModels(ModelCopies):
         return model.is_relative_to(self.project_dir)
 
     def _folder(self, group: str) -> Path:
-        return existing_spelling(self.project_dir, self.project_dir / _FOLDER / group)
+        return existing_spelling(self.project_dir, self.project_dir / _FOLDER / named_after(group))
 
     def _written(self, model: Path) -> str:
         return project_uri(self.project_dir, model)

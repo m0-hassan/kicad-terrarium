@@ -45,6 +45,11 @@ def fill_in(written: str, value_of: Callable[[str], str | None]) -> str:
     return written
 
 
+def named_after(library: str) -> str:
+    """The name for a file or folder of a library. KiCad would take a dollar sign for a variable."""
+    return library.replace("$", "_")
+
+
 def content_problem(path: Path) -> str | None:
     """Why a file has nothing useful in it, or None when it looks real."""
     with path.open("rb") as handle:
