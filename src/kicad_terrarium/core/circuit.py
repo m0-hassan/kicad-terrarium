@@ -348,7 +348,8 @@ def _not_kicads(
     symbols = {}
     share = find_setup(root).share
     for symbol in copies:
-        known = symbol_fingerprints(*symbol.split(":", 1))
+        library, _colon, name = symbol.rpartition(":")
+        known = symbol_fingerprints(library, name)
         if not known:
             symbols[symbol] = f"symbol {symbol}"
         elif not copies.fingerprints(symbol) <= known:

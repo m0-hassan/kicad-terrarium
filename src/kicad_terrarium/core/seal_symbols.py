@@ -66,13 +66,16 @@ def refuse_unsupported(definitions: Definitions, action: str) -> None:
 
 
 def used_symbols(sheets: Mapping[Path, str]) -> dict[str, set[str]]:
-    """The placed symbols by library, once kt is sure that it understands each sheet."""
+    """The placed symbols by library, once kt is sure that it understands each sheet.
+
+    One that names no library stays as it is. KiCad draws it from the sheet on every computer.
+    """
     ids: list[str] = []
     for sheet, text in sheets.items():
         feature = unsupported_feature(text)
         if feature is not None:
             raise WorkflowError(f"{sheet.name} uses {feature}, which kt can't seal safely yet")
-        ids += find_lib_ids(text)
+        ids += [name for name in find_lib_ids(text) if ":" in name]
     for value in ids:
         try:
             validate_library_nickname(SymbolId.parse(value).library)

@@ -62,7 +62,8 @@ folder of the project, gets a library of its own, `Terrarium__Board` or `Terrari
 
 A footprint that is nowhere keeps its name, and everything else is sealed. `seal` lists it with its
 parts and exits with 1. That also happens if the board was last saved before KiCad 6, or if the
-footprint has something in it that kt can't turn back, such as a dimension.
+footprint has something in it that kt can't turn back, such as a dimension. A symbol that names no
+library stays as it is too. KiCad draws it from the sheet, but nobody can place it again.
 
 If the library is only switched off in KiCad, `seal` stops. One click brings it back.
 

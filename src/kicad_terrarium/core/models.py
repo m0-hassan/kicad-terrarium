@@ -19,7 +19,9 @@ class SymbolId:
     @classmethod
     def parse(cls, value: str) -> SymbolId:
         library, separator, name = value.partition(":")
-        if not separator or not library or not name:
+        if not separator:
+            raise ValueError(f"the symbol {value!r} doesn't say which library it is from")
+        if not library or not name:
             raise ValueError(f"invalid symbol ID: {value!r}")
         return cls(library, name)
 

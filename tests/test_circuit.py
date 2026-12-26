@@ -485,6 +485,15 @@ def test_pins_without_a_number_are_told_apart_by_their_names(show):
     )
 
 
+def test_a_symbol_that_names_no_library_is_none_of_kicads(show):
+    """Projects that were converted from another program have such symbols."""
+    chip = _part("U1", "NFC", {"1": "LA", "2": "LB"}, {"1": "A", "2": "B"}, symbol=":NFC")
+    drawn = '(symbol "NFC-U1" (symbol "NFC-U1_1_1"))'
+    placed = '(symbol (lib_id "NFC-U1") (property "Reference" "U1"))'
+    report = show(chip, symbols=drawn, sheet=placed)
+    assert [block.note for block in report.blocks if "NFC" in block.title] == ["symbol NFC-U1"]
+
+
 def test_a_name_is_only_left_out_if_it_says_no_more_than_the_number(show):
     pins = {"1": "A1", "2": "2", "3": "Pin_3", "4": "~", "5": "4", "6": "D0"}
     report = show(_chip(dict.fromkeys(pins, "A"), "U1", pins))

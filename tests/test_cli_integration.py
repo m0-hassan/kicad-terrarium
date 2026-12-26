@@ -133,7 +133,7 @@ def test_verify_rejects_a_malformed_symbol_id(tmp_path):
     root.write_text('(kicad_sch (version 20250114) (symbol (lib_id "not-qualified")))')
     result = runner.invoke(app, ["verify", str(root)])
     assert result.exit_code == 1
-    assert "invalid symbol ID" in result.stdout
+    assert "the symbol 'not-qualified' doesn't say which library it is from" in result.stdout
 
 
 def test_verify_rejects_a_project_table_symlinked_outside(tmp_path):
@@ -729,6 +729,25 @@ def test_the_seal_preview_shows_where_everything_comes_from(workspace):
     listed = "in no library table until now\n    Mine         library/Mine.kicad_sym\n"
     assert listed in result.stdout
     assert "3D models that can't be found" in result.stdout and "/gone/part.step" in result.stdout
+
+
+def test_a_symbol_without_a_library_stops_nothing(workspace):
+    """KiCad draws it from the sheet on every computer, but nobody can place it again."""
+    workspace.table(("Parts", workspace.library(workspace.machine / "Parts.kicad_sym", "R"), ""))
+    workspace.sheet("Parts:R", "NFC")
+    counts = json.loads(runner.invoke(app, ["scan", str(workspace.root), "--json"]).stdout)
+    assert {item["name"]: item["symbols"] for item in counts["libraries"]} == {
+        "Parts": ["R"],
+        "": ["NFC"],
+    }
+    assert "no library     1" in runner.invoke(app, ["scan", str(workspace.root)]).stdout
+    result = runner.invoke(app, ["seal", str(workspace.root)])
+    assert result.exit_code == 1
+    assert "the symbol 'NFC' doesn't say which library it is from" in result.stdout
+    sheet = workspace.root.read_text()
+    assert '(lib_id "Terrarium__Parts:R")' in sheet and '(lib_id "NFC")' in sheet
+    [problem] = verify_project(workspace.root).diagnostics
+    assert problem.code == "invalid-symbol-id"
 
 
 def test_scan_says_what_it_leaves_out(workspace):

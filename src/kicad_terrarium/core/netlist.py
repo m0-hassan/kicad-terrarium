@@ -303,7 +303,7 @@ def parse_netlist(
             reference=reference,
             value=component.findtext("value") or "",
             footprint=component.findtext("footprint") or "",
-            symbol=":".join(word or "" for word in key),
+            symbol=":".join(filter(None, key)),
             sheet=sheet.get("names", "/") if sheet is not None else "/",
             fitted="dnp" not in marks,
             on_board="exclude_from_board" not in marks,

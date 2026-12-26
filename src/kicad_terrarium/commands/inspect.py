@@ -69,11 +69,12 @@ def scan(
     show_findings(page, result.problems)
     page.gap()
     most = max((used.placements for used in result.libraries.values()), default=1)
-    widest = max(map(len, result.libraries), default=0)
+    names = {library: library or "no library" for library in result.libraries}
+    widest = max(map(len, names.values()), default=0)
     stroke = "-" if page.console.options.ascii_only else "─"
     for library, used in result.libraries.items():
         bar = stroke * max(1, round(_BAR * used.placements / most))
-        page.bar(library, used.placements, bar, widest)
+        page.bar(names[library], used.placements, bar, widest)
         if precise:
             page.text(", ".join(sorted(used.names)), "dim", 2)
     page.show()

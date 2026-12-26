@@ -40,7 +40,7 @@ def scan_project(root: Path) -> ScanReport:
     tree = read_sheet_tree(sheet)
     libraries: dict[str, UsedSymbols] = {}
     for value in placed_ids(tree.sheets):
-        symbol = SymbolId.parse(value)
+        symbol = SymbolId.parse(value) if ":" in value else SymbolId("", value)
         used = libraries.setdefault(symbol.library, UsedSymbols())
         used.placements += 1
         used.names.add(symbol.name)

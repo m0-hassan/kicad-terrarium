@@ -299,7 +299,8 @@ def _borrowed(source: Path, symbol: str, library: str | None) -> tuple[list[Symb
         sheet = locate_root(find_root(source))
     except ProjectError as error:
         return [], f"; {error}"
-    placed = {SymbolId.parse(item) for item in placed_ids(read_sheet_tree(sheet).sheets)}
+    ids = placed_ids(read_sheet_tree(sheet).sheets)
+    placed = {SymbolId.parse(item) for item in ids if ":" in item}
     used = {
         item.library for item in placed if item.name == symbol and library in {None, item.library}
     }
