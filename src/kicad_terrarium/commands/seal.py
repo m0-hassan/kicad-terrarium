@@ -91,15 +91,21 @@ def _show_details(page: Layout, folder: Path, result: SealResult) -> None:
 
     lost = dict.fromkeys(item.kind for item in libraries if item.recovered)
     different = dict.fromkeys(item.kind for item in libraries if item.different)
+    found = {
+        footprint.partition(":")[2]: path_from(folder, file)
+        for footprint, file in result.found_footprints.items()
+    }
     named: dict[str, list[str]] = {}
     for full in result.named_footprints.values():
         library, _colon, footprint = full.partition(":")
-        named.setdefault(_plain(library), []).append(footprint)
+        if full.partition(":")[2] not in found:
+            named.setdefault(_plain(library), []).append(footprint)
     for words, rows in (
         (
             "footprints that didn't say which library they are from",
             {library: in_a_row(names) for library, names in named.items()},
         ),
+        ("footprints in no library, but in a folder of the project", found),
         (
             f"in no library here, so {_taken_from(lost)}",
             _joined(libraries, kind, lambda item: item.recovered),

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -92,22 +93,15 @@ def test_a_child_that_only_opens_on_this_computer_is_reported(workspace, written
         project_schematics(workspace.root)
 
 
-def _listed(workspace, *names):
-    sheets = ", ".join(f'{{"filename": "{name}"}}' for name in names)
-    (workspace.project / "board.kicad_pro").write_text(
-        f'{{"schematic": {{"top_level_sheets": [{sheets}]}}}}'
-    )
-
-
 @pytest.mark.parametrize("names", [(), ("board.kicad_sch",), ("gone.kicad_sch",)])
 def test_the_sheet_named_after_the_project_is_its_root(workspace, names):
-    _listed(workspace, *names)
+    workspace.list_sheets(*names)
     assert require_own_root(workspace.root).sheet == workspace.root
 
 
 def test_the_root_sheet_may_have_a_name_of_its_own(workspace):
     main = workspace.sheet(path=workspace.project / "main.kicad_sch")
-    _listed(workspace, "main.kicad_sch")
+    workspace.list_sheets("main.kicad_sch")
     project_file = workspace.project / "board.kicad_pro"
     assert find_root(workspace.project) == find_root(project_file) == main
     assert project_file_of(main) == project_file
@@ -119,16 +113,51 @@ def test_the_root_sheet_may_have_a_name_of_its_own(workspace):
             check(workspace.root)
 
 
-def test_a_project_with_several_roots_is_named_for_each_of_them(workspace):
+def test_a_project_with_several_roots_can_be_named_by_each_of_them(workspace):
     first, second = (
         workspace.sheet(path=workspace.project / f"{name}.kicad_sch") for name in ("one", "two")
     )
-    _listed(workspace, "one.kicad_sch", "two.kicad_sch")
+    workspace.list_sheets("one.kicad_sch", "two.kicad_sch")
     assert find_root(workspace.project) == first
     for sheet in (first, second):
-        assert project_file_of(sheet).name == "board.kicad_pro"
-        with pytest.raises(ProjectError, match="has 2 top-level sheets"):
-            require_own_root(sheet)
+        assert require_own_root(sheet).project_file.name == "board.kicad_pro"
+        assert project_schematics(sheet) == [first, second]
+    with pytest.raises(NotRootError, match="which opens one.kicad_sch and two.kicad_sch; run kt"):
+        require_own_root(workspace.root)
+
+
+def test_a_sheet_below_two_roots_has_a_place_in_each(workspace):
+    def drawn(name, *inside):
+        links = "".join(
+            f'(sheet (uuid "{child}-in-{name}") (property "Sheetname" "{child}")'
+            f' (property "Sheetfile" "{child}.kicad_sch"))'
+            for child in inside
+        )
+        (workspace.project / f"{name}.kicad_sch").write_text(
+            f'(kicad_sch (version 20250114) (uuid "{name}") (lib_symbols) {links})'
+        )
+
+    drawn("board", "shared")
+    drawn("second", "shared")
+    drawn("shared")
+    workspace.list_sheets("board.kicad_sch", "second.kicad_sch")
+    tree = read_sheet_tree(workspace.root)
+    assert [sheet.stem for sheet in tree.sheets] == ["board", "shared", "second"]
+    assert tree.places[workspace.project / "shared.kicad_sch"] == [
+        "/board/shared-in-board",
+        "/second/shared-in-second",
+    ]
+
+
+def test_a_second_root_has_to_be_in_the_project_folder_too(workspace):
+    workspace.sheet("Parts:R")
+    outside = workspace.sheet("Parts:C", path=workspace.machine / "far.kicad_sch")
+    workspace.list_sheets("board.kicad_sch", os.path.relpath(outside, workspace.project))
+    tree = read_sheet_tree(workspace.root)
+    assert tree.sheets == [workspace.root] and not tree.complete
+    assert "has a top-level sheet that others can't open" in tree.problems[0].message
+    with pytest.raises(ProjectError, match="leaves the project folder"):
+        project_schematics(workspace.root)
 
 
 def test_other_projects_in_the_folder_are_found_by_their_own_root(workspace):
@@ -143,7 +172,7 @@ def test_other_projects_in_the_folder_are_found_by_their_own_root(workspace):
 def test_a_listed_name_in_other_letter_case_is_only_a_note(workspace):
     if not (workspace.project / "BOARD.KICAD_SCH").exists():
         pytest.skip("this disk tells upper and lower case apart")
-    _listed(workspace, "Board.kicad_sch")
+    workspace.list_sheets("Board.kicad_sch")
     project = require_own_root(workspace.root)
     assert project.sheet.name == "board.kicad_sch"
     [note] = project.notes
@@ -160,7 +189,7 @@ def test_a_path_that_is_not_there_is_not_taken_for_a_wrong_file(workspace):
 
 def test_a_project_file_may_start_with_a_byte_order_mark(workspace):
     workspace.sheet(path=workspace.project / "main.kicad_sch")
-    _listed(workspace, "main.kicad_sch")
+    workspace.list_sheets("main.kicad_sch")
     settings = workspace.project / "board.kicad_pro"
     settings.write_bytes(b"\xef\xbb\xbf" + settings.read_bytes())
     with pytest.raises(NotRootError, match="which opens main.kicad_sch"):

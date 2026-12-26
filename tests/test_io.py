@@ -1,12 +1,16 @@
+import getpass
+import json
 import os
+import socket
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from kicad_terrarium.core import io
+from kicad_terrarium.core import io, locks
 from kicad_terrarium.core.io import MutationError, OperationPlan
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.workflows import plan_seal
@@ -94,6 +98,43 @@ def test_operation_plan_respects_kicad_lock(tmp_path):
     plan.write(tmp_path / "library.kicad_sym", "x", "write")
     with pytest.raises(MutationError, match="open"):
         plan.apply()
+
+
+@pytest.mark.parametrize(
+    ("programs", "weeks", "ours", "goes_on"),
+    [
+        ("/usr/libexec/dock\nkicad-cli\nkicad-terrarium", 0, True, True),
+        ("/usr/libexec/dock", 0, False, False),
+        ("/usr/libexec/dock", 2, False, True),
+        ("/Applications/KiCad/KiCad.app/Contents/MacOS/kicad", 2, True, False),
+        ('"System","4"\n"pcbnew.exe","812"', 2, True, False),
+        (None, 2, True, False),
+    ],
+)
+def test_a_lock_that_kicad_left_behind_stops_nothing(
+    tmp_path, monkeypatch, programs, weeks, ours, goes_on
+):
+    """KiCad itself goes on after a crash if the lock is its user's and no other KiCad runs."""
+
+    def listed(*_arguments, **_options):
+        if programs is None:
+            raise FileNotFoundError
+        return subprocess.CompletedProcess([], 0, programs)
+
+    monkeypatch.setattr(locks.subprocess, "run", listed)
+    monkeypatch.setattr(locks.platform, "release", lambda: "24.5.0")
+    lock = tmp_path / "~board.kicad_sch.lck"
+    owner = {"username": getpass.getuser(), "hostname": socket.gethostname() if ours else "lab"}
+    lock.write_text(json.dumps(owner))
+    then = time.time() - weeks * 7 * 24 * 3600 - 60
+    os.utime(lock, (then, then))
+    plan = OperationPlan(tmp_path)
+    plan.write(tmp_path / "board.kicad_sch", "new", "write")
+    if goes_on:
+        assert plan.apply() and lock.is_file()
+    else:
+        with pytest.raises(MutationError, match="KiCad appears to have board.kicad_sch open"):
+            plan.apply()
 
 
 def test_operation_plan_respects_a_symbol_library_lock(tmp_path):

@@ -107,3 +107,26 @@ def test_a_copy_that_does_not_help_leaves_the_name_alone(workspace, named):
     result = _seal(workspace)
     assert (result.named_footprints, list(result.left_footprints)) == ({}, ["Board:SOT", "SOT"])
     assert '"SOT"' in workspace.root.read_text() and '"SOT"' in workspace.board.read_text()
+
+
+@pytest.mark.parametrize("written", ["SOT", ":SOT", "Lost:SOT"])
+def test_a_file_in_the_projects_folder_is_the_last_one_that_kt_takes(workspace, named, written):
+    """Many downloads of a single part stay in the project like this, in no library table."""
+    named(("U1", written))
+    folder = workspace.project / "downloads/ul_MAX/footprints.pretty"
+    file = workspace.footprint(folder, "SOT", PAD)
+    workspace.footprint(workspace.project / "downloads/ul_TPS/footprints.pretty", "QFN", PAD)
+    result = _seal(workspace)
+    library = "Lost" if written == "Lost:SOT" else "Project"
+    assert result.found_footprints == {f"{library}:SOT": file}
+    assert not result.left_footprints and not any(item.recovered for item in result.libraries)
+    assert f'"Terrarium__{library}:SOT"' in workspace.root.read_text()
+    assert verify_project(workspace.root).diagnostics == []
+
+
+@pytest.mark.parametrize("bodies", [(PAD, PAD), (PAD, PAD.replace("rect", "oval"))])
+def test_two_files_of_one_name_have_to_be_the_same(workspace, named, bodies):
+    named(("U1", "SOT"))
+    for number, body in enumerate(bodies):
+        workspace.footprint(workspace.project / f"{number}/footprints.pretty", "SOT", body)
+    assert list(_seal(workspace).left_footprints) == ["SOT"] * (len(set(bodies)) - 1)

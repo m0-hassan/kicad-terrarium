@@ -22,6 +22,8 @@ from itertools import count
 from pathlib import Path
 from typing import Literal
 
+from kicad_terrarium.core.locks import is_left_behind, lock_of
+
 with suppress(ImportError):
     import fcntl
 
@@ -417,20 +419,12 @@ class OperationPlan:
         self.changes.append(PlannedChange("mkdir", absolute, None, None, description))
 
     def _assert_unlocked(self) -> None:
-        candidates = {
-            change.path.with_name(f"~{change.path.name}.lck")
-            for change in self.changes
-            if change.kind != "mkdir"
-        }
+        candidates = {lock_of(change.path) for change in self.changes if change.kind != "mkdir"}
         for root in self.protected_projects:
-            candidates.update(
-                {
-                    root.with_name(f"~{root.name}.lck"),
-                    root.with_name(f"~{root.stem}.kicad_pro.lck"),
-                    root.with_name(f"~{root.stem}.kicad_sch.lck"),
-                }
-            )
-        locked = next((path for path in sorted(candidates) if path.exists()), None)
+            files = (root, root.with_suffix(".kicad_pro"), root.with_suffix(".kicad_sch"))
+            candidates.update(map(lock_of, files))
+        locks = (path for path in sorted(candidates) if path.exists())
+        locked = next((path for path in locks if not is_left_behind(path)), None)
         if locked is not None:
             opened = locked.name.removeprefix("~").removesuffix(".lck")
             raise MutationError(

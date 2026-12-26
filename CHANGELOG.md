@@ -34,8 +34,19 @@ What it no longer says:
   one that it means. It also knows a footprint on the board that doesn't say which library it is from,
   and an edited unit of a chip that has its own copy of the symbol.
 
+`seal` finishes many more projects:
+
+- One footprint that kt can't copy no longer stops it. Everything else is sealed, and `seal` says
+  which parts are left.
+- A footprint that no library and no board has is taken from the project's folder, where many
+  downloads of single parts stay.
+- A footprint whose library isn't named gets the one that is meant.
+- Two projects in one folder can be sealed one after the other.
+- A lock file that KiCad left behind after a crash no longer stops it.
+
 The other commands:
 
+- Projects with several top-level sheets, which KiCad 10 allows, work with every command.
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
   characters are higher than usual.

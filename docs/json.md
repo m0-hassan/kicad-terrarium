@@ -61,6 +61,10 @@ project are relative to it.
   `missing_models`, `found_models` (3D models whose `path` leads nowhere, with the `file` that is
   meant: one of the same name in the project, or KiCad's own), `recovered` (parts that no library
   here has, taken from the project's own sheets and board, with `kind`, `library` and `name`),
+  `found_footprints` (footprints that only had a `file` in the project's folder, in no library),
+  `named_footprints` (the new `name` of each `footprint` that didn't say which library it is from),
+  `left_footprints` (those that kt can't copy, with their `parts` and the `reason`; they keep their
+  names),
   `different` (the same for parts that KiCad has with other pins, pads or holes than the design),
   `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix.
   In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on

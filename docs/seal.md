@@ -51,12 +51,20 @@ name the parts that came from there. If KiCad then says that one of them doesn't
 the library, that placement was different from the others before, too. KiCad 11 also says it when a
 line of a turned part is a millionth of a millimetre off, which doesn't matter.
 
-`seal` still stops, and says what you can do, when
+If a footprint isn't on the board either, `seal` looks for its file in the project's folder.
+Downloads from Ultra Librarian, SnapEDA and others often stay there, in no library table. It takes
+the file if there is only one of that name, and says where it was.
 
-- a footprint is assigned in the schematic, but isn't on the board. The schematic only has its name;
-- the library is switched off in KiCad. Then it is here, and one click brings it back;
-- the board was last saved before KiCad 6;
-- a footprint has something in it that kt can't turn back, such as a dimension.
+Some symbols name a footprint without its library. KiCad then takes the first library that has one
+of that name, which can be another one on every computer. `seal` writes down which one is meant: the
+library that the board names, or the only one that has it. What is only on the board, or only in a
+folder of the project, gets a library of its own, `Terrarium__Board` or `Terrarium__Project`.
+
+A footprint that is nowhere keeps its name, and everything else is sealed. `seal` lists it with its
+parts and exits with 1. That also happens if the board was last saved before KiCad 6, or if the
+footprint has something in it that kt can't turn back, such as a dimension.
+
+If the library is only switched off in KiCad, `seal` stops. One click brings it back.
 
 ## Parts that KiCad has changed
 
@@ -352,16 +360,17 @@ How it was counted:
 
 A refusal changes nothing, exits with code 2, and says what to do next. `seal` stops when:
 
-- the sheet isn't the project's only root sheet, or two projects share a folder;
+- the sheet isn't one that the project opens first;
+- two projects share a folder, and one would get another version of a part that both use;
 - two libraries define a used part differently and the project uses both;
 - two libraries have names that differ only in upper and lower case, which most disks can't store
   side by side;
-- a library's name has a character like `/` in it, which the name of a file can't have;
+- a symbol library's name has a character like `/` in it, which the name of a file can't have;
 - symbols in different file formats would change meaning in one library;
 - a symbol uses a KiCad 11 pin map, which kt doesn't support yet;
 - a file it would change is a link, wasn't created by kt, or is registered under a second name;
-- a definition or footprint is missing, and the project
-  [has no copy that would do](#parts-that-no-library-here-has). The message says whether its library
+- a symbol is missing, and the sheets
+  [have no copy that would do](#parts-that-no-library-here-has). The message says whether its library
   isn't registered, can't be found, or doesn't contain it.
 
 The preview and the real run both list every part that is removed from, or replaced in, the
@@ -387,7 +396,8 @@ An ignore rule for `*.bak` keeps these copies out of Git. Delete them once you a
 result; kt never reads them.
 
 Close the project in KiCad before you run a command that writes. kt looks for the lock files it
-knows, but they can't catch every case.
+knows, but they can't catch every case. If KiCad crashed and left one behind, kt goes on, as KiCad
+does: no KiCad may run, and the lock has to be yours or a week old.
 
 ### Undo a seal
 

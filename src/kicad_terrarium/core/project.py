@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from kicad_terrarium.core.discover import (
     child_sheet_ids,
@@ -135,18 +135,24 @@ def component_class_rules(project_file: Path) -> list[tuple[str, str]]:
     return rules
 
 
-def top_level_sheets(project_file: Path) -> tuple[dict[Path, str], list[str]]:
+class RootSheet(NamedTuple):
+    """What a project calls one of the sheets that KiCad opens first."""
+
+    name: str
+    identifier: str = ""
+
+
+def top_level_sheets(project_file: Path) -> tuple[dict[Path, RootSheet], list[str]]:
     """Every root sheet KiCad opens for a project, and remarks about the list.
 
-    Each sheet has the identifier that the project file gives it, if there is one. Older project
-    files have no list and use ``<project>.kicad_sch``. KiCad also uses that file in place of a
-    listed sheet that doesn't exist.
+    Older project files have no list and use ``<project>.kicad_sch``. KiCad also uses that file in
+    place of a listed sheet that doesn't exist.
     """
     schematic = project_settings(project_file).get("schematic")
     entries = schematic.get("top_level_sheets") if isinstance(schematic, dict) else None
 
     default = project_file.with_suffix(".kicad_sch")
-    sheets: dict[Path, str] = {}
+    sheets: dict[Path, RootSheet] = {}
     notes: list[str] = []
     for entry in entries or []:
         filename = entry.get("filename") if isinstance(entry, dict) else None
@@ -161,10 +167,10 @@ def top_level_sheets(project_file: Path) -> tuple[dict[Path, str], list[str]]:
         if filename != sheet.name and filename.casefold() == sheet.name.casefold():
             notes.append(f"{project_file.name} lists {filename}, but the file is {sheet.name}")
         if not any(sheet.samefile(known) for known in sheets):
-            identifier = entry.get("uuid")
-            known = isinstance(identifier, str) and identifier.strip("0-")
-            sheets[sheet] = identifier if known else ""
-    return sheets or {default: ""}, notes
+            name, identifier = (str(entry.get(key) or "") for key in ("name", "uuid"))
+            known = identifier if identifier.strip("0-") else ""
+            sheets[sheet] = RootSheet(name or sheet.stem, known)
+    return sheets or {default: RootSheet(default.stem)}, notes
 
 
 def root_sheet_of(project_file: Path) -> Path:
@@ -189,10 +195,10 @@ def project_file_of(sheet: Path) -> Path:
 
 
 def require_own_root(root: Path) -> ProjectRoot:
-    """Check that ``root`` is the only root sheet of the project in its folder.
+    """Check that ``root`` is a root sheet of the project in its folder.
 
-    Every write needs this. Sealing a child sheet, or one of several root sheets,
-    would remove parts that the rest of the project still uses.
+    Every write needs this. Sealing a child sheet would remove parts that the rest of the project
+    still uses.
     """
     sheet = locate_root(root)
     project_file = project_file_of(sheet)
@@ -211,15 +217,11 @@ def require_own_root(root: Path) -> ProjectRoot:
             "run kt on that project instead"
         )
     sheets, notes = top_level_sheets(project_file)
-    if len(sheets) > 1:
-        raise ProjectError(
-            f"{project_file.name} has {len(sheets)} top-level sheets "
-            f"({', '.join(path.name for path in sheets)}); kt can only handle one so far"
-        )
-    if not (opened := next(iter(sheets))).samefile(sheet):
+    if not any(opened.is_file() and opened.samefile(sheet) for opened in sheets):
         raise NotRootError(
             f"{sheet.name} isn't the root sheet of {project_file.name}, which opens "
-            f"{opened.name}; run kt on that sheet or on the project folder"
+            f"{' and '.join(opened.name for opened in sheets)}; run kt on that sheet or on the "
+            "project folder"
         )
     return ProjectRoot(sheet, project_file, tuple(notes))
 
@@ -382,24 +384,29 @@ class SheetTree:
 
     ``complete`` is false when a sheet couldn't be read, so whatever it uses is
     unknown. ``links`` are file-system links on the way to a sheet. ``places`` has the path of
-    identifiers that leads to each use of a sheet, and ``start`` is the one of the root sheet.
+    identifiers that leads to each use of a sheet. ``roots`` are the sheets that KiCad opens first,
+    what the project calls them. Since KiCad 10 a project can have several.
     """
 
     sheets: list[Path] = field(default_factory=list)
     problems: list[Diagnostic] = field(default_factory=list)
     links: list[Path] = field(default_factory=list)
     places: dict[Path, list[str]] = field(default_factory=dict)
-    start: str = ""
+    roots: dict[Path, RootSheet] = field(default_factory=dict)
     complete: bool = True
 
 
-def _root_id(root: Path, text: str) -> str:
-    """The identifier of a root sheet. The project file's one counts more than its own."""
+def _roots(sheet: Path) -> dict[str, RootSheet]:
+    """All root sheets of the project that opens this one, with what the project file calls them.
+
+    A sheet that no project opens is on its own.
+    """
     with suppress(OSError, ProjectError):
-        for sheet, identifier in top_level_sheets(project_file_of(root))[0].items():
-            if identifier and sheet.samefile(root):
-                return identifier
-    return document_id(text)
+        sheets = top_level_sheets(project_file_of(sheet))[0]
+        found = {Path(os.path.relpath(path, sheet.parent)): it for path, it in sheets.items()}
+        if Path(sheet.name) in found:
+            return {path.as_posix(): it for path, it in found.items()}
+    return {sheet.name: RootSheet(sheet.stem)}
 
 
 def _places(
@@ -422,20 +429,42 @@ def _places(
 
 
 def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
-    """Follow sub-sheet references from ``root``, listing each file exactly once.
+    """Follow sub-sheet references from ``root`` and the project's other root sheets.
 
-    A sheet's file name is relative to the folder of the file that names it.
+    Each file is listed exactly once. A sheet's file name is relative to the folder of the file
+    that names it.
     """
-    folder = root.resolve().parent
+    root = root.resolve()
+    folder = root.parent
     files = ProjectFiles(folder)
     tree = SheetTree(links=files.links)
     seen: set[Path] = set()
-    worklist = [root.resolve()]
+    worklist: list[Path] = []
     inside: dict[Path, list[tuple[str, Path]]] = {}
 
     def problem(message: str, path: Path, code: str) -> None:
         tree.problems.append(Diagnostic("error", message, path, code))
 
+    def follow(sheet: str, by: Path) -> Path | None:
+        """The file of a sheet that another file names, also if only this computer finds it."""
+        kind = "sub-" if by.suffix == root.suffix else "top-level "
+        try:
+            found = files.find(sheet, by.parent)
+        except PathError as error:
+            what = "is missing" if error.code == "missing-path" else "others can't open"
+            problem(f"{by.name} has a {kind}sheet that {what}: {error}", by, error.code)
+            found = (by.parent / sheet).resolve()
+            if not (found.is_file() and found.is_relative_to(folder)):
+                tree.complete = False
+                return None
+        worklist.append(found)
+        return found
+
+    roots: dict[Path, RootSheet] = {}
+    for written, called in _roots(root).items():
+        if sheet := root if written == root.name else follow(written, project_file_of(root)):
+            roots[sheet] = called
+    worklist[:] = reversed(roots)
     while worklist:
         current = worklist.pop()
         if current in seen:
@@ -451,26 +480,14 @@ def read_sheet_tree(root: Path, read_text: ReadText = read_utf8) -> SheetTree:
             continue
         tree.sheets.append(current)
         for identifier, name in children:
-            try:
-                child = files.find(name, current.parent)
-                worklist.append(child)
+            if child := follow(name, current):
                 inside.setdefault(current, []).append((identifier, child))
-            except PathError as error:
-                what = "is missing" if error.code == "missing-path" else "others can't open"
-                problem(
-                    f"{current.name} has a sub-sheet that {what}: {error}",
-                    current,
-                    error.code,
-                )
-                nearby = (current.parent / name).resolve()
-                if nearby.is_file() and nearby.is_relative_to(folder):
-                    worklist.append(nearby)
-                    inside.setdefault(current, []).append((identifier, nearby))
-                else:
-                    tree.complete = False
-    if tree.sheets:
-        tree.start = _root_id(root.resolve(), read_text(root.resolve()))
-        tree.places = _places(root.resolve(), tree.start, inside)
+    for sheet, called in roots.items():
+        if sheet in tree.sheets:
+            start = called.identifier or document_id(read_text(sheet))
+            tree.roots[sheet] = called._replace(identifier=start)
+            for place, paths in _places(sheet, start, inside).items():
+                tree.places.setdefault(place, []).extend(paths)
     return tree
 
 

@@ -182,6 +182,12 @@ to its `.kicad_pro` (`require_own_root`), because with anything less the rest of
 would count as unused. A project can use a sheet outside its folder. kt refuses that, because it
 could change another project.
 
+**Several top-level sheets.** Since KiCad 10 a project can open several, listed in its `.kicad_pro`
+with a name and an identifier each. `read_sheet_tree` always follows all of them, whichever one it
+gets. `kicad-cli` takes only one. So for the netlist kt writes one more sheet above them into its
+temporary copy, as KiCad has it in memory, and puts its identifier before the paths of all parts.
+The nets then have the same names as on the board, with the sheet's name from the project file.
+
 **Windows.** A project that kt seals on Windows has the same bytes as on a Mac.
 
 - What kt writes into a file, or prints about a place in the project, has forward slashes
@@ -365,7 +371,11 @@ else may write, delete or back up a file.
 - The plan knows which folders it may change, and the digest of every file that it reads or writes.
   It checks them again just before it starts, and stops if one has changed. Read through the plan
   (`read_text`, `list_folder`), or give it the digest (`guard`, `expect`).
-- It locks these folders and refuses while KiCad has the project open. The lock is `flock` on the
+- It refuses while KiCad has the project open, and tells that by KiCad's lock files. One of them often
+  outlives a crash, and stopped kt for months after it. KiCad takes over a lock of the same user on
+  the same computer if no other KiCad runs (`locks.py`). kt does the same, and also after a week,
+  because a Mac changes its host name with the network. If it can't list the programs, it refuses.
+- It locks these folders against a second kt. The lock is `flock` on the
   folder, so it leaves no file behind. Windows and some network drives don't have it. There a backup
   is never written over, and two identical runs end with the same whole project.
 - It writes new files beside the old ones, keeps a `.bak` of each, and then replaces them one by

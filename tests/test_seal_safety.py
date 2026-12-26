@@ -86,13 +86,20 @@ def test_board_and_lock_go_by_the_name_of_the_project_and_not_of_its_sheet(works
     assert verify_project(main).ok
 
 
-def test_a_project_with_several_top_level_sheets_is_refused(workspace):
-    workspace.sheet(path=workspace.project / "second.kicad_sch")
-    (workspace.project / "board.kicad_pro").write_text(
-        '{"schematic": {"top_level_sheets": [{"filename": "board.kicad_sch"},'
-        ' {"filename": "second.kicad_sch"}]}}'
-    )
-    _refused(workspace, "2 top-level sheets", ProjectError)
+def test_all_top_level_sheets_are_sealed_together(workspace):
+    """KiCad 10 lets a project have several. A part that only the second one uses stays."""
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B", "C")
+    workspace.table(("Foo", source, ""))
+    workspace.sheet("Foo:A")
+    second = workspace.sheet("Foo:B", path=workspace.project / "second.kicad_sch")
+    workspace.list_sheets("board.kicad_sch", "second.kicad_sch")
+
+    plan_seal(workspace.root).plan.apply()
+    sealed = workspace.project / "library/terrarium/Foo.kicad_sym"
+    assert symbol_blocks(sealed.read_text()).keys() == {"A", "B"}
+    assert '(lib_id "Terrarium__Foo:B")' in second.read_text()
+    assert verify_project(workspace.root).ok and verify_project(second).ok
+    assert not plan_seal(second).plan.changes
 
 
 def _second_project(workspace, *symbols, footprint=""):

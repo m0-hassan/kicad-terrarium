@@ -153,13 +153,12 @@ def test_an_unreadable_board_is_a_finding_rather_than_a_crash(workspace):
 
 
 def test_a_project_with_two_top_level_sheets_is_not_half_checked(workspace):
-    workspace.sheet(path=workspace.project / "second.kicad_sch")
-    (workspace.project / "board.kicad_pro").write_text(
-        '{"schematic": {"top_level_sheets": '
-        '[{"filename": "board.kicad_sch"}, {"filename": "second.kicad_sch"}]}}'
-    )
-    with pytest.raises(ValueError, match="2 top-level sheets"):
-        audit_project(workspace.root)
+    _part(workspace, cache={"Parts:R": "12"})
+    second = workspace.project / "second.kicad_sch"
+    second.write_text(workspace.root.read_text().replace('"R1"', '"R2"'))
+    workspace.list_sheets("board.kicad_sch", "second.kicad_sch")
+    for sheet in (workspace.root, second):
+        assert audit_project(sheet).symbols == 2
 
 
 @pytest.mark.parametrize("pins", ["12", "13"])

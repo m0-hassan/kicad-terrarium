@@ -492,18 +492,11 @@ def test_verify_says_when_it_only_checked_part_of_a_project(workspace):
     assert "this is only part of the project" in result.stdout.replace("\n", " ")
 
 
-def test_verify_says_that_it_cannot_check_a_project_it_would_only_partly_see(workspace):
-    workspace.sheet(path=workspace.project / "second.kicad_sch")
-    (workspace.project / "board.kicad_pro").write_text(
-        '{"schematic": {"top_level_sheets": [{"filename": "board.kicad_sch"},'
-        ' {"filename": "second.kicad_sch"}]}}'
-    )
-    result = runner.invoke(app, ["verify", str(workspace.root)])
-    assert result.exit_code == 2
-    assert "2 top-level sheets" in result.stdout.replace("\n", " ")
+def test_verify_checks_every_top_level_sheet(workspace):
+    workspace.sheet("Gone:A", path=workspace.project / "second.kicad_sch")
+    workspace.list_sheets("board.kicad_sch", "second.kicad_sch")
     data = json.loads(runner.invoke(app, ["verify", str(workspace.root), "--json"]).stdout)
-    assert data["ok"] is False and "2 top-level sheets" in data["error"]
-    assert [item["code"] for item in data["problems"]] == ["invalid-project"]
+    assert [item["code"] for item in data["problems"]] == ["external-library"]
 
 
 def test_ctrl_c_during_a_write_puts_everything_back(workspace, monkeypatch):
@@ -747,8 +740,7 @@ def test_scan_says_what_it_leaves_out(workspace):
     assert result.exit_code == 0 and "this is only part of the project" in result.stdout
     [problem] = json.loads(runner.invoke(app, ["scan", str(child), "--json"]).stdout)["problems"]
     assert problem["code"] == "project-root" and problem["path"] == "child.kicad_sch"
-    sheets = [{"filename": "board.kicad_sch"}, {"filename": "child.kicad_sch"}]
-    settings = workspace.root.with_suffix(".kicad_pro")
-    settings.write_text(json.dumps({"schematic": {"top_level_sheets": sheets}}))
-    result = runner.invoke(app, ["scan", str(workspace.root)])
-    assert result.exit_code == 2 and "2 top-level sheets" in result.output.replace("\n", " ")
+    workspace.list_sheets("board.kicad_sch", "child.kicad_sch")
+    for sheet in (workspace.root, child):
+        result = runner.invoke(app, ["scan", str(sheet), "--json"])
+        assert json.loads(result.stdout)["problems"] == []

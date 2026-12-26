@@ -14,7 +14,7 @@ from kicad_terrarium.core.project import (
     ProjectError,
     project_schematics,
     projects_sharing_folder,
-    top_level_sheets,
+    root_sheet_of,
 )
 from kicad_terrarium.core.sources import WorkflowError
 
@@ -48,8 +48,8 @@ def read_neighbours(project_file: Path, plan: OperationPlan) -> Neighbours:
     for other in others:
         board = other.with_suffix(".kicad_pcb")
         try:
-            roots = [sheet for sheet in top_level_sheets(other)[0] if sheet.is_file()]
-            for sheet in {part for root in roots for part in project_schematics(root)}:
+            root = root_sheet_of(other)
+            for sheet in project_schematics(root) if root.is_file() else ():
                 text = plan.read_text(sheet)
                 symbols += find_lib_ids(text)
                 footprints += [word.text for word in footprint_words(text)]

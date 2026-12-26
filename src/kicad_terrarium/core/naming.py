@@ -7,11 +7,15 @@ from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
 from kicad_terrarium.core.footprints import board_footprints, placed_parts, read_board
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
 from kicad_terrarium.core.models import FootprintId
+from kicad_terrarium.core.portable import existing_spelling
+from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.sexpr import Word, apply_replacements
 from kicad_terrarium.core.tables import validate_library_nickname
 
 OF_THE_BOARD = "Board"
+IN_THE_FOLDER = "Project"
 
 
 def why_unreadable(footprint: str) -> str:
@@ -29,10 +33,26 @@ def _alone(footprint: str) -> str | None:
     return (name if colon else library) if not library or not colon else None
 
 
+def loose_footprints(project_dir: Path) -> dict[str, Path]:
+    """The footprint files anywhere in a project's folder, by their names, without kt's own copies.
+
+    A download of one part often stays in the project like this, with a symbol that names its
+    footprint and no library. A name with several files counts if they are all the same.
+    """
+    managed = existing_spelling(project_dir, project_dir / TERRARIUM_LIBRARY_DIRECTORY)
+    found: dict[str, dict[bytes, Path]] = {}
+    for file in own_entries(project_dir):
+        if file.suffix == ".kicad_mod" and not file.is_relative_to(managed) and file.is_file():
+            if file.resolve().is_relative_to(project_dir):
+                found.setdefault(file.stem, {}).setdefault(file.read_bytes(), file)
+    return {name: next(iter(files.values())) for name, files in found.items() if len(files) == 1}
+
+
 def full_names(
     sheets: Mapping[Path, str],
     board: str | None,
     libraries: Mapping[str, Path],
+    loose: Collection[str] = (),
     keep: Collection[str] = (),
 ) -> dict[str, str]:
     """The names with a library for those footprints of the parts that have none.
@@ -40,9 +60,10 @@ def full_names(
     KiCad takes such a footprint from the first library that has one of that name, which can be
     another one on every computer. The board often still knows where its copy is from. If the part
     isn't there, the only footprint of that name is meant, whether another part has it or one of
-    the ``libraries``. A copy on the board that
-    has no library either belongs to one of kt's own, ``OF_THE_BOARD``. Names that stay unclear
-    are left out, and so are those that would become one of ``keep``.
+    the ``libraries``. If none has it, one of the ``loose`` files in the project's folder is. That
+    and a copy on the board that has no library either belong to libraries of kt's own,
+    ``IN_THE_FOLDER`` and ``OF_THE_BOARD``. Names that stay unclear are left out, and so are those
+    that would become one of ``keep``.
     """
     written = parts_by_field(sheets, "footprint")
     bare = {name: parts for name, parts in written.items() if _alone(name) is not None}
@@ -63,6 +84,8 @@ def full_names(
                 for library, folder in libraries.items()
                 if (folder / f"{name}.kicad_mod").is_file()
             }
+            if not meant and name in loose:
+                meant = {f"{IN_THE_FOLDER}:{name}"}
         if len(meant) != 1:
             continue
         [full] = meant

@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import xml.etree.ElementTree as ElementTree
 from collections import Counter, defaultdict
@@ -24,9 +23,16 @@ from types import MappingProxyType
 from kicad_terrarium.core.discover import document_id, doubled_references
 from kicad_terrarium.core.kicad import kicad_program
 from kicad_terrarium.core.matching import number_order
-from kicad_terrarium.core.project import SheetTree, project_file_of
+from kicad_terrarium.core.project import (
+    RootSheet,
+    SheetTree,
+    project_file_of,
+    project_settings,
+)
+from kicad_terrarium.core.sexpr import quote
 
 _LONGEST_WAIT = 300
+_ABOVE_ALL = "6b740000-0000-4000-8000-000000000001"
 _NOTE = re.compile(r"\d\d:\d\d:\d\d( [AP]M)?: ")
 _NOT_ABOUT_THE_CIRCUIT = re.compile(
     r"endpoint_off_grid|lib_symbol_.*|footprint_.*|unresolved_variable"
@@ -107,13 +113,26 @@ def _labels(nets: Iterable[str]) -> dict[str, str]:
     }
 
 
+def _sheet_with(roots: Mapping[Path, RootSheet], folder: Path) -> str:
+    """One more sheet that holds all root sheets of a project, as KiCad has it in its memory."""
+    inside = "".join(
+        f"""(sheet (at {20 * number} 20) (size 10 10) (uuid "{called.identifier}")
+        (property "Sheetname" {quote(called.name)} (at {20 * number} 20 0))
+        (property "Sheetfile" {quote(sheet.relative_to(folder).as_posix())} (at 0 0 0)))"""
+        for number, (sheet, called) in enumerate(roots.items(), 1)
+    )
+    return f"""(kicad_sch (version 20250114) (generator "kt") (uuid "{_ABOVE_ALL}") (paper "A4")
+    (lib_symbols) {inside} (sheet_instances (path "/" (page "1"))))"""
+
+
 @contextmanager
 def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator[Path]:
     """The root sheet in a temporary copy of the project that has only what KiCad needs.
 
     KiCad says nothing about a sheet that it doesn't find, so the links on the way to one have to
     be there too. ``kicad-cli`` only takes a project file with the name of the root sheet. If the
-    identifiers of the two differ, it goes by the sheet and loses every net without a name.
+    identifiers of the two differ, it goes by the sheet and loses every net without a name. It
+    also takes only one root sheet, so several get a sheet above them.
     """
     with TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True) as folder:
 
@@ -122,16 +141,27 @@ def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator
             copy.parent.mkdir(parents=True, exist_ok=True)
             return copy
 
+        several = len(tree.roots) > 1
         for sheet, text in sheets.items():
-            if sheet == root and (own := document_id(text)):
-                text = text.replace(own, tree.start or own, 1)
+            if several:
+                for _, identifier in tree.roots.values():
+                    if identifier:
+                        text = text.replace(f'"/{identifier}', f'"/{_ABOVE_ALL}/{identifier}')
+            elif sheet in tree.roots and (own := document_id(text)):
+                text = text.replace(own, tree.roots[sheet].identifier or own, 1)
             place(sheet).write_text(text, encoding="utf-8", newline="")
         for link in dict.fromkeys(tree.links):
             place(link).symlink_to(os.readlink(link))
         project = project_file_of(root)
+        top = place(root.with_name(f"kt-{root.name}") if several else root)
+        if several:
+            top.write_text(_sheet_with(tree.roots, root.parent), encoding="utf-8")
         if project.is_file():
-            shutil.copyfile(project, place(root.with_suffix(".kicad_pro")))
-        yield place(root)
+            settings = project_settings(project)
+            if several:
+                settings["schematic"].pop("top_level_sheets")
+            top.with_suffix(".kicad_pro").write_text(json.dumps(settings), encoding="utf-8")
+        yield top
 
 
 def _run_all(program: Path, runs: Sequence[Sequence[str]]) -> list[str]:

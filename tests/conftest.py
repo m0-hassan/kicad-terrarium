@@ -8,6 +8,7 @@ installed.
 """
 
 import atexit
+import json
 import os
 import re
 import select
@@ -108,6 +109,11 @@ class Workspace:
             f"(kicad_sch\n\t(version 20250114)\n\t(lib_symbols\n{cached}\t)\n{placed}{extra})\n"
         )
         return target
+
+    def list_sheets(self, *names: str) -> None:
+        """Let the project file say which sheets KiCad opens first."""
+        sheets = {"top_level_sheets": [{"filename": name} for name in names]}
+        self.root.with_suffix(".kicad_pro").write_text(json.dumps({"schematic": sheets}))
 
     def snapshot(self) -> dict[str, bytes]:
         """Every project file, to prove that a refusal changed nothing."""

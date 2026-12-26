@@ -23,7 +23,13 @@ from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX, first_name
 from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.model_files import model_name
 from kicad_terrarium.core.models import by_library
-from kicad_terrarium.core.naming import full_names, name_in_sheet, name_on_board, why_unreadable
+from kicad_terrarium.core.naming import (
+    full_names,
+    loose_footprints,
+    name_in_sheet,
+    name_on_board,
+    why_unreadable,
+)
 from kicad_terrarium.core.neighbours import Neighbours
 from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import component_class_rules, project_file_of
@@ -95,9 +101,10 @@ class FootprintSeal:
     ``wanted`` has the names of the used footprints by library, without those in ``left``, which
     stay as they are. They name no library, or an earlier plan found them ``lost``, for the reason
     that is given there. This one adds more. ``named`` has the full name of each that the design
-    names without a library, and ``sheets`` and ``board`` have it already. With ``stock``, the
-    libraries that KiCad itself ships stay outside. ``neighbours`` has what other projects in the
-    folder use.
+    names without a library, and ``sheets`` and ``board`` have it already. ``found`` has the files
+    in the project's folder that kt took because no library and no board had the footprint. With
+    ``stock``, the libraries that KiCad itself ships stay outside. ``neighbours`` has what other
+    projects in the folder use.
     """
 
     def __init__(
@@ -118,9 +125,11 @@ class FootprintSeal:
         self.board = plan.read_text(self.board_file) if self.board_file.is_file() else None
         self.tables = SourceTables(FOOTPRINTS, setup, plan)
         self.lost = dict(lost)
+        self.found: dict[str, Path] = {}
+        self._loose = loose_footprints(setup.project_dir)
         folders = {name: library.path for name, library in self.tables.visible.libraries.items()}
         try:
-            self.named = full_names(sheets, self.board, folders, keep=self.lost)
+            self.named = full_names(sheets, self.board, folders, self._loose, keep=self.lost)
             if self.board is not None:
                 self.board = name_on_board(self.board, self.named)
             self.sheets = {sheet: name_in_sheet(text, self.named) for sheet, text in sheets.items()}
@@ -157,6 +166,7 @@ class FootprintSeal:
         wanted = self.wanted[used.nickname]
         changed = used.nickname in self.sources.table.rows
         recovered: list[str] = []
+        added: list[str] = []
         for name in sorted(wanted):
             file = _file_of(used.path, name)
             try:
@@ -165,28 +175,33 @@ class FootprintSeal:
                 if file is not None or error.code != "missing-path":
                     raise WorkflowError(f"{used.nickname}: {error}") from error
             if file is None:
-                lost = self._from_board(name, [used.nickname], f"looked in {used.path}")
+                whereabouts = f"looked in {used.path}"
+                lost = self._from_project(
+                    name, [used.nickname], whereabouts, used.nickname, used.path
+                )
                 if lost is None:
                     continue
-                text = self._with_portable_models(lost, used.path, used.nickname, stays=True)
+                text, from_board = lost
                 place = used.path / f"{name}.kicad_mod"
                 self.plan.write(place, text, f"add what {used.nickname} lacks")
-                recovered.append(name)
+                recovered += from_board
+                added.append(name)
                 continue
             text = self._read(file, used.nickname, stays=True)
             self._texts[f"{used.nickname}:{name}"] = text
             if text != self.plan.read_text(file):
                 self.plan.write(file, text, "make footprint 3D models portable")
                 changed = True
-        _refuse_case_twins(recovered, {})
+        _refuse_case_twins(added, {})
         return SealedLibrary(
             FOOTPRINTS,
             used.nickname,
             len(wanted),
-            len(list(used.path.glob("*.kicad_mod"))) + len(recovered),
-            changed or bool(recovered),
+            len(list(used.path.glob("*.kicad_mod"))) + len(added),
+            changed or bool(added),
             (used.nickname,),
-            recovered=tuple(f"{used.nickname}:{name}" for name in recovered),
+            recovered=tuple(recovered),
+            found=tuple(name for name in added if f"{used.nickname}:{name}" not in recovered),
             registered=used.path if used.case is SourceCase.UNREGISTERED else None,
             stays=True,
         )
@@ -280,11 +295,12 @@ class FootprintSeal:
                 )
             else:
                 without.append(member.nickname)
+        recovered: list[str] = []
         if without:
-            lost = self._from_board(name, without, group.whereabouts)
+            lost = self._from_project(name, without, group.whereabouts, group.nickname)
             if lost is None:
                 return None
-            text = self._with_portable_models(lost, self.tables.project_dir, group.nickname)
+            text, recovered = lost
             texts |= dict.fromkeys(without, text)
         if len({text.replace("\r\n", "\n") for text in texts.values()}) > 1:
             raise WorkflowError(
@@ -293,7 +309,7 @@ class FootprintSeal:
                 "check the Footprint field in the schematic so that only one is used, then seal "
                 "again"
             )
-        return next(iter(texts.values())), [f"{library}:{name}" for library in without], drifted
+        return next(iter(texts.values())), recovered, drifted
 
     def _as_designed(self, group: SealGroup, nickname: str, name: str, text: str) -> str | None:
         """The design's version of one of KiCad's own footprints, if the pads or holes differ.
@@ -337,11 +353,20 @@ class FootprintSeal:
         path = self.models.kept_path if stays else self.models.portable_path
         return rewrite_model_paths(text, lambda model: path(model, beside=beside, group=group))
 
-    def _from_board(self, name: str, libraries: Collection[str], whereabouts: str) -> str | None:
-        """The board's own copy of a footprint that no library here has.
+    def _from_project(
+        self,
+        name: str,
+        libraries: Collection[str],
+        whereabouts: str,
+        group: str,
+        home: Path | None = None,
+    ) -> tuple[str, list[str]] | None:
+        """A footprint that no library here has, from the board or a file in the project's folder.
 
         ``libraries`` are those that the project takes it from, and ``whereabouts`` says where
-        kt looked for them. Without a copy that would do, the footprint is lost.
+        kt looked for them. It goes into ``home`` if that is a library of the user. The second
+        result has its IDs if it comes from the board. Without a copy that would do, the footprint
+        is lost.
         """
         footprints = [f"{library}:{name}" for library in libraries]
         reason = f"{whereabouts}; the board has no copy of it either"
@@ -349,9 +374,15 @@ class FootprintSeal:
             text = self.copies.library_part(name, footprints)
         except RecoveryError as error:
             text, reason = None, f"no library here has it, and {error}"
-        if text is None:
-            self.lost |= dict.fromkeys(footprints, reason)
-        return text
+        if text is not None:
+            beside = home or self.tables.project_dir
+            text = self._with_portable_models(text, beside, group, stays=home is not None)
+            return text, footprints
+        if name in self._loose:
+            self.found |= dict.fromkeys(footprints, self._loose[name])
+            return self._read(self._loose[name], group), []
+        self.lost |= dict.fromkeys(footprints, reason)
+        return None
 
     def name_after(self, footprint: str) -> str:
         """What a footprint is called after the seal.

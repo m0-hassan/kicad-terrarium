@@ -84,7 +84,8 @@ class SealResult:
     ``found_models`` has the new path for each of those that did, until the seal found the model
     under its name in the project, or among KiCad's own. ``left_footprints`` are those that
     kt couldn't copy, by their names. ``named_footprints`` has the new name for each that didn't say
-    which library it is from.
+    which library it is from, and ``found_footprints`` the file of each that was in no library, but
+    in a folder of the project.
     """
 
     plan: OperationPlan
@@ -98,6 +99,7 @@ class SealResult:
     found_models: Mapping[str, str]
     left_footprints: Mapping[str, LeftFootprint]
     named_footprints: Mapping[str, str]
+    found_footprints: Mapping[str, Path]
 
 
 @dataclass(frozen=True)
@@ -455,6 +457,7 @@ def _plan_seal(
         dict(sorted(footprints.models.corrected.items())),
         footprints.left,
         {name: footprints.name_after(full) for name, full in footprints.named.items()},
+        dict(sorted(footprints.found.items())),
     )
     return result, footprints.lost
 
