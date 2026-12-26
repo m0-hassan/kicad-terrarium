@@ -1,4 +1,5 @@
 import json
+import os
 import shlex
 import shutil
 from pathlib import Path
@@ -54,6 +55,13 @@ def test_version_is_a_stable_top_level_option():
     assert result.stdout.strip() == f"kicad-terrarium {__version__}"
 
 
+def _typed(command):
+    """The words that a program gets from a command, in the shell of this system."""
+    if os.name != "nt":
+        return shlex.split(command)
+    return [word.strip('"') for word in shlex.split(command, posix=False)]
+
+
 @pytest.mark.parametrize("folder", ["other", "my other board", "l'autre", "größer"])
 def test_the_next_command_is_for_the_project_that_was_named(tmp_path, monkeypatch, folder):
     """Somebody who follows it from another project would change that one instead."""
@@ -64,9 +72,9 @@ def test_the_next_command_is_for_the_project_that_was_named(tmp_path, monkeypatc
     for command in (["verify"], ["seal", "--dry-run"]):
         shown = runner.invoke(app, [*command, f"../{folder}", "--level", "sealed"]).stdout
         [step] = [line for line in shown.splitlines() if line.strip().startswith("kt seal ")]
-        next_command = step.strip().partition("   ")[0]
-        assert shlex.split(next_command) == ["kt", "seal", f"../{folder}", "--level", "sealed"]
-    assert runner.invoke(app, shlex.split(next_command)[1:]).exit_code == 0
+        words = _typed(step.strip().partition("   ")[0])
+        assert words == ["kt", "seal", str(Path(f"../{folder}")), "--level", "sealed"]
+    assert runner.invoke(app, words[1:]).exit_code == 0
     assert before == {path: path.read_bytes() for path in Path().rglob("*") if path.is_file()}
     assert (root.parent / "library/terrarium").is_dir()
 

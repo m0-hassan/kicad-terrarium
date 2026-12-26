@@ -214,6 +214,7 @@ def test_other_terminals_get_the_drawing_in_characters(browse, more):
     assert "────".encode() in kt.shown and "│".encode() in kt.shown
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="kt browse doesn't run on Windows")
 def test_the_text_comes_first_and_nothing_is_sent_twice(capsysbinary, monkeypatch):
     monkeypatch.setattr("kicad_terrarium.terminal._window", lambda: (24, 80, 720, 456))
     pictures, canvas = Pictures(CellSize(9, 19), Theme.LIGHT), Canvas(6, 3)
