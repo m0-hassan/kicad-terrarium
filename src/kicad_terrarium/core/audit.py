@@ -7,7 +7,7 @@ that each pair is judged once, and checks everything around them.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import cached_property
@@ -31,6 +31,7 @@ from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     board_models,
     embedded_files,
+    is_outline,
     linked_library,
     model_words,
     pad_names,
@@ -46,7 +47,7 @@ from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
-from kicad_terrarium.core.marks import marked_pins
+from kicad_terrarium.core.marks import PinEnds, pin_ends
 from kicad_terrarium.core.matching import (
     NO_FOOTPRINT,
     Matcher,
@@ -151,7 +152,7 @@ class _Auditor:
         self.modules: dict[Path, tuple[str, Node]] = {}
         self.matcher = Matcher(self.setup)
         self.matches: dict[object, _Match] = {}
-        self.marks: dict[Path, Mapping[str, Collection[str]]] = {}
+        self.ends: dict[Path, Mapping[str, PinEnds]] = {}
         self.datasheets: dict[str, Datasheet | None] = {}
         self.items: list[PlacedSymbol] = []
         self.names = PartNames(())
@@ -670,23 +671,50 @@ class _Auditor:
             return
         footprint = FootprintId.parse(item.footprint) if has_pads else NO_FOOTPRINT
         name, pins, unconnected = item.symbol_id.name, definition.pins, definition.unconnected
+        library = [read_footprint(text)] if text is not None else []
         if not is_active(item.reference):
             unconnected |= pins.keys() - placement.drawn
+            if has_pads and all(map(is_outline, copies or library)):
+                unconnected |= frozenset(pins)
         placed = self._placed_pads(copies, pins) if copies is not None else None
-        pads = pad_names(read_footprint(text)) if placed is None and text is not None else placed
-        if pads is not None and not pins.keys() <= unconnected.union(pads):
-            unconnected |= self._marked_pins(placement)
+        known = [*map(pad_names, library), *([placed] if placed is not None else [])]
+        lacking = {pin for pads in known for pin in pins.keys() - {*pads}}
+        if not lacking <= unconnected:
+            unconnected |= lacking & self._open_pins(placement)
+        for copy in self.renamed.get(item.footprint, ()) if copies is None else ():
+            unconnected |= lacking.intersection(pad_names(copy))
         has_package = datasheet is not None and datasheet.package is not None
         made = self.copies.as_library_parts(copies) if copies is not None and has_package else ()
         redrawn = begins_with_anode(pins) and self._has_other_mark(
             copies or [], text or self.matcher.kicads_diode(footprint.name)
         )
-        pair = Pair(name, pins, footprint, text, datasheet, unconnected, placed, made, redrawn)
-        drawn = frozenset(pins.items()), unconnected
-        same = (name, drawn, footprint, datasheet and datasheet.path, placed, made, redrawn)
+        shipped = self._asks_for(item, definition.footprint)
+        facts = unconnected, placed, made, redrawn, shipped
+        pair = Pair(name, pins, footprint, text, datasheet, *facts)
+        drawn, source = frozenset(pins.items()), datasheet and datasheet.path
+        same = name, drawn, footprint, source, *facts
         file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
         self.report.datasheet_parts += datasheet is not None
+
+    def _asks_for(self, item: PlacedSymbol, default: str | None) -> bool:
+        """Whether a part is KiCad's own symbol on the footprint that KiCad chose for it."""
+        library = self._kicads_own(SYMBOLS, item.symbol_id.library)
+        return (
+            library is not None
+            and default == item.footprint
+            and self._kicad_has(SYMBOLS, library, item.symbol_id.name)
+        )
+
+    @cached_property
+    def renamed(self) -> dict[str, list[Node]]:
+        """The board's footprints with a reference that no symbol has, by their link.
+
+        Somebody may have changed the text on the board, so a part that seems to be missing there
+        can be one of them.
+        """
+        known = {item.reference for item in self.items}
+        return {name: copies for (part, name), copies in self.placed.items() if part not in known}
 
     def _copies(self, item: PlacedSymbol) -> list[Node] | None:
         """The part's footprints on the board, also if they don't say which library they are from.
@@ -707,15 +735,21 @@ class _Auditor:
         texts = (self.board_text[copy.start : copy.end] for copy in copies)
         return any(printed_places(copy) != printed_places(text) for copy in texts)
 
-    def _marked_pins(self, placement: Part) -> frozenset[str]:
-        """The pins that the designer has marked as not connected, in all sheets of a part."""
-        found: set[str] = set()
+    def _open_pins(self, placement: Part) -> set[str]:
+        """The pins that lead nowhere in the design.
+
+        While nothing at all is attached to a part, somebody still has to wire it. Then only
+        those count that are marked as not connected.
+        """
+        drawn, crossed, joined = set[str](), set[str](), set[str]()
         for sheet in {sheet for sheet, _name in placement.copies}:
-            if sheet not in self.marks:
-                places = self.tree.places.get(sheet, ())
-                self.marks[sheet] = marked_pins(read_utf8(sheet), places)
-            found.update(self.marks[sheet].get(placement.item.reference, ()))
-        return frozenset(found)
+            if sheet not in self.ends:
+                self.ends[sheet] = pin_ends(read_utf8(sheet), self.tree.places.get(sheet, ()))
+            ends = self.ends[sheet].get(placement.item.reference, PinEnds())
+            drawn |= ends.drawn
+            crossed |= ends.crossed
+            joined |= ends.joined
+        return (drawn if joined else crossed) - joined
 
     def _check_matches(self) -> None:
         for match in self.matches.values():

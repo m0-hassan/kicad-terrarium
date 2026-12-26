@@ -16,12 +16,12 @@ makes some mistakes that a review found.
   one that it means. It also knows a footprint on the board that doesn't say which library it is from.
 - A pin needs a pad with copper. `audit` no longer accepts one that only has solder paste, or a hole
   without plating.
-- `audit` accuses much less without reason. A pin that you marked with a cross needs no pad, nor does
-  the second contact of a connector. If an edited unit of a chip has its own copy of the symbol, only
-  the pins of that copy count.
+- `audit` accuses much less without reason. A pin that nothing leads to needs no pad, nor does the
+  second contact of a connector, or a part that is only an outline on the board. If an edited unit of
+  a chip has its own copy of the symbol, only the pins of that copy count.
 - What only the datasheet can tell is a question now, in a list of its own (`questions` in JSON): a
-  thermal pad without a pin, pads after the last pin, pads that run clockwise, and diodes on
-  footprints that KiCad didn't draw.
+  thermal pad without a pin or the other way round, pads after the last pin, several pins of a chip
+  for one contact, pads that run clockwise, and diodes on footprints that KiCad didn't draw.
 - `audit` also notices a mirrored footprint if some of its pads are larger than the others. Small AI
   models often draw them that way, and KiCad's checks don't notice it.
 - If a project has its own name for one of KiCad's footprint libraries, `pluck` and `sprout` now write

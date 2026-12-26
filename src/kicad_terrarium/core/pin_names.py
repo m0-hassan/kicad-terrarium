@@ -74,6 +74,11 @@ def is_blank(name: str) -> bool:
     return not _spellings(name)
 
 
+def is_thermal_pad(name: str) -> bool:
+    """Whether a name only says that the pin is the thermal pad."""
+    return _is_bare_pad(_spellings(name))
+
+
 def _plain(name: str) -> str:
     text = _RAISED.sub(r"\1", name.translate(_MINUS_SIGNS))
     return re.sub(r"[\s_]", "", text).upper()

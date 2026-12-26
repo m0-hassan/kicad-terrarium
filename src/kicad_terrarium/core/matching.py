@@ -29,7 +29,7 @@ from kicad_terrarium.core.pads import (
     runs_clockwise,
     thermal_pad,
 )
-from kicad_terrarium.core.pin_names import compare_pins
+from kicad_terrarium.core.pin_names import compare_pins, is_thermal_pad
 from kicad_terrarium.core.stock import stock_libraries
 
 Problem = tuple[DiagnosticLevel, str, str]
@@ -44,6 +44,7 @@ _CONNECTOR = re.compile(r"(J|P|CN|CONN?|USB)\d")
 _ACTIVE_PART = re.compile(r"(U|IC|Q|D|X|Y)\d")
 _ROW_OF_CONTACTS = re.compile(r"_(\d+)x(\d+)(?:_|$)")
 _SAYS_CLOCKWISE = re.compile(r"clockwise|reverse|mirror", re.IGNORECASE)
+_HAS_A_LETTER = re.compile(r"[^\W\d_]")
 _MOST_SPELLED_OUT = 4
 
 
@@ -58,7 +59,8 @@ class Pair:
     ``unconnected`` are the pins that lead nowhere or are marked so, and may have no pad.
     ``made`` has each version of the pads that the part has on the board, as a library would have
     it. It is only there if the datasheet names a package to compare it with. ``redrawn`` says
-    that the part has another silkscreen on the board, where a diode has its mark.
+    that the part has another silkscreen on the board, where a diode has its mark. ``shipped``
+    says that KiCad's own symbol asks for this footprint.
     """
 
     symbol: str
@@ -70,6 +72,7 @@ class Pair:
     placed: frozenset[str] | None = None
     made: tuple[str, ...] = ()
     redrawn: bool = False
+    shipped: bool = False
 
 
 def is_active(reference: str) -> bool:
@@ -270,8 +273,26 @@ class Matcher:
         if all(map(_CONNECTOR.match, references)) and len(set(pair.pins.values())) > 1:
             reached = {pair.pins[number] for number in wired if number in pads} - {""}
             missing = [number for number in missing if pair.pins[number] not in reached]
-        outdated = [number for number in missing if drawn is not None and number in drawn]
-        lost = [number for number in missing if number not in outdated]
+        asked = list(self._doubtful(pair, pads, missing))
+        yield from asked or self._without_pad(pair, missing, drawn or ())
+        gone = [] if drawn is None else [n for n in wired if n in pads and n not in drawn]
+        if gone:
+            yield (
+                "warning",
+                "footprint-changed",
+                f"{_of_symbol(gone, pair)} a pad on the board, but the library's version of "
+                f"{pair.footprint} has none, so updating the footprint would disconnect "
+                f"{'it' if len(gone) == 1 else 'them'}",
+            )
+        if not (missing or pair.shipped) and _needs_every_pad(pair, references):
+            yield from self._unused_pads(pair, pads)
+
+    def _without_pad(
+        self, pair: Pair, missing: Sequence[str], drawn: Collection[str]
+    ) -> Iterator[Problem]:
+        """The pins that can't be connected. ``drawn`` has the pads of the library's version."""
+        lost = [number for number in missing if number not in drawn]
+        outdated = [number for number in missing if number in drawn]
         if lost:
             yield (
                 "error",
@@ -285,17 +306,39 @@ class Matcher:
                 f"{_of_symbol(outdated, pair)} no pad on the board's copy of {pair.footprint}, "
                 "but the library's version has it, so the board may be out of date",
             )
-        gone = [] if drawn is None else [n for n in wired if n in pads and n not in drawn]
-        if gone:
+
+    def _doubtful(
+        self, pair: Pair, pads: Collection[str], missing: Sequence[str]
+    ) -> Iterator[Problem]:
+        """Pins that the part may not need, if that goes for all that have no pad.
+
+        A module often has one contact for several pins of its chip, and the same chip can come
+        in a package without a thermal pad. Pins that all have the same name say nothing.
+        """
+        reached = {name for number, name in pair.pins.items() if number in pads}
+        reached = reached if len(set(pair.pins.values())) > 1 else set()
+        again = [
+            n for n in missing if pair.pins[n] in reached and _HAS_A_LETTER.search(pair.pins[n])
+        ]
+        thermal = [n for n in missing if n not in again and is_thermal_pad(pair.pins[n])]
+        if len(again) + len(thermal) < len(missing):
+            return
+        if again:
+            one = "another pin with the same name has"
+            twins = one if len(again) == 1 else "others with the same names have"
             yield (
-                "warning",
-                "footprint-changed",
-                f"{_of_symbol(gone, pair)} a pad on the board, but the library's version of "
-                f"{pair.footprint} has none, so updating the footprint would disconnect "
-                f"{'it' if len(gone) == 1 else 'them'}",
+                "question",
+                "pin-pad-mismatch",
+                f"{_of_symbol(again, pair)} no pad on {pair.footprint}, but "
+                f"{twins} one. Does the part need them all?",
             )
-        if not missing and _needs_every_pad(pair, references):
-            yield from self._unused_pads(pair, pads)
+        if thermal:
+            yield (
+                "question",
+                "pin-pad-mismatch",
+                f"{_counted('pin', thermal)} of {pair.symbol} is a thermal pad, but "
+                f"{pair.footprint.name} has none. Is it the right package?",
+            )
 
     def _unused_pads(self, pair: Pair, pads: Iterable[str]) -> Iterator[Problem]:
         """The pads after the last pin, and the one in the middle.

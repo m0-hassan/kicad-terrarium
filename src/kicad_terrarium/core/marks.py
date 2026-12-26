@@ -1,20 +1,35 @@
-"""Which pins somebody has marked as not connected, with KiCad's little cross at their end."""
+"""What is at the end of each pin in a sheet: a cross, a wire, a label, another pin, or nothing."""
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterator, Mapping
+from dataclasses import dataclass, field
 
 from kicad_terrarium.core.definitions import pin_numbers, unit_and_style
-from kicad_terrarium.core.discover import placed_number, placed_symbols, symbol_name
+from kicad_terrarium.core.discover import is_hidden, placed_number, placed_symbols, symbol_name
 from kicad_terrarium.core.measures import numbers
 from kicad_terrarium.core.sexpr import Node, parse
 
 _STEPS = 10_000
 _TURNED = {0: (1, 0, 0, -1), 90: (0, -1, -1, 0), 180: (-1, 0, 0, 1), 270: (0, 1, 1, 0)}
 _STYLES = ("body_style", "convert")
+_MEETING = ("junction", "label", "global_label", "hierarchical_label")
 
 Spot = tuple[int, int]
+
+
+@dataclass
+class PinEnds:
+    """The numbers of the pins that one part has in one sheet.
+
+    ``joined`` are those that something is attached to. ``crossed`` are those that somebody
+    marked as not connected, unless something is attached there all the same.
+    """
+
+    drawn: set[str] = field(default_factory=set)
+    crossed: set[str] = field(default_factory=set)
+    joined: set[str] = field(default_factory=set)
 
 
 def _spot(form: Node | None) -> Spot:
@@ -23,7 +38,7 @@ def _spot(form: Node | None) -> Spot:
     return round(x * _STEPS), round(y * _STEPS)
 
 
-def _ends(placement: Node, symbol: Node, unit: int) -> Iterator[tuple[str, Spot]]:
+def _ends(placement: Node, symbol: Node, unit: int) -> Iterator[tuple[Node, Spot]]:
     """Where the pins of a placed symbol end on the sheet, whose y axis points down."""
     left, top = _spot(placement.first("at"))
     angle, mirror = round(numbers(placement.first("at"), 3)[2]) % 360, placement.value_of("mirror")
@@ -38,11 +53,32 @@ def _ends(placement: Node, symbol: Node, unit: int) -> Iterator[tuple[str, Spot]
             right, down = across * x + over * y, along * x + up * y
             right = -right if mirror == "y" else right
             down = -down if mirror == "x" else down
-            yield pin.value_of("number") or "", (left + right, top + down)
+            yield pin, (left + right, top + down)
 
 
-def marked_pins(text: str, places: Collection[str] = ()) -> Mapping[str, Collection[str]]:
-    """The numbers of the marked pins in a sheet, by the reference of their part.
+def _attached(sheet: Node) -> set[Spot]:
+    """Where a pin can meet something: a wire's end, a junction, a label, a pin of a child sheet."""
+    lines = [
+        _spot(point)
+        for line in sheet.all("wire", "bus")
+        for points in line.all("pts")
+        for point in points.all("xy")
+    ]
+    pins = [pin for child in sheet.all("sheet") for pin in child.all("pin")]
+    spots = {*lines, *(_spot(item.first("at")) for item in (*sheet.all(*_MEETING), *pins))}
+    for entry in sheet.all("bus_entry"):
+        (left, top), (wide, high) = _spot(entry.first("at")), _spot(entry.first("size"))
+        spots |= {(left, top), (left + wide, top + high)}
+    return spots
+
+
+def _is_joined_by_name(pin: Node) -> bool:
+    """Whether KiCad joins a pin with the net of its name, because it is a hidden supply pin."""
+    return pin.text() == "power_in" and is_hidden(pin)
+
+
+def pin_ends(text: str, places: Collection[str] = ()) -> Mapping[str, PinEnds]:
+    """What is at the pins of each part in a sheet, by the reference of the part.
 
     ``places`` are those where the project has this sheet, as for ``placed_symbols``.
     """
@@ -53,12 +89,20 @@ def marked_pins(text: str, places: Collection[str] = ()) -> Mapping[str, Collect
         for kept in sheet.all("lib_symbols")
         for symbol in kept.all("symbol")
     }
-    found: dict[str, set[str]] = defaultdict(set)
-    placed = zip(placed_symbols(text, places), sheet.all("symbol"), strict=True)
-    for item, placement in placed if crosses else ():
+    placed: list[tuple[str, list[tuple[Node, Spot]]]] = []
+    for item, placement in zip(placed_symbols(text, places), sheet.all("symbol"), strict=True):
         symbol = symbols.get(item.definition)
         if symbol is not None:
-            for number, end in _ends(placement, symbol, item.unit):
-                if end in crosses:
-                    found[item.reference] |= pin_numbers(number)
+            placed.append((item.reference, list(_ends(placement, symbol, item.unit))))
+    meeting = Counter(end for _part, pins in placed for end in {end for _pin, end in pins})
+    attached = _attached(sheet).union(end for end, parts in meeting.items() if parts > 1)
+    found: dict[str, PinEnds] = defaultdict(PinEnds)
+    for reference, pins in placed:
+        for pin, end in pins:
+            of_part, named = found[reference], pin_numbers(pin.value_of("number") or "")
+            of_part.drawn |= named
+            if end in attached or _is_joined_by_name(pin):
+                of_part.joined |= named
+            elif end in crosses:
+                of_part.crossed |= named
     return found

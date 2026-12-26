@@ -58,17 +58,25 @@ def copper_layers(pad: Node) -> set[str]:
     return {word.text for word in layers.words if word.text.endswith(".Cu")}
 
 
+def _soldered_pads(footprint: Node) -> list[Node]:
+    """The pads with copper. A hole without plating has none that a pin could be soldered to."""
+    return [
+        pad for pad in footprint.all("pad") if pad.text(1) != "np_thru_hole" and copper_layers(pad)
+    ]
+
+
+def is_outline(footprint: Node) -> bool:
+    """Whether a footprint only shows where a part is, and nothing gets soldered there."""
+    return not _soldered_pads(footprint)
+
+
 def lead_pads(footprint: Node) -> list[Node]:
     """The pads that a pin can connect to.
 
     KiCad takes the number away from a pad without copper, such as an opening in the solder
     paste, and from a hole without plating.
     """
-    return [
-        pad
-        for pad in footprint.all("pad")
-        if pad.text() and pad.text(1) != "np_thru_hole" and copper_layers(pad)
-    ]
+    return [pad for pad in _soldered_pads(footprint) if pad.text()]
 
 
 def pad_names(footprint: Node) -> list[str]:

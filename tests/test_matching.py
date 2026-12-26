@@ -147,7 +147,9 @@ def test_a_missing_pin_for_the_thermal_pad_is_named_as_such(board):
 
 
 def test_a_footprint_on_the_board_counts_without_the_name_of_its_library(board):
-    board.place("J1", symbol="J", pins={"1": "A", "S1": "SHIELD"}, footprint="USB", pads=body([]))
+    board.place(
+        "J1", symbol="J", pins={"1": "A", "S1": "SHIELD"}, footprint="USB", pads=body(SOT5[:1])
+    )
     board.make(("J1", "USB", [("1", 0, 0), ("S1", 5, 0)]))
     drawn = board.workspace.board.read_text()
     board.workspace.board.write_text(drawn.replace("Parts:USB", "USB"))
@@ -208,13 +210,71 @@ def test_a_contact_that_the_connector_has_twice_or_that_only_holds_it_needs_no_p
     board.place("U1", symbol="Chip", pins={"A1": "GND", "A3": "GND"}, footprint="USB")
     board.place("SW1", symbol="Poles", pins={"A1": "A", "A2": "B", "A4": "A"}, footprint="USB")
     board.place("J3", symbol="Row", pins={"A1": "Pin", "A2": "Pin", "A5": "Pin"}, footprint="USB")
-    messages = [item.message.partition(" on ")[0] for item in board.audit().findings]
-    assert messages == [
+    report = board.audit()
+    assert [item.message.partition(" on ")[0] for item in report.findings] == [
         "J2: pin B2 of USB_2 has no pad",
         "U1: pin A3 of Chip has no pad",
-        "SW1: pin A4 of Poles has no pad",
         "J3: pin A5 of Row has no pad",
     ]
+    [question] = report.questions
+    assert question.message == (
+        "SW1: pin A4 of Poles has no pad on Parts:USB, but another pin with the same name has "
+        "one. Does the part need them all?"
+    )
+
+
+def _wired(board, *spots):
+    board.placed += [f"(wire (pts (xy {x} {y}) (xy {x} {y + 9})))" for x, y in spots]
+
+
+def test_a_pin_that_nothing_leads_to_needs_no_pad_once_its_part_is_wired(board):
+    pins = {"1": "VCC", "2": "GND", "7": "SPARE", "8": "OUT"}
+    board.place("U1", symbol="X", pins=pins, footprint="F", pads=body(SOT5[:2]))
+    apart = "".join(
+        f'(pin passive line (at 0 {row * 5} 0) (name "{name}") (number "{number}"))'
+        for row, (number, name) in enumerate(pins.items())
+    )
+    board.symbols["X"] = f'(symbol "Lib:X" (symbol "X_1_1" {apart}))'
+    assert "pins 7 and 8 of X have no pad" in board.audit().findings[0].message
+    _wired(board, (0, 0), (0, -5))
+    assert board.codes() == []
+    _wired(board, (0, -15))
+    assert "pin 8 of X has no pad" in board.audit().findings[0].message
+
+
+def test_a_chip_may_have_several_pins_for_one_contact_or_no_thermal_pad(board):
+    pins = {"1": "GND", "2": "GND", "3": "OUT", "9": "EP"}
+    board.place("U1", symbol="Pico", pins=pins, footprint="Module", pads=body(SOT5[::2]))
+    report = board.audit()
+    assert report.findings == []
+    assert [item.message for item in report.questions] == [
+        "U1: pin 2 of Pico has no pad on Parts:Module, but another pin with the same name has "
+        "one. Does the part need them all?",
+        "U1: pin 9 of Pico is a thermal pad, but Module has none. Is it the right package?",
+    ]
+    board.symbols["Pico"] = board.symbols["Pico"].replace('"EP"', '"IN"')
+    [finding] = board.audit().findings
+    assert finding.message == "U1: pins 2 and 9 of Pico have no pad on Parts:Module"
+
+
+def test_amplifiers_that_share_the_names_of_their_pins_are_not_one_contact(board):
+    pins = {"1": "", "2": "-", "3": "+", "5": "+", "6": "-", "7": ""}
+    board.place("U1", symbol="Dual", pins=pins, footprint="SOT5", pads=body(SOT5[:3]))
+    assert board.codes() == [("error", "pin-pad-mismatch")]
+
+
+@pytest.mark.parametrize(
+    ("reference", "pad", "expected"),
+    [
+        ("BT1", '(pad "" np_thru_hole circle (layers "*.Cu"))', []),
+        ("BT1", "", []),
+        ("BT1", '(pad "" smd rect (layers "F.Cu"))', [("error", "pin-pad-mismatch")]),
+        ("U1", "", [("error", "pin-pad-mismatch")]),
+    ],
+)
+def test_a_part_that_is_only_an_outline_on_the_board_needs_no_pads(board, reference, pad, expected):
+    board.place(reference, symbol="Cell", pins={"1": "+", "2": "-"}, footprint="Case", pads=pad)
+    assert board.codes() == expected
 
 
 def test_a_pin_that_is_marked_as_not_connected_needs_no_pad(board):
@@ -303,7 +363,19 @@ def test_a_pad_that_only_the_board_or_only_the_library_has_is_explained(board):
 def test_another_part_or_another_footprint_on_the_board_is_no_help(board, copy):
     board.place("J1", symbol="USB", pins=SOCKET, footprint="Socket", pads=body(RENAMED))
     board.make((*copy, OLD))
+    if copy[0] == "J2":
+        assert board.codes() == []
+        board.place("J2", symbol="Row", pins={"A1": "GND"}, footprint="Socket")
     assert board.codes() == [("error", "pin-pad-mismatch")]
+
+
+def test_a_part_that_was_renamed_on_the_board_is_only_excused_by_it(board):
+    pins = {**SOCKET, "B7": "D-"}
+    board.place("J1", symbol="USB", pins=pins, footprint="Socket", pads=body(RENAMED))
+    board.make(("USB 3.0", "Socket", OLD))
+    assert [item.message for item in board.audit().findings] == [
+        "J1: pin B7 of USB has no pad on Parts:Socket"
+    ]
 
 
 def test_parts_with_different_copies_on_the_board_are_judged_one_by_one(board):

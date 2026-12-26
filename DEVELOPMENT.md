@@ -418,21 +418,32 @@ as wrong: on hundreds of public projects, most answers were harmless.
 
 - A pin of a unit that no sheet has needs no pad, because KiCad connects nothing there either. A
   chip is the exception: it has all of its pins, whichever units the design uses.
-- A pin that somebody marked with KiCad's cross needs no pad. `core.marks` works out where each pin
-  ends, because the file doesn't say which pin a cross belongs to. It ignores a cross at the other
-  end of a wire.
+- A pin that leads nowhere needs no pad. `core.marks` works out where each pin ends, because the file
+  doesn't say what is attached to it: a wire, a label, a pin of another symbol, or KiCad's cross. It
+  reads one sheet and doesn't follow the wire. On 102,000 pins of 390 public projects it agreed with
+  KiCad's netlist, except for pins that are only stacked on each other. While nothing at all is
+  attached to a part, all of its pins count but the crossed ones, because somebody still has to wire
+  it.
 - A connector may have the same contact twice, as a USB-C socket has for GND. If one pin of a name
-  has a pad, the others of that name need none, unless all pins have the same name. Every other part
-  needs a pad for each: a chip for every supply pin, and the two poles of a switch have the same
-  names, too.
+  has a pad, the others of that name need none, unless all pins have the same name. For every other
+  part it is a question: a module often has one contact for several pins of its chip, but a chip may
+  need every supply pin, and the two poles of a switch have the same names, too. A name without a
+  letter, such as the `+` of an amplifier, says nothing.
+- A pin that is called a thermal pad is a question if the footprint has none. Many chips come in
+  packages with and without one.
+- A footprint without any copper is only an outline, such as a battery on wires or the front side of a
+  key. The part needs no pads there, unless it is a chip.
+- Somebody may have changed a reference on the board only. If a part isn't there, but the same
+  footprint is under a reference that no symbol has, its pads count as well.
 - A pin needs a pad with copper. KiCad takes the number away from pads that only have paste or mask
   and from holes without plating, so nothing can be connected there.
 - `pad-without-pin` is a question. Most makers want the thermal pad on ground, some leave the choice
   to you, and a few forbid any connection. Many symbols leave out pins that lead nowhere in the
-  chip, so of the other pads only those after the last pin count: they can mean a larger package. It
-  only looks at active parts, and at pin headers with more contacts than their
-  symbol. Plugs, switches and coils have tabs that are often left open. A pad that only holds the
-  part, or that somebody connected on the board, doesn't count.
+  chip, so of the other pads only those after the last pin count: they can mean a larger package. If
+  KiCad's own symbol asks for this footprint, KiCad left the pad out on purpose, so there is nothing
+  to ask. It only looks at active parts, and at pin headers with more contacts than their symbol.
+  Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or
+  that somebody connected on the board, doesn't count.
 - `reversed-diode` is an error for KiCad's own footprints and their copies, because pad 1 is always
   the cathode there. A copy has the same description. On any other footprint only the mark on the
   silkscreen says where the cathode is, so there it is a question. That also goes for a footprint of

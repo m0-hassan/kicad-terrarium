@@ -27,7 +27,8 @@ def kicad(workspace, monkeypatch):
     workspace.library(workspace.share / "symbols/Device.kicad_sym", _symbol("R"), "C", "Homemade")
     workspace.library(workspace.machine / "Mine.kicad_sym", "Sensor")
     for name in (RESISTOR, "Homemade"):
-        workspace.footprint(workspace.share / "footprints/Resistor_SMD.pretty", name)
+        folder = workspace.share / "footprints/Resistor_SMD.pretty"
+        workspace.footprint(folder, name, '(pad "9" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))')
     workspace.footprint(workspace.machine / "Mine.pretty", "Sensor")
     workspace.table(
         ("Device", "${KICAD10_SYMBOL_DIR}/Device.kicad_sym", ""),
@@ -255,6 +256,38 @@ def test_the_project_decides_which_kicad_counts_and_not_this_computer(
         ("error", "pin-pad-mismatch"),
     ]
     assert plan_seal(kicad.root, Level.PORTABLE).plan.changes == []
+
+
+@pytest.mark.parametrize(
+    ("symbol", "asked_for", "expected"),
+    [
+        ("Reference_Voltage:LM4040DBZ-2.5", "Package_TO_SOT_SMD:SOT-23", []),
+        ("Reference_Voltage:LM4040DBZ-2.5", "", [("question", "pad-without-pin")]),
+        ("Mine:LM4040", "Package_TO_SOT_SMD:SOT-23", [("question", "pad-without-pin")]),
+    ],
+)
+def test_a_pad_that_kicads_own_symbol_leaves_out_is_no_question(kicad, symbol, asked_for, expected):
+    pads = " ".join(
+        f'(pad "{number}" smd rect (at {number} 0) (size 1 1) (layers "F.Cu"))' for number in "123"
+    )
+    kicad.footprint(kicad.share / "footprints/Package_TO_SOT_SMD.pretty", "SOT-23", pads)
+    for kind, name, ending in (
+        ("sym", "Reference_Voltage", "kicad_sym"),
+        ("fp", "Package_TO_SOT_SMD", "pretty"),
+    ):
+        folder = "SYMBOL" if kind == "sym" else "FOOTPRINT"
+        place = f"${{KICAD10_{folder}_DIR}}/{name}.{ending}"
+        kicad.table((name, place, ""), kind=kind, where="machine")
+    unit = f'(property "Footprint" "{asked_for}") (symbol "{symbol.partition(":")[2]}_1_1"'
+    drawn = _symbol(symbol, "12").replace('(symbol "R_1_1"', unit)
+    kicad.root.write_text(
+        f"(kicad_sch (version 20250114) (lib_symbols {drawn})"
+        f' (symbol (lib_id "{symbol}") (property "Reference" "U1")'
+        ' (property "Footprint" "Package_TO_SOT_SMD:SOT-23")))'
+    )
+    report = audit_project(kicad.root, Level.PORTABLE)
+    assert report.symbols == 1
+    assert [(item.level, item.code) for item in report.questions] == expected
 
 
 @pytest.mark.parametrize("place", ["own library", "changed folder", "no installation"])
