@@ -12,7 +12,6 @@ from kicad_terrarium.core.footprints import (
     read_footprint,
     shared_pads,
 )
-from kicad_terrarium.core.models import Level
 from kicad_terrarium.core.report import audit_data
 
 LEFT, RIGHT = -1.1, 1.1
@@ -153,8 +152,8 @@ def test_a_footprint_on_the_board_counts_without_the_name_of_its_library(board):
     board.make(("J1", "USB", [("1", 0, 0), ("S1", 5, 0)]))
     drawn = board.workspace.board.read_text()
     board.workspace.board.write_text(drawn.replace("Parts:USB", "USB"))
-    [finding] = board.audit().findings
-    assert (finding.level, finding.code) == ("warning", "footprint-changed")
+    [finding] = board.audit().updates
+    assert (finding.level, finding.code) == ("note", "footprint-changed")
     board.workspace.board.write_text(drawn.replace("Parts:USB", "Other"))
     assert board.codes() == [("error", "pin-pad-mismatch")]
 
@@ -321,7 +320,7 @@ OLD, RENAMED = [("A1", 0, 0), ("S1", 3, 0)], [("A1", 0, 0), ("SH", 3, 0)]
         (OLD, OLD, []),
         (RENAMED, None, [("error", "pin-pad-mismatch", "Socket.kicad_mod")]),
         (RENAMED, RENAMED, [("error", "pin-pad-mismatch", "board.kicad_pcb")]),
-        (RENAMED, OLD, [("warning", "footprint-changed", "Socket.kicad_mod")]),
+        (RENAMED, OLD, [("note", "footprint-changed", "Socket.kicad_mod")]),
         (OLD, RENAMED, [("error", "pin-pad-mismatch", "board.kicad_pcb")]),
         (None, OLD, []),
         (None, RENAMED, [("error", "pin-pad-mismatch", "board.kicad_pcb")]),
@@ -333,9 +332,8 @@ def test_the_copy_on_the_board_counts_before_the_one_in_the_library(board, libra
         (board.workspace.project / "library/Parts.pretty/Socket.kicad_mod").unlink()
     if copy is not None:
         board.make(("J1", "Socket", copy))
-    found = board.audit().findings
-    if library is None:
-        assert found.pop(0).code == "missing-footprint"
+    report = board.audit()
+    found = [*report.findings, *report.updates]
     assert [(item.level, item.code, item.path.name) for item in found] == expected
 
 
@@ -343,7 +341,7 @@ def test_a_pad_that_only_the_board_or_only_the_library_has_is_explained(board):
     pins, new = {**SOCKET, "S2": "SHELL"}, [*OLD, ("S2", 6, 0)]
     board.place("J1", symbol="USB", pins=pins, footprint="Socket", pads=body(RENAMED))
     board.make(("J1", "Socket", new))
-    [finding] = board.audit().findings
+    [finding] = board.audit().updates
     assert finding.message == (
         "J1: pins S1 and S2 of USB have a pad on the board, but the library's version of "
         "Parts:Socket has none, so updating the footprint would disconnect them"
@@ -351,7 +349,8 @@ def test_a_pad_that_only_the_board_or_only_the_library_has_is_explained(board):
     folder = board.workspace.project / "library/Parts.pretty"
     board.workspace.footprint(folder, "Socket", body(new))
     board.make(("J1", "Socket", OLD))
-    [finding, changed] = board.audit().findings
+    report = board.audit()
+    [finding], [changed] = report.findings, report.updates
     assert changed.code == "footprint-changed"
     assert finding.message == (
         "J1: pin S2 of USB has no pad on the board's copy of Parts:Socket, but the library's "
@@ -381,7 +380,8 @@ def test_a_part_that_was_renamed_on_the_board_is_only_excused_by_it(board):
 def test_parts_with_different_copies_on_the_board_are_judged_one_by_one(board):
     board.place("J1", "J2", "J3", symbol="USB", pins=SOCKET, footprint="S", pads=body(RENAMED))
     board.make(("J1", "S", OLD), ("J2", "S", OLD), ("J3", "S", RENAMED))
-    changed, wrong = sorted(board.audit().findings, key=lambda item: item.code)
+    report = board.audit()
+    [changed], [wrong] = report.updates, report.findings
     assert changed.code == "footprint-changed" and changed.message.startswith("J1 and J2: ")
     assert wrong.code == "pin-pad-mismatch" and wrong.message.startswith("J3: ")
 
@@ -766,7 +766,7 @@ def test_a_damaged_file_in_kicads_own_folder_is_not_the_projects_fault(five, con
 
 def test_the_report_says_how_many_parts_had_a_datasheet(five):
     five.place("U1", "U2", symbol="X", pins=AMPLIFIER, footprint="F", pads=body(SOT5))
-    data = audit_data(five.workspace.root, five.audit(), Level.SEALED)
+    data = audit_data(five.workspace.root, five.audit())
     assert (data["placed_parts"], data["datasheet_parts"], data["problems"]) == (2, 2, [])
 
 
@@ -819,5 +819,6 @@ def test_a_footprint_name_that_kicad_cannot_read_does_not_stop_the_audit(board, 
     board.placed[0] = board.placed[0].replace("Parts:SOT5", name)
     board.make(("U1", "SOT5", SOT5), ("U2", "SOT5", SOT5))
     drawn = board.workspace.board.read_text()
-    board.workspace.board.write_text(drawn.replace("Parts:SOT5", name.removeprefix(":"), 1))
     assert board.codes() == [("error", "invalid-footprint-id")]
+    board.workspace.board.write_text(drawn.replace("Parts:SOT5", name.removeprefix(":"), 1))
+    assert board.codes() == []

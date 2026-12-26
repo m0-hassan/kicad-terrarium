@@ -103,8 +103,8 @@ def test_a_footprint_that_was_changed_in_kicads_folder_comes_along(kicad):
     assert CHANGED_PADS in (vault / f"Parts.pretty/{FOOTPRINT}.kicad_mod").read_text()
 
 
-def _found(workspace, level=Level.PORTABLE):
-    findings = audit_project(workspace.root, level).findings
+def _found(workspace):
+    findings = audit_project(workspace.root).findings
     return [item for item in findings if item.code == "edited-kicad-part"]
 
 
@@ -130,7 +130,7 @@ def test_a_symbol_that_was_changed_here_comes_into_the_project(kicad):
     assert (finding.level, finding.path) == ("error", kicad.symbols)
     assert finding.message.startswith("Device:R was changed in KiCad's own library on this")
     assert "no release up to 10.0.9 has these pins" in finding.message
-    assert _found(kicad, Level.SEALED) == [] and _sealed(kicad, Level.SEALED) == ([], [])
+    assert _sealed(kicad, Level.SEALED) == ([], [])
     assert _sealed(kicad) == (["Resistor_SMD"], ["R"])
     plan_seal(kicad.root).plan.apply()
     assert CHANGED in (kicad.project / "library/terrarium/Device.kicad_sym").read_text()

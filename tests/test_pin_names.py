@@ -221,3 +221,10 @@ def test_only_unconnected_and_thermal_pins_may_be_missing_in_the_symbol():
     chip = {"1": "OUT", "2": "GND", "3": "NC", "4": "IN", "5": "Thermal Pad"}
     found = compare_pins({"1": "OUT", "2": "GND", "6": "IN"}, chip)
     assert (found.missing, found.extra) == (("4",), ("6",))
+
+
+def test_a_bare_sign_is_a_supply_unless_another_pin_is_called_like_one():
+    amplifier = {"2": "-", "3": "+", "4": "V-", "8": "V+"}
+    assert not compare_pins({"2": "-", "3": "+", "4": "-", "8": "+"}, amplifier).swapped
+    exchanged = compare_pins({"2": "V-", "3": "+", "4": "-", "8": "V+"}, amplifier).swapped
+    assert [number for number, _name, _right in exchanged] == ["2", "4"]

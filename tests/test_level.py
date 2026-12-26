@@ -65,7 +65,7 @@ def _resistor(workspace, pins=("1", "2"), footprint=f"Resistor_SMD:{RESISTOR}", 
     )
 
 
-@pytest.mark.parametrize("command", [["verify"], ["audit"], ["seal", "--dry-run"]])
+@pytest.mark.parametrize("command", [["verify"], ["seal", "--dry-run"]])
 def test_every_command_leaves_kicads_parts_to_kicad_by_default(kicad, command):
     answer = CliRunner().invoke(app, [*command, str(kicad.root), "--json"])
     data = json.loads(answer.stdout)
@@ -252,7 +252,7 @@ def test_the_project_decides_which_kicad_counts_and_not_this_computer(
     _resistor(kicad, version=version)
     report = verify_project(kicad.root, Level.PORTABLE)
     assert report.ok and report.stock_release == newest
-    assert _found(audit_project(kicad.root, Level.PORTABLE)) == [
+    assert _found(audit_project(kicad.root)) == [
         ("error", "pin-pad-mismatch"),
     ]
     assert plan_seal(kicad.root, Level.PORTABLE).plan.changes == []
@@ -285,7 +285,7 @@ def test_a_pad_that_kicads_own_symbol_leaves_out_is_no_question(kicad, symbol, a
         f' (symbol (lib_id "{symbol}") (property "Reference" "U1")'
         ' (property "Footprint" "Package_TO_SOT_SMD:SOT-23")))'
     )
-    report = audit_project(kicad.root, Level.PORTABLE)
+    report = audit_project(kicad.root)
     assert report.symbols == 1
     assert [(item.level, item.code) for item in report.questions] == expected
 
@@ -300,12 +300,12 @@ def test_audit_reports_the_library_that_seal_would_copy(kicad, monkeypatch, plac
         monkeypatch.setenv("KICAD10_FOOTPRINT_DIR", str(mine.parent))
     if place == "no installation":
         monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
-    [finding] = audit_project(kicad.root, Level.PORTABLE).findings
+    [finding] = audit_project(kicad.root).findings
     assert (finding.level, finding.code) == ("error", "external-footprint-library")
     assert f"Resistor_SMD is {mine} here, but others get KiCad's own" in finding.message
     assert finding.message.endswith(f"where {RESISTOR} is different or missing")
     assert _seal(kicad).left_out["footprints"] == []
-    assert _found(audit_project(kicad.root, Level.PORTABLE)) == []
+    assert _found(audit_project(kicad.root)) == []
 
 
 @pytest.mark.parametrize("place", ["own library", "changed folder"])
@@ -317,12 +317,12 @@ def test_audit_reports_a_symbol_library_that_hides_kicads_own(kicad, monkeypatch
     else:
         monkeypatch.setenv("KICAD10_SYMBOL_DIR", str(mine.parent))
     assert verify_project(kicad.root, Level.PORTABLE).ok
-    [finding] = audit_project(kicad.root, Level.PORTABLE).findings
+    [finding] = audit_project(kicad.root).findings
     assert (finding.level, finding.code) == ("error", "external-symbol-library")
     assert f"Device is {mine} here, but others get KiCad's own" in finding.message
     assert finding.message.endswith("where R is different or missing")
     assert _seal(kicad).left_out["symbols"] == []
-    assert _found(audit_project(kicad.root, Level.PORTABLE)) == []
+    assert _found(audit_project(kicad.root)) == []
 
 
 @pytest.mark.parametrize("here", ["no table", "switched off", "not registered"])
@@ -335,10 +335,7 @@ def test_audit_compares_kicads_footprints_whatever_the_table_here_says(kicad, he
         path = "${KICAD10_FOOTPRINT_DIR}/Resistor_SMD.pretty"
         rows = [("Resistor_SMD", path, "(disabled)")] if here == "switched off" else []
         kicad.table(*rows, kind="fp", where="machine")
-    assert _found(audit_project(kicad.root, Level.PORTABLE)) == [("error", "pin-pad-mismatch")]
-    assert _found(audit_project(kicad.root, Level.SEALED)) == [
-        ("error", "unknown-footprint-library")
-    ]
+    assert _found(audit_project(kicad.root)) == [("error", "pin-pad-mismatch")]
 
 
 @pytest.mark.parametrize("table", [True, False])
@@ -347,12 +344,9 @@ def test_audit_goes_on_without_kicads_footprints_and_says_so(kicad, monkeypatch,
     if not table:
         (kicad.settings / "fp-lib-table").unlink()
     _resistor(kicad)
-    [note] = audit_project(kicad.root, Level.PORTABLE).findings
+    [note] = audit_project(kicad.root).findings
     assert (note.level, note.code) == ("warning", "unchecked-footprints")
     assert note.message.startswith("1 placed part(s) ") and RESISTOR in note.message
-    assert _found(audit_project(kicad.root, Level.SEALED)) == [
-        ("error", "unknown-footprint-library")
-    ]
 
 
 @pytest.mark.parametrize(("pads", "code"), [("12", None), ("1", "pin-pad-mismatch")])
@@ -367,7 +361,7 @@ def test_audit_without_kicad_compares_the_parts_that_are_on_the_board(
         f' (property "Reference" "R1") {drawn}))'
     )
     expected = [] if code is None else [("error", code)]
-    assert _found(audit_project(kicad.root, Level.PORTABLE)) == expected
+    assert _found(audit_project(kicad.root)) == expected
 
 
 @pytest.mark.parametrize("name", ["Resistor_SMD:Homemade", "Unknown:Part"])
@@ -375,7 +369,7 @@ def test_audit_without_kicad_still_knows_what_kicad_lacks(kicad, monkeypatch, na
     monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
     _resistor(kicad, footprint=name)
     code = "missing-footprint" if "Homemade" in name else "unknown-footprint-library"
-    assert _found(audit_project(kicad.root, Level.PORTABLE)) == [("error", code)]
+    assert _found(audit_project(kicad.root)) == [("error", code)]
 
 
 def test_a_datasheet_is_compared_even_without_kicads_footprint(kicad, monkeypatch):
@@ -389,7 +383,7 @@ def test_a_datasheet_is_compared_even_without_kicads_footprint(kicad, monkeypatc
         "pins": {"1": "P2", "2": "P1"},
     }
     (folder / "R.json").write_text(json.dumps(sheet))
-    assert _found(audit_project(kicad.root, Level.PORTABLE)) == [
+    assert _found(audit_project(kicad.root)) == [
         ("error", "swapped-pins"),
         ("warning", "unchecked-footprints"),
     ]

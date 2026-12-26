@@ -16,7 +16,7 @@ from functools import cached_property, lru_cache
 from typing import Any
 
 from kicad_terrarium.core.models import FootprintId
-from kicad_terrarium.core.pin_names import NamedPin, compare_pins
+from kicad_terrarium.core.pin_names import NamedPin, compare_pins, is_unconnected
 from kicad_terrarium.core.stock import read_list
 
 KNOWN_PARTS = "pins-of-parts.json.gz"
@@ -32,6 +32,8 @@ _SHAPES = {
     "contacts on four sides": re.compile(r"QFN|QFP|LCC|LFCSP", re.IGNORECASE),
     "balls": re.compile(r"BGA|WLCSP|DSBGA", re.IGNORECASE),
 }
+_ONE_OF_SEVERAL_LINES = re.compile(r"(I/?O|CH|LINE)_?\d*", re.IGNORECASE)
+_MOST_PINS_OF_A_PROTECTION = 10
 _NUMBERS_OF_ITS_OWN = re.compile(
     r"(LED|Display|RF_Module|MCU_Module|Transistor|Diode|Converter|Sensor|Audio_Module)"
 )
@@ -46,13 +48,16 @@ class KnownPart:
     pins: Mapping[str, str]
     packages: tuple[str, ...]
 
+    def is_meant_for(self, footprint: FootprintId) -> bool:
+        return any(_covers(package, footprint) for package in self.packages)
+
     def comes_in(self, footprint: FootprintId) -> bool:
         """Whether KiCad has these pins for this package.
 
         A chip has the same pins in every package with as many leads on two sides. A transistor
         or a small regulator doesn't.
         """
-        if any(_covers(package, footprint) for package in self.packages):
+        if self.is_meant_for(footprint):
             return True
         if len(self.pins) <= _MOST_PINS_OF_A_TRANSISTOR:
             return False
@@ -143,6 +148,18 @@ def _counts_from_another_number(swapped: Iterable[NamedPin]) -> bool:
     return len(steps) == 1 and steps <= {-1, 1}
 
 
+def _only_other_lines(part: KnownPart, swapped: Iterable[NamedPin]) -> bool:
+    """Whether a chip that protects several lines has them in another order.
+
+    Its lines are all alike, and any of them can protect any signal.
+    """
+    return len(part.pins) <= _MOST_PINS_OF_A_PROTECTION and all(
+        _ONE_OF_SEVERAL_LINES.fullmatch(name.replace("{slash}", "/"))
+        for _number, own, right in swapped
+        for name in (own, right)
+    )
+
+
 def _has_its_own_numbers(part: KnownPart, footprint: FootprintId) -> bool:
     """Whether the pads of a footprint that somebody drew may have other numbers than the part.
 
@@ -193,5 +210,18 @@ def pins_elsewhere(
         if known:
             found = [(part, compare_pins(pins, part.pins).swapped) for part in known]
             part, swapped = min(found, key=lambda one: len(one[1]))
-            return (part, swapped) if swapped and not _counts_from_another_number(swapped) else None
+            harmless = _counts_from_another_number(swapped) or _only_other_lines(part, swapped)
+            return (part, swapped) if swapped and not harmless else None
+    return None
+
+
+def pins_of_known_part(names: Iterable[str], footprint: FootprintId) -> frozenset[str] | None:
+    """The pins of a part in this package that lead somewhere, going by KiCad's own symbol.
+
+    None if KiCad has no symbol for it.
+    """
+    for name in names:
+        if known := [part for part in _known_parts().find(name) if part.is_meant_for(footprint)]:
+            pins = [(number, pin) for part in known for number, pin in part.pins.items()]
+            return frozenset(number for number, pin in pins if not is_unconnected(pin))
     return None

@@ -62,7 +62,8 @@ class Pair:
     it. It is only there if the datasheet names a package to compare it with. ``redrawn`` says
     that the part has another silkscreen on the board, where a diode has its mark. ``shipped``
     says that KiCad's own symbol asks for this footprint. ``both_ways`` says that a diode has no
-    right way round, going by the name of the part.
+    right way round, going by the name of the part. ``needed`` are the pins that KiCad's symbol for
+    this part and package has, or None if it has no such symbol.
     """
 
     symbol: str
@@ -76,6 +77,7 @@ class Pair:
     redrawn: bool = False
     shipped: bool = False
     both_ways: bool = False
+    needed: frozenset[str] | None = None
 
 
 def is_active(reference: str) -> bool:
@@ -286,7 +288,7 @@ class Matcher:
         gone = [] if drawn is None else [n for n in wired if n in pads and n not in drawn]
         if gone:
             yield (
-                "warning",
+                "note",
                 "footprint-changed",
                 f"{_of_symbol(gone, pair)} a pad on the board, but the library's version of "
                 f"{pair.footprint} has none, so updating the footprint would disconnect "
@@ -352,8 +354,8 @@ class Matcher:
         """The pads after the last pin, and the one in the middle.
 
         A pad between the others that has no pin is nearly always one that leads nowhere in the
-        chip, and the symbol leaves it out. What the datasheet file says about a pad comes from
-        ``_pins``.
+        chip, and the symbol leaves it out. So is one for which KiCad's symbol of the same part has
+        no pin either. What the datasheet file says about a pad comes from ``_pins``.
         """
         known = pair.datasheet.pins if pair.datasheet is not None else {}
         last = max((int(number) for number in pair.pins if number.isdecimal()), default=0)
@@ -365,6 +367,7 @@ class Matcher:
             and (pad == middle or (pad.isdecimal() and int(pad) > last))
             and not is_mounting_pad(pad)
             and pad not in known
+            and (pair.needed is None or pad in pair.needed)
         ]
         if not pair.pins or not unused:
             return

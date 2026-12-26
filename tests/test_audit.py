@@ -1,6 +1,7 @@
 import pytest
 
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.verify import verify_project
 
 
 def _part(workspace, *, cache, placed="Parts:R", extra="", body='(pad "1" smd) (pad "2" smd)'):
@@ -174,33 +175,53 @@ def test_a_symbol_that_only_exists_in_the_simulation_needs_no_footprint(workspac
     assert _codes(workspace) == ["unassigned-footprint"]
 
 
-def _parts_that_ask(workspace, *wanted):
-    """One part for each default footprint, all of them placed on the same good footprint."""
-    workspace.footprint(workspace.project / "library/Parts.pretty", "Pad")
-    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
-    names = [f"Parts:X{number}" for number in range(1, len(wanted) + 1)]
-    stored = "".join(
-        f'(symbol "{name}" (property "Footprint" "{value}"))'
-        for name, value in zip(names, wanted, strict=True)
+def _on_board(workspace, *parts):
+    """A board with these parts, each given as its reference and its footprint."""
+    pads = '(pad "1" smd) (pad "2" smd)'
+    placed = " ".join(
+        f'(footprint "{name}" (property "Reference" "{reference}") {pads})'
+        for reference, name in parts
     )
-    placed = "".join(
-        f'(symbol (lib_id "{name}") (property "Reference" "R{number}")'
-        ' (property "Footprint" "Parts:Pad"))'
-        for number, name in enumerate(names, 1)
-    )
-    workspace.root.write_text(f"(kicad_sch (version 20250114) (lib_symbols {stored}) {placed})")
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
 
 
-@pytest.mark.parametrize("registered", [True, False])
-def test_a_library_that_is_reported_already_is_no_second_finding(workspace, registered):
-    _parts_that_ask(workspace, "Mine:A", "Mine:B")
+@pytest.mark.parametrize(
+    ("written", "code"),
+    [
+        ("", "unassigned-footprint"),
+        ("Pad", "invalid-footprint-id"),
+        ("Gone:Pad", "unknown-footprint-library"),
+        ("Parts:Other", "missing-footprint"),
+    ],
+)
+def test_a_footprint_that_is_on_the_board_needs_no_library(workspace, written, code):
+    """The board has its own copy, so only `verify` has to look for the library."""
+    _part(workspace, cache={"Parts:R": "12"})
     text = workspace.root.read_text()
-    workspace.root.write_text(text.replace('"Parts:Pad"', '"Mine:A"', 1))
-    workspace.footprint(workspace.machine / "Mine.pretty", "A")
-    if registered:
-        workspace.table(("Mine", workspace.machine / "Mine.pretty", ""), kind="fp", where="machine")
-    code = "external-footprint-library" if registered else "unknown-footprint-library"
+    workspace.root.write_text(text.replace('"Parts:Pad"', f'"{written}"'))
     assert _codes(workspace) == [code]
+    _on_board(workspace, ("R2", written or "Parts:Pad"))
+    assert _codes(workspace) == ([] if written else [code])
+    _on_board(workspace, ("R1", written or "Parts:Pad"))
+    assert _codes(workspace) == []
+    workspace.root.write_text(workspace.root.read_text().replace('(number "2")', '(number "3")'))
+    assert _codes(workspace) == ["pin-pad-mismatch"]
+
+
+def test_a_symbol_without_pins_needs_no_footprint(workspace):
+    _part(workspace, cache={"Parts:Heatsink": ""}, placed="Parts:Heatsink")
+    workspace.root.write_text(workspace.root.read_text().replace('"Parts:Pad"', '""'))
+    assert _codes(workspace) == []
+
+
+def test_a_library_outside_the_project_is_left_to_verify(workspace):
+    _part(workspace, cache={"Parts:R": "12"})
+    folder = workspace.machine / "Mine.pretty"
+    workspace.footprint(folder, "Pad", '(pad "1" smd) (pad "2" smd)')
+    workspace.table(("Mine", folder, ""), kind="fp", where="machine")
+    workspace.root.write_text(workspace.root.read_text().replace('"Parts:Pad"', '"Mine:Pad"'))
+    assert _codes(workspace) == []
+    assert "external-library" in {item.code for item in verify_project(workspace.root).diagnostics}
 
 
 def test_what_kicad_6_kept_in_the_root_sheet_counts(workspace):

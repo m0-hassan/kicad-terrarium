@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -42,7 +42,12 @@ from kicad_terrarium.core.installed import InstalledLibraries, edited_parts, kic
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
-from kicad_terrarium.core.known_parts import FEWEST_PINS, is_part_number, pins_elsewhere
+from kicad_terrarium.core.known_parts import (
+    FEWEST_PINS,
+    is_part_number,
+    pins_elsewhere,
+    pins_of_known_part,
+)
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.marks import PinEnds, pin_ends, pins_along_a_wire
 from kicad_terrarium.core.matching import (
@@ -59,11 +64,9 @@ from kicad_terrarium.core.matching import (
     works_both_ways,
 )
 from kicad_terrarium.core.models import (
-    DEFAULT_LEVEL,
     Diagnostic,
     DiagnosticLevel,
     FootprintId,
-    Level,
     PlacedSymbol,
     ResolutionResult,
     ResolvedLibrary,
@@ -74,7 +77,6 @@ from kicad_terrarium.core.overlay import Drift
 from kicad_terrarium.core.pads import pad_nets, printed_places
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.pin_names import NamedPin
-from kicad_terrarium.core.portable import PathError, ProjectFiles
 from kicad_terrarium.core.project import (
     project_file_of,
     read_sheet_tree,
@@ -94,12 +96,14 @@ _ONLY_SIMULATED = {"Simulation_SPICE", "pspice"}
 class AuditReport:
     """``datasheet_parts`` counts the parts that were compared with a datasheet file.
 
-    ``questions`` are what only the datasheet or a look at the footprint can answer.
+    ``questions`` are what only the datasheet or a look at the footprint can answer. ``updates``
+    are parts that are right, but that the library would change if somebody updated them from it.
     ``unconnected`` says why the connections weren't checked, if so.
     """
 
     findings: list[Diagnostic] = field(default_factory=list)
     questions: list[Diagnostic] = field(default_factory=list)
+    updates: list[Diagnostic] = field(default_factory=list)
     symbols: int = 0
     datasheet_parts: int = 0
     unconnected: str = ""
@@ -121,11 +125,9 @@ class _Match:
 class _Auditor:
     """One pass over one project. Each check reports what it finds and carries on."""
 
-    def __init__(self, root: Path, level: Level) -> None:
+    def __init__(self, root: Path) -> None:
         self.root = root
-        self.level = level
         self.setup = find_setup(root)
-        self.files = ProjectFiles(root.parent, self.setup.text_variables)
         self.tree = read_sheet_tree(root)
         self.report = AuditReport(findings=list(self.tree.problems))
         self.texts = read_sheets(self.tree)
@@ -145,12 +147,11 @@ class _Auditor:
         self.names = PartNames(())
         self.not_here: Counter[str] = Counter()
         self.unavailable: dict[str, list[Part]] = {}
-        self.outside: set[str] = set()
-        self.missing: set[FootprintId] = set()
         self.project_file = project_file_of(root)
         self.board = self.project_file.with_suffix(".kicad_pcb")
         self.board_text = ""
         self.placed: dict[tuple[str, str], list[Node]] = {}
+        self.netlist: Future[Netlist | str] = Future()
 
     @cached_property
     def copies(self) -> FootprintCopies:
@@ -167,15 +168,16 @@ class _Auditor:
         row: str = "",
         name: str = "",
     ) -> None:
-        kept = self.report.questions if level == "question" else self.report.findings
-        kept.append(Diagnostic(level, message, path, code, row, name))
+        kept = {"question": self.report.questions, "note": self.report.updates}
+        found = Diagnostic(level, message, path, code, row, name)
+        kept.get(level, self.report.findings).append(found)
 
     def run(self) -> AuditReport:
         """Everything about the parts, while KiCad works out what they are connected to."""
         with ThreadPoolExecutor(max_workers=1) as pool:
-            netlist = pool.submit(self._read_netlist)
+            self.netlist = pool.submit(self._read_netlist)
             self._check_parts()
-            self._check_connections(netlist.result())
+            self._check_connections(self.netlist.result())
         return self.report
 
     def _read_netlist(self) -> Netlist | str:
@@ -186,6 +188,9 @@ class _Auditor:
             sheets = {sheet: read_utf8(sheet) for sheet in self.tree.sheets}
             return read_netlist(self.root, self.tree, sheets, rules=False)
         except (OSError, RuntimeError, ValueError) as error:
+            needed, here = kicad_for_sheets(self.texts.values()), self.setup.version.major
+            if needed > here:
+                return f"the sheets need KiCad {needed}, and this computer has KiCad {here}"
             return str(error)
 
     def _check_connections(self, netlist: Netlist | str) -> None:
@@ -204,7 +209,7 @@ class _Auditor:
         self.names = PartNames(self.items)
         self._read_datasheets()
         self.report.symbols = len(placements)
-        self._check_containment(placements)
+        self._check_hidden(placements)
         self._read_placed_parts()
         for placement in placements:
             self._check_placement(placement)
@@ -274,57 +279,31 @@ class _Auditor:
         self.items += placed_symbols(text, places)
         yield from soldered_units(sheet, text, known, places)
 
-    def _folder(self, name: str) -> Path | None:
-        """The folder of a footprint library, if everybody who gets the project has it."""
-        library = self.libraries.libraries.get(name)
-        if library is None or library.entry.scope != "project":
-            return None
-        try:
-            return self.files.find_written(library.entry.uri)
-        except PathError:
-            return None
-
-    def _check_containment(self, placements: list[Part]) -> None:
-        """Libraries that others don't have, or that hide different ones of KiCad's own here."""
-        used = by_library(item.item.footprint for item in placements)
-        for name in sorted(used.keys() & self.libraries.libraries.keys()):
-            library = self.libraries.libraries[name]
-            if self._may_stay_out(name) is not None or self._folder(name) is not None:
-                continue
-            hidden = self._hidden_parts(FOOTPRINTS, library, used[name])
-            if hidden is None:
-                self.note(
-                    "external-footprint-library",
-                    f"footprint library {name!r} is not contained in the project",
-                    library.path,
-                    row=FOOTPRINTS.stock,
-                    name=name,
-                )
-            elif hidden:
-                self._note_hidden(FOOTPRINTS, library, hidden)
-            if hidden != []:
-                self.outside.add(name)
-        used = by_library(str(item.symbol_id) for item in self.items)
-        for name in sorted(used.keys() & self.symbols.libraries.keys()):
-            library = self.symbols.libraries[name]
-            if self._kicads_own(SYMBOLS, name) is None:
-                hidden = self._hidden_parts(SYMBOLS, library, used[name])
-                if hidden:
-                    self._note_hidden(SYMBOLS, library, hidden)
+    def _check_hidden(self, placements: list[Part]) -> None:
+        """Libraries here that hide different ones of KiCad's own, which others get instead."""
+        for kind, found, used in (
+            (FOOTPRINTS, self.libraries, by_library(item.item.footprint for item in placements)),
+            (SYMBOLS, self.symbols, by_library(str(item.symbol_id) for item in self.items)),
+        ):
+            for name in sorted(used.keys() & found.libraries.keys()):
+                if self._kicads_own(kind, name) is None:
+                    library = found.libraries[name]
+                    if hidden := self._hidden_parts(kind, library, used[name]):
+                        self._note_hidden(kind, library, hidden)
 
     def _hidden_parts(
         self, kind: LibraryKind, library: ResolvedLibrary, used: set[str]
-    ) -> list[str] | None:
+    ) -> list[str]:
         """Used parts that others get in another version, from KiCad's library with this name.
 
-        None if KiCad has no such library. The list is empty for a copy of KiCad's libraries in
-        a folder of the user's own, because the parts in it are the same.
+        There are none in a copy of KiCad's libraries in a folder of the user's own, because the
+        parts in it are the same.
         """
         name, stock = library.entry.nickname, self.stock
-        if self.level is not Level.PORTABLE or library.entry.scope == "project":
-            return None
+        if library.entry.scope == "project":
+            return []
         if stock is None or not stock.has_library(kind.stock, name):
-            return None
+            return []
         return [
             part
             for part in sorted(used, key=number_order)
@@ -353,7 +332,7 @@ class _Auditor:
 
     def _check_edited(self) -> None:
         """Parts that others have differently, because somebody changed KiCad's own ones here."""
-        if self.level is not Level.PORTABLE or self.stock is None:
+        if self.stock is None:
             return
         drawn = list(self.texts.values())
         used = [value for text in drawn for value in find_lib_ids(text)]
@@ -387,6 +366,8 @@ class _Auditor:
 
     def _check_updates(self) -> None:
         """Parts that would lose wires if somebody updated their symbols from the library.
+
+        The design is right until somebody does that.
 
         KiCad's own libraries are large. While a design has the pins of the KiCad here, they
         aren't read.
@@ -422,7 +403,9 @@ class _Auditor:
                 "symbol-changed",
                 f"{shortened(parts)}: {what}{self._way_to_keep(nickname, name)}",
                 found.parts[parts[0]],
-                "warning",
+                "note",
+                row=SYMBOLS.stock,
+                name=name,
             )
 
     def _losing(self, reference: str, found: Outdated) -> set[str]:
@@ -447,11 +430,7 @@ class _Auditor:
     def _way_to_keep(self, nickname: str, name: str) -> str:
         """How to keep the design's version of one of KiCad's own symbols, if KiCad changed it."""
         installed = InstalledLibraries(self.setup, SYMBOLS, self.symbols)
-        if (
-            self.level is not Level.PORTABLE
-            or self._kicads_own(SYMBOLS, nickname) is None
-            or installed.was_edited(nickname, name)
-        ):
+        if self._kicads_own(SYMBOLS, nickname) is None or installed.was_edited(nickname, name):
             return ""
         return "; kt seal --level sealed keeps the design's version"
 
@@ -484,13 +463,15 @@ class _Auditor:
                     f"{listed(drift.contacts)} on the board than in {where}, so updating the "
                     f"footprint would change them{self._way_to_keep_pads(nickname, name)}",
                     self.board,
-                    "warning",
+                    "note",
+                    row=FOOTPRINTS.stock,
+                    name=name,
                 )
 
     def _way_to_keep_pads(self, nickname: str, name: str) -> str:
         """How to keep the board's version of one of KiCad's own footprints."""
         installed = InstalledLibraries(self.setup, FOOTPRINTS, self.libraries)
-        kept = self.level is Level.PORTABLE and installed.drifted({nickname: [name]}, self.copies)
+        kept = installed.drifted({nickname: [name]}, self.copies)
         return "; kt seal keeps the design's version" if kept else ""
 
     def _definitions(self, nickname: str) -> dict[str, SymbolDefinition]:
@@ -516,20 +497,19 @@ class _Auditor:
             return None
         return name
 
-    def _may_stay_out(self, nickname: str) -> str | None:
-        """The library of KiCad's own behind a nickname, if the project may rely on it."""
-        return self._kicads_own(FOOTPRINTS, nickname) if self.level is Level.PORTABLE else None
-
-    def _module(self, placement: Part) -> Path | None:
+    def _module(self, placement: Part, *, is_placed: bool) -> Path | None:
         """Where the placement's footprint file is, or None after reporting what is wrong.
 
-        A footprint that KiCad ships may be missing on this computer.
+        What is on the board already gets made as it is there. Then its library only matters to
+        those who change the design, and ``verify`` tells them. A footprint that KiCad ships may
+        be missing on this computer.
         """
         reference, footprint = placement.item.reference, placement.item.footprint
-        sheet = placement.sheet
+        sheet, definition = placement.sheet, placement.definition
         if not footprint:
             symbol = placement.item.symbol_id
-            if symbol.library in _ONLY_SIMULATED:
+            has_pins = definition is None or bool(definition.pins)
+            if is_placed or not has_pins or symbol.library in _ONLY_SIMULATED:
                 return None
             self.note(
                 "unassigned-footprint",
@@ -542,31 +522,39 @@ class _Auditor:
         try:
             link = FootprintId.parse(footprint)
         except ValueError:
-            self.note(
-                "invalid-footprint-id", f"{reference}: malformed footprint ID {footprint!r}", sheet
-            )
+            if not is_placed:
+                what = "is no name that KiCad can look up"
+                what = "doesn't say which library it is from" if ":" not in footprint else what
+                self.note(
+                    "invalid-footprint-id",
+                    f"{reference}: the footprint {footprint!r} {what}",
+                    sheet,
+                    row=sheet.name,
+                    name=reference,
+                )
             return None
         library = self.libraries.libraries.get(link.library)
-        shipped = self._may_stay_out(link.library)
+        shipped = self._kicads_own(FOOTPRINTS, link.library)
         if shipped is not None:
             folder = self.setup.share / FOOTPRINTS.stock / f"{shipped}{FOOTPRINTS.suffix}"
         elif library is not None and library.path.is_dir():
             folder = library.path
         else:
-            self.unavailable.setdefault(link.library, []).append(placement)
+            if not is_placed:
+                self.unavailable.setdefault(link.library, []).append(placement)
             return None
         module = folder / f"{link.name}.kicad_mod"
         if not module.is_file() and not (
             shipped and self._kicad_has(FOOTPRINTS, shipped, link.name)
         ):
-            self.missing.add(link)
-            message = f"{reference}: the library {link.library} has no footprint {link.name}"
-            self.note("missing-footprint", message, module, row=footprint, name=reference)
+            if not is_placed:
+                message = f"{reference}: the library {link.library} has no footprint {link.name}"
+                self.note("missing-footprint", message, module, row=footprint, name=reference)
             return None
         return module
 
-    def _read_module(self, item: PlacedSymbol, module: Path) -> str | None:
-        """The footprint's text, or None after reporting why it can't be used."""
+    def _read_module(self, item: PlacedSymbol, module: Path, *, is_placed: bool) -> str | None:
+        """The footprint's text, or None. It says why if the part isn't on the board either."""
         reference, library = item.reference, item.footprint.partition(":")[0]
         try:
             text = read_utf8(module)
@@ -577,7 +565,8 @@ class _Auditor:
             message = f"{reference}: {module.name}: {error}"
         else:
             return text
-        self.note("invalid-footprint", message, module)
+        if not is_placed:
+            self.note("invalid-footprint", message, module)
         return None
 
     def _check_placement(self, placement: Part) -> None:
@@ -585,11 +574,11 @@ class _Auditor:
 
         Without a footprint, its pins can still be compared with its datasheet.
         """
-        item, text = placement.item, None
-        module = self._module(placement)
-        copies = self._copies(item)
+        item, text, copies = placement.item, None, self._copies(placement.item)
+        is_placed = copies is not None or item.footprint in self.renamed
+        module = self._module(placement, is_placed=is_placed)
         if module is not None and module.is_file():
-            text = self._read_module(item, module)
+            text = self._read_module(item, module, is_placed=is_placed)
             module = module if text is not None else None
         elif module is not None and copies is None:
             self.not_here[item.footprint] += 1
@@ -615,7 +604,8 @@ class _Auditor:
                     "warning",
                 )
             return
-        footprint = _identity(item.footprint) if has_pads else NO_FOOTPRINT
+        named = item.footprint or (copies[0].text() if copies else None) or ""
+        footprint = _identity(named) if has_pads else NO_FOOTPRINT
         name, pins, unconnected = item.symbol_id.name, definition.pins, definition.unconnected
         library = [read_footprint(text)] if text is not None else []
         if not is_active(item.reference):
@@ -636,7 +626,10 @@ class _Auditor:
         )
         shipped = self._asks_for(item, definition.footprint)
         both_ways = works_both_ways(item.value) or works_both_ways(name)
-        facts = unconnected, placed, made, redrawn, shipped, both_ways
+        needed = None
+        if self._is_kicads_footprint(footprint):
+            needed = pins_of_known_part(self._part_numbers(item), footprint)
+        facts = unconnected, placed, made, redrawn, shipped, both_ways, needed
         pair = Pair(name, pins, footprint, text, datasheet, *facts)
         drawn, source = frozenset(pins.items()), datasheet and datasheet.path
         same = name, drawn, footprint, source, *facts
@@ -653,14 +646,16 @@ class _Auditor:
             footprint = FootprintId.parse(item.footprint)
         except ValueError:
             return
-        library = self._kicads_own(FOOTPRINTS, footprint.library)
-        is_kicads = library is not None and self._kicad_has(FOOTPRINTS, library, footprint.name)
-        names = self._part_numbers(item)
+        names, is_kicads = self._part_numbers(item), self._is_kicads_footprint(footprint)
         found = pins_elsewhere(names, definition.pins, footprint, is_kicads=is_kicads)
         if found is not None:
             part, swapped = found
             key = item.symbol_id.name, part.name, len(part.pins) > FEWEST_PINS, swapped
             self.disputed.setdefault(key, []).append((item.reference, placement.sheet))
+
+    def _is_kicads_footprint(self, footprint: FootprintId) -> bool:
+        library = self._kicads_own(FOOTPRINTS, footprint.library)
+        return library is not None and self._kicad_has(FOOTPRINTS, library, footprint.name)
 
     def _part_numbers(self, item: PlacedSymbol) -> list[str]:
         """What names the part to buy. The symbol only counts if nothing else says another one."""
@@ -703,14 +698,24 @@ class _Auditor:
     def _copies(self, item: PlacedSymbol) -> list[Node] | None:
         """The part's footprints on the board, also if they don't say which library they are from.
 
-        Scripts often leave the library out.
+        Scripts often leave the library out, on the board or in the schematic. If the schematic
+        names no footprint, the one with the part's reference counts.
         """
         _library, linked, name = item.footprint.partition(":")
         if not linked:
-            return None
+            found = self.called.get(item.reference, [])
+            return found[0] if len(found) == 1 else None
         return self.placed.get((item.reference, item.footprint)) or self.placed.get(
             (item.reference, name)
         )
+
+    @cached_property
+    def called(self) -> dict[str, list[list[Node]]]:
+        """The board's footprints by their reference, apart for each link."""
+        found: dict[str, list[list[Node]]] = {}
+        for (reference, _name), copies in self.placed.items():
+            found.setdefault(reference, []).append(copies)
+        return found
 
     def _has_other_mark(self, copies: list[Node], text: str) -> bool:
         """Whether the silkscreen of a diode is another one on the board than in the library."""
@@ -722,8 +727,9 @@ class _Auditor:
     def _open_pins(self, placement: Part) -> set[str]:
         """The pins that lead nowhere in the design.
 
-        While nothing at all is attached to a part, somebody still has to wire it. Then only
-        those count that are marked as not connected.
+        A sheet shows what is attached to a pin. Only KiCad's netlist says whether that leads to
+        another part. While nothing at all is attached to a part, somebody still has to wire it.
+        Then only those count that are marked as not connected.
         """
         drawn, crossed, joined = set[str](), set[str](), set[str]()
         for sheet in {sheet for sheet, _name in placement.copies}:
@@ -733,6 +739,12 @@ class _Auditor:
             drawn |= ends.drawn
             crossed |= ends.crossed
             joined |= ends.joined
+        netlist, reference = self.netlist.result(), placement.item.reference
+        if joined and not isinstance(netlist, str) and reference in netlist.parts:
+            if reference not in netlist.doubled:
+                pins = netlist.parts[reference].pins
+                joined -= {pin.number for pin in pins if not pin.net}
+                return drawn - joined
         return (drawn if joined else crossed) - joined
 
     def _check_matches(self) -> None:
@@ -745,16 +757,17 @@ class _Auditor:
                 self.note("invalid-footprint", f"{parts}: {match.file.name}: {error}", match.file)
                 continue
             for level, code, message in problems:
-                path = match.file
+                path, row, name = match.file, "", ""
                 if code == "footprint-changed":
                     used = match.pair.footprint
                     match.update_disconnects = True
                     message += self._way_to_keep_pads(used.library, used.name)
+                    row, name = FOOTPRINTS.stock, used.name
                 if datasheet is not None and datasheet.shown in message:
                     path = datasheet.path
                 elif match.pair.placed is not None and code in _ABOUT_PLACED_PADS:
                     path = self.board
-                self.note(code, f"{parts}: {message}", path, level)
+                self.note(code, f"{parts}: {message}", path, level, row=row, name=name)
         for part, datasheet in self.datasheets.items():
             if datasheet is not None and part not in self.names:
                 reason = "no part here has this value, order number or symbol name"
@@ -815,15 +828,12 @@ def _identity(footprint: str) -> FootprintId:
     try:
         return FootprintId.parse(footprint)
     except ValueError:
-        return FootprintId("", footprint.partition(":")[2])
+        return FootprintId("", footprint.partition(":")[2] or footprint)
 
 
-def audit_project(root: Path, level: Level = DEFAULT_LEVEL) -> AuditReport:
-    """Find parts whose symbol, footprint, datasheet and connections don't fit together.
-
-    At the ``PORTABLE`` level, KiCad's own footprint libraries may stay outside.
-    """
+def audit_project(root: Path) -> AuditReport:
+    """Find parts whose symbol, footprint, datasheet and connections don't fit together."""
     sheet, notes = root_to_check(root)
-    report = _Auditor(sheet, level).run()
+    report = _Auditor(sheet).run()
     report.findings[:0] = notes
     return report

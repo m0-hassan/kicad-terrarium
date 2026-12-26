@@ -7,7 +7,6 @@ import pytest
 from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
-from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.config import Config
 from kicad_terrarium.core.models import Level
 from kicad_terrarium.core.stock import StockLibraries, stock_libraries, stock_row_name
@@ -66,7 +65,7 @@ def test_every_diagnostic_code_is_documented():
 
 def test_checks_report_the_same_facts_as_json(sample):
     before = _json("verify", sample, code=1)
-    assert before["ok"] is False and before["command"] == "verify" and before["format"] == 1
+    assert before["ok"] is False and before["command"] == "verify" and before["format"] == 2
     assert {item["code"] for item in before["problems"]} == {"external-path"}
     assert {item["path"] for item in before["problems"]} == {"sym-lib-table", "fp-lib-table"}
 
@@ -186,25 +185,6 @@ def test_the_portable_level_checks_the_part_and_not_just_the_library(
     monkeypatch.setattr("kicad_terrarium.core.verify.stock_libraries", lambda _kicad: stock)
     workspace.sheet(used)
     assert _portable(workspace)[1] == [expected]
-
-
-def test_audit_accepts_kicads_own_footprint_libraries_only_at_the_portable_level(
-    workspace, monkeypatch
-):
-    monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(workspace.machine))
-    shared = workspace.machine / "footprints/Resistor_SMD.pretty"
-    workspace.footprint(shared, "R_0603_1608Metric", '(pad "1" smd)')
-    workspace.table(("Resistor_SMD", shared, ""), kind="fp", where="machine")
-    workspace.root.write_text(
-        '(kicad_sch (version 20250114) (lib_symbols (symbol "Device:R"'
-        ' (symbol "R_1_1" (pin passive line (number "1")))))'
-        ' (symbol (lib_id "Device:R") (property "Reference" "R1")'
-        ' (property "Footprint" "Resistor_SMD:R_0603_1608Metric")))'
-    )
-    assert [i.code for i in audit_project(workspace.root, Level.SEALED).findings] == [
-        "external-footprint-library"
-    ]
-    assert audit_project(workspace.root, Level.PORTABLE).findings == []
 
 
 def test_a_project_library_hides_the_one_of_kicad(workspace):

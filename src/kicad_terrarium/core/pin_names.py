@@ -141,6 +141,21 @@ def _spellings(name: str) -> set[str]:
     return found
 
 
+def _named(pins: Mapping[str, str]) -> dict[str, set[str]]:
+    """The spellings of every pin of a part.
+
+    A bare sign is an input of an amplifier. It can also be a supply, unless another pin is called
+    like that supply.
+    """
+    names = {number: _spellings(name) for number, name in pins.items()}
+    for sign in "+-":
+        if not any(f"V{sign}" in spelled for spelled in names.values()):
+            for number, name in pins.items():
+                if _plain(name) == sign:
+                    names[number].add(f"V{sign}")
+    return names
+
+
 def _with_an_inverse(names: Names) -> set[str]:
     """Names a part has twice, once with an overbar, such as Q and its inverse."""
     words = {word for spelled in names.values() for word in spelled}
@@ -250,8 +265,7 @@ def compare_pins(symbol: Mapping[str, str], datasheet: Mapping[str, str]) -> Pin
     its ground, but nobody means it by the name of another pin. If the datasheet gives it a
     second name, as in VOUT/EP, it counts like any other pin of that name.
     """
-    drawn = {number: _spellings(name) for number, name in symbol.items()}
-    listed = {number: _spellings(name) for number, name in datasheet.items()}
+    drawn, listed = _named(symbol), _named(datasheet)
     paired = _with_an_inverse(drawn) | _with_an_inverse(listed)
     mine, theirs = _without_bars(drawn, paired), _without_bars(listed, paired)
     verdicts = {number: _verdict(number, mine, theirs) for number in symbol if number in theirs}

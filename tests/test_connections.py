@@ -92,15 +92,16 @@ def _usb(first, second, *, name="USB_C_Receptacle", vbus="VBUS", reference="J1")
 
 def test_a_usb_c_socket_needs_a_resistor_on_each_of_two_pins():
     pull = [_resistor("R1", "A", "GND", "5.1k"), _resistor("R2", "B", "GND", "5.1k")]
-    assert _codes(_usb("A", "B"), *pull) == []
-    [(level, code, message)] = _found(_usb("-", "-"))
+    charger = _part("U2", "1 IN VBUS", "2 GND GND")
+    assert _codes(_usb("A", "B"), charger, *pull) == []
+    [(level, code, message)] = _found(_usb("-", "-"), charger)
     assert (level, code) == ("warning", "usb-c-resistors")
     assert "CC1 and CC2 lead nowhere" in message
-    assert "CC2 leads nowhere" in _found(_usb("A", "B"), pull[0])[0][2]
-    assert "are on one net" in _found(_usb("A", "A"), pull[0])[0][2]
-    assert _codes(_usb("-", "-", name="USB_C_Plug")) == []
-    assert _codes(_usb("-", "-", vbus="-")) == []
-    assert _codes(_usb("-", "-", reference="U1")) == []
+    assert "CC2 leads nowhere" in _found(_usb("A", "B"), charger, pull[0])[0][2]
+    assert "are on one net" in _found(_usb("A", "A"), charger, pull[0])[0][2]
+    assert _codes(_usb("-", "-", name="USB_C_Plug"), charger) == []
+    assert _codes(_usb("-", "-", reference="U1"), charger) == []
+    assert _codes(_usb("-", "-", vbus="-"), charger) == _codes(_usb("-", "-")) == []
 
 
 def test_a_part_with_both_ends_on_one_net():

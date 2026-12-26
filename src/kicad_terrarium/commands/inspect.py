@@ -23,6 +23,7 @@ from kicad_terrarium.commands.findings import (
     ONCE_THERE,
     show_findings,
     show_questions,
+    show_updates,
     title_of,
 )
 from kicad_terrarium.commands.layout import INDENT, Layout
@@ -105,13 +106,12 @@ def circuit(
 def audit(
     root: Path | None = PROJECT_ARGUMENT,
     precise: bool = PRECISE_OPTION,
-    level: Level = LEVEL_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Check that symbols, footprints, datasheets and connections fit together."""
     project = resolve_root(root)
     with fail_on_error("audit project"):
-        result = audit_project(project, level)
+        result = audit_project(project)
     failed = any(finding.level == "error" for finding in result.findings)
     verdict = "fix" if failed else "check" if result.findings else "look up"
     page = Layout(console())
@@ -121,6 +121,7 @@ def audit(
         page.headline(project_name(project), "has nothing to fix", GOOD)
     cut = show_findings(page, result.findings, precise=precise)
     cut |= show_questions(page, result.questions, precise=precise)
+    cut |= show_updates(page, result.updates, precise=precise)
     page.gap()
     checked = f"{counted(result.symbols, 'part')} checked"
     if result.symbols:
@@ -128,9 +129,9 @@ def audit(
     page.text(f"{checked}.", "dim")
     if result.unconnected:
         page.text(f"Their connections weren't checked: {result.unconnected}.", "dim")
-    _show_steps(page, root, result.findings, "kt audit", level, cut)
+    _show_steps(page, root, result.findings, "kt audit", DEFAULT_LEVEL, cut)
     page.show()
-    emit(report.audit_data(project, result, level), ok=not failed)
+    emit(report.audit_data(project, result), ok=not failed)
     if failed:
         raise typer.Exit(code=1)
 

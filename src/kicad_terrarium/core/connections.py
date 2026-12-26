@@ -175,7 +175,8 @@ class _Connections:
         if not {"CC1", "CC2", "VBUS"} <= pins.keys() or _CHIP.match(part.reference):
             return
         is_plug = "plug" in f"{part.symbol} {part.footprint} {part.value}".casefold()
-        if is_plug or not pins["VBUS"].net:
+        power = pins["VBUS"].net
+        if is_plug or not power or not self._others(power, part):
             return
         first, second = pins["CC1"].net, pins["CC2"].net
         idle = [

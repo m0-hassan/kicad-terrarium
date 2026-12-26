@@ -74,6 +74,15 @@ def test_counting_from_another_number_is_no_mistake():
     assert compared(lambda name: turned.get(name, name)) is not None
 
 
+def test_the_lines_of_a_protection_chip_are_all_alike():
+    footprint = FootprintId("Package_TO_SOT_SMD", "SOT-23-6")
+    [part] = _known_parts().find("SRV05-4")
+    joined = {**part.pins, "1": "I/O1", "3": "I/O2", "4": "I/O2", "6": "I/O1"}
+    turned = {**joined, "2": part.pins["5"], "5": part.pins["2"]}
+    assert pins_elsewhere(["SRV05-4"], joined, footprint, is_kicads=True) is None
+    assert pins_elsewhere(["SRV05-4"], turned, footprint, is_kicads=True) is not None
+
+
 def _place(workspace, pins, value="LM358DR", name="Mine:OpAmp", reference="U1"):
     drawn = " ".join(
         f'(pin passive line (at 0 0 0) (length 1) (name "{pin}") (number "{number}"))'

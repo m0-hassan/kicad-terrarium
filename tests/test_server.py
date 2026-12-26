@@ -81,7 +81,7 @@ def test_no_tool_changes_anything(sample):
     for name, arguments in calls:
         data, failed = _call(name, **arguments)
         assert not failed, data
-        assert data["format"] == 1
+        assert data["format"] == 2
     assert _files(sample.parent) == before
 
 
@@ -89,7 +89,7 @@ def test_no_tool_changes_anything(sample):
     ("tool", "command", "ok"),
     [
         ("verify", ["verify"], False),
-        ("audit", ["audit"], False),
+        ("audit", ["audit"], True),
         ("preview_seal", ["seal", "--dry-run"], True),
     ],
 )
@@ -97,7 +97,7 @@ def test_a_tool_and_the_command_line_give_the_same_answer(sample, tool, command,
     data, failed = _call(tool, project=str(sample))
     printed = CliRunner().invoke(app, [*command, str(sample), "--json"])
     assert not failed and data == json.loads(printed.stdout)
-    assert data["ok"] is ok and data["level"] == "portable"
+    assert data["ok"] is ok and data.get("level", "portable") == "portable"
 
 
 def test_a_preview_names_the_changes(sample):
@@ -127,7 +127,7 @@ def test_a_source_without_a_library_is_not_an_empty_answer(workspace):
 
 def test_a_check_with_too_many_problems_names_some_of_every_kind(sample, monkeypatch):
     """A pad without a pin must not get lost behind a hundred parts without a footprint."""
-    complete, _failed = _call("audit", project=str(sample))
+    complete, _failed = _call("verify", project=str(sample))
     assert complete["problems"] and "truncated" not in complete
     codes = ["one", "one", "two", "one", "three", "two"]
     levels = ["warning", "warning", "warning", "warning", "error", "warning"]

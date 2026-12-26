@@ -18,7 +18,7 @@ from kicad_terrarium.core.companions import Companion
 from kicad_terrarium.core.extract import SymbolDefinition
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.library import LibrarySource
-from kicad_terrarium.core.models import Diagnostic, Level
+from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.scan import ScanReport
 from kicad_terrarium.core.sizing import Rules
 from kicad_terrarium.core.sources import SealedLibrary
@@ -27,7 +27,7 @@ from kicad_terrarium.core.verify import VerificationReport
 from kicad_terrarium.core.workflows import FitResult, SealResult, TransferResult
 from kicad_terrarium.core.worklist import Worklist
 
-FORMAT = 1
+FORMAT = 2
 Data = dict[str, Any]
 
 
@@ -75,15 +75,15 @@ def verify_data(root: Path, report: VerificationReport) -> Data:
     }
 
 
-def audit_data(root: Path, report: AuditReport, level: Level) -> Data:
+def audit_data(root: Path, report: AuditReport) -> Data:
     return {
         "project": str(root),
-        "level": level.value,
         "placed_parts": report.symbols,
         "datasheet_parts": report.datasheet_parts,
         "unchecked_connections": report.unconnected or None,
         "problems": diagnostics_data(report.findings, root.parent),
         "questions": diagnostics_data(report.questions, root.parent),
+        "updates": diagnostics_data(report.updates, root.parent),
     }
 
 

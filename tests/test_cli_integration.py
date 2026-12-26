@@ -205,10 +205,10 @@ def test_audit_rejects_path_like_footprint_ids_before_filesystem_lookup(tmp_path
     root = _project(tmp_path / "project", footprint="Parts:../../private")
     result = runner.invoke(app, ["audit", str(root), "--precise"])
     assert result.exit_code == 1
-    assert "malformed footprint ID" in result.stdout
+    assert "is no name that KiCad can look up" in result.stdout
 
 
-def test_audit_and_verify_reject_machine_local_footprint_sources(tmp_path):
+def test_verify_rejects_machine_local_footprint_sources(tmp_path):
     root = _project(tmp_path / "project", footprint="Parts:Widget")
     source = tmp_path / "personal/Parts.pretty"
     source.mkdir(parents=True)
@@ -220,11 +220,8 @@ def test_audit_and_verify_reject_machine_local_footprint_sources(tmp_path):
         f'(fp_lib_table (lib (name "Parts")(type "KiCad")(uri "{source}")))'
     )
 
-    audit = runner.invoke(app, ["audit", str(root), "--precise"])
     verify = runner.invoke(app, ["verify", str(root), "--precise"])
 
-    assert audit.exit_code == 1
-    assert "not contained in the project" in audit.stdout
     assert verify.exit_code == 1
     assert "doesn't start with ${KIPRJMOD}/" in verify.stdout
 

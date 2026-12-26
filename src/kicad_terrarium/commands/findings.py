@@ -19,6 +19,7 @@ _NOT_MISSING = {"misplaced-model", "unlisted-library", "unreadable-model", "unst
 _UNREADABLE = "files that can't be read"
 _ONLY_HERE = "paths that only work here"
 _BAD_NAMES = "names that KiCad can't use"
+_UPDATES = "right, but an update from the library would change it"
 TITLES = {
     "absolute-path": _ONLY_HERE,
     "backslash-path": "paths that only work on Windows",
@@ -38,7 +39,7 @@ TITLES = {
     "external-project-table": "library table outside the project",
     "external-simulation-model": "simulation models outside the project",
     "external-symbol-library": "libraries that are different for others",
-    "footprint-changed": "footprints that an update would change",
+    "footprint-changed": _UPDATES,
     "inheritance-cycle": "symbols that extend each other",
     "invalid-board": _UNREADABLE,
     "invalid-datasheet-file": "datasheet files that kt can't use",
@@ -78,7 +79,7 @@ TITLES = {
     "supply-mixed-up": "supply and ground mixed up",
     "swapped-lines": "swapped data lines",
     "swapped-pins": "swapped pins",
-    "symbol-changed": "symbols that an update would change",
+    "symbol-changed": _UPDATES,
     "table-cycle": "library tables that include each other",
     "unassigned-footprint": "parts without a footprint",
     "unchecked-footprints": "footprints that weren't compared",
@@ -152,6 +153,17 @@ def show_questions(page: Layout, questions: Iterable[Diagnostic], *, precise: bo
     if messages:
         page.title("what kt can't tell")
     return _show_messages(page, messages, precise=precise)
+
+
+def show_updates(page: Layout, updates: Sequence[Diagnostic], *, precise: bool = False) -> bool:
+    """Parts that are right, but that an update would change. True if something was left out."""
+    if not updates:
+        return False
+    page.title(_UPDATES)
+    if precise:
+        return _show_messages(page, [item.message for item in updates], precise=True)
+    _show_names(page, updates)
+    return True
 
 
 def show_findings(

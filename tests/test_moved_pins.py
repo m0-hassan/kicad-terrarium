@@ -79,9 +79,8 @@ def _copies(workspace, library="Device"):
     return symbol_blocks((workspace.project / f"library/terrarium/{library}.kicad_sym").read_text())
 
 
-def _found(workspace, level=Level.PORTABLE):
-    findings = audit_project(workspace.root, level).findings
-    return [item for item in findings if item.code == "symbol-changed"]
+def _found(workspace):
+    return [item for item in audit_project(workspace.root).updates if item.code == "symbol-changed"]
 
 
 def test_an_archive_keeps_the_pins_that_the_design_was_drawn_with(kicad):
@@ -90,22 +89,20 @@ def test_an_archive_keeps_the_pins_that_the_design_was_drawn_with(kicad):
     assert _copies(kicad) == {"R": OLD}
     assert "(hidden)" in (kicad.project / "sym-lib-table").read_text()
     assert verify_project(kicad.root, Level.SEALED).diagnostics == []
-    assert _found(kicad, Level.SEALED) == []
+    assert _found(kicad) == []
     before = kicad.snapshot()
     [again] = _seal(kicad).libraries
     assert again.different == () and kicad.snapshot() == before
 
 
-def test_the_default_leaves_the_part_to_kicad_and_audit_warns(kicad):
+def test_the_default_leaves_the_part_to_kicad_and_audit_mentions_it(kicad):
     assert plan_seal(kicad.root, Level.PORTABLE).left_out["symbols"] == ["Device"]
     [finding] = _found(kicad)
-    assert (finding.level, finding.path) == ("warning", kicad.root)
+    assert (finding.level, finding.path) == ("note", kicad.root)
     assert finding.message == (
         "R1: pins 1 and 2 of R are at another place in KiCad's library, so an update could "
         "disconnect them; kt seal --level sealed keeps the design's version"
     )
-    [finding] = _found(kicad, Level.SEALED)
-    assert finding.message.endswith("so an update could disconnect them")
     name_part_here(kicad.root, "R1", "R5")
     assert _found(kicad)[0].message.startswith("R5: pins 1 and 2 of R are at another place")
     assert CliRunner().invoke(app, ["audit", str(kicad.root)]).exit_code == 1
@@ -176,7 +173,7 @@ def test_a_design_with_both_versions_keeps_kicads(kicad):
     _draw(kicad, {"Device:R": OLD, "R_1": KICADS}, parts)
     [library] = _seal(kicad).libraries
     assert library.different == () and _copies(kicad) == {"R": KICADS}
-    [finding] = _found(kicad, Level.SEALED)
+    [finding] = _found(kicad)
     assert finding.message.startswith("R1: pins 1 and 2 of R are at another place in the library T")
 
 
@@ -191,7 +188,7 @@ def test_a_symbol_that_is_derived_from_an_older_one_keeps_its_own_pins(kicad):
     [library] = _seal(kicad).libraries
     assert library.different == ("Device:Base", "Device:R")
     assert _copies(kicad) == {"Base": OLD.replace('"R', '"Base'), "R": KICADS}
-    assert _found(kicad, Level.SEALED) == []
+    assert _found(kicad) == []
 
 
 def _in_units(**heights):
@@ -391,9 +388,9 @@ def _sockets(workspace, level=Level.SEALED):
     return libraries["footprints"], pad_names(read_footprint(next(folder.iterdir()).read_text()))
 
 
-def _outdated(workspace, level=Level.PORTABLE):
-    findings = audit_project(workspace.root, level).findings
-    return [item.message for item in findings if item.code == "footprint-changed"]
+def _outdated(workspace):
+    updates = audit_project(workspace.root).updates
+    return [item.message for item in updates if item.code == "footprint-changed"]
 
 
 def test_an_archive_keeps_the_pads_that_the_board_has(renamed):
@@ -401,10 +398,9 @@ def test_an_archive_keeps_the_pads_that_the_board_has(renamed):
     hint = "; kt seal keeps the design's version"
     assert message.startswith("J1: pin S1 of Socket has a pad on the board, but the library's")
     assert message.endswith(f"so updating the footprint would disconnect it{hint}")
-    assert _outdated(renamed, Level.SEALED) == [message.removesuffix(hint)]
     library, pads = _sockets(renamed)
     assert (library.different, library.recovered) == ((f"Connector_USB:{SOCKET}",), ())
-    assert pads == ["1", "S1"] and _outdated(renamed, Level.SEALED) == []
+    assert pads == ["1", "S1"] and _outdated(renamed) == []
     assert verify_project(renamed.root, Level.SEALED).diagnostics == []
     before = renamed.snapshot()
     library, _pads = _sockets(renamed)

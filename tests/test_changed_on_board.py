@@ -86,9 +86,9 @@ def display(workspace, monkeypatch):
     return workspace
 
 
-def _told(workspace, level=Level.PORTABLE):
-    findings = audit_project(workspace.root, level).findings
-    return [item.message for item in findings if item.code == "footprint-changed"]
+def _told(workspace):
+    updates = audit_project(workspace.root).updates
+    return [item.message for item in updates if item.code == "footprint-changed"]
 
 
 def _seal(workspace, level=Level.PORTABLE):
@@ -123,7 +123,7 @@ def test_seal_keeps_holes_that_were_moved_on_the_board(display, level, turned, s
     assert _places(read_pads(_copy(display))) == [(-1.27, 9.0, 1.0), (1.27, 9.0, 1.0)]
     assert f'"Terrarium__Display:{NAME}"' in display.board.read_text()
     assert f'"Terrarium__Display:{NAME}"' in display.root.read_text()
-    assert _told(display, level) == [] and verify_project(display.root, level).diagnostics == []
+    assert _told(display) == [] and verify_project(display.root, level).diagnostics == []
     before = display.snapshot()
     [library] = _seal(display, level)
     assert library.different == () and display.snapshot() == before

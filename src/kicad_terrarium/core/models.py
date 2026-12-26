@@ -49,7 +49,7 @@ class FootprintId:
         return cls(library, name)
 
     def __str__(self) -> str:
-        return f"{self.library}:{self.name}"
+        return f"{self.library}:{self.name}" if self.library else self.name
 
 
 def by_library(ids: Iterable[str]) -> dict[str, set[str]]:
@@ -96,7 +96,7 @@ class ResolvedLibrary:
     path: Path
 
 
-DiagnosticLevel = Literal["error", "warning", "question"]
+DiagnosticLevel = Literal["error", "warning", "question", "note"]
 
 
 class Level(str, Enum):

@@ -201,7 +201,7 @@ def prepare_audit(project: str) -> Data:
     return _answer("prepare_audit", work)
 
 
-def audit(project: str, level: LevelName = "portable") -> Data:
+def audit(project: str) -> Data:
     """Find symbols and footprints that don't match, and connections that can't be right.
 
     It also compares every part that has a datasheet file with what the file says; see
@@ -212,9 +212,9 @@ def audit(project: str, level: LevelName = "portable") -> Data:
 
     def work() -> tuple[bool, Data]:
         root = _root(project)
-        result = audit_project(root, Level(level))
+        result = audit_project(root)
         ok = not any(item.level == "error" for item in result.findings)
-        return ok, _shortened(report.audit_data(root, result, Level(level)))
+        return ok, _shortened(report.audit_data(root, result))
 
     return _answer("audit", work)
 

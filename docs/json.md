@@ -13,7 +13,7 @@ Every object starts with the same fields:
 | Field | Meaning |
 |---|---|
 | `kt` | the version of kt |
-| `format` | the version of this description, now 1; it goes up when a field is removed or changes its meaning |
+| `format` | the version of this description, now 2; it goes up when a field is removed or changes its meaning |
 | `command` | the command that ran |
 | `ok` | false when the exit code isn't 0 |
 | `error` | only when kt couldn't go on: the reason, in one sentence |
@@ -25,10 +25,12 @@ project are relative to it.
 
 - **`verify`**: `project`, `level`, `stock_release` (the KiCad release whose library list was
   used, or null), `counts`, `problems`.
-- **`audit`**: `project`, `level`, `placed_parts`, `datasheet_parts` (how many of them were
-  compared with a [datasheet file](datasheets.md)), `problems`, and `questions`: what kt can't decide
-  without the datasheet. They look like problems with the `level` `question`, and don't count as such.
-  `unchecked_connections` says why the connections weren't checked, or is null if they were.
+- **`audit`**: `project`, `placed_parts`, `datasheet_parts` (how many of them were compared with a
+  [datasheet file](datasheets.md)), `problems`, `questions`, `updates`, and `unchecked_connections`:
+  why the connections weren't checked, or null if they were. `questions` are what kt can't decide
+  without the datasheet. `updates` are parts that are right as they are, but that an update from the
+  library would change. Both lists have the same fields as `problems`, with the `level` `question` or
+  `note`, and don't count as problems.
 - **`circuit`**: `project`, `remarks` (sentences on why this may not be the whole circuit), `parts`,
   `board_differences` (a list of sentences, or null if no part is on a board yet), `rule_check` (what
   KiCad's ERC found, with `code`, `level`, `message` and `places`), and `texts` on the sheets. A part
@@ -87,14 +89,14 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `edited-kicad-part` | one of KiCad's own parts has other pins or pads here, because somebody changed it in KiCad's library on this computer |
 | `external-board` | the board file is a link that leaves the project |
 | `external-drawing-sheet` | the frame and title block come from a file outside the project |
-| `external-footprint-library` | a footprint library outside the project that others don't have, or that hides KiCad's own with the same name |
+| `external-footprint-library` | a footprint library of yours hides KiCad's own with the same name, so others get other footprints |
 | `external-library` | a used library that is neither in the project nor in its table |
 | `external-model` | a 3D model outside the project |
 | `external-path` | a path or link that leaves the project |
 | `external-project-table` | the library table is a link that leaves the project |
 | `external-simulation-model` | a part's SPICE model is a file outside the project, or its path has backslashes, which only Windows follows |
 | `external-symbol-library` | a symbol library of yours hides KiCad's own with the same name, so others get other symbols |
-| `footprint-changed` | the footprint has other pads or holes on the board than in its library, so updating it would disconnect a pin or move something |
+| `footprint-changed` | in `updates`: the footprint has other pads or holes on the board than in its library, so updating it would disconnect a pin or move something |
 | `inheritance-cycle` | symbols that extend each other in a circle |
 | `invalid-board` | a board that KiCad can't open; the message says what is wrong in it |
 | `invalid-datasheet-file` | a datasheet file that kt can't use |
@@ -108,7 +110,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `mirrored-footprint` | a question: a chip's pads are numbered clockwise, as if drawn from below |
 | `misplaced-model` | a 3D model whose path leads nowhere, although KiCad comes with it, or a file with its name is in the project |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |
-| `missing-footprint` | a used footprint isn't in its library |
+| `missing-footprint` | a used footprint isn't in its library; `audit` only says so if the part isn't on the board either |
 | `missing-library` | a registered library doesn't exist |
 | `missing-model` | a 3D model that is neither in the project nor on this computer, or has no content |
 | `missing-path` | a file or folder that doesn't exist |
@@ -134,12 +136,12 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground |
 | `swapped-lines` | two data lines that are swapped, such as SDA and SCL |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
-| `symbol-changed` | the library has moved, renamed or closed pins of a symbol since the part was placed, so updating the symbol can disconnect them |
+| `symbol-changed` | in `updates`: the library has moved, renamed or closed pins of a symbol since the part was placed, so updating it can disconnect them |
 | `table-cycle` | library tables that include each other |
-| `unassigned-footprint` | a part without a footprint |
+| `unassigned-footprint` | a part with pins that has no footprint, neither in the schematic nor on the board |
 | `unchecked-footprints` | parts that aren't on the board yet and use KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
 | `unchecked-models` | kt has no list of this KiCad version's own 3D models |
-| `unknown-footprint-library` | the footprint library isn't available on this computer |
+| `unknown-footprint-library` | the footprint library isn't available on this computer, and the part isn't on the board yet |
 | `unknown-format` | a file format that this version of kt doesn't know |
 | `unknown-stock-library` | kt has no list of this KiCad version's own libraries |
 | `unlisted-library` | a used library is in the project, but not in its library table |
