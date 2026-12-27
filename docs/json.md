@@ -140,7 +140,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `pins-elsewhere` | the symbol has pins that KiCad's own symbol for the same part to buy has elsewhere, so one of the two is wrong; a question for parts with three pins, which differ between makers |
 | `plug-order` | a plug for Qwiic or STEMMA QT cables whose pins aren't GND, 3.3V, SDA and SCL in this order; a question if only its shape or its name is the same |
 | `project-root` | the sheet is only part of the project in its folder |
-| `reversed-diode` | a diode or LED with its anode on the pad for the cathode; a question if KiCad didn't draw the footprint |
+| `reversed-diode` | a diode or LED with its anode on the pad for the cathode; a question if KiCad didn't draw the footprint, or if its wires fit the footprint all the same |
 | `reversed-part` | an LED, a diode or an electrolytic capacitor that is connected the wrong way round |
 | `skipped-library` | a library that `list` or a search left out |
 | `split-supply` | one voltage has two nets, such as `+3V3` and `+3.3V`, and nothing feeds one of them |

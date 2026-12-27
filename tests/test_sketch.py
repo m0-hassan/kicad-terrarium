@@ -165,6 +165,16 @@ def test_pins_between_two_parts_side_by_side_are_drawn_where_they_are():
     assert row.startswith("1 ") and row.endswith(" 4")
 
 
+def test_most_pins_of_a_shape_meet_the_middle_of_a_row():
+    body = "(polyline (pts (xy -2.54 7.62) (xy 2.54 0) (xy -2.54 -7.62)))"
+    heights = {1: 6.35, 2: 2.54, 3: 0, 4: -2.54}
+    pins = "".join(pin(-7.62, y, 0, "", number) for number, y in heights.items())
+    gate = sketch(symbol("Gate", units={"0_1": body, "1_1": pins}), name="Gate")
+    canvas = draw_sketch(gate, 40, 20)
+    rows = [stroke.points[0][1] % 1 for stroke in canvas.strokes if stroke.tone == PIN]
+    assert rows == pytest.approx([0, 0.5, 0.5, 0.5])
+
+
 def test_numbers_of_close_pins_step_aside_like_stairs():
     pins = "".join(pin(x, 10.16, 270, "", number) for x, number in ((0, 13), (2.54, 14)))
     found = sketch(symbol("Chip", units={"0_1": BOX, "1_1": pins}))

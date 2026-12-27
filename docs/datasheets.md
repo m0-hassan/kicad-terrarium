@@ -114,7 +114,8 @@ It also asks you about what it can't decide:
 - pads after the last pin of the symbol. They may lead nowhere in the chip, or it is another package;
 - a thermal pad that only the symbol has, or a second pin for a contact that has a pad already, as on
   many modules;
-- diodes with the anode on pin 1 on a footprint that KiCad didn't draw.
+- diodes with the anode on pin 1 on a footprint that KiCad didn't draw, or with wires that fit the
+  footprint all the same.
 
 ## What kt can't tell
 

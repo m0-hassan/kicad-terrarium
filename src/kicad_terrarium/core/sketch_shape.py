@@ -30,6 +30,7 @@ from kicad_terrarium.core.strokes import Canvas, Point, Stroke, limits, rounded
 WIDEST_SHAPE, TALLEST_SHAPE, LARGEST_SHAPE = 23, 9, 4
 _TOO_TALL = 1000
 _BETWEEN = 0.1
+_OFF_GRID = 0.1
 
 
 @dataclass(frozen=True)
@@ -102,12 +103,23 @@ def _stairs(sketch: Sketch, scale: _Scale, side: Side) -> dict[SketchPin, int]:
     return steps
 
 
+def _grid(places: list[float], pitch: float) -> float:
+    """One of these places, from which most of the others are a whole number of steps away."""
+
+    def met(place: float) -> int:
+        steps = [(other - place) / pitch for other in places]
+        return sum(abs(step - round(step)) < _OFF_GRID for step in steps)
+
+    return max(places, key=met, default=0.0)
+
+
 def _plan_shape(sketch: Sketch, bounds: tuple[float, float, float, float], size: float) -> _Shape:
-    """Place a shape that is enlarged this many times. The first pins decide where its grid is."""
+    """Place a shape that is enlarged this many times. Most of its pins meet a row or a column."""
     left, right, bottom, top = bounds
     beside = [*sketch.pins_at("left"), *sketch.pins_at("right")]
     upright = [*sketch.pins_at("above"), *sketch.pins_at("below")]
-    x0, y0 = upright[0].x if upright else 0.0, beside[0].y if beside else 0.0
+    x0 = _grid([pin.x for pin in upright], COLUMN)
+    y0 = _grid([pin.y for pin in beside], ROW)
     flat = _Scale(size, x0, y0)
     corner, opposite = flat.cell((left, top)), flat.cell((right, bottom))
     above, below = _stairs(sketch, flat, "above"), _stairs(sketch, flat, "below")

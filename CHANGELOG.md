@@ -43,7 +43,8 @@ What it no longer says:
   pad without a pin or the other way round, pads after the last pin, contacts that somebody may have
   left out on purpose, several pins of a chip for one contact, pads that run clockwise, diodes on
   footprints that KiCad didn't draw, a chip that may stand for a module, data lines that may only have
-  the wrong labels, and a transistor whose symbol is for another package, but whose wires fit.
+  the wrong labels, and a diode or transistor whose symbol is for another package, but whose wires
+  fit.
 - `audit` compares sizes with the pads on your board, not with those in the library, and names the
   one that it means. It also knows a footprint on the board that doesn't say which library it is from,
   and an edited unit of a chip that has its own copy of the symbol.
@@ -99,6 +100,7 @@ The other commands:
 - The files called `._board.kicad_pro`, which macOS leaves on some disks, no longer count as projects.
 - The next step that a command suggests names your project if you are in another folder.
 - If several projects have the same name, `kt browse` puts their folder before it, in the search too.
+  The closest names are now at the top there, so `led` finds LED before DIAC_Filled.
 - A slow connection no longer closes `kt browse`, which took a late answer of the terminal for the key
   Esc.
 - If a shell said that the terminal has 0 columns, as zsh can in a script, every command printed

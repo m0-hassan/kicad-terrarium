@@ -90,17 +90,25 @@ class Browser:
         self.stack.append(Screen("search", found, query=query))
 
 
+def _distance(name: str, words: list[str]) -> int:
+    """0 if the name is one of the words, then 1 if it begins with one, 2 if it has one, else 3."""
+    if name in words:
+        return 0
+    if name.startswith(tuple(words)):
+        return 1
+    return 2 if any(word in name for word in words) else 3
+
+
 def search_items(items: list[Item], query: str) -> list[Item]:
     """Every matching part with its place as the note, such as ``analog/amplifiers``.
 
     A part is one row, whatever can be done with it. All words have to occur in its
-    name or its place, and parts with a match in the name come first.
+    name or its place, and the closest names come first.
     """
     words = query.casefold().split()
     if not words:
         return []
-    named: list[Item] = []
-    placed: list[Item] = []
+    found: list[Item] = []
 
     def visit(rows: list[Item], trail: tuple[str, ...]) -> None:
         for item in rows:
@@ -108,10 +116,8 @@ def search_items(items: list[Item], query: str) -> list[Item]:
                 visit(item.children, (*trail, item.label))
                 continue
             place = "/".join([*trail[1:], *([item.note] if item.note else [])])
-            name = item.label.casefold()
-            if all(word in name or word in place.casefold() for word in words):
-                match = Item(item.label, item.children, item.action, place, item.part)
-                (named if any(word in name for word in words) else placed).append(match)
+            if all(word in item.label.casefold() or word in place.casefold() for word in words):
+                found.append(Item(item.label, item.children, item.action, place, item.part))
 
     visit(items, ())
-    return named + placed
+    return sorted(found, key=lambda item: _distance(item.label.casefold(), words))

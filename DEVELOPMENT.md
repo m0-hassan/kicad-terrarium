@@ -520,14 +520,16 @@ fact in the files that gives it away, and don't leave out the one board.
   Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or
   that somebody connected on the board, doesn't count.
 - Which pin of a diode is the cathode, its drawing says (`core.diodes`): the triangle points at it.
-  Some symbols contradict that with the names of their pins, but hide these names. Whoever wires the
-  part sees the drawing, so it counts. If everybody can see both, the symbol says nothing.
+  A side of the triangle can consist of several lines. Some symbols contradict the drawing with the
+  names of their pins, but hide these names. Whoever wires the part sees the drawing, so it counts.
+  If everybody can see both, the symbol says nothing.
 - `reversed-diode` is an error for KiCad's own footprints and their copies, because pad 1 is always
   the cathode there. A copy has the same description. A diode that works both ways, such as
-  SMBJ5.0CA, has no wrong way round. On any other footprint only the mark on the
-  silkscreen says where the cathode is, so there it is a question. That also goes for a footprint of
-  KiCad's whose mark is no longer on the same side on the board. KiCad has drawn many of them anew
-  over the years, so `is_marked_alike` compares on which side most of the silkscreen is.
+  SMBJ5.0CA, has no wrong way round. Its own name says so, and not the name of its library. On any
+  other footprint only the mark on the silkscreen says where the cathode is, so there it is a
+  question. That also goes for a footprint of KiCad's whose mark is no longer on the same side on the
+  board. KiCad has drawn many of them anew over the years, so `is_marked_alike` compares on which
+  side most of the silkscreen is.
 - `mirrored-footprint` is a question, because a few real packages count clockwise. It is typical of a
   script or a small AI model that forgets that KiCad's y axis points down. Some of KiCad's own count
   clockwise without saying so, so kt looks first at KiCad's footprint of the same name. A footprint
@@ -569,7 +571,8 @@ looks at KiCad's own footprints, and a datasheet file has the last word.
 
 Two mistakes can cancel each other out. If the pad for the emitter is on ground, although the symbol
 has another pin there, somebody wired the package and not the drawing. The board works, so this is a
-question (`is_wired_to_fit`).
+question (`is_wired_to_fit`). So is a diode whose anode is on the pad for the cathode, but whose wires
+suit the footprint (`suits_other_way`).
 
 ### What the parts lead to
 
@@ -586,7 +589,7 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
 | `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same, or only the name, it is a question |
 | `lost-ground` | fewer than three capacitors, and those of which one goes to ground or to the case |
-| `usb-c-resistors` | plugs, sockets without VBUS, and chips that have the resistors inside |
+| `usb-c-resistors` | plugs, sockets without VBUS or with their ground on a supply, as on a tester for cables, and chips that have the resistors inside |
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed, also through a filter resistor |
 
 One mistake is said once. Parts with the same one share a message, which names all of them. If three
@@ -742,6 +745,7 @@ data, so that tests can read it, and the curses loop only paints it and passes k
   the pins of a drawing are coloured, and quiet words are grey on a light background.
 - Only Enter copies. The right arrow opens folders, and Enter in a search goes to the list first, so
   nobody copies a part that they haven't seen selected.
+- A search shows the closest name first, so `led` finds LED before DIAC_Filled.
 - The list and the drawing always cover the fern, and a window below 64 columns or 16 rows shows
   only the list. The fern stands still after 90 seconds without a key, and then kt uses no processor
   time.
@@ -756,7 +760,7 @@ and `tests/test_pen.py` hold them:
 
 | What | Rule |
 |---|---|
-| Grid | one row for 2.54 mm and one column for 1.27 mm, like the grid of KiCad's symbols |
+| Grid | one row for 2.54 mm and one column for 1.27 mm, like the grid of KiCad's symbols; most pins of a part meet the middle of a row |
 | Pin | 4 characters beside the body, 2 rows above or below it; `○` where it is inverted |
 | Number | outside, one blank from the pin, quiet |
 | Name | inside, one blank from the outline, in the text colour |

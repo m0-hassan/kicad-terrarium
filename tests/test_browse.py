@@ -95,6 +95,13 @@ def test_a_search_puts_names_before_places_and_wants_every_word():
     assert search_items(tree, "  ") == []
 
 
+def test_a_search_puts_the_closest_name_first():
+    names = ["DIAC_Filled", "LED", "LED_45deg", "RGB_LED"]
+    tree = [Item("Vault", children=[Item(name, action=pluck) for name in names])]
+    found = [item.label for item in search_items(tree, "led")]
+    assert found == ["LED", "LED_45deg", "DIAC_Filled", "RGB_LED"]
+
+
 def test_every_row_of_a_search_names_its_exact_source(workspace, tmp_path):
     for name in ("library/a/Parts", "library/b/Parts", "other/Parts"):
         workspace.library(workspace.project / f"{name}.kicad_sym", "R")
