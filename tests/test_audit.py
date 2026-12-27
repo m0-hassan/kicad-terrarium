@@ -3,7 +3,9 @@ from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.discover import doubled_references
 from kicad_terrarium.core.netlist import Netlist, NetPart, Pin
+from kicad_terrarium.core.project import read_sheet_tree, read_sheets
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.worklist import datasheet_worklist
 
@@ -302,7 +304,7 @@ def test_parts_that_may_be_beside_the_board_share_a_question(laid_out):
 def judged(workspace, monkeypatch):
     """What kt says about one part, with its symbol, its footprint and the nets of its pins."""
 
-    def judge(reference, symbol, footprint, nets, *, asks_for="", drawing=""):
+    def judge(reference, symbol, footprint, nets, *, asks_for="", drawing="", description=""):
         pads = " ".join(f'(pad "{number}" smd)' for number, _name in enumerate(symbol, 1))
         placed = f'(footprint "{footprint}" (property "Reference" "{reference}") {pads})'
         workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
@@ -315,7 +317,7 @@ def judged(workspace, monkeypatch):
             f'''(kicad_sch (version 20250114) (lib_symbols (symbol "Lib:X"
             (property "Footprint" "{asks_for}") (symbol "X_1_1" {pins} {drawing})))
             (symbol (lib_id "Lib:X") (property "Reference" "{reference}")
-              (property "Footprint" "{footprint}")))'''
+              (property "Footprint" "{footprint}") (property "Description" "{description}")))'''
         )
         found = tuple(
             Pin(str(number), called, "passive", net)
@@ -335,6 +337,15 @@ def test_only_the_names_of_a_transistor_can_be_wrong(judged):
     package = "Package_TO_SOT_SMD:SOT-23"
     assert judged("Q1", "BCE", package, ["IN", "GND", "OUT"]) == [("question", "wrong-pin-order")]
     assert judged("Q1", "BCE", package, ["IN", "OUT", "GND"]) == [("error", "wrong-pin-order")]
+
+
+@pytest.mark.parametrize("reversed_supply", ["VBUS", "VIN"])
+def test_a_p_channel_transistor_can_have_its_drain_at_the_supply(judged, reversed_supply):
+    """That is how it protects against a reversed battery, so its wires say nothing."""
+    package, nets = "Package_TO_SOT_SMD:SOT-23", ["GND", reversed_supply, "OUT"]
+    for name in ("Q_PMOS_GDS", "AO3401A, a P-Channel MOSFET"):
+        found = judged("Q1", "GDS", package, nets, description=name)
+        assert found == [("error", "wrong-pin-order")]
 
 
 def test_a_chip_on_a_row_of_pins_stands_for_a_module(judged):
@@ -379,6 +390,35 @@ def test_parts_with_the_same_mistake_share_a_message(workspace):
     _on_board(workspace, ("R2", "Parts:Pad"))
     [finding] = audit_project(workspace.root).findings
     assert finding.message == "R1 and R2: pin 9 of R has no pad on Parts:Pad"
+
+
+@pytest.mark.parametrize(
+    ("pin", "pad", "written", "library", "level"),
+    [
+        ("4", "3", "", "123", "note"),
+        ("4", "3", '(pinfunction "GND") (pintype "power_in")', "123", "error"),
+        ("4", "3", '(pintype "passive")', "123", "error"),
+        ("4", "3", '(pinfunction "GND") (pintype "power_in")', "1234", "note"),
+        ("3", "MP", "", "12", "error"),
+        ("SH", "MP", "", "12", "note"),
+    ],
+)
+def test_only_a_net_given_on_the_board_excuses_a_pin_without_a_pad(
+    workspace, monkeypatch, pin, pad, written, library, level
+):
+    """KiCad writes the pin beside a net from the schematic. Then the symbol has changed since."""
+    body = " ".join(f'(pad "{number}" smd)' for number in library)
+    _part(workspace, cache={"Parts:R": ["1", "2", pin]}, body=body)
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Parts:Pad" (property "Reference" "R1")'
+        ' (pad "1" smd (net "A") (pintype "passive")) (pad "2" smd (net "B") (pintype "passive"))'
+        f' (pad "{pad}" smd (net "/GND") {written})))'
+    )
+    netlist = _circuit({"/A": "R1.1 J1.1", "/B": "R1.2 J1.2", "/GND": f"R1.{pin} J1.3"})
+    monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
+    report = audit_project(workspace.root)
+    found = [*report.findings, *report.questions, *report.updates]
+    assert [item.level for item in found if item.code == "pin-pad-mismatch"] == [level]
 
 
 def test_a_lost_library_only_matters_for_a_part_with_pins(workspace):
@@ -485,6 +525,28 @@ def test_what_kicad_6_kept_in_the_root_sheet_counts(workspace):
     assert found("/s1/a1", *fields) == [("pin-pad-mismatch", "R7: ")]
     assert found("/s1/a2", *fields) == [] and _waiting(workspace) == ["R?"]
     assert found("/s1/a1", *fields[:2]) == [] and _waiting(workspace) == ["R7"]
+
+
+def test_every_use_of_a_sheet_from_kicad_6_has_parts_of_its_own(workspace):
+    _part(workspace, cache={"Parts:R": "123"})
+    text = workspace.root.read_text().replace("20250114", "20211123")
+    text = text.replace('(lib_id "Parts:R")', '(lib_id "Parts:R") (uuid "a1") (unit 1)')
+    (workspace.project / "child.kicad_sch").write_text(text)
+    names = '(property "Sheet name" "S") (property "Sheet file" "child.kicad_sch")'
+    children = " ".join(f"(sheet (uuid {name}) {names})" for name in ("s1", "s2"))
+    kept = " ".join(
+        f'(path "/{sheet}/a1" (reference "{reference}") (unit 1) (value "") (footprint ""))'
+        for sheet, reference in (("s1", "R1"), ("s2", "R2"))
+    )
+    workspace.root.write_text(
+        f'(kicad_sch (version 20211123) (uuid "r") (lib_symbols) {children}'
+        f" (symbol_instances {kept}))"
+    )
+    _on_board(workspace, ("X1", "Parts:Pad"))
+    [found] = audit_project(workspace.root).findings
+    assert found.message == "R1 and R2: pin 3 of R has no pad on Parts:Pad"
+    tree = read_sheet_tree(workspace.root)
+    assert doubled_references(read_sheets(tree), tree.places) == {}
 
 
 def _child(name, *settings):

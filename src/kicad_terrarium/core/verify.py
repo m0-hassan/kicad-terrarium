@@ -65,6 +65,7 @@ from kicad_terrarium.core.project import (
     read_sheet_tree,
     root_to_check,
     text_variables,
+    with_every_use,
 )
 from kicad_terrarium.core.sexpr import Node
 from kicad_terrarium.core.stock import stock_libraries, stock_name
@@ -145,7 +146,7 @@ class _Verifier:
         self.report.diagnostics += tree.problems
         self.places = tree.places
         sheets = [sheet for sheet in tree.sheets if self._is_readable_format(sheet)]
-        texts = {sheet: read_utf8(sheet) for sheet in sheets}
+        texts = with_every_use(tree, {sheet: read_utf8(sheet) for sheet in sheets})
         self.models = ModelChecker(self.files, find_setup(self.root), self.kicad)
         symbols = self._valid_ids(placed_ids(sheets), SymbolId.parse, "invalid-symbol-id", {})
         self._check_symbols(symbols)

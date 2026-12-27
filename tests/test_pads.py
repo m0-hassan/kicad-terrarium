@@ -5,6 +5,7 @@ import pytest
 from kicad_terrarium.core.footprints import placed_parts, read_board
 from kicad_terrarium.core.pads import (
     Pad,
+    connected_pads,
     is_flat_and_clockwise,
     pad_nets,
     read_pads,
@@ -91,6 +92,15 @@ def test_a_pad_is_connected_once_any_copy_of_the_part_has_a_net_on_it():
     [placed] = placed_parts(read_board(copies)).values()
     assert pad_nets(copies, placed, set("12345")) == {"1": {"GND"}, "4": {"+3V3"}}
     assert pad_nets(copies, placed, {"2", "4"}) == {"4": {"+3V3"}}
+
+
+def test_kicad_writes_the_pin_beside_a_net_from_the_schematic():
+    board = """(kicad_pcb (version 20241229) (footprint "Parts:Plug" (property "Reference" "J1")
+        (pad "1" smd (net "GND") (pinfunction "GND") (pintype "power_in"))
+        (pad "2" smd (net "+3V3") (pintype "passive")) (pad "3" smd (net "A"))))"""
+    [placed] = placed_parts(read_board(board)).values()
+    found = connected_pads(board, placed, set("123"))
+    assert found == [("1", "GND", False), ("2", "+3V3", False), ("3", "A", True)]
 
 
 def test_numbering_direction_needs_one_ring_of_numbered_pads():

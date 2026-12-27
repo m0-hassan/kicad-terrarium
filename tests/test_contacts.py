@@ -139,15 +139,24 @@ def test_a_chip_on_a_footprint_of_your_own_may_not_need_every_pad(say, workspace
     assert [level for level, _code, _message in matcher_sees.check(pair, ["U1"])] == ["error"]
 
 
-def test_a_symbol_that_the_sheet_lost_is_one_warning_for_all_its_parts(workspace):
+def test_symbols_that_the_sheets_lost_are_one_warning_for_all_their_parts(workspace):
     workspace.footprint(workspace.project / "library/Parts.pretty", "Pad", '(pad "1" smd)')
     workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
     workspace.sheet("Lib:A", "Lib:A", "Lib:B", footprint="Parts:Pad")
-    drawn = workspace.root.read_text()
-    workspace.root.write_text(drawn.replace('\t\t(symbol "Lib:A")\n', ""))
-    [warning] = audit_project(workspace.root).findings
-    assert (warning.level, warning.code) == ("warning", "missing-cache-symbol")
-    assert warning.message == (
-        "U1 and U2 weren't checked, because their sheet has no copy of the symbol Lib:A. KiCad "
-        "can't draw or connect them"
-    )
+    for lost, message in (
+        (
+            "A",
+            "U1 and U2 weren't checked, because their sheets have no copy of the symbol Lib:A. "
+            "KiCad can't draw or connect them",
+        ),
+        (
+            "B",
+            "U1, U2 and U3 weren't checked, because their sheets have no copy of their symbols. "
+            "KiCad can't draw or connect them",
+        ),
+    ):
+        drawn = workspace.root.read_text()
+        workspace.root.write_text(drawn.replace(f'\t\t(symbol "Lib:{lost}")\n', ""))
+        [warning] = audit_project(workspace.root).findings
+        assert (warning.level, warning.code) == ("warning", "missing-cache-symbol")
+        assert warning.message == message

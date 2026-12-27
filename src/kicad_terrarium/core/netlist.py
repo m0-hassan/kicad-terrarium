@@ -30,6 +30,7 @@ from kicad_terrarium.core.project import (
     SheetTree,
     project_file_of,
     project_settings,
+    with_every_use,
 )
 from kicad_terrarium.core.sexpr import quote
 
@@ -245,7 +246,7 @@ def read_netlist(
             _refuse_newer(program, sheets)
             raise ValueError(f"KiCad can't make a netlist of {root.name}: {_reason(said[0])}")
         found = checked.read_text(encoding="utf-8") if checked.is_file() else ""
-        doubled = doubled_references(sheets, tree.places)
+        doubled = doubled_references(with_every_use(tree, sheets), tree.places)
         return parse_netlist(netlist.read_text(encoding="utf-8"), found, doubled)
 
 

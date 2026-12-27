@@ -51,7 +51,7 @@ def test_a_part_is_missing_if_no_wire_can_lead_to_it(netlist, for_wires, expecte
     assert is_missing("R3", netlist, {"R1", "R2"}, for_wires) is expected
 
 
-def test_a_plug_that_only_the_board_has_takes_wires():
+def test_a_plug_or_a_pad_that_only_the_board_has_takes_wires():
     def part(reference, *nets):
         pads = " ".join(
             f'(pad "{number}" smd rect (net {number} "{net}"))'
@@ -64,3 +64,5 @@ def test_a_plug_that_only_the_board_has_takes_wires():
     placed = placed_parts(read_board(text))
     assert nets_for_wires(text, placed, ["J1"]) == {"B"}
     assert nets_for_wires(text, placed, []) == {"A", "B"}
+    text = f"(kicad_pcb (version 20241229) {part('REF**', '/D')})"
+    assert nets_for_wires(text, placed_parts(read_board(text)), []) == {"D"}

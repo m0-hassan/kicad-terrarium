@@ -109,6 +109,36 @@ def test_the_lower_end_of_a_supply_belongs_on_ground():
     assert _codes(_part("U1", "1 OUT A", "4 V- +5V", "5 IN B", "8 V+ GND")) == ["supply-mixed-up"]
 
 
+@pytest.mark.parametrize("ground", ["3 EP GND", "3 GND_1 GND", "3 COM 0V", "3 GND A"])
+def test_a_supply_pin_on_ground_is_wrong_whatever_the_ground_pin_is_called(ground):
+    chip = _part("U1", "1 VDD +3V3", "2 VDDA GND", ground)
+    assert [message for _level, _code, message in _found(chip)] == ["U1: pin 2 (VDDA) is on GND"]
+
+
+def test_the_only_pin_on_ground_is_the_lower_end_whatever_it_is_called():
+    """One maker's op-amps have VDD at the lower end and VCC at the upper one."""
+    assert _codes(_part("U1", "2 VDD GND", "3 IN A", "4 OUT A", "5 VCC +3V3")) == []
+    assert _codes(_part("U1", "2 VDD GND", "3 IN A", "4 OUT A", "5 VCC A")) == ["supply-mixed-up"]
+
+
+@pytest.mark.parametrize(
+    ("pins", "is_wrong"),
+    [
+        (["1 GND GND", "2 DQ A", "3 VDD GND"], False),
+        (["1 GND +3V3", "2 DQ A", "3 VDD GND"], True),
+        (["1 OUT A", "4 V- -12V", "5 IN B", "8 V+ GND"], False),
+        (["1 VCC GND", "2 Q A", "8 VEE Net-(FB1-Pad2)"], False),
+        (["1 VCC GND", "2 Q A", "8 VEE GND"], True),
+        (["2 CAP+ A", "3 GND +5V", "4 CAP- B", "5 OUT GND", "8 V+ +10V"], False),
+        (["2 CAP+ A", "3 GND +5V", "4 CAP- B", "5 OUT C", "8 V+ +10V"], True),
+        (["2 CAP+ A", "3 GND +5V", "4 CAP- B", "5 OUT GND", "8 V+ GND"], True),
+    ],
+)
+def test_some_chips_take_their_supply_in_another_way(pins, is_wrong):
+    """From the only wire for data, from below ground, or turned round to double a voltage."""
+    assert _codes(_part("U1", *pins)) == ["supply-mixed-up"] * is_wrong
+
+
 def test_ground_and_a_supply_that_are_one_net_are_one_mistake():
     """Every part that needs ground would have a message of its own otherwise."""
     chips = [

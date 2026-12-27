@@ -15,6 +15,7 @@ from kicad_terrarium.core.netlist import Netlist
 from kicad_terrarium.core.pads import pad_nets
 from kicad_terrarium.core.sexpr import Node
 
+_ADDED_ON_THE_BOARD = "REF**"
 _TAKES_A_WIRE = re.compile(
     r"(J|P|X|CN|CONN?|USB|TP|H|MH|W|E|K|SW|S|M|MOT|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??", re.IGNORECASE
 )
@@ -31,7 +32,8 @@ def nets_for_wires(
     """The nets of plugs and wire pads that are only on the board, which ``text`` is the file of."""
     found: set[str] = set()
     for (reference, _name), copies in placed.items():
-        if reference not in known and _TAKES_A_WIRE.fullmatch(reference):
+        is_loose = reference == _ADDED_ON_THE_BOARD or _TAKES_A_WIRE.fullmatch(reference)
+        if is_loose and reference not in known:
             names = {name for copy in copies for name in pad_names(copy)}
             found.update(*pad_nets(text, copies, names).values())
     return {short_name(net) for net in found}

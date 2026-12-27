@@ -459,10 +459,11 @@ the same.
 use has references of its own. They are in `instances`, beside the path to the sheet. The field
 `Reference` only has what KiCad showed last. `discover.placed_in` gives each part once for every use
 of its sheet, because each of them is a part of its own on the board. Two uses can even share one
-part: the first has one half of a dual op-amp, and the second has the other. KiCad 6 kept the reference, the value and the footprint
-of every part in the root sheet, and the fields in the sheets can be empty or old. `read_sheets` puts
-them back into the text, so nothing after it has to know. With that, kt reads the same footprints as
-KiCad's netlist for all 62,000 parts of 630 public projects.
+part: the first has one half of a dual op-amp, and the second has the other. KiCad 6 kept all of that
+in the root sheet, with the value and the footprint of every part, and the fields in the sheets can
+be empty or old. `with_every_use` puts them back into the text as KiCad 7 writes them, so nothing
+after it has to know. With that, kt reads the same footprints as KiCad's netlist for all 62,000 parts
+of 630 public projects.
 
 ### Without a datasheet
 
@@ -493,7 +494,11 @@ fact in the files that gives it away, and don't leave out the one board.
 - A footprint with a single pad is a question, because the other contact can be a part of its own, as
   on a key that is a spring on a pad.
 - Somebody may have given the net of a pin to a pad with another number, on the board only. That
-  works until the next update from the schematic takes it away, so it is a note.
+  works until the next update from the schematic takes it away, so it is a note. KiCad writes the
+  name and the kind of the pin beside a net that comes from the schematic. If they are there, the
+  symbol has changed since, and the pin is an error like any other. It stays a note if the library's
+  footprint has the number, because then only the board's copy is old. A tab that holds a plug is
+  often on ground, so it is no pad for a contact.
 - A connector may have the same contact twice, as a USB-C socket has for GND. If one pin of a name
   has a pad, the others of that name need none, unless all pins have the same name. For every other
   part it is a question: a module often has one contact for several pins of its chip, but a chip may
@@ -578,7 +583,9 @@ looks at KiCad's own footprints, and a datasheet file has the last word.
 Two mistakes can cancel each other out. If the pad for the emitter is on ground, although the symbol
 has another pin there, somebody wired the package and not the drawing. The board works, so this is a
 question (`is_wired_to_fit`). So is a diode whose anode is on the pad for the cathode, but whose wires
-suit the footprint (`suits_other_way`).
+suit the footprint (`suits_other_way`). The wires of a P-channel transistor say nothing: its source
+is at the supply in a switch, and its drain where it protects against a reversed battery. In two
+samples of public projects, 63 of them were at a supply, and 31 of these had their drain there.
 
 ### What the parts lead to
 
@@ -589,7 +596,7 @@ Without KiCad, `audit` says that nobody looked at the connections.
 
 | Rule | What it leaves out |
 |---|---|
-| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply. It is a question if nothing in the design has the name of a supply, if a plug only has one of the two on the wrong pin, or if a chip stands on a row of pins although its symbol asks for a chip's package. Then it stands for a module, which can have its pins in another order |
+| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply. It is a question if nothing in the design has the name of a supply, if a plug only has one of the two on the wrong pin, or if a chip stands on a row of pins although its symbol asks for a chip's package. Then it stands for a module, which can have its pins in another order. Some datasheets want it that way: an op-amp or an ECL chip below ground, a sensor that lives off its data line DQ, and a charge pump that doubles a voltage. If a supply pin is the only one of a chip that is on ground, it is the lower end of its supply, whatever its name says |
 | `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others. It is also a question if no pin at the other end has a fixed name for the line, because a processor can have it on any port, and then the label may be what is wrong |
 | `reversed-part` | diodes that work both ways, and two back to back that limit a signal. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints. The drawing says which end is the cathode |
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |

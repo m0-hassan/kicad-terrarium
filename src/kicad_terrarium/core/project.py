@@ -558,16 +558,23 @@ def read_sheet_tree(
     return tree
 
 
-def read_sheets(tree: SheetTree) -> dict[Path, str]:
-    """The text of every sheet, with what KiCad 6 kept in the root sheet about its parts."""
-    texts = {sheet: read_utf8(sheet) for sheet in tree.sheets}
-    kept = kept_by_kicad_6(next(iter(texts.values()), "(kicad_sch)"))
+def with_every_use(tree: SheetTree, sheets: Mapping[Path, str]) -> dict[Path, str]:
+    """The sheets with what KiCad 6 kept in the root sheet about the parts on all of them.
+
+    This is only to read, because KiCad 6 couldn't.
+    """
+    kept = kept_by_kicad_6(next(iter(sheets.values()), "(kicad_sch)"))
     if not kept:
-        return texts
+        return dict(sheets)
     return {
         sheet: with_kept_fields(text, tree.places.get(sheet, ()), kept)
-        for sheet, text in texts.items()
+        for sheet, text in sheets.items()
     }
+
+
+def read_sheets(tree: SheetTree) -> dict[Path, str]:
+    """The text of every sheet, with every use of it. See ``with_every_use``."""
+    return with_every_use(tree, {sheet: read_utf8(sheet) for sheet in tree.sheets})
 
 
 def project_schematics(

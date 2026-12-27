@@ -6,6 +6,7 @@ import math
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from statistics import median_low
+from typing import NamedTuple
 
 from kicad_terrarium.core.footprints import copper_layers, lead_pads, read_footprint
 from kicad_terrarium.core.sexpr import Node, SExprError, Word, parse
@@ -247,8 +248,20 @@ def is_through_hole(footprint: Node) -> bool:
     return kinds == {"thru_hole"}
 
 
-def nets_of_pads(text: str, copies: list[Node], names: Collection[str]) -> list[tuple[str, str]]:
-    """The name and the net of every such pad that leads somewhere on the board.
+class ConnectedPad(NamedTuple):
+    """A pad on the board and its net.
+
+    When the net comes from the schematic, KiCad writes down what the pin there is called and which
+    kind it is. Without both, somebody gave the pad its net on the board: ``by_hand``.
+    """
+
+    name: str
+    net: str
+    by_hand: bool
+
+
+def connected_pads(text: str, copies: list[Node], names: Collection[str]) -> list[ConnectedPad]:
+    """Every pad with one of these names that leads somewhere on the board.
 
     ``text`` is the file of the board. KiCad also gives a pad a net of its own while nothing is
     connected to its pin.
@@ -257,18 +270,20 @@ def nets_of_pads(text: str, copies: list[Node], names: Collection[str]) -> list[
     for pad in (pad for footprint in copies for pad in footprint.all("pad")):
         name = pad.text() or ""
         if name in names:
-            net = parse(text[pad.start : pad.end], "pad", everything=True).first("net")
+            whole = parse(text[pad.start : pad.end], "pad", everything=True)
+            net = whole.first("net")
             called = net.words[-1].text if net is not None and net.words else ""
             if called and not called.startswith(_NOTHING_CONNECTED):
-                found.append((name, called))
+                by_hand = not (whole.value_of("pintype") or whole.value_of("pinfunction"))
+                found.append(ConnectedPad(name, called, by_hand))
     return found
 
 
 def pad_nets(text: str, copies: list[Node], names: Collection[str]) -> dict[str, set[str]]:
     """The nets of some pads that lead somewhere on the board, by the names of the pads."""
     found: dict[str, set[str]] = {}
-    for name, net in nets_of_pads(text, copies, names):
-        found.setdefault(name, set()).add(net)
+    for pad in connected_pads(text, copies, names):
+        found.setdefault(pad.name, set()).add(pad.net)
     return found
 
 

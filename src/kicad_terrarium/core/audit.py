@@ -17,6 +17,7 @@ from functools import cached_property
 from pathlib import Path
 
 from kicad_terrarium.core.connections import check_connections, suits_other_way
+from kicad_terrarium.core.contacts import is_shell
 from kicad_terrarium.core.datasheets import Datasheet, PartNames, read_datasheets
 from kicad_terrarium.core.definitions import (
     Definition,
@@ -79,8 +80,9 @@ from kicad_terrarium.core.net_names import is_ground_net, is_supply_net, short_n
 from kicad_terrarium.core.netlist import Netlist, read_netlist
 from kicad_terrarium.core.overlay import Drift
 from kicad_terrarium.core.pads import (
+    connected_pads,
+    is_mounting_pad,
     is_through_hole,
-    nets_of_pads,
     pad_nets,
 )
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
@@ -273,7 +275,8 @@ class _Auditor:
         Those that somebody connected there without a pin are fine, so they are left out.
         """
         pads = shared_pads(copies)
-        return pads.difference(pad_nets(self.board_text, copies, pads.difference(pins)))
+        others = connected_pads(self.board_text, copies, pads.difference(pins))
+        return pads.difference(pad.name for pad in others if pad.by_hand)
 
     def _datasheet(self, item: PlacedSymbol) -> Datasheet | None:
         """The file for this part. See ``PartNames`` for its name.
@@ -629,7 +632,8 @@ class _Auditor:
             needed = pins_of_known_part(self._part_numbers(item), footprint)
         pads = placed if placed is not None else frozenset(known[0]) if known else frozenset()
         of_symbol = both_ways, needed, self._is_wired_to_fit(item, pins, footprint)
-        about = self._about_lost(item.reference, pins, lacking - unconnected, pads, copies or [])
+        lost, in_library = lacking - unconnected, pad_names(library[0]) if library else ()
+        about = self._about_lost(item.reference, pins, lost, pads, in_library, copies or [])
         diode = anode_first, backwards, redrawn
         facts = unconnected, placed, made, *diode, shipped, *of_symbol, *about
         pair = Pair(name, pins, footprint, text, datasheet, *facts)
@@ -644,14 +648,17 @@ class _Auditor:
     def _about_lost(
         self,
         reference: str,
-        pins: Collection[str],
+        pins: Mapping[str, str],
         lost: Collection[str],
         pads: Collection[str],
+        in_library: Collection[str],
         copies: list[Node],
     ) -> tuple[frozenset[str], tuple[tuple[str, str], ...], bool]:
         """What ``Pair`` says about pins without a pad: ``reached``, ``by_hand`` and ``idle``.
 
-        Only KiCad's netlist can tell, and it doesn't keep parts with the same reference apart.
+        Only KiCad's netlist can tell, and it doesn't keep parts with the same reference apart. If
+        the pin's pad is ``in_library``, the board just has an older footprint. Then the net can
+        also come from the schematic, from before the symbol changed.
         """
         nets = self._nets(reference, pins) if lost else None
         if nets is None:
@@ -659,13 +666,17 @@ class _Auditor:
         there = {nets.get(pin) for pin in pins if pin in pads}
         reached = frozenset(pin for pin in lost if pin in nets and nets[pin] in there)
         spare = {pad.text() or "" for copy in copies for pad in copy.all("pad")}.difference(pins)
-        free: dict[str, list[str]] = {}
-        for pad, net in nets_of_pads(self.board_text, copies, spare):
-            free.setdefault(short_name(net), []).append(pad)
+        free = connected_pads(self.board_text, copies, spare)
         by_hand = []
-        for pin in sorted(lost, key=number_order):
-            if pin not in pads and (same := free.get(nets.get(pin, ""))):
-                by_hand.append((pin, same.pop()))
+        for pin in sorted(set(lost).difference(pads), key=number_order):
+            for pad in free:
+                is_meant = (pad.by_hand or pin in in_library) and short_name(pad.net) == nets.get(
+                    pin
+                )
+                if is_meant and (is_shell(pin, pins[pin]) or not is_mounting_pad(pad.name)):
+                    by_hand.append((pin, pad.name))
+                    free.remove(pad)
+                    break
         return reached, tuple(by_hand), not nets
 
     def _nets(self, reference: str, pins: Iterable[str]) -> dict[str, str] | None:
@@ -693,8 +704,8 @@ class _Auditor:
         nets = self._nets(item.reference, pins) or {}
         low = {pin for pin, net in nets.items() if is_ground_net(net)}
         high = {pin for pin, net in nets.items() if is_supply_net(net)}
-        kind, package = f"{item.symbol_id.name} {item.value}", self.matcher.original(footprint).name
-        return is_wired_to_fit(kind, pins, package, low, high)
+        kind = f"{item.symbol_id.name} {item.value} {item.fields.get('description', '')}"
+        return is_wired_to_fit(kind, pins, self.matcher.original(footprint).name, low, high)
 
     def _look_at_symbol(self, placement: Part) -> None:
         """Remember what the connections of a part can't tell. See ``check_connections``."""
@@ -939,17 +950,20 @@ class _Auditor:
 
     def _report_undrawn(self) -> None:
         """Parts that couldn't be checked, because their sheet lacks its copy of the symbol."""
-        for symbol, sheets in self.undrawn.items():
-            names = sorted(sheets, key=number_order)
-            one = len(names) == 1
-            self.note(
-                "missing-cache-symbol",
-                f"{shortened(names)} {'was' if one else 'were'}n't checked, because "
-                f"{'its' if one else 'their'} sheet has no copy of the symbol {symbol}. KiCad "
-                f"can't draw or connect {'it' if one else 'them'}",
-                sheets[names[0]],
-                "warning",
-            )
+        sheets = {name: sheet for parts in self.undrawn.values() for name, sheet in parts.items()}
+        names = sorted(sheets, key=number_order)
+        if not names:
+            return
+        one, [symbol, *others] = len(names) == 1, self.undrawn
+        self.note(
+            "missing-cache-symbol",
+            f"{shortened(names)} {'was' if one else 'were'}n't checked, because "
+            f"{'its' if one else 'their'} {'sheet has' if one else 'sheets have'} no copy of "
+            f"{'their symbols' if others else f'the symbol {symbol}'}. KiCad can't draw or connect "
+            f"{'it' if one else 'them'}",
+            sheets[names[0]],
+            "warning",
+        )
 
     def _report_unresolved(self) -> None:
         """Parts that couldn't be compared, because their footprints are nowhere to be found."""

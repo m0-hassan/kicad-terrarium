@@ -126,6 +126,28 @@ def _grounds(part: NetPart) -> list[Pin]:
     return grounds or [pin for pin in part.pins if _LOWEST_PIN.fullmatch(_only_name(pin))]
 
 
+def _works_from_ground(part: NetPart) -> bool:
+    """Whether a pin for the supply can belong on ground.
+
+    That goes for an op-amp or an ECL chip between ground and a negative supply, and for a sensor
+    that lives off its only wire for data, DQ. If nothing else of a chip is on ground, the pin is
+    its lower end, whatever it is called.
+    """
+    nets = {_only_name(pin).upper(): pin.net for pin in part.pins}
+    lower = (net for name, net in nets.items() if net and _NEGATIVE_PIN.fullmatch(name))
+    if "DQ" in nets or any(not (is_ground_net(net) or is_supply_net(net)) for net in lower):
+        return True
+    others = [pin for pin in part.pins if not _SUPPLY_PIN.fullmatch(_only_name(pin))]
+    has_ground = any(_is_low(_only_name(pin)) or is_ground_net(pin.net) for pin in others)
+    return not has_ground and any(is_supply_net(pin.net) for pin in part.pins if pin not in others)
+
+
+def _doubles_a_voltage(part: NetPart) -> bool:
+    """Whether a charge pump is turned round. Then its ground pin takes the supply."""
+    nets = {_only_name(pin).upper(): pin.net for pin in part.pins}
+    return {"CAP+", "CAP-"} <= nets.keys() and is_ground_net(nets.get("OUT", ""))
+
+
 def _names_of(parts: list[NetPart]) -> str:
     """Q1 (BC847), or Q1 and Q2 (BC847) if both have the same value."""
     [value, *others] = {part.value.strip("~ ") for part in parts}
@@ -224,18 +246,19 @@ class _Connections:
 
     def _supply(self, part: NetPart) -> Iterator[Problem]:
         """A pin for ground on a supply, or the other way round."""
-        grounds = [pin for pin in part.pins if _is_low(_only_name(pin))]
-        supplies = [pin for pin in part.pins if _SUPPLY_PIN.fullmatch(_only_name(pin))]
         high = [
             pin for pin in _grounds(part) if pin.net not in self.joined and is_supply_net(pin.net)
         ]
+        supplies = [pin for pin in part.pins if _SUPPLY_PIN.fullmatch(_only_name(pin))]
         low = [pin for pin in supplies if is_ground_net(pin.net)]
-        if not high and not grounds and any(is_supply_net(pin.net) for pin in supplies):
-            return
+        is_exchanged = bool(high and low)
+        if not is_exchanged:
+            high = [] if _doubles_a_voltage(part) else high
+            low = [] if _works_from_ground(part) else low
         if not high and not low:
             return
         what = self._pins_on(sorted([*high, *low], key=part.pins.index))
-        ask = self._other_reason(part, is_exchanged=bool(high and low))
+        ask = self._other_reason(part, is_exchanged=is_exchanged)
         if ask:
             yield "question", "supply-mixed-up", f"{what}{ask}"
         else:

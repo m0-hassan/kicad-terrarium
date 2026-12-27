@@ -31,7 +31,12 @@ from kicad_terrarium.core.pads import read_pads
 from kicad_terrarium.core.parity import board_differences
 from kicad_terrarium.core.pin_names import compare_pins
 from kicad_terrarium.core.placement import PlacedFootprint, board_facts
-from kicad_terrarium.core.project import project_file_of, read_sheet_tree, root_to_check
+from kicad_terrarium.core.project import (
+    project_file_of,
+    read_sheet_tree,
+    root_to_check,
+    with_every_use,
+)
 from kicad_terrarium.core.recover import SymbolCopies
 from kicad_terrarium.core.stock import KICAD_VERSIONS, stock_libraries, symbol_fingerprints
 
@@ -475,7 +480,8 @@ def describe_circuit(root: Path, wanted: Collection[str] = ()) -> CircuitReport:
     board = read_utf8(file) if file.is_file() else ""
     differences = board_differences(netlist, board) if board else None
     try:
-        notes: Mapping[str, str] | str = _not_kicads(root, netlist, sheets, board)
+        used = with_every_use(tree, sheets)
+        notes: Mapping[str, str] | str = _not_kicads(root, netlist, used, board)
     except ValueError as error:
         notes = str(error)
     known = {} if isinstance(notes, str) else notes

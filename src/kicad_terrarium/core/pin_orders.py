@@ -33,6 +33,7 @@ ORDERS: dict[str, dict[str, tuple[str, ...]]] = {
 _KIND = re.compile(
     r"(?<![A-Z])(NPN|PNP|[NP]MOS)(_Darlington|_BRT|_Depletion)?(?![A-Z])", re.IGNORECASE
 )
+_P_CHANNEL = re.compile(r"(?<![A-Z])P[ -]?(CH|MOS)", re.IGNORECASE)
 _PACKAGE = re.compile(r"(SOT|TO)-(\d+)(?!-[4-9]|\d)")
 _CRYSTAL = re.compile(r"Crystal_SMD_.*-4Pin", re.IGNORECASE)
 
@@ -91,14 +92,17 @@ def is_wired_to_fit(
     """Whether a transistor with the wrong order has wires for the right one.
 
     Then only the names in the drawing are wrong. The emitter or source is nearly always the end
-    at ground, or at the supply if ``kind`` says that it is a PNP or a P-channel one. ``low`` and
-    ``high`` are the pins that are there.
+    at ground, or for a PNP the end at the supply. ``low`` and ``high`` are the pins that are there,
+    and ``kind`` is what the part is called. A P-channel transistor can have either end at a
+    supply: the source as a switch, and the drain where it protects against a reversed battery.
     """
     legs, found, named = _legs(pins), _PACKAGE.match(package), _KIND.search(kind)
-    ends = high if named is not None and named[1].upper().startswith("P") else low
-    return found is not None and any(
+    if found is None or _P_CHANNEL.search(kind):
+        return False
+    ends = high if named is not None and named[1].upper() == "PNP" else low
+    return any(
         str(order.index(end) + 1) in ends and str(legs.index(end) + 1) not in ends
         for family, end in _ENDS.items()
         if LEGS[family] == set(legs)
-        for order in ORDERS[family].get(found[0], ())
+        for order in ORDERS[family].get(found[0], ())[:1]
     )

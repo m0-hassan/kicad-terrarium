@@ -12,6 +12,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import replace
+from itertools import starmap
 from pathlib import Path
 from types import MappingProxyType
 
@@ -24,6 +25,7 @@ from kicad_terrarium.core.sexpr import (
     apply_replacements,
     outline,
     parse,
+    quote,
 )
 
 Places = Mapping[Path, Collection[str]]
@@ -347,41 +349,52 @@ def placed_symbols(text: str, places: Collection[str] = ()) -> list[PlacedSymbol
 
 
 def kept_by_kicad_6(text: str) -> dict[str, dict[str, str]]:
-    """The reference, value and footprint of every part of a project, by the path to it.
+    """The reference, unit, value and footprint of every part of a project, by the path to it.
 
     KiCad 6 kept them in the root sheet. They count more than the fields of the parts.
     """
     return {
         path.text() or "": {
-            head: path.value_of(head) or "" for head in ("reference", "value", "footprint")
+            head: path.value_of(head) or "" for head in ("reference", "unit", "value", "footprint")
         }
         for instances in read_schematic(text).all("symbol_instances")
         for path in instances.all("path")
     }
 
 
+def _as_instance(place: str, part: Mapping[str, str]) -> str:
+    """One use of a part, as KiCad 7 and newer write it beside the part."""
+    reference, unit = quote(part["reference"]), quote(part["unit"])
+    return f"(path {quote(place)} (reference {reference}) (unit {unit}))"
+
+
 def with_kept_fields(
     text: str, places: Collection[str], kept: Mapping[str, Mapping[str, str]]
 ) -> str:
-    """A sheet of KiCad 6 with the fields that its parts have in the root sheet.
+    """A sheet of KiCad 6 with what its parts have in the root sheet, written as KiCad 7 does it.
 
-    Of the ``places`` where the project has this sheet, the one that KiCad showed last counts.
+    Each of the ``places`` where the project has this sheet has a reference of its own. The value
+    and the footprint are those of the one that KiCad showed last.
     """
     replacements: list[Replacement] = []
     for placement in parse(text, "kicad_sch", everything=True).all("symbol"):
         fields = dict(map(_field, placement.all("property")))
-        paths = (
-            "/".join(["", *place.split("/")[2:], placement.value_of("uuid") or ""])
+        paths = {
+            place: "/".join(["", *place.split("/")[2:], placement.value_of("uuid") or ""])
             for place in places
-        )
-        known = [kept[path] for path in paths if path in kept]
+        }
+        known = {place: kept[path] for place, path in paths.items() if path in kept}
         if not known or placement.first("instances") is not None or "reference" not in fields:
             continue
         shown = fields["reference"].text
-        here = next((entry for entry in known if entry["reference"] == shown), known[0])
+        entries = [*known.values()]
+        here = next((entry for entry in entries if entry["reference"] == shown), entries[0])
         for name, value in here.items():
             if value and name in fields and fields[name].text != value:
                 replacements.append(fields[name].replaced_by(value))
+        uses = " ".join(starmap(_as_instance, known.items()))
+        end = placement.end - 1
+        replacements.append((end, end, f' (instances (project "" {uses}))'))
     return apply_replacements(text, replacements)
 
 

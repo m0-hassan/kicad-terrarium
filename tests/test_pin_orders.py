@@ -74,7 +74,11 @@ def test_which_symbol_of_kicads_fits_the_package(symbol, package, fitting):
         ("NMOS", "SGD", "SOT-23", "2", "", True),
         ("NMOS", "SGD", "SOT-23", "3", "", False),
         ("NMOS", "SGD", "SOT-23", "1", "", False),
+        ("NMOS", "GDS", "SOT-23", "1", "", False),
         ("PMOS", "DGS", "TO-252-2", "", "3", False),
+        ("PMOS", "GDS", "SOT-23", "", "2", False),
+        ("PMOS", "GDS", "SOT-23", "2", "", False),
+        ("AO3401A, P-Channel MOSFET", "GDS", "SOT-23", "2", "", False),
         ("NPN", "BCE", "TO-92", "2", "", False),
         ("NPN", "AKK", "SOT-23", "2", "", False),
     ],
@@ -82,7 +86,10 @@ def test_which_symbol_of_kicads_fits_the_package(symbol, package, fitting):
 def test_the_wires_can_fit_the_package_although_the_names_do_not(
     kind, names, package, low, high, fits
 ):
-    """An emitter or a source is nearly always on ground, or on a supply for a PNP or P-channel."""
+    """An emitter is nearly always on ground, or on a supply for a PNP, and so is a source.
+
+    A P-channel transistor can have its source or its drain there.
+    """
     assert is_wired_to_fit(kind, _pins(names), package, low, high) is fits
 
 
