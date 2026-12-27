@@ -629,11 +629,11 @@ class _Auditor:
         )
         shipped = self._asks_for(item, definition.footprint)
         both_ways = works_both_ways(item.value) or works_both_ways(name)
-        needed = None
+        kicads = None
         if self._is_kicads_footprint(footprint):
-            needed = pins_of_known_part(self._part_numbers(item), footprint)
+            kicads = pins_of_known_part(self._part_numbers(item), footprint)
         pads = placed if placed is not None else frozenset(known[0]) if known else frozenset()
-        of_symbol = both_ways, needed, self._is_wired_to_fit(item, pins, footprint)
+        of_symbol = both_ways, kicads, self._is_wired_to_fit(item, pins, footprint)
         lost, in_library = lacking - unconnected, pad_names(library[0]) if library else None
         about = self._about_lost(item.reference, pins, lost, pads, in_library, copies or [])
         diode = anode_first, backwards, redrawn

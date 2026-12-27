@@ -13,7 +13,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import cached_property, lru_cache
-from typing import Any
+from typing import Any, NamedTuple
 
 from kicad_terrarium.core.models import FootprintId
 from kicad_terrarium.core.pin_names import (
@@ -74,6 +74,13 @@ class KnownPart:
             _TWO_ROWS_OF_LEADS.match(footprint.name) is not None
             and any(map(_TWO_ROWS_OF_LEADS.match, self.packages))
         )
+
+
+class KicadsPins(NamedTuple):
+    """The pins of KiCad's symbol that lead somewhere, and the last number that it has."""
+
+    connected: frozenset[str]
+    last: int
 
 
 def _covers(package: str, footprint: FootprintId) -> bool:
@@ -275,13 +282,13 @@ def pins_elsewhere(
     return None
 
 
-def pins_of_known_part(names: Iterable[str], footprint: FootprintId) -> frozenset[str] | None:
-    """The pins of a part in this package that lead somewhere, going by KiCad's own symbol.
-
-    None if KiCad has no symbol for it.
-    """
+def pins_of_known_part(names: Iterable[str], footprint: FootprintId) -> KicadsPins | None:
+    """The pins of a part in this package, going by KiCad's own symbol, or None without one."""
     for name in names:
         if known := [part for part in _known_parts().find(name) if part.is_meant_for(footprint)]:
             pins = [(number, pin) for part in known for number, pin in part.pins.items()]
-            return frozenset(number for number, pin in pins if not is_unconnected(pin))
+            return KicadsPins(
+                frozenset(number for number, pin in pins if not is_unconnected(pin)),
+                max((int(number) for number, _pin in pins if number.isdecimal()), default=0),
+            )
     return None

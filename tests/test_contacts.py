@@ -5,6 +5,7 @@ import pytest
 from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.contacts import is_left_out, is_shell, pads_left_over
 from kicad_terrarium.core.kicad import find_setup
+from kicad_terrarium.core.known_parts import KicadsPins
 from kicad_terrarium.core.matching import Matcher, Pair
 from kicad_terrarium.core.models import FootprintId
 
@@ -81,6 +82,28 @@ def test_a_pin_that_only_misses_the_metal_of_its_plug_is_fine(say):
     assert level == "error" and message.endswith("on Parts:F, where pad S1 is left over")
     [(level, message)] = say("1 2 SH", "1 2 SH", placed="1 2")
     assert level == "error" and "so the board may be out of date" in message
+
+
+@pytest.mark.parametrize(
+    ("last", "package", "said"),
+    [
+        (3, "Package_TO_SOT_SMD:SOT-23-5", "pads 4 and 5 of SOT-23-5"),
+        (5, "Package_TO_SOT_SMD:SOT-23-5", ""),
+        (8, "Package_DIP:DIP-14_W7.62mm", "pads 9-14 of DIP-14_W7.62mm"),
+        (12, "Package_DIP:DIP-14_W7.62mm", ""),
+        (7, "Package_DIP:DIP-8_W7.62mm", "pad 8 of DIP-8_W7.62mm"),
+    ],
+)
+def test_a_package_can_have_too_many_leads_for_kicads_own_part(say, last, package, said):
+    """Its filters for footprints are wide. Large ones may have leads that the symbol leaves out."""
+    count = next(
+        int(word) for word in package.replace("_", "-").split("-")[::-1] if word.isdecimal()
+    )
+    pins, pads = (" ".join(str(number + 1) for number in range(end)) for end in (last, count))
+    kicads = KicadsPins(frozenset(pins.split()), last)
+    found = say(pins, pads, reference="U1", footprint=package, kicads=kicads)
+    assert [level for level, _message in found] == ["question"] * bool(said)
+    assert not said or f"has no pin for {said}" in found[0][1]
 
 
 def test_a_ground_tab_that_other_pins_reach_can_be_missing(say):

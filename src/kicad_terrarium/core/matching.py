@@ -19,6 +19,7 @@ from kicad_terrarium.core.fingerprints import LostPins
 from kicad_terrarium.core.footprints import pad_names, read_footprint
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup
+from kicad_terrarium.core.known_parts import KicadsPins
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.models import DiagnosticLevel, FootprintId
 from kicad_terrarium.core.overlay import PadDifferences, compare_pads
@@ -50,6 +51,7 @@ _HAS_A_LETTER = re.compile(r"[^\W\d_]")
 _GROUND_LUG = "G"
 _MOST_SPELLED_OUT = 4
 _MOST_LEFT_OVER = 8
+_MOST_LEFT_OUT, _FEW_LEADS = 2, 8
 
 
 @dataclass(frozen=True)
@@ -67,8 +69,8 @@ class Pair:
     that its connections make more sense the other way round, and ``redrawn`` that the part has
     another silkscreen on the board, where a diode has its mark. ``shipped``
     says that KiCad's own symbol asks for this footprint. ``both_ways`` says that a diode has no
-    right way round, going by the name of the part. ``needed`` are the pins that KiCad's symbol for
-    this part and package has, or None if it has no such symbol. ``wired_to_fit`` says that a
+    right way round, going by the name of the part. ``kicads`` are the pins of KiCad's symbol for
+    this part and package, or None if it has no such symbol. ``wired_to_fit`` says that a
     transistor has its legs in another order than its package, but is wired as if it hadn't.
 
     The last three are about pins without a pad. ``reached`` are those whose net another pin leads
@@ -89,7 +91,7 @@ class Pair:
     redrawn: bool = False
     shipped: bool = False
     both_ways: bool = False
-    needed: frozenset[str] | None = None
+    kicads: KicadsPins | None = None
     wired_to_fit: bool = False
     reached: frozenset[str] = frozenset()
     by_hand: tuple[tuple[str, str], ...] = ()
@@ -136,6 +138,16 @@ def listed(items: Sequence[str]) -> str:
 def shortened(names: Sequence[str]) -> str:
     """The first three names and how many more there are."""
     return f"{', '.join(names[:3])} and {len(names) - 3} more" if len(names) > 3 else listed(names)
+
+
+def _beyond(last: int, leads: Collection[str]) -> list[str]:
+    """The leads of a package that is too large for a part whose last pin is this one.
+
+    KiCad's symbols for a few chips leave out one or two leads at the end that lead nowhere, but
+    not in small packages.
+    """
+    more = [lead for lead in leads if int(lead) > last]
+    return more if len(more) > _MOST_LEFT_OUT or len(leads) <= _FEW_LEADS else []
 
 
 def _next(name: str) -> str | None:
@@ -497,9 +509,10 @@ class Matcher:
 
         A pad between the others that has no pin is nearly always one that leads nowhere in the
         chip, and the symbol leaves it out. So is one for which KiCad's symbol of the same part has
-        no pin either. A pad for cooling is only worth a look if KiCad's symbol has a pin for it, or
-        if nothing else is a ground. Whoever draws a footprint knows which pads the part has. What
-        the datasheet file says about a pad comes from ``_pins``.
+        no pin either, unless the package has more leads than the part. A pad for cooling is only
+        worth a look if KiCad's symbol has a pin for it, or if nothing else is a ground. Whoever
+        draws a footprint knows which pads the part has. What the datasheet file says about a pad
+        comes from ``_pins``.
         """
         if not self.knows(self.original(pair.footprint)):
             return
@@ -510,6 +523,7 @@ class Matcher:
         cooling = {tab(drawn)} - {middle}
         if any(map(is_ground, pair.pins.values())):
             cooling.add(middle)
+        leads = {pad for pad in pads if pad.isdecimal()} - {middle, tab(drawn)}
         unused = [
             pad
             for pad in pads
@@ -517,7 +531,11 @@ class Matcher:
             and (pad == middle or (pad.isdecimal() and int(pad) > last))
             and not is_mounting_pad(pad)
             and pad not in known
-            and (pad not in cooling if pair.needed is None else pad in pair.needed)
+            and (
+                pad not in cooling
+                if pair.kicads is None
+                else pad in pair.kicads.connected or pad in _beyond(pair.kicads.last, leads)
+            )
         ]
         if not pair.pins or not unused:
             return
