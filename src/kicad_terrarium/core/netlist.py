@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import xml.etree.ElementTree as ElementTree
 from collections import Counter, defaultdict
@@ -18,6 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory, mkdtemp
+from threading import Lock
 from types import MappingProxyType
 
 from kicad_terrarium.core.discover import document_id, doubled_references, sheet_files
@@ -42,6 +44,9 @@ _NOT_ABOUT_THE_CIRCUIT = re.compile(
 )
 _PIN_IN_A_FINDING = re.compile(r"Symbol (\S+) Pin (\S+) \[.*\]")
 _NOT_ALLOWED_IN_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+_beginning = Lock()
+_at_work: list[subprocess.Popen[str]] = []
+_in_use: list[str] = []
 
 
 @dataclass(frozen=True)
@@ -134,6 +139,30 @@ def _highest(start: Path, written: str) -> Path:
 
 
 @contextmanager
+def _temporary_folder() -> Iterator[str]:
+    with _beginning:
+        place = TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True)
+        _in_use.append(place.name)
+    try:
+        with place as folder:
+            yield folder
+    finally:
+        _in_use.remove(place.name)
+
+
+def leave_nothing() -> None:
+    """Stop every ``kicad-cli`` that is at work and delete its files, for a kt that ends at once.
+
+    Another thread that waits for one of them would go on now, but it can't begin anything new.
+    """
+    _beginning.acquire(timeout=1)
+    for run in [*_at_work]:
+        run.kill()
+    for folder in [*_in_use]:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@contextmanager
 def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator[Path]:
     """The root sheet in a temporary copy of the project that has only what KiCad needs.
 
@@ -146,7 +175,7 @@ def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator
     for sheet, text in sheets.items():
         folders += [_highest(sheet.parent, name) for name in sheet_files(text) if ".." in name]
     above = Path(os.path.commonpath(folders))
-    with TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True) as folder:
+    with _temporary_folder() as folder:
 
         def place(file: Path) -> Path:
             copy = folder / file.relative_to(above)
@@ -187,19 +216,21 @@ def _run_all(program: Path, runs: Sequence[Sequence[str]]) -> list[str]:
         own = mkdtemp(dir=folder)
         return {**os.environ, "TMPDIR": own, "KICAD_CONFIG_HOME": str(copy_settings(Path(own)))}
 
-    with TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True) as folder:
-        started = [
-            subprocess.Popen(
-                [str(program), *run],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                encoding="utf-8",
-                errors="replace",
-                env=surroundings(),
-            )
-            for run in runs
-        ]
+    with _temporary_folder() as folder:
+        with _beginning:
+            started = [
+                subprocess.Popen(
+                    [str(program), *run],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=surroundings(),
+                )
+                for run in runs
+            ]
+            _at_work.extend(started)
         try:
             return [run.communicate(timeout=_LONGEST_WAIT)[0].strip() for run in started]
         except subprocess.TimeoutExpired:
@@ -207,6 +238,7 @@ def _run_all(program: Path, runs: Sequence[Sequence[str]]) -> list[str]:
         finally:
             for run in started:
                 run.kill()
+                _at_work.remove(run)
 
 
 def _reason(said: str) -> str:

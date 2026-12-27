@@ -11,6 +11,7 @@ import typer
 from kicad_terrarium.commands.common import console, fail
 from kicad_terrarium.commands.layout import Layout
 from kicad_terrarium.commands.overview import Explained
+from kicad_terrarium.core.netlist import leave_nothing
 
 _GUIDE = "https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md"
 
@@ -20,6 +21,7 @@ def _end_at_once(number: int, _frame: object) -> None:
 
     The tools only read, so there is nothing to put back.
     """
+    leave_nothing()
     os._exit(128 + number)
 
 
@@ -41,7 +43,9 @@ def mcp() -> None:
         page.gap()
         page.text("Ctrl+C stops it.", "dim")
         page.show()
-    signal.signal(signal.SIGINT, _end_at_once)
+    for number in (signal.SIGINT, signal.SIGTERM):
+        if signal.getsignal(number) != signal.SIG_IGN:
+            signal.signal(number, _end_at_once)
     build_server().run()
 
 

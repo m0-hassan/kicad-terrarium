@@ -2,7 +2,10 @@ import asyncio
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -194,6 +197,73 @@ def test_ctrl_c_ends_a_server_that_waits_for_requests(tmp_path, terminal):
     kt.wait_for(b'"result"')
     kt.type(b"\x03")
     assert kt.finish() == 130
+
+
+@pytest.fixture
+def start(tmp_path):
+    """The server as an agent starts it, with a kicad-cli that never comes to an end."""
+    program = tmp_path / "bin/kicad-cli"
+    program.parent.mkdir()
+    program.write_text(f'#!/bin/sh\necho $$ >> "{tmp_path}/started"\nexec sleep 60\n')
+    program.chmod(0o755)
+    (tmp_path / "files").mkdir()
+    path = os.pathsep.join([str(program.parent), os.environ["PATH"]])
+    running = []
+
+    def begin(on_ctrl_c):
+        kt = subprocess.Popen(
+            [sys.executable, "-c", "from kicad_terrarium.cli import app; app()", "mcp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "PATH": path, "TMPDIR": str(tmp_path / "files")},
+            preexec_fn=lambda: signal.signal(signal.SIGINT, on_ctrl_c),
+        )
+        running.append(kt)
+        about = {"protocolVersion": "2025-06-18", "capabilities": {}}
+        about["clientInfo"] = {"name": "test", "version": "1"}
+        _ask(kt, "initialize", about)
+        kt.stdout.readline()
+        return kt
+
+    yield begin
+    for kt in running:
+        kt.kill()
+        kt.communicate()
+
+
+def _ask(kt, method, params=None):
+    message = {"jsonrpc": "2.0", "id": method, "method": method, "params": params or {}}
+    kt.stdin.write(json.dumps(message) + "\n")
+    kt.stdin.flush()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a program without asking it")
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+def test_a_server_that_is_stopped_in_the_middle_leaves_nothing(sample, tmp_path, start, number):
+    """An agent can give up on a tool while KiCad is still at work for it."""
+    kt = start(signal.SIG_DFL)
+    _ask(kt, "tools/call", {"name": "circuit", "arguments": {"project": str(sample)}})
+    started = tmp_path / "started"
+    for _attempt in range(500):
+        if started.is_file() and started.read_text().count("\n") == 2:
+            break
+        time.sleep(0.02)
+    kt.send_signal(number)
+    assert kt.wait(10) == 128 + number
+    assert not any((tmp_path / "files").iterdir())
+    for process in started.read_text().split():
+        shown = subprocess.run(["ps", "-p", process, "-o", "comm="], capture_output=True, text=True)
+        assert "sleep" not in shown.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows ends a program without asking it")
+def test_a_server_that_was_started_to_ignore_ctrl_c_goes_on(start):
+    """The key goes to everything in the terminal, also to what an agent keeps in the background."""
+    kt = start(signal.SIG_IGN)
+    kt.send_signal(signal.SIGINT)
+    _ask(kt, "ping")
+    assert json.loads(kt.stdout.readline()) == {"jsonrpc": "2.0", "id": "ping", "result": {}}
 
 
 def test_without_the_extra_package_the_command_says_what_to_install(monkeypatch):
