@@ -60,16 +60,15 @@ def say(workspace):
     """What kt says about some pins on some pads, with what else it knows about the part."""
     matcher = Matcher(find_setup(workspace.root))
 
-    def judge(pins, pads, reference="J1", footprint="Parts:F", placed=None, **facts):
+    def judge(pins, pads, reference="J1", footprint="Parts:F", placed=None, symbol="S", **facts):
         named = dict(pin.split("=") if "=" in pin else (pin, f"P{pin}") for pin in pins.split())
         drawn = " ".join(f'(pad "{name}" smd rect (at 0 0) (size 1 1))' for name in pads.split())
         on_board = frozenset(placed.split()) if placed is not None else None
-        facts = {name: set(value.split()) for name, value in facts.items() if name == "reached"} | {
-            name: value for name, value in facts.items() if name != "reached"
-        }
+        sets = {"reached", "unused"}.intersection(facts)
+        facts |= {name: frozenset(facts[name].split()) for name in sets}
         module = f'(footprint "F" {drawn})'
         where = FootprintId.parse(footprint)
-        pair = Pair("S", named, where, module, placed=on_board, **facts)
+        pair = Pair(symbol, named, where, module, placed=on_board, **facts)
         return [(level, message) for level, _code, message in matcher.check(pair, [reference])]
 
     return judge
@@ -143,13 +142,39 @@ def test_a_part_that_nobody_has_connected_needs_most_of_its_pads(say):
         assert [level for level, _message in say("1 2 3 4", "1 2 9", **facts)] == ["error"]
 
 
-def test_contacts_that_were_left_out_on_purpose_are_a_question(say):
-    """A plug can have fewer contacts, as long as the same nets reach the others."""
-    question = "Does the part need them all?"
-    [(level, message)] = say("1 2 3", "1 3", reached="2")
-    assert level == "question" and message.endswith(question)
-    for pins, pads, reached in (("1 2 3", "1 2", "3"), ("1 2 3", "1 3", "")):
-        assert [level for level, _message in say(pins, pads, reached=reached)] == ["error"]
+@pytest.mark.parametrize(
+    ("symbol", "pads", "reached", "level"),
+    [
+        ("Conn_01x03", "1 3", "2", "question"),
+        ("Conn_01x03", "1 2", "3", "error"),
+        ("Conn_01x03", "1 3", "", "error"),
+        ("Barrel_Jack_Switch", "1 2", "3", "question"),
+        ("Barrel_Jack_Switch", "1 2", "", "error"),
+        ("Barrel_Jack_Switch", "1 2 4", "3", "error"),
+        ("Barrel_Jack_Switch", "1 2 MP", "3", "question"),
+    ],
+)
+def test_contacts_whose_net_reaches_the_others_are_a_question(say, symbol, pads, reached, level):
+    """Unless a row of contacts is too short, because every one of them leads out of the board."""
+    [(found, message)] = say("1 2 3", pads, symbol=symbol, reached=reached)
+    assert found == level
+    question = "no connection gets lost without it. Does the part need it?"
+    assert message.endswith(question) == (level == "question")
+
+
+@pytest.mark.parametrize("reference", ["J1", "U1", "SW1"])
+def test_pins_that_nothing_on_the_board_is_connected_to_are_a_question(say, reference):
+    [(level, message)] = say("1 2 3 4", "1 2 9", reference, unused="3 4")
+    assert (level, message) == (
+        "question",
+        "pins 3 and 4 of S have no pad on Parts:F, but nothing on the board is connected to them. "
+        "Does the part need them?",
+    )
+    for facts in ({"unused": "4"}, {"unused": "4", "reached": "3"}):
+        [(level, _message)] = say("1 2 3 4", "1 2 9", reference, **facts)
+        assert level == "error"
+    [(level, message)] = say("1 2 3 4", "1 2", reference, unused="4", reached="3")
+    assert level == "question" and "no connection gets lost without them" in message
 
 
 def test_the_only_pad_of_a_key_can_have_its_other_contact_elsewhere(say):

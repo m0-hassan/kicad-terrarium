@@ -16,6 +16,7 @@ from kicad_terrarium.core.pads import pad_nets
 from kicad_terrarium.core.sexpr import Node
 
 _ADDED_ON_THE_BOARD = "REF**"
+_FEWEST_TO_CONNECT = 2
 _TAKES_A_WIRE = re.compile(
     r"(J|P|X|CN|CONN?|USB|TP|H|MH|W|E|K|SW|S|M|MOT|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??", re.IGNORECASE
 )
@@ -42,12 +43,16 @@ def nets_for_wires(
 def is_missing(
     reference: str, netlist: Netlist, there: Collection[str], for_wires: Collection[str]
 ) -> bool:
-    """Whether parts on the board need this one, and no wire can lead to it."""
+    """Whether parts on the board need this one, and no wire can lead to it.
+
+    A part on a single net, such as a test point, connects nothing.
+    """
     part = netlist.parts.get(reference)
-    if part is None or reference in netlist.doubled:
+    nets = {pin.net for pin in part.pins} - {""} if part is not None else set()
+    if len(nets) < _FEWEST_TO_CONNECT or reference in netlist.doubled:
         return False
-    for net in {pin.net for pin in part.pins} - {""}:
-        others = {other for other, _pin in netlist.nets[net]} - {reference}
+    for net in nets:
+        others = netlist.parts_on(net) - {reference}
         if others.intersection(there) and short_name(net) not in for_wires:
             if not any(map(_TAKES_A_WIRE.fullmatch, others)):
                 return True

@@ -101,6 +101,10 @@ class Netlist:
     doubled: dict[str, int]
     lost: tuple[str, ...]
 
+    def parts_on(self, net: str) -> set[str]:
+        """The references of the parts on a net."""
+        return {reference for reference, _pin in self.nets.get(net, ())}
+
 
 def plain_name(net: str) -> str:
     """A net's name as KiCad shows it. In files it writes the slash in another way."""

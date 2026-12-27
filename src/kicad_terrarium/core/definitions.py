@@ -29,14 +29,16 @@ class Definition:
 
     ``pins`` has the name of each pin by its number, or several names joined by a slash.
     ``unconnected`` has the numbers of the pins that lead nowhere inside the part, and ``units``
-    says where each pin is drawn. ``mapped`` says whether it has KiCad 11 pin maps, and
-    ``footprint`` is what it brings along when somebody places it again.
+    says where each pin is drawn. ``mapped`` says whether it has KiCad 11 pin maps, ``is_power``
+    whether it only names a supply or ground, and ``footprint`` is what it brings along when
+    somebody places it again.
     """
 
     pins: dict[str, str]
     unconnected: frozenset[str]
     units: dict[str, frozenset[int]]
     mapped: bool
+    is_power: bool
     footprint: str | None
 
 
@@ -55,6 +57,7 @@ def joined(definitions: Sequence[Definition]) -> Definition:
             for number in pins
         },
         mapped=any(item.mapped for item in definitions),
+        is_power=any(item.is_power for item in definitions),
         footprint=next((item.footprint for item in definitions if item.footprint), None),
     )
 
@@ -170,6 +173,7 @@ def _definition(symbol: Node) -> Definition:
         unconnected=frozenset(number for number, kinds in types.items() if kinds == {"no_connect"}),
         units={number: frozenset(drawn) for number, drawn in units.items()},
         mapped=symbol.first("pin_maps") is not None,
+        is_power=symbol.first("power") is not None,
         footprint=_asked_for(symbol),
     )
 

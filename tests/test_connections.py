@@ -474,7 +474,9 @@ def test_a_part_with_both_ends_on_one_net():
     [(level, code, message)] = _found(_resistor("R9", "+3V3", "+3V3"))
     assert (level, code) == ("warning", "bridged-part")
     assert message == "R9 (10k): both ends are on +3V3, which has no effect"
-    assert _codes(_resistor("R9", "+3V3", "+3V3", "DNP")) == []
+    for value in ("DNP", "R0603_DNP", "0R (DNF)"):
+        assert _codes(_resistor("R9", "+3V3", "+3V3", value)) == []
+    assert _codes(_resistor("R9", "+3V3", "+3V3", "ADNPX")) == ["bridged-part"]
     for value, is_wrong in {"0": 0, "0R": 0, "0 ohm": 0, "0.0": 0, "0R0 0402": 0, "0.1": 1}.items():
         assert _codes(_resistor("R9", "D+", "D+", value)) == ["bridged-part"] * is_wrong
     assert _codes(_resistor("H1", "GND", "GND")) == []

@@ -120,9 +120,9 @@ agent has noted the datasheet, it knows. It also finds:
   KiCad itself, so KiCad has to be installed.
 
 What it can't know for certain it asks, instead of calling it wrong. AI agents that didn't know kt
-checked the errors that it found in 472 projects from GitHub. Of 62 different ones, [47 were real
+checked the errors that it found in 482 projects from GitHub. Of 63 different ones, [51 were real
 mistakes](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong),
-13 made no difference, and 2 were wrong. KiCad's own checks don't report most of these mistakes.
+10 made no difference, and 2 were wrong. KiCad's own checks don't report most of these mistakes.
 Swapped pins mostly show only in the datasheet, so for those [your agent reads it
 first](#let-your-ai-agent-do-it).
 

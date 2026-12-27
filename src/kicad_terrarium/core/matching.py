@@ -73,9 +73,10 @@ class Pair:
     this part and package, or None if it has no such symbol. ``wired_to_fit`` says that a
     transistor has its legs in another order than its package, but is wired as if it hadn't.
 
-    The last three are about pins without a pad. ``reached`` are those whose net another pin leads
+    The last four are about pins without a pad. ``reached`` are those whose net another pin leads
     to that has one. ``by_hand`` has those whose net somebody gave to a pad that no pin is numbered
-    for, with that pad. ``idle`` says that nothing at all is connected to the part.
+    for, with that pad. ``unused`` are those that nothing on the board is connected to, and ``idle``
+    says that nothing at all is connected to the part.
     """
 
     symbol: str
@@ -95,6 +96,7 @@ class Pair:
     wired_to_fit: bool = False
     reached: frozenset[str] = frozenset()
     by_hand: tuple[tuple[str, str], ...] = ()
+    unused: frozenset[str] = frozenset()
     idle: bool = False
 
 
@@ -197,11 +199,22 @@ def _of_symbol(pins: Sequence[str], pair: Pair) -> str:
     return f"{numbered('pin', pins)} of {pair.symbol} {'has' if len(pins) == 1 else 'have'}"
 
 
-def _beside(pair: Pair, pads: Collection[str], lost: Iterable[str]) -> str:
+def _left_for(pair: Pair, pads: Collection[str], lost: Iterable[str]) -> list[str]:
+    """The pads without a pin that these pins can be meant for.
+
+    One that only holds the part is for the metal around it.
+    """
+    left = pads_left_over(pair.pins, pads)
+    if all(is_shell(pin, pair.pins[pin]) for pin in lost):
+        return left
+    return [pad for pad in left if not is_mounting_pad(pad)]
+
+
+def _beside(pair: Pair, pads: Collection[str], lost: Collection[str]) -> str:
     """The pads that have no pin, if they are few enough to be the ones that are meant."""
-    left = pads_left_over(pair.pins, pads) or [pad for pad in pads if pad not in pair.pins]
-    if not all(is_shell(pin, pair.pins[pin]) for pin in lost):
-        left = [pad for pad in left if not is_mounting_pad(pad)]
+    left = _left_for(pair, pads, lost) or [
+        pad for pad in pads if pad not in pair.pins and not is_mounting_pad(pad)
+    ]
     if not 0 < len(left) <= _MOST_LEFT_OVER:
         return ""
     return f", where {numbered('pad', left)} {'is' if len(left) == 1 else 'are'} left over"
@@ -422,24 +435,33 @@ class Matcher:
     def _left_out(
         self, pair: Pair, references: Sequence[str], pads: Collection[str], missing: Sequence[str]
     ) -> Iterator[Problem]:
-        """A question about contacts that somebody may have left out on purpose.
+        """A question about contacts that the board may not need, because no connection gets lost.
 
-        That is only possible if every net of theirs still reaches the part, or if the other
-        contact is a part of its own, as on a key that is one spring on one pad. A connector with
-        too few contacts at the end is too small. KiCad's own packages have every lead of a chip.
+        Nothing there is connected to them, or every net of theirs still reaches the part. The
+        other contact can also be a part of its own, as on a key that is one spring on one pad. A
+        row of contacts that is too short is too small. KiCad's own packages have every lead of a
+        chip.
         """
-        if pads_left_over(pair.pins, pads):
-            return
         what = f"{_of_symbol(missing, pair)} no pad on {pair.footprint}"
+        used = [pin for pin in missing if pin not in pair.unused]
+        them = "it" if len(missing) == 1 else "them"
+        needed = f"Does the part need {them}?"
+        if not used:
+            reason = f"but nothing on the board is connected to {them}"
+            yield "question", "pin-pad-mismatch", f"{what}, {reason}. {needed}"
+            return
+        if _left_for(pair, pads, used):
+            return
         is_chip = any(map(is_active, references))
-        if pair.reached.issuperset(missing):
-            may_be = not self.knows(self.original(pair.footprint))
-            if may_be if is_chip else all(is_left_out(pin, pads) for pin in missing):
-                yield (
-                    "question",
-                    "pin-pad-mismatch",
-                    f"{what}, but other pins lead to the same nets. Does the part need them all?",
-                )
+        if pair.reached.issuperset(used):
+            if is_chip:
+                may_be = not self.knows(self.original(pair.footprint))
+            else:
+                is_row = _ROW_OF_CONTACTS.search(pair.symbol) is not None
+                may_be = not is_row or all(is_left_out(pin, pads) for pin in used)
+            if may_be:
+                reason = f"but no connection gets lost without {them}"
+                yield "question", "pin-pad-mismatch", f"{what}, {reason}. {needed}"
         elif len(pads) == 1 and not is_chip:
             yield (
                 "question",

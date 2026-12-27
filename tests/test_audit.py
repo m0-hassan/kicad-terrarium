@@ -194,15 +194,18 @@ def test_a_part_with_a_pin_map_gets_no_verdict_on_its_pads(workspace, pins):
         assert (finding.code, finding.level) == ("pin-map-not-checked", "warning")
 
 
-def test_a_symbol_that_only_exists_in_the_simulation_needs_no_footprint(workspace):
+def test_a_symbol_that_isnt_a_part_needs_no_footprint(workspace):
+    """It is only for the simulation, or for a supply, which KiCad marks in the symbol."""
     _part(workspace, cache={"Simulation_SPICE:VDC": "12"}, placed="Simulation_SPICE:VDC")
     text = workspace.root.read_text().replace('"Parts:Pad"', '""')
     flag = text.replace("Simulation_SPICE:VDC", "power:PWR_FLAG").replace("VDC_", "PWR_FLAG_")
     for other in (text, text.replace("Simulation", "Terrarium__Simulation"), flag):
         workspace.root.write_text(other)
         assert _waiting(workspace) == []
-    workspace.root.write_text(text.replace("Simulation_SPICE", "Parts"))
-    assert _waiting(workspace) == ["R1"]
+    own = text.replace("Simulation_SPICE", "Parts")
+    for mark, waiting in (("", ["R1"]), ("(power)", []), ("(power global)", [])):
+        workspace.root.write_text(own.replace('(symbol "Parts:VDC"', f'(symbol "Parts:VDC" {mark}'))
+        assert _waiting(workspace) == waiting
 
 
 def _circuit(nets):
@@ -269,6 +272,7 @@ def test_a_part_that_the_board_needs_was_forgotten_there(laid_out, workspace):
         ("R3", "Parts:R", None),
         ("R3", "Parts:R", {"A": "R1.2 R2.1", "B": "R3.1 R3.2"}),
         ("R3", "Parts:R", {"A": "R1.2 R3.1 J1.1", "B": "R3.2 R2.1 TP4.1"}),
+        ("T1", "Parts:R", {"A": "R1.2 T1.1 R2.1"}),
         ("M1", "Parts:R", _between("M1")),
         ("SW12", "Parts:R", _between("SW12")),
         ("J?", "Parts:R", _between("J?")),
@@ -276,7 +280,10 @@ def test_a_part_that_the_board_needs_was_forgotten_there(laid_out, workspace):
         ("R3", "Terrarium__Connector_Generic:R", _between("R3")),
     ],
 )
-def test_a_part_that_people_wire_by_hand_may_have_no_footprint(laid_out, reference, symbol, nets):
+def test_a_part_that_the_board_can_do_without_may_have_no_footprint(
+    laid_out, reference, symbol, nets
+):
+    """People wire it by hand, or it connects nothing, such as a test point."""
     [(level, message)] = laid_out(reference, symbol, nets)
     assert level == "question"
     assert message == (
@@ -291,8 +298,8 @@ def test_a_logo_on_the_board_doesnt_hide_a_forgotten_part(laid_out):
     assert [level for level, _message in found] == ["error"]
 
 
-def test_a_test_point_belongs_on_the_board(laid_out):
-    """It is in KiCad's library for plugs."""
+def test_a_test_point_isnt_beside_the_board(laid_out):
+    """It is in KiCad's library for plugs. One with two pins can be the only way between them."""
     [(level, _message)] = laid_out("T1", "Connector:TestPoint_R", _between("T1"))
     assert level == "error"
 
@@ -402,8 +409,12 @@ def _level_of_a_lost_pin(workspace, monkeypatch, pin, pads, library):
     """What kt says about the third pin of a part, which is on GND and has no pad on the board."""
     body = " ".join(f'(pad "{number}" smd)' for number in library)
     _part(workspace, cache={"Parts:R": ["1", "2", pin]}, body=body)
+    part, plug = (
+        f'"Parts:Pad" (property "Reference" "R1") {pads}',
+        '"P" (property "Reference" "J1")',
+    )
     workspace.board.write_text(
-        f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (property "Reference" "R1") {pads}))'
+        f"(kicad_pcb (version 20241229) (footprint {part}) (footprint {plug}))"
     )
     netlist = _circuit({"/A": "R1.1 J1.1", "/B": "R1.2 J1.2", "/GND": f"R1.{pin} J1.3"})
     monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
@@ -442,6 +453,33 @@ def test_a_board_without_the_names_of_pins_doesnt_say_who_gave_a_net(
     """A script can have made it. But no pin ever leads to a pad without a number."""
     pads = f'(pad "1" smd (net "A")) (pad "2" smd (net "B")) (pad "{pad}" smd (net "/GND"))'
     assert _level_of_a_lost_pin(workspace, monkeypatch, "4", pads, "123") == level
+
+
+@pytest.mark.parametrize(
+    ("ends", "there", "level"),
+    [
+        ("U2.1", "R1 U2", "error"),
+        ("U2.1", "R1", "question"),
+        ("U2.1 U3.1", "R1 U3", "error"),
+        ("U2.1", "R9", "error"),
+        ("", "R9", "question"),
+    ],
+)
+def test_a_pin_only_needs_a_pad_if_something_waits_for_it(
+    workspace, monkeypatch, ends, there, level
+):
+    """On a board that is laid out, that is what is there. Before that, everything may come."""
+    _part(workspace, cache={"Parts:R": "123"}, body='(pad "1" smd) (pad "2" smd)')
+    parts = "".join(
+        f'(footprint "Parts:Pad" (property "Reference" "{name}") (pad "1" smd) (pad "2" smd))'
+        for name in there.split()
+    )
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {parts})")
+    netlist = _circuit({"/A": "R1.1 J1.1", "/B": "R1.2 J1.2", "/C": f"R1.3 {ends}"})
+    monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
+    report = audit_project(workspace.root)
+    [found] = [*report.findings, *report.questions]
+    assert (found.code, found.level) == ("pin-pad-mismatch", level)
 
 
 def test_a_lost_library_only_matters_for_a_part_with_pins(workspace):

@@ -488,14 +488,16 @@ fact in the files that gives it away, and don't leave out the one board.
   lose a net without a name on its way there (`Netlist.lost`), and such a pin counts as connected.
 - A pin that lies on another one is joined with it in the sheet. If that one has a pad, the first
   needs none, unless the part is a chip.
+- A pin without a pad is only an error if a connection gets lost. It is a question if its net leads to
+  nothing, if it only leads to parts that aren't there although most others are, or if other pins of
+  the part reach it. The last doesn't go for a row of contacts that ends too early, because then the
+  plug is too small, nor for a chip on one of KiCad's packages, which have every lead. In the sixth
+  sample, half of the errors that changed nothing were such pins.
 - While nothing at all is attached to a part, all of its pins count but the crossed ones, because
-  somebody still has to wire it. Until then, a footprint with enough pads that has most of the numbers
-  is good enough.
+  somebody still has to wire it. A footprint with enough pads that has most of the numbers is good
+  enough until then, and any other is a question.
 - `core.contacts` compares the pins without a pad with the pads without a pin. If there is none for
-  the metal of a plug, the plug has none, or somebody took it away. A contact that is missing between
-  others, while other pins reach its net, may be left out on purpose, so it is a question. So is a
-  chip on a footprint of the user's own, which can be a module with fewer contacts. One that is
-  missing after the last pad is an error, because the plug is too small.
+  the metal of a plug, the plug has none, or somebody took it away.
 - A footprint with a single pad is a question, because the other contact can be a part of its own, as
   on a key that is a spring on a pad.
 - Somebody may have given the net of a pin to a pad with another number, on the board only. That
@@ -516,14 +518,16 @@ fact in the files that gives it away, and don't leave out the one board.
 - A part without a footprint is only an error if the board needs it (`core.unplaced`): most parts are
   there, and one of its nets joins nothing but parts on the board. If a plug, a switch, a test point
   or a bare pad is on every one of its nets, a wire can lead to it. Then it is a question, one for all
-  such parts, that says how to mark them in KiCad. The same goes without KiCad's netlist. While fewer
+  such parts, that says how to mark them in KiCad. The same goes without KiCad's netlist, and for a
+  part on a single net, such as a test point, because it connects nothing. While fewer
   than half of the parts are on the board, `without_footprint` lists those that still need one. In 30
   judged messages, 17 were harmless: parts beside the board, and boards that were barely begun or not
   made from the schematic.
 - A sheet can be left off the board as a whole, and so can one above it (`SheetTree.soldered`).
 - A part that is on the board already gets made as it is there. If it isn't, and its footprint can't be
   found either, nobody can compare it. `audit` says that in one line for all such parts, and `verify`
-  says which library is missing. A part without pins, such as a tab for a panel, needs none.
+  says which library is missing. A part without pins, such as a tab for a panel, needs none. Neither
+  does a symbol for a supply, even if somebody gave it a reference without the `#`.
 - A footprint without any copper is only an outline, such as a battery on wires or the front side of a
   key. The part needs no pads there, unless it is a chip.
 - Somebody may have changed a reference on the board only. If a part isn't there, but the same

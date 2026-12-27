@@ -34,20 +34,23 @@ def _netlist(doubled=(), **nets):
     ("netlist", "for_wires", "expected"),
     [
         (_netlist(A="R3.1 R1.1", B="R3.2 R2.1"), (), True),
-        (_netlist(A="R3.1 R1.1"), (), True),
-        (_netlist(A="R3.1 R9.1"), (), False),
+        (_netlist(A="R3.1 R1.1", B="R3.2"), (), True),
+        (_netlist(A="R3.1 R1.1"), (), False),
+        (_netlist(A="R3.1 R3.2 R1.1"), (), False),
+        (_netlist(A="R3.1 R9.1", B="R3.2"), (), False),
         (_netlist(A="R3.1", B="R3.2"), (), False),
         (_netlist(A="R1.1 R2.1"), (), False),
-        (_netlist(A="R3.1 R1.1 J1.1"), (), False),
-        (_netlist(A="R3.1 R1.1 TP7.1"), (), False),
-        (_netlist(A="R3.1 R1.1 SW?.1"), (), False),
+        (_netlist(A="R3.1 R1.1 J1.1", B="R3.2"), (), False),
+        (_netlist(A="R3.1 R1.1 TP7.1", B="R3.2"), (), False),
+        (_netlist(A="R3.1 R1.1 SW?.1", B="R3.2"), (), False),
         (_netlist(A="R3.1 R1.1 J1.1", B="R3.2 R2.1"), (), True),
-        (_netlist(A="R3.1 R1.1"), ("A",), False),
+        (_netlist(A="R3.1 R1.1", B="R3.2"), ("A",), False),
         (_netlist(A="R3.1 R1.1", B="R3.2 R2.1"), ("A",), True),
-        (_netlist(["R3"], A="R3.1 R1.1"), (), False),
+        (_netlist(["R3"], A="R3.1 R1.1", B="R3.2 R2.1"), (), False),
     ],
 )
 def test_a_part_is_missing_if_no_wire_can_lead_to_it(netlist, for_wires, expected):
+    """And if it connects two nets. A test point can always be left out."""
     assert is_missing("R3", netlist, {"R1", "R2"}, for_wires) is expected
 
 

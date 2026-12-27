@@ -90,6 +90,7 @@ _FEEDS_A_DIODE = re.compile(r"(J|P|X|CN|CON|USB|BT|BAT|L|FB|F|T|JP|SW|S|K|U)\d")
 _GIVES_POWER = re.compile(r"OUT|VO|SW|LX|REG|\d+V", re.IGNORECASE)
 _OUTPUTS = {"power_out", "output"}
 _NOT_FITTED = re.compile(r"DN[PIF]|N\.?C|N/?[AF]|NO.?POP", re.IGNORECASE)
+_SAYS_NOT_FITTED = re.compile(r"(?<![A-Z])DN[PIF](?![A-Z])", re.IGNORECASE)
 _NOTHING = re.compile(r"0+([.,]0+)?\s*(R0*|Ω|ohms?)?(?![\w.,])", re.IGNORECASE)
 _ALMOST_NOTHING = re.compile(r"0*[.,]?0*\d?\s*(R|m|Ω|ohms?)?\d*", re.IGNORECASE)
 _AT_MOST_100_OHMS = re.compile(r"(100|\d{1,2}([.,]\d+)?)\s*(R|Ω|ohms?)?\d*", re.IGNORECASE)
@@ -197,6 +198,7 @@ class _Connections:
             and part.on_board
             and part.reference not in netlist.doubled
             and not _NOT_FITTED.fullmatch(part.value.strip())
+            and not _SAYS_NOT_FITTED.search(part.value)
         ]
         self.joined = self._find_joined_supplies()
 
@@ -205,7 +207,7 @@ class _Connections:
 
     def _others(self, net: str, part: NetPart) -> set[str]:
         """The other parts on a net."""
-        return {reference for reference, _pin in self.netlist.nets[net]} - {part.reference}
+        return self.netlist.parts_on(net) - {part.reference}
 
     def _is_cathode(self, part: NetPart, pin: Pin) -> bool:
         """Whether a pin is the cathode, going by the drawing if that is known."""
@@ -648,7 +650,7 @@ class _Connections:
         for same in nets.values():
             fed = [net for net in same if self._is_fed(net, fitted)]
             for net in same if fed else ():
-                users = {reference for reference, _pin in self.netlist.nets[net]} & fitted.keys()
+                users = self.netlist.parts_on(net) & fitted.keys()
                 if net not in fed and users:
                     names = in_rows(users)
                     yield (

@@ -103,8 +103,7 @@ from kicad_terrarium.core.stock import StockLibraries, stock_libraries
 from kicad_terrarium.core.unplaced import is_laid_out, is_missing, nets_for_wires
 
 _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
-_ONLY_SIMULATED = {"Simulation_SPICE", "pspice"}
-_FLAG = "PWR_FLAG"
+_WITHOUT_PADS = {"Simulation_SPICE", "pspice", "power"}
 _OFTEN_BESIDE_THE_BOARD = re.compile(r"(J|P|CN|CONN?|SW|M|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??")
 _ROW_OF_PINS = re.compile(r"Pin(Header|Socket)_\d+x\d+", re.IGNORECASE)
 _PLUG = re.compile(rf"({TERRARIUM_LIBRARY_PREFIX})?Connector\w*:(?!TestPoint)")
@@ -179,6 +178,8 @@ class _Auditor:
         self.board = self.project_file.with_suffix(".kicad_pcb")
         self.board_text = ""
         self.placed: dict[tuple[str, str], list[Node]] = {}
+        self.there: set[str] = set()
+        self.is_laid_out = False
         self.netlist: Future[Netlist | str] = Future()
 
     @cached_property
@@ -235,14 +236,14 @@ class _Auditor:
         self._read_datasheets()
         self.report.symbols = len(placements)
         self._check_hidden(placements)
-        self._read_placed_parts()
+        self._read_placed_parts(placements)
         for placement in placements:
             self._look_at_symbol(placement)
             self._check_placement(placement)
             self._compare_with_kicads(placement)
         self._check_matches()
         self._report_disputed()
-        self._report_bare([part for part in placements if part.definition and part.definition.pins])
+        self._report_bare()
         self._report_undrawn()
         self._report_unresolved()
         self._report_not_here()
@@ -264,12 +265,16 @@ class _Auditor:
                     datasheet.path,
                 )
 
-    def _read_placed_parts(self) -> None:
+    def _read_placed_parts(self, placements: list[Part]) -> None:
         """What is on the board already. ``_check_board`` reports one that can't be read."""
         with suppress(ValueError):
             if self.board.is_file():
                 self.board_text = read_utf8(self.board)
                 self.placed = placed_parts(read_board(self.board_text))
+        self.there = {reference for reference, _name in self.placed}
+        parts = [part for part in placements if part.definition and part.definition.pins]
+        placed = sum(part.item.reference in self.there for part in parts)
+        self.is_laid_out = is_laid_out(placed, len(parts))
 
     def _placed_pads(self, copies: list[Node], pins: Iterable[str]) -> frozenset[str]:
         """The pads that a part has on the board.
@@ -536,11 +541,12 @@ class _Auditor:
         return module if ships or module.is_file() else None
 
     def _is_part(self, placement: Part) -> bool:
-        """Whether a symbol stands for something with pads, and not for a drawing or a flag."""
-        symbol, definition = placement.item.symbol_id, placement.definition
-        library = symbol.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
-        has_pins = definition is None or bool(definition.pins)
-        return has_pins and library not in _ONLY_SIMULATED and symbol.name != _FLAG
+        """Whether a symbol stands for something with pads, and not for a drawing or a supply."""
+        definition = placement.definition
+        library = placement.item.symbol_id.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+        if library in _WITHOUT_PADS:
+            return False
+        return definition is None or (bool(definition.pins) and not definition.is_power)
 
     def _read_module(self, item: PlacedSymbol, module: Path, *, is_placed: bool) -> str | None:
         """The footprint's text, or None. It says why if the part isn't on the board either."""
@@ -655,17 +661,18 @@ class _Auditor:
         pads: Collection[str],
         in_library: Collection[str] | None,
         copies: list[Node],
-    ) -> tuple[frozenset[str], tuple[tuple[str, str], ...], bool]:
-        """What ``Pair`` says about pins without a pad: ``reached``, ``by_hand`` and ``idle``.
+    ) -> tuple[frozenset[str], tuple[tuple[str, str], ...], frozenset[str], bool]:
+        """What ``Pair`` says about pins without a pad, from ``reached`` to ``idle``.
 
         Only KiCad's netlist can tell, and it doesn't keep parts with the same reference apart. If
         the pin's pad is ``in_library``, the board just has an older footprint. Then the net can
         also come from the schematic, from before the symbol changed. Without the library, that
         can't be ruled out.
         """
+        netlist = self.netlist.result()
         nets = self._nets(reference, pins) if lost else None
-        if nets is None:
-            return frozenset(), (), False
+        if nets is None or isinstance(netlist, str):
+            return frozenset(), (), frozenset(), False
         there = {nets.get(pin) for pin in pins if pin in pads}
         reached = frozenset(pin for pin in lost if pin in nets and nets[pin] in there)
         spare = {pad.text() or "" for copy in copies for pad in copy.all("pad")}.difference(pins)
@@ -675,14 +682,19 @@ class _Auditor:
             fitting = (
                 pad
                 for pad in free
-                if short_name(pad.net) == nets.get(pin)
+                if short_name(pad.net) == short_name(nets.get(pin, ""))
                 and (in_library is None or pin in in_library or self._is_given_by_hand(pad))
                 and (is_shell(pin, pins[pin]) or not is_mounting_pad(pad.name))
             )
             if pad := next(fitting, None):
                 by_hand.append((pin, pad.name))
                 free.remove(pad)
-        return reached, tuple(by_hand), not nets
+        unused = set()
+        for pin in lost:
+            others = netlist.parts_on(nets.get(pin, "")) - {reference}
+            if not others or (self.is_laid_out and others.isdisjoint(self.there)):
+                unused.add(pin)
+        return reached, tuple(by_hand), frozenset(unused), not nets
 
     def _is_given_by_hand(self, pad: ConnectedPad) -> bool:
         """Whether it is sure that somebody gave a pad its net on the board.
@@ -699,7 +711,7 @@ class _Auditor:
         part = netlist.parts.get(reference)
         if part is None or any(f"{reference}.{pin}" in netlist.lost for pin in pins):
             return None
-        return {pin.number: short_name(pin.net) for pin in part.pins if pin.net}
+        return {pin.number: pin.net for pin in part.pins if pin.net}
 
     def _suits_other_way(self, item: PlacedSymbol, pins: Iterable[str]) -> bool:
         """Whether the connections of a diode suit pin 2 as its anode. See ``suits_other_way``."""
@@ -925,14 +937,13 @@ class _Auditor:
                     "warning",
                 )
 
-    def _report_bare(self, parts: list[Part]) -> None:
+    def _report_bare(self) -> None:
         """Parts without a footprint, which somebody forgot, or which are wired to the board.
 
         While most parts aren't on the board, their footprints are still to be chosen.
         """
-        there = {reference for reference, _name in self.placed}
         bare = {placement.item.reference: placement for placement in self.bare}
-        if not is_laid_out(sum(part.item.reference in there for part in parts), len(parts)):
+        if not self.is_laid_out:
             self.report.without_footprint += bare
             return
         netlist = self.netlist.result() if bare else ""
@@ -945,7 +956,7 @@ class _Auditor:
                 not isinstance(netlist, str)
                 and not _PLUG.match(str(symbol))
                 and not _OFTEN_BESIDE_THE_BOARD.fullmatch(reference)
-                and is_missing(reference, netlist, there, for_wires)
+                and is_missing(reference, netlist, self.there, for_wires)
             ):
                 message = f"{reference} ({symbol}) has no footprint [{sheet.name}]"
                 self.note("unassigned-footprint", message, sheet, row=sheet.name, name=reference)
