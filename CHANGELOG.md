@@ -50,8 +50,8 @@ What it no longer says:
   library. Everything else is sealed, and `seal` says which parts are left.
 - A footprint that no library and no board has is taken from the project's folder, where many
   downloads of single parts stay.
-- A footprint whose library isn't named gets the one that is meant, and a library may have a dollar
-  sign in its name.
+- A footprint whose library isn't named gets the one that is meant. A library may have a dollar sign
+  in its name, and its row in the library table may be there twice.
 - Two projects in one folder can be sealed one after the other, also if they share a sheet, as long
   as each has one of its own. `seal` stops while KiCad has the other one open, because both use the
   same library tables.

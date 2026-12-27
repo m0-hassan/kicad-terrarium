@@ -267,13 +267,19 @@ class SourceTables:
         self.unregistered: dict[Path, str] = {}
 
     def row(self, nickname: str) -> TableRow | None:
-        """The project's own enabled row for a nickname, if it has one."""
+        """The project's own enabled row for a nickname, if it has one.
+
+        Some tables have the same row twice. KiCad takes the last one.
+        """
         rows = [row for row in self.rows if row.entry.nickname == nickname and row.entry.enabled]
-        if len(rows) > 1:
+        if len({(row.path or row.entry.uri, row.entry.library_type) for row in rows}) > 1:
+            places = ", ".join(row.entry.uri for row in rows)
             raise WorkflowError(
-                f"{nickname!r} is registered more than once in {self.kind.table_name}"
+                f"{nickname} is registered more than once in {self.kind.table_name}, with "
+                f"different paths: {places}; remove the wrong one in KiCad under Preferences > "
+                f"Manage {self.kind.part.capitalize()} Libraries..."
             )
-        return rows[0] if rows else None
+        return rows[-1] if rows else None
 
     def leads_out(self, row: TableRow | None) -> bool:
         """Whether a row of the project's own table can only work on some computers."""

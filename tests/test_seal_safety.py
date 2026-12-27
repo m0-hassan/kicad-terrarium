@@ -316,6 +316,21 @@ def test_another_project_file_that_kt_cannot_read_is_a_reason_to_stop(workspace,
     _refused(workspace, "which parts that one needs: cannot read other.kicad_pro")
 
 
+@pytest.mark.parametrize("where", ["machine", "project"])
+def test_a_library_that_is_registered_twice_is_one(workspace, where):
+    """KiCad takes the last row. With two different paths, nobody knows which one was meant."""
+    source = workspace.library(getattr(workspace, where) / "Foo.kicad_sym", "A")
+    workspace.table(("Foo", source, ""), ("Foo", source, ""))
+    workspace.sheet("Foo:A")
+    plan_seal(workspace.root).plan.apply()
+    assert verify_project(workspace.root).ok
+    assert plan_seal(workspace.root).plan.changes == []
+    other = workspace.library(workspace.machine / "Other.kicad_sym", "A")
+    workspace.table(("Foo", source, ""), ("Foo", other, ""))
+    workspace.sheet("Foo:A")
+    _refused(workspace, "Foo is registered more than once in sym-lib-table, with different paths")
+
+
 def test_two_used_sources_that_disagree_are_a_conflict(workspace):
     _sealed_project(workspace, _part("A", "old"), shared=[_part("A", "new")])
     workspace.sheet("Foo:A", "Terrarium__Foo:A")
