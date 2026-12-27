@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
-from itertools import combinations, pairwise, permutations
+from itertools import combinations, pairwise, permutations, product
 
 from kicad_terrarium.core.definitions import pin_numbers
 from kicad_terrarium.core.discover import is_hidden
@@ -24,6 +24,7 @@ CATHODE = frozenset({"K", "C", "CATHODE"})
 Point = tuple[float, float]
 
 _NEAR = 0.3
+_STRAIGHT = 0.01
 _MOST_LINES = 200
 _LEANS = 0.1
 
@@ -31,6 +32,23 @@ _LEANS = 0.1
 def _point(form: Node | None) -> Point:
     x, y = numbers(form, 2)
     return round(x, 3), round(y, 3)
+
+
+def _joined(edges: set[frozenset[Point]]) -> set[frozenset[Point]]:
+    """The lines, and also as one what goes straight on where two of them meet."""
+    found, latest = set(edges), set(edges)
+    while latest and len(found) <= _MOST_LINES:
+        longer = set()
+        for line, other in product(latest, found):
+            if len(line & other) == 1:
+                [(x, y)], [(x0, y0)], [(x1, y1)] = line & other, line - other, other - line
+                before, after = (x - x0, y - y0), (x1 - x, y1 - y)
+                turn = before[0] * after[1] - before[1] * after[0]
+                if abs(turn) < _STRAIGHT < before[0] * after[0] + before[1] * after[1]:
+                    longer.add(frozenset({(x0, y0), (x1, y1)}))
+        latest = longer - found
+        found |= latest
+    return found
 
 
 def _edges(parts: list[Node]) -> set[frozenset[Point]]:
@@ -42,7 +60,7 @@ def _edges(parts: list[Node]) -> set[frozenset[Point]]:
         if fill is not None and fill.value_of("type") not in {None, "none"}:
             corners += corners[:1]
         found |= {frozenset(ends) for ends in pairwise(corners)}
-    return {edge for edge in found if len(edge) == 2}
+    return _joined({edge for edge in found if len(edge) == 2})
 
 
 def _triangles(edges: set[frozenset[Point]]) -> Iterator[tuple[Point, ...]]:
@@ -68,7 +86,8 @@ def _end_it_points_at(triangle: tuple[Point, ...], start: Point, end: Point) -> 
         places.append((right * across + over * up, over * across - right * up))
     for tip, first, second in permutations(places):
         is_level = abs(first[0] - second[0]) < _NEAR and abs(first[1] + second[1]) < _NEAR
-        if abs(tip[1]) < _NEAR < first[1] and is_level and 0 < tip[0] < long:
+        is_flat = abs(tip[0] - first[0]) < _NEAR
+        if abs(tip[1]) < _NEAR < first[1] and is_level and not is_flat and 0 < tip[0] < long:
             return end if tip[0] > first[0] else start
     return None
 

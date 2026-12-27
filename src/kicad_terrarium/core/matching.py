@@ -63,8 +63,9 @@ class Pair:
     ``unconnected`` are the pins that lead nowhere or are marked so, and may have no pad.
     ``made`` has each version of the pads that the part has on the board, as a library would have
     it. It is only there if the datasheet names a package to compare it with. ``anode_first`` says
-    that pin 1 is the anode of a diode, and that pin 2 is the cathode. ``redrawn`` says
-    that the part has another silkscreen on the board, where a diode has its mark. ``shipped``
+    that pin 1 is the anode of a diode, and that pin 2 is the cathode. ``suits_other_way`` says
+    that its connections make more sense the other way round, and ``redrawn`` that the part has
+    another silkscreen on the board, where a diode has its mark. ``shipped``
     says that KiCad's own symbol asks for this footprint. ``both_ways`` says that a diode has no
     right way round, going by the name of the part. ``needed`` are the pins that KiCad's symbol for
     this part and package has, or None if it has no such symbol. ``wired_to_fit`` says that a
@@ -84,6 +85,7 @@ class Pair:
     placed: frozenset[str] | None = None
     made: tuple[str, ...] = ()
     anode_first: bool = False
+    suits_other_way: bool = False
     redrawn: bool = False
     shipped: bool = False
     both_ways: bool = False
@@ -522,24 +524,38 @@ class Matcher:
                 "say NC there, or is it another package?",
             )
 
+    def _may_turn_around(self, pair: Pair) -> bool:
+        is_against_kicad = pair.anode_first and not pair.both_ways
+        return is_against_kicad and self._ships(pair.footprint, *_DIODE_LIBRARIES)
+
+    def turns_around(self, pair: Pair) -> bool:
+        """Whether a diode is fitted the other way round than its symbol has it."""
+        return self._may_turn_around(pair) and self._is_kicads_diode(pair) and not pair.redrawn
+
     def _reversed_diode(self, pair: Pair) -> Iterator[Problem]:
-        if pair.both_ways or not pair.anode_first:
+        """A diode that would be fitted backwards. Two mistakes can also make it right again."""
+        if not self._may_turn_around(pair):
             return
-        if not self._ships(pair.footprint, *_DIODE_LIBRARIES):
-            return
-        if self._is_kicads_diode(pair) and not pair.redrawn:
-            yield (
-                "error",
-                "reversed-diode",
-                f"pin 1 of {pair.symbol} is the anode, but pad 1 of {pair.footprint.name} is the "
-                "cathode, so the diode would be fitted backwards",
-            )
-        else:
+        anode, pad = f"pin 1 of {pair.symbol} is the anode", f"pad 1 of {pair.footprint.name}"
+        if not self.turns_around(pair):
             yield (
                 "question",
                 "reversed-diode",
-                f"pin 1 of {pair.symbol} is the anode, but in KiCad's own {pair.footprint.name} "
-                "pad 1 is the cathode. Which pad has the mark in this one?",
+                f"{anode}, but in KiCad's own {pair.footprint.name} pad 1 is the cathode. Which "
+                "pad has the mark in this one?",
+            )
+        elif pair.suits_other_way:
+            yield (
+                "question",
+                "reversed-diode",
+                f"{anode}, but {pad} is the cathode. Its connections suit the footprint, so is "
+                "only the symbol wrong?",
+            )
+        else:
+            yield (
+                "error",
+                "reversed-diode",
+                f"{anode}, but {pad} is the cathode, so the diode would be fitted backwards",
             )
 
     def _mirrored(self, pair: Pair, module: str) -> Iterator[Problem]:

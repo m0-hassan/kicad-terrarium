@@ -28,7 +28,7 @@ def _found(*parts, lost=(), cathodes=None, stand_ins=()):
             if pin.net:
                 nets.setdefault(pin.net, []).append((part.reference, pin))
     circuit = Netlist({part.reference: part for part in parts}, nets, {}, None, {}, tuple(lost))
-    return [*check_connections(circuit, cathodes or {}, stand_ins)]
+    return [*check_connections(circuit, cathodes or {}, stand_ins=stand_ins)]
 
 
 def _codes(*parts):
@@ -323,6 +323,7 @@ def _diode(anode, cathode, value="", symbol="Device:D"):
         (_diode("+5V", "+3V3"), False),
         (_diode("+5V", "GND", "SMBJ5.0CA"), False),
         (_diode("+5V", "GND", "SMBJ5.0A"), True),
+        (_diode("+5V", "GND", "SMBJ5.0A", "Project1B:D"), True),
         (_diode("GND", "+5V", "TVS", "Device:D_Filled"), False),
         (_diode("GND", "+5V", "red", "Device:LED"), True),
         (_diode("+5V", "GND", "red", "Device:LED"), False),

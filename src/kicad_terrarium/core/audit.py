@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from kicad_terrarium.core.connections import check_connections
+from kicad_terrarium.core.connections import check_connections, suits_other_way
 from kicad_terrarium.core.datasheets import Datasheet, PartNames, read_datasheets
 from kicad_terrarium.core.definitions import (
     Definition,
@@ -162,6 +162,7 @@ class _Auditor:
         self.ends: dict[Path, Mapping[str, PinEnds]] = {}
         self.known_cathodes: dict[tuple[Path, str], str | None] = {}
         self.cathodes: dict[str, str | None] = {}
+        self.turned: set[str] = set()
         self.stand_ins: set[str] = set()
         self.datasheets: dict[str, Datasheet | None] = {}
         self.items: list[PlacedSymbol] = []
@@ -217,7 +218,7 @@ class _Auditor:
         if isinstance(netlist, str):
             self.report.unconnected = netlist
             return
-        found = check_connections(netlist, self.cathodes, self.stand_ins)
+        found = check_connections(netlist, self.cathodes, self.turned, self.stand_ins)
         for level, code, message in found:
             self.note(code, message, self.root, level)
 
@@ -617,6 +618,7 @@ class _Auditor:
         has_package = datasheet is not None and datasheet.package is not None
         made = self.copies.as_library_parts(copies) if copies is not None and has_package else ()
         anode_first = pins.keys() == {"1", "2"} and self._cathode(placement) == "2"
+        backwards = anode_first and self._suits_other_way(item, pins)
         redrawn = anode_first and self._has_other_mark(
             copies or [], text or self.matcher.kicads_diode(footprint.name)
         )
@@ -628,8 +630,11 @@ class _Auditor:
         pads = placed if placed is not None else frozenset(known[0]) if known else frozenset()
         of_symbol = both_ways, needed, self._is_wired_to_fit(item, pins, footprint)
         about = self._about_lost(item.reference, pins, lacking - unconnected, pads, copies or [])
-        facts = unconnected, placed, made, anode_first, redrawn, shipped, *of_symbol, *about
+        diode = anode_first, backwards, redrawn
+        facts = unconnected, placed, made, *diode, shipped, *of_symbol, *about
         pair = Pair(name, pins, footprint, text, datasheet, *facts)
+        if self.matcher.turns_around(pair):
+            self.turned.add(item.reference)
         drawn, source = frozenset(pins.items()), datasheet and datasheet.path
         same = name, drawn, footprint, source, facts
         file = module if module is not None and text is not None else placement.sheet
@@ -672,6 +677,12 @@ class _Auditor:
         if part is None or any(f"{reference}.{pin}" in netlist.lost for pin in pins):
             return None
         return {pin.number: short_name(pin.net) for pin in part.pins if pin.net}
+
+    def _suits_other_way(self, item: PlacedSymbol, pins: Iterable[str]) -> bool:
+        """Whether the connections of a diode suit pin 2 as its anode. See ``suits_other_way``."""
+        nets = self._nets(item.reference, pins) or {}
+        kind = f"{item.symbol_id} {item.value} {item.footprint}"
+        return suits_other_way(kind, nets.get("1", ""), nets.get("2", ""))
 
     def _is_wired_to_fit(
         self, item: PlacedSymbol, pins: Mapping[str, str], footprint: FootprintId

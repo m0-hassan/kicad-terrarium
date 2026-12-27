@@ -93,6 +93,25 @@ def test_two_triangles_have_to_agree():
     assert cathode_of(_symbol(left + same, "", "")) == "1"
 
 
+SPLIT = [(1.27, 1.27), (1.27, 0.5), (1.27, -1.27), (-1.27, 0), (1.27, 1.27)]
+
+
+def test_a_side_of_the_triangle_can_be_several_lines():
+    from_its_middle = [(1.27, 0), (1.27, -1.27), (-1.27, 0), (1.27, 1.27), (1.27, 0)]
+    pieces = _line(*SPLIT[:2]) + _line(*SPLIT[1:3]) + _line(*SPLIT[2:])
+    for drawing in (_line(*SPLIT), _line(*from_its_middle), pieces):
+        assert cathode_of(_symbol(drawing, "", "")) == "1"
+    left = _line((2.5, 1.27), (2.5, 0.5), (2.5, -1.27), (0, 0), (2.5, 1.27))
+    right = _line((-2.5, 1.27), (-2.5, -1.27), (0, 0), (-2.5, 1.27))
+    assert cathode_of(_symbol(left + right, "", "")) is None
+
+
+def test_lines_across_the_way_are_no_triangle():
+    """The plates of a battery are drawn like this."""
+    plates = _line((0, 1.27), (0, 0), (0, -1.27)) + _line((1, 0.6), (1, 0), (1, -0.6))
+    assert cathode_of(_symbol(plates, "", "")) is None
+
+
 def test_the_arrows_of_an_led_are_no_triangle():
     arrow = _line((-3, -0.8), (-4.6, -2.3), (-3.8, -2.3), (-4.6, -2.3), (-4.6, -1.5))
     assert cathode_of(_symbol(BAR + TO_THE_LEFT + arrow, "", "")) == "1"

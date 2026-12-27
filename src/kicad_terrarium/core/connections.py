@@ -133,12 +133,27 @@ def _names_of(parts: list[NetPart]) -> str:
     return f"{names} ({value})" if value and not others else names
 
 
+def suits_other_way(kind: str, anode: str, cathode: str) -> bool:
+    """Whether a diode with these nets makes more sense the other way round.
+
+    ``kind`` has all its names. Only an LED leads to ground, and everything else away from it.
+    """
+    if _LED.search(kind):
+        return is_ground_net(anode) or is_supply_net(cathode)
+    return is_ground_net(cathode)
+
+
 class _Connections:
     def __init__(
-        self, netlist: Netlist, cathodes: Mapping[str, str | None], stand_ins: Collection[str]
+        self,
+        netlist: Netlist,
+        cathodes: Mapping[str, str | None],
+        turned: Collection[str],
+        stand_ins: Collection[str],
     ) -> None:
         self.netlist = netlist
         self.cathodes = cathodes
+        self.turned = turned
         self.stand_ins = stand_ins
         self.parts = [
             part
@@ -441,7 +456,8 @@ class _Connections:
 
     def _diode(self, part: NetPart) -> Iterator[Problem]:
         names = {pin.name.upper() for pin in part.pins}
-        if not (names & (ANODE | CATHODE) or _DIODE.match(part.reference)):
+        is_diode = names & (ANODE | CATHODE) or _DIODE.match(part.reference)
+        if not is_diode or part.reference in self.turned:
             return
         anode = next((pin.net for pin in part.pins if self._is_anode(part, pin)), "")
         cathode = next((pin.net for pin in part.pins if self._is_cathode(part, pin)), "")
@@ -456,7 +472,7 @@ class _Connections:
                     "the anode leads to ground and the cathode to the supply, so nothing lights up",
                 )
         elif is_supply_net(anode) and is_ground_net(cathode):
-            is_fine = works_both_ways(part.value) or works_both_ways(part.symbol)
+            is_fine = any(map(works_both_ways, (part.value, part.symbol.partition(":")[2])))
             if not _SURELY_A_SUPPLY.search(short_name(anode)):
                 is_fine = is_fine or self._has_twin_the_other_way(part, anode, cathode)
             if not is_fine:
@@ -571,12 +587,15 @@ class _Connections:
 def check_connections(
     netlist: Netlist,
     cathodes: Mapping[str, str | None] = MappingProxyType({}),
+    turned: Collection[str] = (),
     stand_ins: Collection[str] = (),
 ) -> Iterator[Problem]:
     """What is wrong with the connections, with the level and the code of each finding.
 
     ``cathodes`` has the pin at the cathode of each diode, or None if its symbol doesn't make that
-    clear. For parts that aren't in there, the names of the pins decide. ``stand_ins`` are chips
-    on a row of pins, each of which stands for a module that somebody plugs in there.
+    clear. For parts that aren't in there, the names of the pins decide. ``turned`` are the diodes
+    that are fitted the other way round than they are drawn, so the drawing doesn't say what they
+    do. ``stand_ins`` are chips on a row of pins, each of which stands for a module that somebody
+    plugs in there.
     """
-    return _Connections(netlist, cathodes, stand_ins).check()
+    return _Connections(netlist, cathodes, turned, stand_ins).check()

@@ -345,6 +345,23 @@ def test_a_chip_on_a_row_of_pins_stands_for_a_module(judged):
     assert judged("U1", pins, header, nets, asks_for=header) == [("error", "supply-mixed-up")]
 
 
+@pytest.mark.parametrize(
+    ("names", "footprint", "nets", "found"),
+    [
+        ("AK", "Diode_SMD:D_SMA", ["VBUS", "OUT"], ("error", "reversed-diode")),
+        ("AK", "Diode_SMD:D_SMA", ["GND", "VBUS"], ("error", "reversed-diode")),
+        ("AK", "Diode_SMD:D_SMA", ["VBUS", "GND"], ("question", "reversed-diode")),
+        ("KA", "Diode_SMD:D_SMA", ["GND", "VBUS"], ("error", "reversed-part")),
+        ("AK", "LED_SMD:LED_0603_1608Metric", ["LIT", "GND"], ("error", "reversed-diode")),
+        ("AK", "LED_SMD:LED_0603_1608Metric", ["GND", "LIT"], ("question", "reversed-diode")),
+        ("AK", "LED_SMD:LED_0603_1608Metric", ["LIT", "VBUS"], ("question", "reversed-diode")),
+    ],
+)
+def test_two_mistakes_with_a_diode_can_make_it_right_again(judged, names, footprint, nets, found):
+    """If its symbol and its connections are both the wrong way round, the board is right."""
+    assert judged("D1", names, footprint, nets) == [found]
+
+
 @pytest.mark.parametrize(("tip", "is_wrong"), [(-1, True), (1, False)])
 def test_the_drawing_of_a_diode_says_which_way_round_it_is(judged, tip, is_wrong):
     corners = f"(xy {-tip} 1) (xy {-tip} -1) (xy {tip} 0) (xy {-tip} 1)"
