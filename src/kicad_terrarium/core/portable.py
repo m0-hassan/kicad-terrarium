@@ -18,6 +18,7 @@ _VARIABLE = re.compile(r"\$(?:\{([\w:]*)\}|\(([\w:]*)\)|([\w:]+))", re.ASCII)
 _PROJECT = re.compile(r"\$(?:\{KIPRJMOD\}|\(KIPRJMOD\)|KIPRJMOD)(?:/|$)")
 _DEEPEST_NESTING = 10
 _LFS_HEADER = b"version https://git-lfs.github.com/spec/"
+PLACEHOLDER = "is a Git LFS placeholder, not the file itself; run 'git lfs pull'"
 _MOST_LINKS = 40
 _NOT_THERE = {"missing-path", "external-path"}
 
@@ -57,7 +58,7 @@ def content_problem(path: Path) -> str | None:
     if not start:
         return "is empty"
     if start == _LFS_HEADER:
-        return "is a Git LFS placeholder, not the file itself; run 'git lfs pull'"
+        return PLACEHOLDER
     return None
 
 

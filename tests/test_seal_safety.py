@@ -937,7 +937,9 @@ def test_a_missing_part_comes_with_the_reason(workspace, row, reason):
     workspace.table(*([("Mine", row, "")] if row else []), where="global")
     without_its_copy = workspace.sheet("Mine:A").read_text().replace('(symbol "Mine:A")', "")
     workspace.root.write_text(without_its_copy)
-    _refused(workspace, f"missing definition.*: A; .*{reason}")
+    left = plan_seal(workspace.root).left_symbols["Mine:A"]
+    assert left.parts == ("U1",)
+    assert re.search(f"{reason}.*; the sheets have no copy of it either$", left.reason)
 
 
 @pytest.mark.parametrize("footprint", ["SOT_28", ":SOT_28", "Parts:", "Parts:a/b", "me/Parts:Pad"])

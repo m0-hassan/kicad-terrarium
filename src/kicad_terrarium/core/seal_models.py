@@ -21,6 +21,7 @@ from kicad_terrarium.core.model_files import (
     names_a_folder,
 )
 from kicad_terrarium.core.portable import (
+    PLACEHOLDER,
     PathError,
     ProjectFiles,
     are_twins,
@@ -64,8 +65,9 @@ class ModelCopies(ABC):
     """The 3D models of some footprints, each with a path that works at its new place.
 
     ``home`` is where they go. ``inside`` are the models that are there afterwards, and
-    ``missing`` the paths that lead to no file here. ``corrected`` has the new paths of models that
-    were found although the written path leads nowhere.
+    ``missing`` the paths that lead to no file here. Git LFS only has to download those of them
+    that are ``undownloaded``. ``corrected`` has the new paths of models that were found although
+    the written path leads nowhere.
     """
 
     plain_names = False
@@ -79,6 +81,7 @@ class ModelCopies(ABC):
         self.stock = StockModels(origin.setup, kicad)
         self.inside: set[Path] = set()
         self.missing: set[str] = set()
+        self.undownloaded: set[str] = set()
         self.corrected: dict[str, str] = {}
         self._copies: dict[Path, bytes] = {}
 
@@ -113,6 +116,8 @@ class ModelCopies(ABC):
             model = self._find_by_name(written)
             if model is None:
                 self.missing.add(written)
+                if self._is_undownloaded(written, beside):
+                    self.undownloaded.add(written)
                 return written
             self.corrected[written] = self._written(model)
         if not self._stays(model):
@@ -191,26 +196,31 @@ class ModelCopies(ABC):
 
         KiCad looks for a relative path in the project folder first and in the
         footprint's own library second. When both hold a different file, the
-        footprint's author and this board disagree about which one is meant.
+        footprint's author and this board disagree about which one is meant. A file with nothing
+        in it, such as one that Git LFS hasn't downloaded, is as good as none.
         """
         places = self.origin.places(written, beside)
         if unresolved_variables(places[0]):
             return None
-        found = [place for place in places if self._is_model(place)]
+        found = [
+            place for place in places if self._is_model(place) and content_problem(place) is None
+        ]
         for place in places:
             if place not in found:
                 self.plan.guard(place)
-        if not found:
-            return None
         if len(found) == 2 and self.plan.read_bytes(found[0]) != self.plan.read_bytes(found[1]):
             raise WorkflowError(
                 f"3D model {written} could be either of two different files: {found[0]}, which "
                 f"KiCad uses, or {found[1]}, beside the footprint. Rename or remove one of them"
             )
-        problem = content_problem(found[0])
-        if problem is not None:
-            raise WorkflowError(f"3D model {found[0]} {problem}")
-        return found[0]
+        return next(iter(found), None)
+
+    def _is_undownloaded(self, written: str, beside: Path) -> bool:
+        """Whether a path leads to what Git LFS leaves in the place of a file."""
+        places = self.origin.places(written, beside)
+        return any(
+            self._is_model(place) and content_problem(place) == PLACEHOLDER for place in places
+        )
 
     def _find_by_name(self, written: str) -> Path | None:
         """The file that a path without one can mean."""
@@ -226,7 +236,7 @@ class ModelCopies(ABC):
         if written.casefold() == ".wrl":
             for suffix in (".step", ".stp"):
                 twin = model.with_suffix(suffix)
-                if twin.is_file():
+                if twin.is_file() and content_problem(twin) is None:
                     contents[suffix] = self.plan.read_bytes(twin)
         digest = hashlib.sha256()
         for suffix, content in contents.items():

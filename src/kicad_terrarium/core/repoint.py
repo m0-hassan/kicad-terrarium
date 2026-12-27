@@ -47,8 +47,10 @@ def _with_leading_space(text: str, node: Node) -> tuple[int, int]:
     return start, node.end
 
 
-def repoint_libraries(text: str, mapping: dict[str, str]) -> str:
+def repoint_libraries(text: str, mapping: Mapping[str, str], staying: Collection[str] = ()) -> str:
     """Atomically move placed symbols and their cached copies to other nicknames.
+
+    The symbols in ``staying`` keep their full names, although others of their library move.
 
     A placement can name its copy in ``lib_name``. KiCad leaves the library out there,
     but older versions wrote it in some files, and the copy is found by the exact name.
@@ -64,7 +66,9 @@ def repoint_libraries(text: str, mapping: dict[str, str]) -> str:
 
     def renamed(value: str) -> str:
         library, separator, symbol = value.partition(":")
-        return f"{mapping.get(library, library)}:{symbol}" if separator else value
+        if not separator or value in staying:
+            return value
+        return f"{mapping.get(library, library)}:{symbol}"
 
     for placement in root.all("symbol"):
         names = (node.word() for node in placement.all("lib_name"))

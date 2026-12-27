@@ -15,7 +15,14 @@ ELSEWHERE, NOWHERE = "missing on other computers", "missing on this computer too
 ONCE_THERE = "once their files are in the project's folder"
 _KINDS = (SYMBOLS.stock, FOOTPRINTS.stock, MODELS)
 _NOWHERE = {"missing-library", "missing-model"}
-_NOT_MISSING = {"misplaced-model", "unlisted-library", "unreadable-model", "unstored-model"}
+_NOT_MISSING = {
+    "misplaced-model",
+    "undownloaded-model",
+    "unlisted-library",
+    "unreadable-model",
+    "unstored-model",
+}
+_WITHOUT_FILE = {"missing-model", "undownloaded-model"}
 _UNREADABLE = "files that can't be read"
 _ONLY_HERE = "paths that only work here"
 _BAD_NAMES = "names that don't say the library"
@@ -86,6 +93,7 @@ TITLES = {
     "unassigned-footprint": "parts without a footprint",
     "unchecked-footprints": "footprints that weren't compared",
     "unchecked-models": "3D models that weren't checked",
+    "undownloaded-model": "still in Git LFS, so run 'git lfs pull'",
     "unknown-format": "files that this version of kt can't check",
     "unknown-stock-library": "libraries that this version of kt doesn't know",
     "unlisted-library": "in the project, but not in its library table",
@@ -103,7 +111,7 @@ TITLES = {
 def only_lacks_models(findings: Iterable[Diagnostic]) -> str:
     """What a project lacks if everything but 3D models is there, or nothing."""
     errors = [finding for finding in findings if finding.level == "error"]
-    if not errors or any(finding.code != "missing-model" for finding in errors):
+    if not errors or any(finding.code not in _WITHOUT_FILE for finding in errors):
         return ""
     return "a 3D model" if len({finding.name for finding in errors}) == 1 else "3D models"
 

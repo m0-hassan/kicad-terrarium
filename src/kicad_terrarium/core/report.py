@@ -273,9 +273,14 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         "libraries": [_sealed_library(item) for item in result.libraries],
         "custom_models": result.model_files,
         "missing_models": list(result.missing_models),
+        "undownloaded_models": list(result.undownloaded_models),
         "found_models": [
             {"path": written, "file": path.removeprefix(PROJECT_PREFIX)}
             for written, path in result.found_models.items()
+        ],
+        "left_symbols": [
+            {"symbol": symbol, "parts": list(left.parts), "reason": left.reason}
+            for symbol, left in result.left_symbols.items()
         ],
         "left_footprints": [
             {"footprint": footprint, "parts": list(left.parts), "reason": left.reason}

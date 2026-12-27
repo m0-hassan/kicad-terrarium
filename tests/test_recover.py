@@ -518,27 +518,87 @@ def test_a_lost_footprint_that_only_a_design_variant_names_stays_too(lost):
     assert codes == {"external-library"}
 
 
-def test_a_symbol_without_a_copy_is_refused(lost):
-    text = lost.root.read_text().replace('"Old:Sensor"\n', '"Old:Other"\n')
-    lost.root.write_text(text.replace('"Sensor_', '"Other_'))
-    _refused(lost, "cannot seal missing definition.*: Sensor")
+def _without_symbol(workspace, name="Old:Sensor", level=Level.PORTABLE):
+    """Seal, and return why the only symbol that is left keeps its name. A second seal rests."""
+    before = workspace.root.read_text()
+    result = _seal(workspace, level)
+    [(left, about)] = result.left_symbols.items()
+    assert left == name and before.count(f'"{name}"') == workspace.root.read_text().count(
+        f'"{name}"'
+    )
+    again = _seal(workspace, level)
+    assert again.plan.changes == [] and list(again.left_symbols) == [name]
+    return about
 
 
-def test_a_used_symbol_in_the_project_that_lacks_its_parent_is_refused(lost):
+def test_a_symbol_that_is_nowhere_stays_and_everything_else_is_sealed(lost):
+    gone = """\t(symbol (lib_id "Old:Gone") (unit {}) (property "Reference" "{}"))\n"""
+    placed = "".join(gone.format(*part) for part in [(1, "U10"), (2, "U10"), (1, "U9")])
+    lost.root.write_text(
+        lost.root.read_text().replace("\t(symbol (lib_id", f"{placed}\t(symbol (lib_id")
+    )
+    before = lost.root.read_text()
+    answer = CliRunner().invoke(app, ["seal", str(lost.root), "--json"])
+    assert answer.exit_code == 1
+    [left] = json.loads(answer.stdout)["left_symbols"]
+    reason = left["reason"]
+    assert (left["symbol"], left["parts"]) == ("Old:Gone", ["U9", "U10"])
+    assert reason.startswith("Old isn't registered in the project's sym-lib-table")
+    assert reason.endswith("; the sheets have no copy of it either")
+    after = before.replace('"Old:Sensor"', '"Terrarium__Old:Sensor"')
+    assert lost.root.read_text() == after.replace('"Old:Pad"', '"Terrarium__Old:Pad"')
+    page = CliRunner().invoke(app, ["seal", str(lost.root)]).stdout
+    told = "symbols that kt can't copy, so they stay as they are\n    Old:Gone     U9, U10\n"
+    assert told in page and "give these parts another symbol, and seal again." in page
+    assert "can't draw or connect U9, U10\n" in page and "other computers" not in page
+    assert plan_seal(lost.root).plan.changes == []
+
+
+def test_a_symbol_that_the_sheets_have_with_different_pins_stays(lost):
+    other = SENSOR.replace("Sensor_1_1", "Sensor_1_1_1").replace('"Old:Sensor"', '"Sensor_1"')
+    other = other.replace('(number "1")', '(number "2")')
+    parts = [("U1", "Old:Sensor", "Old:Sensor"), ("U2", "Old:Sensor", "Sensor_1")]
+    more = SENSOR.replace("Sensor", "More")
+    parts.append(("U3", "Old:More", "Old:More"))
+    lost.root.write_text(_sheet(SENSOR, other, more, parts=parts))
+    about = _without_symbol(lost)
+    assert about.parts == ("U1", "U2")
+    assert about.reason.startswith("no library here has it, and the sheets have versions of it")
+    assert '(lib_id "Terrarium__Old:More")' in lost.root.read_text()
+    page = CliRunner().invoke(app, ["seal", str(lost.root)]).stdout
+    assert "Change Symbols" in page and "another symbol" not in page
+
+
+def test_a_symbol_of_the_project_that_lacks_its_parent_stays(lost):
     child = '(symbol "Sensor" (extends "Base"))'
     mine = lost.library(lost.project / "parts/Old.kicad_sym", child)
     lost.table(("Old", mine, ""))
-    _refused(lost, r"parts.Old\.kicad_sym lacks Base, which used symbols need; add it in KiCad's")
+    before = mine.read_text()
+    reason = _without_symbol(lost).reason
+    assert reason == f"it is derived from Base, which is missing; looked in {mine}"
+    assert mine.read_text() == before
 
 
 def test_a_library_of_single_files_and_one_that_others_use_are_not_changed(lost):
     folder = lost.project / "parts/Old"
     lost.library(folder / "Mine.kicad_sym", "Mine")
     lost.table(("Old", "${KIPRJMOD}/parts/Old", ""))
-    _refused(lost, "lacks Sensor, and it is an unpacked library.*Save Copy As")
+    assert "is an unpacked library, which kt can't add to" in _without_symbol(lost).reason
+    assert [file.name for file in folder.iterdir()] == ["Mine.kicad_sym"]
     packed = lost.library(lost.project / "parts/Old.kicad_sym", "Mine")
+    before = packed.read_text()
     lost.table(("Old", packed, ""), ("Second", packed, ""))
-    _refused(lost, "Second")
+    assert "also registered as Second" in _without_symbol(lost).reason
+    assert packed.read_text() == before
+
+
+def test_a_symbol_that_an_older_library_cannot_take_stays(lost):
+    bold = '(symbol "Mine" (property "Value" "" (effects (font (thickness 0.3) (bold yes)))))'
+    mine = lost.library(lost.project / "parts/Old.kicad_sym", bold)
+    lost.table(("Old", mine, ""))
+    lost.root.write_text(lost.root.read_text().replace("(version 20260306)", "(version 20261031)"))
+    before = mine.read_text()
+    assert "can't share a library" in _without_symbol(lost).reason and mine.read_text() == before
 
 
 def test_seal_says_what_it_took_from_the_project_itself(lost):

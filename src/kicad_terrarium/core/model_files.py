@@ -19,7 +19,13 @@ from kicad_terrarium.core.footprints import (
 from kicad_terrarium.core.io import content_digest
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.models import Diagnostic
-from kicad_terrarium.core.portable import PathError, ProjectFiles, content_problem, fill_in
+from kicad_terrarium.core.portable import (
+    PLACEHOLDER,
+    PathError,
+    ProjectFiles,
+    content_problem,
+    fill_in,
+)
 from kicad_terrarium.core.project import has_everything, own_entries
 from kicad_terrarium.core.stock import stock_libraries
 
@@ -208,16 +214,19 @@ class ModelChecker:
         self.found.add(path)
         return None
 
-    def _is_here(self, written: str, beside: Path | None) -> bool:
-        """Whether KiCad can show the model on this computer, wherever it is."""
+    def _here(self, written: str, beside: Path | None) -> set[str | None]:
+        """What is wrong with each file that the path leads to on this computer, wherever it is."""
         path = self.stock.setup.with_variable(written.replace("\\", "/"))
         expand = self.stock.setup.expand
         places = [expand(path, folder) for folder in (self.files.folder, beside) if folder]
         places.append(expand(self.stock.below(path)))
-        return any(place.is_file() and model_format(place.name) for place in places)
+        files = (place for place in places if place.is_file() and model_format(place.name))
+        return {content_problem(file) for file in files}
 
-    def _lost(self, written: str, problem: tuple[str, str]) -> tuple[str, str]:
-        """The problem of a model that isn't where its path leads to, on this computer either."""
+    def _lost(
+        self, written: str, problem: tuple[str, str], here: set[str | None]
+    ) -> tuple[str, str]:
+        """The problem of a model that KiCad can't show on this computer either."""
         file = self.named.find(written)
         if self.stock.meant_by(written) is not None and (file is None or names_a_folder(written)):
             return "misplaced-model", (
@@ -228,6 +237,8 @@ class ModelChecker:
             return "misplaced-model", (
                 f"3D model has a path that leads nowhere, but the project has {there}: {written}"
             )
+        if PLACEHOLDER in here:
+            return "undownloaded-model", f"3D model {written} {PLACEHOLDER}"
         if problem[0] == "missing-model":
             return problem
         if not model_format(written):
@@ -257,8 +268,8 @@ class ModelChecker:
             problem = self._file_problem(written, beside)
         if problem is None:
             return None
-        if problem[0] in _NOT_FOR_OTHERS and not self._is_here(written, beside):
-            problem = self._lost(written, problem)
+        if problem[0] in _NOT_FOR_OTHERS and None not in (here := self._here(written, beside)):
+            problem = self._lost(written, problem, here)
         code, message = problem
         name = model_name(written)
         return Diagnostic("error", f"{owner.name}: {message}", owner, code, MODELS, name)

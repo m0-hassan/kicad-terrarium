@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
@@ -47,6 +46,7 @@ from kicad_terrarium.core.repoint import (
 from kicad_terrarium.core.seal_models import Origin, SealedModels
 from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
+    LeftPart,
     SealedLibrary,
     SealGroup,
     SourceCase,
@@ -96,14 +96,6 @@ def _refuse_case_twins(wanted: Collection[str], current: Mapping[str, Path]) -> 
         )
 
 
-@dataclass(frozen=True)
-class LeftFootprint:
-    """A used footprint that keeps its name, because kt can't copy it: its parts, and why."""
-
-    parts: tuple[str, ...]
-    reason: str
-
-
 class FootprintSeal:
     """Everything about a project's footprints that ``kt seal`` changes, step by step.
 
@@ -150,7 +142,7 @@ class FootprintSeal:
         reasons = {name: why_unreadable(name) for name in used} | self.lost
         parts = parts_by_field(self.sheets, "footprint")
         self.left = {
-            name: LeftFootprint(tuple(sorted(parts.get(name, []), key=number_order)), reason)
+            name: LeftPart(tuple(sorted(parts.get(name, []), key=number_order)), reason)
             for name, reason in sorted(reasons.items())
             if reason
         }

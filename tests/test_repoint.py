@@ -59,6 +59,12 @@ def test_repoint_never_changes_descriptions_or_values():
     assert '(property "Value" "old:A")' in output
 
 
+def test_repoint_leaves_a_symbol_that_stays_and_its_copy():
+    text = _sheet(_cached("old:A") + _cached("old:B"), _placed("old:A") + _placed("old:B"))
+    output = repoint_libraries(text, {"old": "new"}, {"old:B"})
+    assert output == text.replace("old:A", "new:A")
+
+
 def test_repoint_keeps_one_copy_when_two_cached_symbols_become_the_same():
     text = _sheet(_cached("old:C") + _cached("new:C"), _placed("old:C") + _placed("new:C"))
     output = repoint_libraries(text, {"old": "new"})

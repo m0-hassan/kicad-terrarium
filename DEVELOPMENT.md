@@ -454,9 +454,12 @@ KiCad's netlist for all 62,000 parts of 630 public projects.
 
 ### Without a datasheet
 
-Nothing in the files says which package was meant. So a check may only report what is wrong for
-nearly every part. What is only odd becomes a question (`AuditReport.questions`), which doesn't count
-as wrong: on hundreds of public projects, most answers were harmless.
+The same files always get the same answer. That doesn't make every answer right, because the files
+don't say everything: which package was meant, what is beside the board, or that a chip stands for a
+module. So an error is only what no harmless reason can explain, going by the files. Whatever can
+have one becomes a question (`AuditReport.questions`), which names that reason and doesn't count as
+wrong. What couldn't be compared is a warning. If somebody finds a new harmless reason, look for the
+fact in the files that gives it away, and don't leave out the one board.
 
 - A pin of a unit that no sheet has needs no pad, because KiCad connects nothing there either. A
   chip is the exception: it has all of its pins, whichever units the design uses.
@@ -468,7 +471,17 @@ as wrong: on hundreds of public projects, most answers were harmless.
 - A pin that lies on another one is joined with it in the sheet. If that one has a pad, the first
   needs none, unless the part is a chip.
 - While nothing at all is attached to a part, all of its pins count but the crossed ones, because
-  somebody still has to wire it.
+  somebody still has to wire it. Until then, a footprint with enough pads that has most of the numbers
+  is good enough.
+- `core.contacts` compares the pins without a pad with the pads without a pin. If there is none for
+  the metal of a plug, the plug has none, or somebody took it away. A contact that is missing between
+  others, while other pins reach its net, may be left out on purpose, so it is a question. So is a
+  chip on a footprint of the user's own, which can be a module with fewer contacts. One that is
+  missing after the last pad is an error, because the plug is too small.
+- A footprint with a single pad is a question, because the other contact can be a part of its own, as
+  on a key that is a spring on a pad.
+- Somebody may have given the net of a pin to a pad with another number, on the board only. That
+  works until the next update from the schematic takes it away, so it is a note.
 - A connector may have the same contact twice, as a USB-C socket has for GND. If one pin of a name
   has a pad, the others of that name need none, unless all pins have the same name. For every other
   part it is a question: a module often has one contact for several pins of its chip, but a chip may
@@ -476,14 +489,17 @@ as wrong: on hundreds of public projects, most answers were harmless.
   letter, such as the `+` of an amplifier, says nothing.
 - A pin that is called a thermal pad is a question if the footprint has none. Many chips come in
   packages with and without one.
-- A part without a footprint only counts once something is on the board. Before that it still has to
-  be chosen, and `without_footprint` lists it. People wire motors, switches, plugs and batteries to
-  a board by hand, so for those it is a question. In 22 judged messages, nearly all the harmless ones
-  were about such parts or an empty board. A plug is known by its reference or by the library of its
-  symbol, because a header for a module is often called after the module.
+- A part without a footprint is only an error if the board needs it (`core.unplaced`): most parts are
+  there, and one of its nets joins nothing but parts on the board. If a plug, a switch, a test point
+  or a bare pad is on every one of its nets, a wire can lead to it. Then it is a question, one for all
+  such parts, that says how to mark them in KiCad. The same goes without KiCad's netlist. While fewer
+  than half of the parts are on the board, `without_footprint` lists those that still need one. In 30
+  judged messages, 17 were harmless: parts beside the board, and boards that were barely begun or not
+  made from the schematic.
 - A sheet can be left off the board as a whole, and so can one above it (`SheetTree.unsoldered`).
-- A part that is on the board already gets made as it is there. Its lost library is the business of
-  `verify`. A part without pins, such as a tab for a panel, needs no library either.
+- A part that is on the board already gets made as it is there. If it isn't, and its footprint can't be
+  found either, nobody can compare it. `audit` says that in one line for all such parts, and `verify`
+  says which library is missing. A part without pins, such as a tab for a panel, needs none.
 - A footprint without any copper is only an outline, such as a battery on wires or the front side of a
   key. The part needs no pads there, unless it is a chip.
 - Somebody may have changed a reference on the board only. If a part isn't there, but the same
@@ -497,11 +513,15 @@ as wrong: on hundreds of public projects, most answers were harmless.
   to ask. It only looks at active parts, and at pin headers with more contacts than their symbol.
   Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or
   that somebody connected on the board, doesn't count.
+- Which pin of a diode is the cathode, its drawing says (`core.diodes`): the triangle points at it.
+  Some symbols contradict that with the names of their pins, but hide these names. Whoever wires the
+  part sees the drawing, so it counts. If everybody can see both, the symbol says nothing.
 - `reversed-diode` is an error for KiCad's own footprints and their copies, because pad 1 is always
   the cathode there. A copy has the same description. A diode that works both ways, such as
   SMBJ5.0CA, has no wrong way round. On any other footprint only the mark on the
   silkscreen says where the cathode is, so there it is a question. That also goes for a footprint of
-  KiCad's whose silkscreen somebody has changed on the board.
+  KiCad's whose mark is no longer on the same side on the board. KiCad has drawn many of them anew
+  over the years, so `is_marked_alike` compares on which side most of the silkscreen is.
 - `mirrored-footprint` is a question, because a few real packages count clockwise. It is typical of a
   script or a small AI model that forgets that KiCad's y axis points down. Some of KiCad's own count
   clockwise without saying so, so kt looks first at KiCad's footprint of the same name. A footprint
@@ -541,6 +561,10 @@ is one of the most common mistakes that pass KiCad's checks. TO-92 isn't in the 
 differ there. The same rule knows that a crystal with four pads has its ends on 1 and 3. It only
 looks at KiCad's own footprints, and a datasheet file has the last word.
 
+Two mistakes can cancel each other out. If the pad for the emitter is on ground, although the symbol
+has another pin there, somebody wired the package and not the drawing. The board works, so this is a
+question (`is_wired_to_fit`).
+
 ### What the parts lead to
 
 KiCad's rule check only knows which kinds of pins may meet. The names say more. `core.connections`
@@ -550,9 +574,9 @@ Without KiCad, `audit` says that nobody looked at the connections.
 
 | Rule | What it leaves out |
 |---|---|
-| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply |
-| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others |
-| `reversed-part` | diodes that work both ways, and two back to back that limit a signal. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints |
+| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply. It is a question if nothing in the design has the name of a supply, if a plug only has one of the two on the wrong pin, or if a chip stands on a row of pins although its symbol asks for a chip's package. Then it stands for a module, which can have its pins in another order |
+| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others. It is also a question if no pin at the other end has a fixed name for the line, because a processor can have it on any port, and then the label may be what is wrong |
+| `reversed-part` | diodes that work both ways, and two back to back that limit a signal. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints. The drawing says which end is the cathode |
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
 | `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same, or only the name, it is a question |
 | `lost-ground` | fewer than three capacitors, and those of which one goes to ground or to the case |

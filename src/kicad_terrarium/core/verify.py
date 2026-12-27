@@ -45,6 +45,7 @@ from kicad_terrarium.core.formats import (
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
+from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.model_files import ModelChecker
 from kicad_terrarium.core.models import (
     DEFAULT_LEVEL,
@@ -185,7 +186,7 @@ class _Verifier:
             try:
                 validate_library_nickname(read(value).library)
             except ValueError as error:
-                parts = ", ".join(owners.get(value, []))
+                parts = ", ".join(sorted(owners.get(value, []), key=number_order))
                 self.note(code, f"{parts}: {error}" if parts else str(error), self.root)
             else:
                 found.append(value)
@@ -206,7 +207,7 @@ class _Verifier:
                 self.note(
                     "missing-cache-symbol",
                     f"{sheet.name} has no copy of the symbol {name}, so KiCad can't draw or "
-                    f"connect {', '.join(sorted(parts))}",
+                    f"connect {', '.join(sorted(parts, key=number_order))}",
                     sheet,
                 )
 
@@ -229,7 +230,7 @@ class _Verifier:
 
     def _check_other_files(self, texts: Mapping[Path, str]) -> None:
         for written, parts in parts_by_field(texts, "sim.library", self.places).items():
-            what = f"the simulation model of {', '.join(parts)}"
+            what = f"the simulation model of {', '.join(sorted(parts, key=number_order))}"
             self._check_companion(written, what, "external-simulation-model", self.root)
         for written in drawing_sheets(self.project_file):
             code = "external-drawing-sheet"

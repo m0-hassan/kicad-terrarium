@@ -135,6 +135,17 @@ class SealGroup:
 
 
 @dataclass(frozen=True)
+class LeftPart:
+    """A used symbol or footprint that keeps its name, because kt can't copy it.
+
+    ``parts`` has the references of the parts that use it, and ``reason`` says why.
+    """
+
+    parts: tuple[str, ...]
+    reason: str
+
+
+@dataclass(frozen=True)
 class SealedLibrary:
     """One library in a seal plan.
 

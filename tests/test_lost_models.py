@@ -124,6 +124,61 @@ def test_a_file_that_may_be_another_or_has_no_content_does_not_count(lost, place
     assert plan_seal(lost.root).missing_models == (LOST,)
 
 
+@pytest.mark.parametrize("place", ["machine", "project"])
+def test_a_model_that_git_has_not_downloaded_does_not_stop_a_seal(workspace, monkeypatch, place):
+    """A second seal copies it once it is there, unless it was in the project all along."""
+    monkeypatch.setenv("MY_MODELS", str(workspace.machine / "models"))
+    path = "${MY_MODELS}/Part.step" if place == "machine" else HERE
+    folder = workspace.machine / "models" if place == "machine" else workspace.project / "3D Models"
+    parts = workspace.machine / "Parts.pretty"
+    workspace.footprint(parts, "Pad", f'(model "{path}")')
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "{path}")))'
+    )
+    folder.mkdir(exist_ok=True)
+    (folder / "Part.step").write_text(LFS)
+    title = "still in Git LFS, so run 'git lfs pull'"
+    preview = _run(workspace, "seal", "--dry-run", code=0)
+    assert f"{title} first" in preview and "once their files" not in preview
+    done = json.loads(_run(workspace, "seal", "--json", code=1))
+    assert done["missing_models"] == done["undownloaded_models"] == [path]
+    assert {item["code"] for item in done["problems"]} == {"undownloaded-model"}
+    assert '"Terrarium__Parts:Pad"' in workspace.board.read_text()
+    page = _run(workspace, "seal", code=1)
+    assert f"{title}\n    3D models    Part\n" in page and "only lacks a 3D model" in page
+    (folder / "Part.step").write_text("ISO-10303-21;")
+    again = json.loads(_run(workspace, "seal", "--json", code=0))
+    assert again["custom_models"] == 1 and bool(again["changes"]) == (place == "machine")
+
+
+def test_the_model_that_git_has_downloaded_counts_if_there_are_two(workspace):
+    parts = workspace.machine / "Parts.pretty"
+    workspace.footprint(parts, "Pad", '(model "Part.step")')
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "Part.step")))'
+    )
+    _add(workspace, "Part.step", LFS)
+    (parts / "Part.step").write_text("solid")
+    result = plan_seal(workspace.root)
+    assert (result.missing_models, result.model_files) == ((), 1)
+
+
+def test_the_solid_beside_a_picture_is_only_copied_with_its_content(workspace):
+    parts = workspace.machine / "Parts.pretty"
+    workspace.footprint(parts, "Pad", '(model "Part.wrl")')
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    workspace.board.write_text(
+        '(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "Part.wrl")))'
+    )
+    (parts / "Part.wrl").write_text("#VRML V2.0 utf8")
+    (parts / "Part.step").write_text(LFS)
+    plan_seal(workspace.root).plan.apply()
+    copies = (workspace.project / "library/terrarium/models").rglob("Part*")
+    assert [file.suffix for file in copies] == [".wrl"]
+
+
 def test_a_link_to_a_file_does_not_count(lost, tmp_path):
     (tmp_path / "Part.step").write_text("solid")
     (lost.project / "Part.step").symlink_to(tmp_path / "Part.step")

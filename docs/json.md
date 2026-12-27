@@ -28,9 +28,10 @@ project are relative to it.
   doesn't have them, so they are missing for everybody), `problems`.
 - **`audit`**: `project`, `placed_parts`, `datasheet_parts` (how many of them were compared with a
   [datasheet file](datasheets.md)), `problems`, `questions`, `updates`, `without_footprint` (parts
-  that still need one, while the board is empty), and `unchecked_connections`: why the connections
-  weren't checked, or null if they were. `questions` are what kt can't decide without the datasheet.
-  `updates` are parts that are right as they are, but that an update from the library would change.
+  that still need one, while most parts aren't on the board), and `unchecked_connections`: why the
+  connections weren't checked, or null if they were. `questions` are what kt can't decide from the
+  files, because the design can have a reason. `updates` are parts that are right as they are, but
+  that an update from the library or from the schematic would change.
   Both lists have the same fields as `problems`, with the `level` `question` or `note`, and don't
   count as problems.
 - **`circuit`**: `project`, `remarks` (sentences on why this may not be the whole circuit), `parts`,
@@ -59,13 +60,14 @@ project are relative to it.
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
   stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
-  `missing_models`, `found_models` (3D models whose `path` leads nowhere, with the `file` that is
-  meant: one of the same name in the project, or KiCad's own), `recovered` (parts that no library
-  here has, taken from the project's own sheets and board, with `kind`, `library` and `name`),
+  `missing_models`, `undownloaded_models` (those of them that are still in Git LFS), `found_models`
+  (3D models whose `path` leads nowhere, with the `file` that is meant: one of the same name in the
+  project, or KiCad's own), `recovered` (parts that no library here has, taken from the project's
+  own sheets and board, with `kind`, `library` and `name`),
   `found_footprints` (footprints that only had a `file` in the project's folder, in no library),
   `named_footprints` (the new `name` of each `footprint` that didn't say which library it is from),
-  `left_footprints` (those that kt can't copy, with their `parts` and the `reason`; they keep their
-  names),
+  `left_symbols` and `left_footprints` (those that kt can't copy, with their `parts` and the
+  `reason`; they keep their names),
   `different` (the same for parts that KiCad has with other pins, pads or holes than the design),
   `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix.
   In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
@@ -116,9 +118,9 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `mirrored-footprint` | a question: a chip's pads are numbered clockwise, as if drawn from below |
 | `misplaced-model` | a 3D model whose path leads nowhere, although KiCad comes with it, or a file with its name is in the project |
 | `missing-cache-symbol` | a placed part without the copy of its symbol in the sheet, so KiCad can't draw or connect it |
-| `missing-footprint` | a used footprint isn't in its library; `audit` only says so if the part isn't on the board either |
+| `missing-footprint` | a used footprint isn't in its library |
 | `missing-library` | a registered library doesn't exist |
-| `missing-model` | a 3D model that is neither in the project nor on this computer, or has no content |
+| `missing-model` | a 3D model that is neither in the project nor on this computer, or is empty |
 | `missing-path` | a file or folder that doesn't exist |
 | `missing-project-table` | the project has no library table |
 | `missing-symbol` | a used symbol, or its parent, isn't in its library |
@@ -132,7 +134,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `pad-without-pin` | a question: the symbol has no pin for the thermal pad of a chip, or for pads after the last pin |
 | `pin-map-not-checked` | a part with a KiCad 11 pin map, which `audit` can't judge |
 | `pin-name-differs` | a pin has another name in the datasheet file, or none in the symbol |
-| `pin-pad-mismatch` | a pin without a pad |
+| `pin-pad-mismatch` | a pin without a pad; a question if the part may not need it, and in `updates` if somebody connected another pad on the board instead |
 | `pins-elsewhere` | the symbol has pins that KiCad's own symbol for the same part to buy has elsewhere, so one of the two is wrong; a question for parts with three pins, which differ between makers |
 | `plug-order` | a plug for Qwiic or STEMMA QT cables whose pins aren't GND, 3.3V, SDA and SCL in this order; a question if only its shape or its name is the same |
 | `project-root` | the sheet is only part of the project in its folder |
@@ -140,15 +142,15 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `reversed-part` | an LED, a diode or an electrolytic capacitor that is connected the wrong way round |
 | `skipped-library` | a library that `list` or a search left out |
 | `split-supply` | one voltage has two nets, such as `+3V3` and `+3.3V`, and nothing feeds one of them |
-| `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground |
-| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, or MOSI and MISO; a question if the chip may also be the one that selects the others |
+| `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground; a question if the part can be a module, or a plug for something else |
+| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, or MOSI and MISO; a question if only their labels may be wrong, or if the chip may also be the one that selects the others |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | in `updates`: the library has moved, renamed or closed pins of a symbol since the part was placed, so updating it can disconnect them |
 | `table-cycle` | library tables that include each other |
-| `unassigned-footprint` | a part with pins that has no footprint, neither in the schematic nor on the board, although other parts are on it; a question for motors, switches, plugs and the like, which may be beside the board |
-| `unchecked-footprints` | parts that aren't on the board yet and use KiCad's own footprints, which this computer doesn't have, so their pads weren't compared |
+| `unassigned-footprint` | a part without a footprint that isn't on the board, although parts there need it; a question if it may be beside the board, on wires |
+| `unchecked-footprints` | parts that aren't on the board and whose footprints aren't on this computer, so their pads weren't compared |
 | `unchecked-models` | kt has no list of this KiCad version's own 3D models |
-| `unknown-footprint-library` | the footprint library isn't available on this computer, and the part isn't on the board yet |
+| `undownloaded-model` | a 3D model that is still in Git LFS; `git lfs pull` downloads it |
 | `unknown-format` | a file format that this version of kt doesn't know |
 | `unknown-stock-library` | kt has no list of this KiCad version's own libraries |
 | `unlisted-library` | a used library is in the project, but not in its library table |
@@ -158,5 +160,5 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `unsupported-library-type` | a library of another program or service |
 | `unused-datasheet-file` | a datasheet file that belongs to no part |
 | `usb-c-resistors` | a USB-C socket that takes power without its two resistors, so a charger gives none |
-| `wrong-pin-order` | a transistor or crystal whose symbol is numbered for another package than its footprint |
+| `wrong-pin-order` | a transistor or crystal whose symbol is numbered for another package than its footprint; a question if its wires fit the package all the same |
 | `wrong-spelling` | upper and lower case differ from the file on disk |

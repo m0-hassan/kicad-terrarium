@@ -28,7 +28,8 @@ A footprint often keeps the path that its 3D model had on somebody else's comput
 has a file with the same name, `seal` corrects the path. It also corrects paths that lead to one of
 KiCad's own models in a way that no longer works, such as `:KICAD7_3DMODEL_DIR:` from KiCad 7. Any
 other path stays, and `seal` lists it. Put the file anywhere in the project's folder and run
-`kt seal` again.
+`kt seal` again. A model that is still in Git LFS stays out too, until `git lfs pull` has downloaded
+it.
 
 ## Parts that no library here has
 
@@ -38,8 +39,8 @@ symbols on it, and the board one of every footprint. It draws and makes the desi
 copies. So if no library here has a part, `seal` takes it from there:
 
 - A symbol gets the name back that it had in the library. If somebody edited it on some parts, the
-  version that most parts have is taken. If the pins of no version fit all of them, `seal` refuses,
-  because the next update from the library could leave a wire without its pin.
+  version that most parts have is taken. If the pins of no version fit all of them, the symbol stays
+  as it is, because the next update from the library could leave a wire without its pin.
 - A footprint becomes what a library would have: on the front, not turned, without nets, with
   `REF**` as its reference, and without the fields that came from the schematic. If placements
   differ, the version that most of them have is taken. The pads decide first.
@@ -60,10 +61,11 @@ of that name, which can be another one on every computer. `seal` writes down whi
 library that the board names, or the only one that has it. What is only on the board, or only in a
 folder of the project, gets a library of its own, `Terrarium__Board` or `Terrarium__Project`.
 
-A footprint that is nowhere keeps its name, and everything else is sealed. `seal` lists it with its
-parts and exits with 1. That also happens if the board was last saved before KiCad 6, or if the
-footprint has something in it that kt can't turn back, such as a dimension. A symbol that names no
-library stays as it is too. KiCad draws it from the sheet, but nobody can place it again.
+A symbol or footprint that is nowhere keeps its name, and everything else is sealed. `seal` lists it
+with its parts and the reason, and exits with 1. It treats a footprint in the same way if the board
+was last saved before KiCad 6, or if something in it can't be turned back, such as a dimension. A
+symbol that names no library stays as it is too. KiCad draws it from the sheet, but nobody can place
+it again.
 
 If the library is only switched off in KiCad, `seal` stops. One click brings it back.
 

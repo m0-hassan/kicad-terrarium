@@ -175,10 +175,10 @@ def test_one_unreadable_footprint_hides_its_whole_library(complete, content):
     assert _codes(complete) == {"invalid-footprint"}
 
 
-@pytest.mark.parametrize("content", ["", LFS])
-def test_a_model_file_without_its_content_is_an_error(complete, content):
+@pytest.mark.parametrize(("content", "code"), [("", "missing-model"), (LFS, "undownloaded-model")])
+def test_a_model_file_without_its_content_is_an_error(complete, content, code):
     (complete.project / "library/part.step").write_text(content)
-    assert _codes(complete) == {"missing-model"}
+    assert _codes(complete) == {code}
 
 
 @pytest.mark.parametrize(

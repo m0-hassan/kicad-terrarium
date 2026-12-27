@@ -275,9 +275,11 @@ def preview_seal(project: str, level: LevelName = "portable") -> Data:
     "portable" copies what KiCad itself doesn't ship. "sealed" copies every used part.
     "recovered" lists parts that no library here has, taken from the project's own copies.
     "found_footprints" had a file in the project's folder that no library table mentions.
-    "left_footprints" are those that kt can't copy. They keep their names and need a person.
+    "left_symbols" and "left_footprints" are those that kt can't copy. They keep their names and
+    need a person.
     "different" lists those that KiCad has with other pins, pads or holes, taken from there too.
-    "missing_models" are the paths of 3D models that are nowhere here.
+    "missing_models" are the paths of 3D models that are nowhere here. "git lfs pull" brings those
+    of them that are in "undownloaded_models" too.
     """
 
     def work() -> tuple[bool, Data]:

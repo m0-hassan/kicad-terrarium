@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 import typer
@@ -41,12 +41,12 @@ from kicad_terrarium.core import report
 from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.footprints import is_stock_model_path
 from kicad_terrarium.core.io import PlannedChange
-from kicad_terrarium.core.kinds import FOOTPRINTS, LibraryKind
+from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.matching import listed
 from kicad_terrarium.core.model_files import MODELS, model_name
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
-from kicad_terrarium.core.sources import SealedLibrary
+from kicad_terrarium.core.sources import LeftPart, SealedLibrary
 from kicad_terrarium.core.tables import PROJECT_PREFIX
 from kicad_terrarium.core.verify import VerificationReport, verify_project
 from kicad_terrarium.core.workflows import SealResult, plan_seal
@@ -183,31 +183,40 @@ def _show_new_files(page: Layout, changes: Iterable[PlannedChange], folder: Path
         page.text(in_a_row(beside, None), indent=INDENT)
 
 
+def _left(result: SealResult) -> dict[LibraryKind, Mapping[str, LeftPart]]:
+    return {SYMBOLS: result.left_symbols, FOOTPRINTS: result.left_footprints}
+
+
 def _show_left(page: Layout, result: SealResult, level: str = "") -> None:
-    """The footprints that keep their names, by the reason why kt can't copy them."""
-    reasons: dict[str, dict[str, str]] = {}
-    for footprint, left in result.left_footprints.items():
-        parts = in_a_row(left.parts) or "on the board"
-        reasons.setdefault(left.reason, {})[footprint] = parts
-    if reasons:
-        page.title("footprints that kt can't copy, so they stay as they are", level)
-    for reason, footprints in reasons.items():
-        page.rows(footprints, indent=INDENT)
-        page.text(reason, "dim", INDENT)
-    if reasons:
-        page.text(
-            "In KiCad, give these parts another footprint or none, and seal again.", "", INDENT
-        )
+    """The parts that keep their names, by the reason why kt can't copy them."""
+    for kind, all_left in _left(result).items():
+        reasons: dict[str, dict[str, str]] = {}
+        for name, left in all_left.items():
+            parts = in_a_row(left.parts) or "on the board"
+            reasons.setdefault(left.reason, {})[name] = parts
+        if reasons:
+            page.title(f"{kind.part}s that kt can't copy, so they stay as they are", level)
+        for reason, names in reasons.items():
+            page.rows(names, indent=INDENT)
+            page.text(reason, "dim", INDENT)
+        if any(not reason.endswith("again") for reason in reasons):
+            another = f"another {kind.part}{' or none' if kind is FOOTPRINTS else ''}"
+            page.text(f"In KiCad, give these parts {another}, and seal again.", "", INDENT)
 
 
-def _is_about(finding: Diagnostic, footprints: Iterable[str]) -> bool:
+def _is_about(finding: Diagnostic, left: Mapping[LibraryKind, Iterable[str]]) -> bool:
     """Whether `verify` found the same as `seal`, which knows more about the reason."""
-    ids = [footprint.partition(":") for footprint in footprints]
-    return (
-        finding.code == "invalid-footprint-id"
-        or (finding.row, finding.name) in {(library, name) for library, _colon, name in ids}
-        or (finding.row == FOOTPRINTS.stock and finding.name in {library for library, *_ in ids})
-    )
+    for kind, names in left.items():
+        ids = [name.partition(":") for name in names]
+        parts = {(library, name) for library, _colon, name in ids}
+        is_the_part = (
+            finding.code == f"missing-{kind.part}" and (finding.row, finding.name) in parts
+        )
+        if is_the_part or (
+            finding.row == kind.stock and finding.name in {library for library, *_ in ids}
+        ):
+            return True
+    return finding.code == "invalid-footprint-id"
 
 
 def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
@@ -249,9 +258,13 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
         page.text(in_a_row(dropped), indent=INDENT)
         page.text("They lead out of the project.", "dim", INDENT)
     _show_left(page, result, "warning")
-    if result.missing_models:
+    waiting = result.undownloaded_models
+    if waiting:
+        page.title("3D models that are still in Git LFS, so run 'git lfs pull' first", "warning")
+        page.text(in_a_row(map(model_name, waiting)), indent=INDENT)
+    if lost := [model for model in result.missing_models if model not in waiting]:
         page.title("3D models that can't be found or read, so their paths stay", "warning")
-        for model in result.missing_models:
+        for model in lost:
             page.text(model, indent=INDENT)
         page.text(f"kt seal links them {ONCE_THERE}.", "dim", INDENT)
 
@@ -285,7 +298,7 @@ def _show_outcome(
         lacks = only_lacks_models(left)
         what = f"only lacks {lacks}" if lacks else "isn't complete yet"
         page.headline(project_name(project), what, ATTENTION)
-        others = [finding for finding in left if not _is_about(finding, result.left_footprints)]
+        others = [finding for finding in left if not _is_about(finding, _left(result))]
         show_findings(page, others, parts_first=False)
         _show_left(page, result)
         page.gap()
