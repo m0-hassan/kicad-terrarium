@@ -156,26 +156,49 @@ There are simpler ways, and each has a price:
 
 ## What KiCad can do itself
 
-KiCad has three commands for this:
+KiCad 10 can collect a project's parts too, with four commands:
 
-1. **File > Export > Symbols** in the schematic editor writes every used symbol into one library.
-   The schematic can use that library from then on.
-2. **File > Export > Footprints** in the board editor does the same with the footprints.
-3. **Tools > Collect And Embed 3D Models**, new in KiCad 10, puts the 3D models into the board file.
+1. **Tools > Collect And Embed 3D Models** in the board editor puts the 3D models into the board file.
+2. **File > Export > Footprints** writes every used footprint into one library, and the board uses it
+   from then on.
+3. **Tools > Update Schematic from PCB** takes the new footprint names into the schematic.
+4. **File > Export > Symbols** in the schematic editor does the same with the symbols.
 
-If you have downloaded a board and want to change its parts, the first two are all you need. After
-**New Library...** in the symbol export, click the new library in the list before you press OK.
-KiCad doesn't select it for you, and without a selection it exports nothing and doesn't say so.
+We compared both ways on 50 public projects. A script clicked through KiCad's own windows without a
+wrong click, and then KiCad looked at each result with the settings of another computer:
 
-`seal` is for your own project before you publish it. It differs in five ways:
+| | KiCad's own way | `kt seal` |
+|---|---|---|
+| Nothing is missing afterwards | 32 of 50 | 35 of 50 |
+| Same parts, values and nets as before | 49 of 50 | 50 of 50 |
+| Steps: a menu command, a box, a button or a name | about 34 | 1 |
+| Time | 19 seconds for the script | half a second |
 
-- it does everything in one step, and `--dry-run` shows the changes first;
-- it copies only what others don't have. KiCad's own parts stay linked to KiCad's libraries;
-- the copies stay apart by library, so you can see where a part came from;
-- it names each 3D model of yours that it can't find. KiCad embeds the others and doesn't mention it;
-- each 3D model is a file in the project, and its footprint leads there. An exported footprint
-  arrives in your next project without its model. [`kt
-  pluck`](settings.md#what-a-part-brings-along) takes the model along.
+So KiCad gets nearly as far. What is still missing in the other projects is mostly 3D models that
+their repositories don't contain. `seal` had 33 at first. The comparison showed three projects in
+which it stopped although it could have done most of the work, and we corrected that.
+
+The difference is the way there, and KiCad's way has traps:
+
+- **The symbol export can save nothing.** KiCad doesn't select the library that you made with **New
+  Library...**, and without a selection, OK exports nothing and doesn't say so. If the project has no
+  symbol table of its own, the new library isn't even in the list until you close the project and
+  open it again.
+- **Update Schematic from PCB has eight boxes, and only "Footprint assignments" is meant here.** The
+  others can change values, fields and net names. If it finds no symbols, tick "Re-link footprints to
+  schematic symbols based on their reference designators" too, and save the board again.
+- **Parts that aren't on the board keep their old library.**
+- **Saving a sheet tidies its wires.** In one project two wires lay on top of each other. KiCad
+  removed one of them, and a capacitor lost its connection. Any save in KiCad can do that.
+- **An exported footprint arrives in your next project without its 3D model**, because only the board
+  file contains it. [`kt pluck`](settings.md#what-a-part-brings-along) takes the model along.
+
+`seal` changes less, too. It copies only what others don't have, and KiCad's own parts stay linked to
+KiCad's libraries. The copies stay apart by library, so you can see where a part came from. It names
+everything that it can't find, and `--dry-run` shows the changes first.
+
+If you have downloaded a board and only want to change its parts, KiCad's two exports are all you
+need.
 
 Whichever way you choose, `kt verify` tells you whether something is still missing.
 
