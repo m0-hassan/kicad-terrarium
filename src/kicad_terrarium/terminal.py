@@ -5,11 +5,13 @@ from __future__ import annotations
 import os
 import re
 import select
+import signal
 import struct
 import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from pathlib import Path
 from typing import TextIO
 
 from kicad_terrarium.core.picture import CellSize
@@ -30,6 +32,23 @@ _NOT_TO_ASK = re.compile(r"(dumb|linux|unknown|[Ee]term.*|screen(\..*)?)?")
 _SHARED = re.compile(r"(tmux|screen).*")
 _LIGHT_COLORS = {"7", "9", "10", "11", "12", "13", "14", "15"}
 _heard: dict[str, bytes | None] = {}
+
+
+def open_streams() -> None:
+    """Open the input and the outputs that kt was started without, so that they lead nowhere."""
+    for name, mode in (("stdin", "r"), ("stdout", "w"), ("stderr", "w")):
+        if getattr(sys, name) is None:
+            setattr(sys, name, Path(os.devnull).open(mode, encoding="utf-8"))
+
+
+@contextmanager
+def ending_in_order() -> Iterator[None]:
+    """Clean up the terminal also when another program ends kt, which is then no accident."""
+    before = signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def _open_terminal(stream: TextIO | None) -> int | None:

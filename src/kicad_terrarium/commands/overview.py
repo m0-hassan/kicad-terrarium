@@ -10,6 +10,7 @@ from kicad_terrarium.commands.common import configure, console
 from kicad_terrarium.commands.layout import INDENT, Layout
 from kicad_terrarium.core.config import Theme
 from kicad_terrarium.presentation import GOOD, ColorMode
+from kicad_terrarium.terminal import open_streams
 
 SENTENCE = "your KiCad project, complete on any computer"
 COMMANDS = {
@@ -78,6 +79,10 @@ class Explained(TyperCommand):
 
 class Overview(TyperGroup):
     """The commands in groups instead of one long list."""
+
+    def main(self, *args: Any, **kwargs: Any) -> Any:
+        open_streams()
+        return super().main(*args, **kwargs)
 
     def format_help(self, ctx: Any, formatter: Any) -> None:
         color, theme = (ctx.params.get(name) for name in ("color", "theme"))

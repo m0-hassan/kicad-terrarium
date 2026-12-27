@@ -186,6 +186,10 @@ class Terminal:
     def type(self, keys: bytes) -> None:
         os.write(self._screen, keys)
 
+    def end(self) -> None:
+        """End the program from outside, as ``kill`` does."""
+        os.kill(self._child, signal.SIGTERM)
+
     def finish(self) -> int:
         """The exit code. On macOS a program only ends once everything it wrote was read."""
         while self._read():

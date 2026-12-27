@@ -34,7 +34,7 @@ from kicad_terrarium.core.pen import SIMPLE
 from kicad_terrarium.core.sketch import Sketch, draw_sketch, read_sketch
 from kicad_terrarium.core.strokes import Canvas
 from kicad_terrarium.presentation import GOLD, GREENS, GREY, counted
-from kicad_terrarium.terminal import ask_for_pictures, cell_size
+from kicad_terrarium.terminal import ask_for_pictures, cell_size, ending_in_order
 
 SMALLEST = (38, 8)
 TWO_SIDES = 64
@@ -501,6 +501,7 @@ def run_browser(
     try:
         if not _WINDOWS:
             curses.set_escdelay(25)
-        return curses.wrapper(with_pictures)
+        with ending_in_order():
+            return curses.wrapper(with_pictures)
     except curses.error as error:
         raise TerminalError(str(error)) from error

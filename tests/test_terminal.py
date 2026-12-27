@@ -1,6 +1,7 @@
 """kt asks the terminal that it runs in. The ones here answer as people's terminals do."""
 
 import shlex
+import subprocess
 import sys
 
 import pytest
@@ -236,3 +237,23 @@ def test_the_size_of_a_character_follows_the_font(monkeypatch, window, before, n
 
 def test_the_shape_of_a_character_is_compared_with_the_usual_one():
     assert [CellSize(10, high).tall for high in (18, 20, 25)] == [0.9, 1.0, 1.25]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such streams")
+@pytest.mark.parametrize(
+    ("command", "closed", "code", "words"),
+    [
+        ("browse", 0, 2, b"needs an interactive"),
+        ("init", 0, 2, b"needs --vault"),
+        ("scan", 1, 2, b"no KiCad project"),
+        ("--help", 1, 0, b""),
+        ("scan", 2, 2, b""),
+    ],
+)
+def test_kt_works_without_one_of_its_streams(tmp_path, command, closed, code, words):
+    """A program that starts kt can have closed them."""
+    run = f"from kicad_terrarium.cli import app; app(prog_name='kt', args=[{command!r}])"
+    line = f"{shlex.join([sys.executable, '-c', run])} {closed}>&-"
+    done = subprocess.run(["sh", "-c", line], cwd=tmp_path, capture_output=True)
+    assert done.returncode == code and words in done.stderr
+    assert b"Traceback" not in done.stderr
