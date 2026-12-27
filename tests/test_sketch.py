@@ -152,6 +152,19 @@ def test_marks_inside_a_part_with_many_pins_are_left_out():
     assert drawn(sketch(symbol("Chip", units={"0_1": BOX + icon, "1_1": PINS}))) == plain
 
 
+def test_pins_between_two_parts_side_by_side_are_drawn_where_they_are():
+    halves = "".join(
+        f"(polyline (pts (xy {x - 2.54} -1) (xy {x} 1) (xy {x + 2.54} -1)))"
+        for x in (-10.16, 10.16)
+    )
+    around = pin(-17.78, 0, 0, "A", 1) + pin(-2.54, 0, 180, "B", 2)
+    around += pin(2.54, 0, 0, "C", 3) + pin(17.78, 0, 180, "D", 4)
+    picture = drawn(sketch(symbol("Pair", units={"0_1": halves, "1_1": around}), name="Pair"))
+    [row] = [line for line in picture.splitlines() if "1" in line]
+    assert "".join(char for char in row if char.isdigit()) == "1234"
+    assert row.startswith("1 ") and row.endswith(" 4")
+
+
 def test_numbers_of_close_pins_step_aside_like_stairs():
     pins = "".join(pin(x, 10.16, 270, "", number) for x, number in ((0, 13), (2.54, 14)))
     found = sketch(symbol("Chip", units={"0_1": BOX, "1_1": pins}))

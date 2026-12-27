@@ -162,10 +162,28 @@ def _strokes(shape: _Shape, lines: list[Outline]) -> list[Stroke]:
     return [Stroke(tuple(map(at, line.points)), LINE, line.smooth, line.fill) for line in lines]
 
 
+def _is_inside(sketch: Sketch, pin: SketchPin) -> bool:
+    """Whether another pin lies further out in the same row, as between two parts side by side."""
+    outward = -1 if pin.side == "left" else 1
+    beside = (other for other in sketch.pins if other.is_beside and other.y == pin.y)
+    return any((other.x - pin.x) * outward > 0 for other in beside)
+
+
 def _draw_beside(canvas: Canvas, sketch: Sketch, shape: _Shape, pin: SketchPin) -> None:
-    """A pin beside the shape. It reaches as far inside as it has to, to meet a line there."""
-    end = shape.first[0] - LEAD if pin.side == "left" else shape.last[0] + LEAD + 1
-    draw_pin_beside(canvas, sketch, pin, shape.scale.at(pin.end), end)
+    """A pin beside the shape. It reaches as far inside as it has to, to meet a line there.
+
+    One between two parts is only as long as it is, and its number is close to it.
+    """
+    inner, is_left = shape.scale.at(pin.end), pin.side == "left"
+    if _is_inside(sketch, pin):
+        free = shape.scale.at((pin.x, pin.y))
+        draw_pin(canvas, pin, inner, free)
+        if sketch.numbers:
+            start = math.floor(free[0]) - len(pin.number) if is_left else math.ceil(free[0])
+            canvas.text(start, math.floor(free[1] + 1e-6), pin.number, NUMBER, NUMBER)
+        return
+    end = shape.first[0] - LEAD if is_left else shape.last[0] + LEAD + 1
+    draw_pin_beside(canvas, sketch, pin, inner, end)
 
 
 def _draw_upright(canvas: Canvas, sketch: Sketch, shape: _Shape, pin: SketchPin) -> None:
