@@ -21,7 +21,8 @@ from tempfile import TemporaryDirectory, mkdtemp
 from types import MappingProxyType
 
 from kicad_terrarium.core.discover import document_id, doubled_references
-from kicad_terrarium.core.kicad import copy_settings, kicad_program
+from kicad_terrarium.core.formats import kicad_for_sheets
+from kicad_terrarium.core.kicad import KicadVersion, copy_settings, kicad_program
 from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.project import (
     RootSheet,
@@ -203,6 +204,15 @@ def _reason(said: str) -> str:
     return ([line for line in lines if not _NOTE.match(line)] or lines or ["it gave no reason"])[-1]
 
 
+def _refuse_newer(program: Path, sheets: Mapping[Path, str]) -> None:
+    """Raise if the sheets are from a newer KiCad, which this one doesn't say."""
+    here = KicadVersion.parse(_run_all(program, [("version",)])[0])
+    needed = kicad_for_sheets(sheets.values())
+    if here is not None and here.major + here.is_nightly < needed:
+        found = f"this computer has KiCad {here.major}"
+        raise ValueError(f"the sheets need KiCad {needed}, and {found}")
+
+
 def read_netlist(
     root: Path, tree: SheetTree, sheets: Mapping[Path, str], *, rules: bool = True
 ) -> Netlist:
@@ -222,6 +232,7 @@ def read_netlist(
         )
         said = _run_all(program, runs if rules else runs[:1])
         if not netlist.is_file():
+            _refuse_newer(program, sheets)
             raise ValueError(f"KiCad can't make a netlist of {root.name}: {_reason(said[0])}")
         found = checked.read_text(encoding="utf-8") if checked.is_file() else ""
         doubled = doubled_references(sheets, tree.places)

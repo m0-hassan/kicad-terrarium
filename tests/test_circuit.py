@@ -743,6 +743,23 @@ def test_a_note_of_kicad_about_itself_doesnt_hide_the_reason(workspace, monkeypa
     assert str(caught.value) == f"KiCad can't make a netlist of {sheet.name}: {reason}"
 
 
+@pytest.mark.parametrize(("here", "refused"), [("10.0.4", True), ("10.99.0-1", False)])
+def test_sheets_from_a_newer_kicad_are_the_reason_that_counts(
+    workspace, monkeypatch, here, refused
+):
+    """KiCad 10 only says that it failed. A nightly version before KiCad 11 can open them."""
+    sheet = workspace.root.resolve()
+    monkeypatch.setattr(netlist, "kicad_program", lambda: Path("kicad-cli"))
+    said = {("version",): here}
+    monkeypatch.setattr(
+        netlist, "_run_all", lambda program, calls: [said.get(call, "Failed") for call in calls]
+    )
+    newer = "(kicad_sch (version 20261025))"
+    reason = "the sheets need KiCad 11, and this computer has KiCad 10$" if refused else "Failed"
+    with pytest.raises(ValueError, match=reason):
+        netlist.read_netlist(sheet, SheetTree(), {sheet: newer})
+
+
 def test_kicad_writes_into_a_copy_of_the_settings(tmp_path, monkeypatch):
     """It saves the last folder there on every run, and two runs at once could damage the file."""
     names = ("kicad_common.json", "sym-lib-table", "fp-lib-table", "eeschema.json")

@@ -196,9 +196,6 @@ class _Auditor:
             sheets = {sheet: read_utf8(sheet) for sheet in self.tree.sheets}
             return read_netlist(self.root, self.tree, sheets, rules=False)
         except (OSError, RuntimeError, ValueError) as error:
-            needed, here = kicad_for_sheets(self.texts.values()), self.setup.version.major
-            if needed > here:
-                return f"the sheets need KiCad {needed}, and this computer has KiCad {here}"
             return str(error)
 
     def _check_connections(self, netlist: Netlist | str) -> None:
