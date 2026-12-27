@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Mapping
 from itertools import chain, count
 from pathlib import Path
@@ -39,6 +40,11 @@ def free_name(name: str, libraries: Collection[str]) -> str:
     taken = {library.casefold() for library in libraries}
     numbered = (f"{name}_{number}" for number in count(2))
     return next(free for free in chain([name], numbered) if free.casefold() not in taken)
+
+
+def is_made_up(library: str) -> bool:
+    """Whether kt itself thought of this name, for footprints that had no library."""
+    return re.sub(r"_\d+$", "", library) in (OF_THE_BOARD, IN_THE_FOLDER)
 
 
 def loose_footprints(project_dir: Path) -> dict[str, Path]:

@@ -14,7 +14,7 @@ import time
 from pathlib import Path, PureWindowsPath
 
 _A_WEEK = 7 * 24 * 60 * 60
-_GITS_OWN = re.compile(rb"> (\d+) [+-]\d{4}\t(?:clone|checkout|pull|merge|rebase|reset)\b")
+_GITS_OWN = re.compile(rb"> (\d+) [+-]\d{4}\t(?:(clone)|checkout|pull|merge|rebase|reset)\b")
 _WINDOW = re.compile(r"(?!kicad-(?:cli|terrarium))(?:kicad|eeschema|pcbnew|pl_editor)", re.I)
 
 
@@ -54,6 +54,7 @@ def _is_committed(lock: Path) -> bool:
     index has the time, 54 bytes before the name of the file. That alone isn't enough, because
     ``git status`` sets it anew for a file with the same content. So the lock also has to be from
     the moment when Git wrote the files of a clone, a pull or another branch, going by its log.
+    Only a clone writes them after its line there. After any other line it was KiCad.
     """
     lock = lock.resolve()
     folder = next((folder for folder in lock.parents if (folder / ".git").exists()), None)
@@ -69,7 +70,7 @@ def _is_committed(lock: Path) -> bool:
     if index[max(place - 54, 0) : max(place - 50, 0)] != struct.pack(">I", written):
         return False
     moments = _GITS_OWN.findall((git / "logs/HEAD").read_bytes())
-    return any(-2 <= written - int(moment) <= 10 for moment in moments)
+    return any(-2 <= written - int(moment) <= 10 * bool(clone) for moment, clone in moments)
 
 
 def _kicad_may_run() -> bool:

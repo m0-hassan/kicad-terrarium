@@ -27,6 +27,7 @@ from kicad_terrarium.core.naming import (
     OF_THE_BOARD,
     free_name,
     full_names,
+    is_made_up,
     loose_footprints,
     name_alone,
     name_in_sheet,
@@ -231,11 +232,7 @@ class FootprintSeal:
         )
 
     def _build(self, group: SealGroup) -> SealedLibrary:
-        """Build a library of kt's own with exactly the footprints that the project uses.
-
-        Another project in the folder keeps those that it uses. One that a part may mean, although
-        it names no library, stays as well.
-        """
+        """Build a library of kt's own with the footprints that the project uses."""
         elsewhere = self.neighbours.footprints.get(group.nickname, set())
         names = sorted(set().union(*(self.wanted[member.nickname] for member in group.members)))
         current = {
@@ -266,7 +263,7 @@ class FootprintSeal:
             changed = True
             if before is not None:
                 replaced.append(name)
-        removed = [name for name in current if name not in {*names, *elsewhere, *self._unclear}]
+        removed = [name for name in current if name not in {*names, *self._staying(group)}]
         if removed:
             group.refuse_change()
         for name in removed:
@@ -288,6 +285,13 @@ class FootprintSeal:
             removed=tuple(removed),
             replaced=tuple(replaced),
         )
+
+    def _staying(self, group: SealGroup) -> set[str]:
+        """What a library of kt's own keeps, if it has it, although this project doesn't use it.
+
+        Another project in the folder does, or a part may mean it that names no library.
+        """
+        return self._unclear | self.neighbours.footprints.get(group.nickname, set())
 
     def _choose(self, group: SealGroup, name: str) -> tuple[str, list[str], list[str]] | None:
         """One footprint's sealed text, taken from the library that was asked for it.
@@ -434,7 +438,7 @@ class FootprintSeal:
         return f"{first_name(library, row.entry if row is not None else None)}:{name}"
 
     def is_nowhere(self, footprint: str) -> bool:
-        """Whether a footprint names no library, or one that neither this project nor KiCad has.
+        """Whether a footprint names no library, or one that neither this computer nor KiCad has.
 
         One that a seal has copied before still counts, under the name that it had then. Otherwise
         the next seal would see it in another way than the one that copied it.
@@ -451,11 +455,12 @@ class FootprintSeal:
     def _will_have(self, library: str, name: str) -> bool:
         """Whether a library in the project has a footprint after the seal.
 
-        One of kt's own gets exactly the used footprints. If nothing uses it, it stays as it is.
+        One of kt's own gets the used footprints. If nothing uses it, it stays as it is.
         """
         group = self.sources.groups.get(library)
         if group is not None:
-            return any(name in self.wanted[used.nickname] for used in group.members)
+            stays = name in self._staying(group) and _file_of(group.destination, name) is not None
+            return stays or any(name in self.wanted[used.nickname] for used in group.members)
         seen = self.tables.visible.libraries.get(library)
         if seen is None or not seen.path.resolve().is_relative_to(self.tables.project_dir):
             return False
@@ -510,7 +515,8 @@ class FootprintSeal:
 
         Component classes can name footprints too, but they are in the project file, which kt
         never changes. A sealed library had its original's name before. A library of the
-        project that has this name now is another one, and the rules mean that.
+        project that has this name now is another one, and the rules mean that. Footprints that had
+        no library never had such a name.
         """
         rules = self.project_file.with_suffix(".kicad_dru")
         self.plan.guard(rules)
@@ -519,7 +525,9 @@ class FootprintSeal:
         earlier = {
             old: name
             for name in self.wanted
-            if (old := name.removeprefix(TERRARIUM_LIBRARY_PREFIX)) != name and old not in owned
+            if (old := name.removeprefix(TERRARIUM_LIBRARY_PREFIX)) != name
+            and old not in owned
+            and not is_made_up(old)
         }
         if not renamed and not earlier:
             return

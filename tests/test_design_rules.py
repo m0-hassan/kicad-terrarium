@@ -215,6 +215,35 @@ def test_a_rule_that_is_added_later_with_the_old_name_catches_up(workspace):
     assert plan_seal(workspace.root).plan.changes == []
 
 
+def test_a_pattern_never_covers_a_new_library_silently(workspace):
+    """It begins like the new name of Parts, but it only meant Parts_Old until now."""
+    folders = [workspace.machine / f"{name}.pretty" for name in ("Parts", "Parts_Old")]
+    for folder in folders:
+        workspace.footprint(folder, "Pad")
+    workspace.table(*((it.stem, it, "") for it in folders), kind="fp", where="global")
+    workspace.board.write_text('(kicad_pcb (version 20241229) (footprint "Parts_Old:Pad"))')
+    plan_seal(workspace.root).plan.apply()
+    rules = workspace.root.with_suffix(".kicad_dru")
+    rules.write_text("(rule r (condition \"A.Library_Link == 'Terrarium__Parts*'\"))\n")
+    assert plan_seal(workspace.root).plan.changes == []
+    board = workspace.board.read_text().rstrip().removesuffix(")")
+    workspace.board.write_text(f'{board} (footprint "Parts:Pad"))')
+    _refused(workspace, "suddenly cover Parts:Pad under its new name Terrarium__Parts:Pad")
+    rules.write_text(rules.read_text().replace("Parts*", "Parts_Old:*"))
+    plan_seal(workspace.root).plan.apply()
+    assert "Terrarium__Parts_Old:*" in rules.read_text()
+
+
+def test_a_library_that_kt_made_had_no_earlier_name(workspace):
+    """A rule for B* never meant the footprint that is in Terrarium__Board since the first seal."""
+    _without_a_library(workspace)
+    rules = workspace.root.with_suffix(".kicad_dru")
+    rules.write_text("(version 1)\n(rule r (condition \"A.Library_Link == 'B*'\"))\n")
+    plan_seal(workspace.root).plan.apply()
+    assert '"Terrarium__Board:Pad"' in workspace.board.read_text()
+    assert plan_seal(workspace.root).plan.changes == []
+
+
 @pytest.mark.parametrize("where", ["machine", "project"])
 def test_an_old_name_in_a_rule_that_is_used_again(workspace, where):
     """A new part of the old library goes to the same copy. A library of the project doesn't."""

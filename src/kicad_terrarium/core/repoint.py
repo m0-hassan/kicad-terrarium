@@ -156,10 +156,17 @@ class NewNames:
             yield known, before, footprint if footprint in self.staying else after
 
     def is_new(self, written: str) -> bool:
-        """Whether a rule has a library's new name already, also as the start of a pattern."""
+        """Whether a rule has a library's new name already, also as the start of a pattern.
+
+        A pattern that covers something now isn't new, so it could suddenly cover more.
+        """
         library, colon, _name = written.partition(":")
         names = self.libraries.values()
-        return library in names or (not colon and written.startswith(tuple(names)))
+        if colon or library in names:
+            return library in names
+        known = set().union(*(known for known, _before, _after in self.before_and_after()))
+        covers_nothing = not any(_covers(written, name) for name in known)
+        return written.startswith(tuple(names)) and covers_nothing
 
     def full_name(self, name: str) -> str | None:
         """The new name of a footprint that had no library."""

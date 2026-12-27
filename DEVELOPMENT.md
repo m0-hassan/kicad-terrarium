@@ -399,7 +399,8 @@ else may write, delete or back up a file.
   7 of the 19 refusals on 400 public projects came from that. In a new clone such a lock looks
   fresh. Git has written it if its index has the same time, and its log a clone, a pull or another
   branch within seconds of that. The index alone isn't enough: `git status` gives it the new time of
-  a lock that KiCad has just written on another computer. If kt can't list the programs, it refuses.
+  a lock that KiCad has just written on another computer. Only a clone logs its line before it writes
+  the files, so after any other line the lock is KiCad's. If kt can't list the programs, it refuses.
 - It locks these folders against a second kt. The lock is `flock` on the
   folder, so it leaves no file behind. Windows and some network drives don't have it. There a backup
   is never written over, and two identical runs end with the same whole project.

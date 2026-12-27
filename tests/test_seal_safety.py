@@ -219,6 +219,25 @@ def test_a_footprint_that_is_used_under_its_old_and_its_new_name_is_one(workspac
     assert not plan_seal(workspace.root).plan.changes
 
 
+def test_a_kept_footprint_counts_for_both_projects(workspace):
+    """The first part only says Pad, and two libraries have one, so that stays unclear."""
+    symbol = '(symbol "S" (property "Value" "x") (property "Footprint" "Parts:Pad"))'
+    workspace.table(("Foo", workspace.library(workspace.machine / "Foo.kicad_sym", symbol), ""))
+    parts, more = workspace.machine / "Parts.pretty", workspace.machine / "More.pretty"
+    for folder, name in ((parts, "Pad"), (parts, "Two"), (more, "Pad")):
+        workspace.footprint(folder, name)
+    workspace.table(("Parts", parts, ""), ("More", more, ""), kind="fp")
+    workspace.sheet("Foo:S", footprint="Pad")
+    other = _second_project(workspace)
+    workspace.sheet("Foo:S", footprint="Parts:Pad", path=other)
+    for project in (workspace.root, other):
+        plan_seal(project).plan.apply()
+    workspace.sheet("Foo:S", footprint="Parts:Two", path=other)
+    for project in (other, workspace.root):
+        plan_seal(project).plan.apply()
+    assert not plan_seal(other).plan.changes and not plan_seal(workspace.root).plan.changes
+
+
 def test_a_neighbours_footprint_without_a_library_stays_where_it_is_found(workspace):
     """Its part says only Two. If Mine left the table, nobody would find that any more."""
     workspace.table(("Foo", workspace.library(workspace.machine / "Foo.kicad_sym", "A"), ""))

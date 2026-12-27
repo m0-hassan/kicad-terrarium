@@ -140,13 +140,14 @@ def test_a_lock_that_kicad_left_behind_stops_nothing(
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs Git")
 @pytest.mark.parametrize(
-    "place", ["here", "submodule", "not added", "opened since", "opened since, as Git knows"]
+    "place",
+    ["here", "submodule", "not added", "opened since", "opened since, as Git knows", "new branch"],
 )
 def test_a_lock_that_somebody_committed_stops_nothing(tmp_path, monkeypatch, place):
     """In a fresh clone it looks new, although nobody has the project open.
 
     ``git status`` takes the time of a lock that says the same as the committed one, so that alone
-    is no sign that Git has written it.
+    is no sign that Git has written it. A new branch is in Git's log, but writes no files.
     """
     none = subprocess.CompletedProcess([], 0, "/usr/libexec/dock")
     real = subprocess.run
@@ -174,6 +175,12 @@ def test_a_lock_that_somebody_committed_stops_nothing(tmp_path, monkeypatch, pla
         lock.write_text((first / name).read_text())
     if place.startswith("opened since"):
         os.utime(lock, (time.time() + 60, time.time() + 60))
+    if place == "new branch":
+        git(clone, "checkout", "-b", "new")
+        os.utime(lock, (time.time() + 2, time.time() + 2))
+        git(clone, "status")
+        log = clone / ".git/logs/HEAD"
+        log.write_text("".join(log.read_text().splitlines(keepends=True)[1:]))
     if place.endswith("as Git knows"):
         git(clone, "status")
         git(clone, "commit", "--allow-empty", "-m", "y")
