@@ -137,7 +137,13 @@ def test_a_chip_without_leads_for_holes_sits_on_a_module_there():
 
 
 def _place(
-    workspace, pins, value="LM358DR", name="Mine:OpAmp", reference="U1", footprint=str(SOIC)
+    workspace,
+    pins,
+    value="LM358DR",
+    name="Mine:OpAmp",
+    reference="U1",
+    footprint=str(SOIC),
+    fields="",
 ):
     drawn = " ".join(
         f'(pin passive line (at 0 0 0) (length 1) (name "{pin}") (number "{number}"))'
@@ -146,7 +152,7 @@ def _place(
     stored = f'(symbol "{name}" (symbol "{name.partition(":")[2]}_1_1" {drawn}))'
     placed = (
         f'(symbol (lib_id "{name}") (unit 1) (property "Reference" "{reference}")'
-        f' (property "Value" "{value}") (property "Footprint" "{footprint}"))'
+        f' (property "Value" "{value}") (property "Footprint" "{footprint}") {fields})'
     )
     workspace.root.write_text(f"(kicad_sch (version 20250114) (lib_symbols {stored}) {placed})")
     report = audit_project(workspace.root)
@@ -164,6 +170,23 @@ def test_audit_compares_a_symbol_of_ones_own_with_kicads(workspace):
         "datasheet says which"
     )
     assert _place(workspace, SWAPPED, value="my amplifier") == []
+
+
+@pytest.mark.parametrize(
+    ("value", "field", "number", "is_compared"),
+    [
+        ("LM358", "", "", True),
+        ("~", "", "", True),
+        ("LM358", "LCSC", "C7950", True),
+        ("LM358", "Mouser", "595-LM358DR", True),
+        ("LM358", "MPN", "XYZ12345", False),
+    ],
+)
+def test_the_name_of_a_symbol_says_which_part_it_is(workspace, value, field, number, is_compared):
+    """Most symbols of one's own are named after the part, and so is their value."""
+    fields = f'(property "{field}" "{number}")' if field else ""
+    found = _place(workspace, SWAPPED, value=value, name="Mine:LM358", fields=fields)
+    assert bool(found) is is_compared
 
 
 def test_audit_looks_at_the_pads_of_a_module(workspace):

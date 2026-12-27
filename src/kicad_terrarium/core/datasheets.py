@@ -268,6 +268,15 @@ class PartNames:
         part = self._parts[_facts(item).folded()]
         return [name for name in part.names if self._means(name, part)]
 
+    def alone(self, item: PlacedSymbol) -> list[str]:
+        """Those that say by themselves which part it is, without LCSC's numbers."""
+        part = self._parts[_facts(item).folded()]
+        return [
+            name
+            for name, kind in part.names.items()
+            if kind < _BOTH and not _LCSC_NUMBER.fullmatch(name) and self._means(name, part)
+        ]
+
     def new(self, item: PlacedSymbol) -> str:
         """The name for a file that isn't there yet."""
         return self._new(self._parts[_facts(item).folded()])

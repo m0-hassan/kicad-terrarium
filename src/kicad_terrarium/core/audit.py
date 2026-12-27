@@ -789,8 +789,8 @@ class _Auditor:
     def _part_numbers(self, item: PlacedSymbol) -> list[str]:
         """What names the part to buy. The symbol only counts if nothing else says another one."""
         symbol = item.symbol_id.name.casefold()
-        names = [name for name in self.names.of(item) if name != symbol and is_part_number(name)]
-        if not names or any(symbol.startswith(name) for name in names):
+        names = [n for n in self.names.alone(item) if n != symbol and is_part_number(n)]
+        if not names or any(symbol.startswith(name) or symbol in name for name in names):
             names.append(symbol)
         return names
 
