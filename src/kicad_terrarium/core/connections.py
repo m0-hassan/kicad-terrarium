@@ -130,16 +130,22 @@ def _works_from_ground(part: NetPart) -> bool:
     """Whether a pin for the supply can belong on ground.
 
     That goes for an op-amp or an ECL chip between ground and a negative supply, and for a sensor
-    that lives off its only wire for data, DQ. If nothing else of a chip is on ground, the pin is
-    its lower end, whatever it is called.
+    that lives off its only wire for data, DQ.
     """
     nets = {_only_name(pin).upper(): pin.net for pin in part.pins}
     lower = (net for name, net in nets.items() if net and _NEGATIVE_PIN.fullmatch(name))
-    if "DQ" in nets or any(not (is_ground_net(net) or is_supply_net(net)) for net in lower):
-        return True
-    others = [pin for pin in part.pins if not _SUPPLY_PIN.fullmatch(_only_name(pin))]
+    return "DQ" in nets or any(not (is_ground_net(net) or is_supply_net(net)) for net in lower)
+
+
+def _has_no_other_ground(part: NetPart) -> bool:
+    """Whether a pin for the supply on ground can be the ground pin with a wrong name.
+
+    It can if no other pin is on ground or is called so, and another one has the supply.
+    """
+    supplies = [pin for pin in part.pins if _SUPPLY_PIN.fullmatch(_only_name(pin))]
+    others = [pin for pin in part.pins if pin not in supplies]
     has_ground = any(_is_low(_only_name(pin)) or is_ground_net(pin.net) for pin in others)
-    return not has_ground and any(is_supply_net(pin.net) for pin in part.pins if pin not in others)
+    return not has_ground and any(is_supply_net(pin.net) for pin in supplies)
 
 
 def _doubles_a_voltage(part: NetPart) -> bool:
@@ -271,6 +277,8 @@ class _Connections:
         if part.reference in self.stand_ins:
             place = part.footprint.partition(":")[2]
             return f", but it stands on {place}. Is it a module with its pins in another order?"
+        if _has_no_other_ground(part):
+            return ", and no other pin is. Is that the ground pin, with a wrong name?"
         is_plug = _A_PLUG.match(part.reference) or part.symbol.startswith("Connector")
         if is_plug and not is_exchanged:
             return ". Is this plug used for something else?"

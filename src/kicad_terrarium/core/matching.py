@@ -343,7 +343,7 @@ class Matcher:
             missing = [number for number in missing if pair.pins[number] not in reached]
         by_hand = {pin: pad for pin, pad in pair.by_hand if pin in missing}
         if by_hand:
-            yield self._joined_by_hand(pair, by_hand)
+            yield self._joined_by_hand(pair, by_hand, drawn or ())
         missing = self._needed(pair, pads, drawn or (), [n for n in missing if n not in by_hand])
         if missing:
             asked = list(self._doubtful(pair, pads, missing))
@@ -361,18 +361,31 @@ class Matcher:
         if not (missing or pair.shipped) and _needs_every_pad(pair, references):
             yield from self._unused_pads(pair, pads)
 
-    def _joined_by_hand(self, pair: Pair, pads: Mapping[str, str]) -> Problem:
-        """Pins that are connected all the same, because somebody gave their net to another pad."""
+    def _joined_by_hand(
+        self, pair: Pair, pads: Mapping[str, str], drawn: Collection[str]
+    ) -> Problem:
+        """Pins that are connected all the same, because another pad on the board has their net.
+
+        ``drawn`` has the pads of the library's version. If the pins are among them, the board just
+        has an older one.
+        """
         named = {pad for pad in pads.values() if pad}
         where = numbered("pad", named) if named else "a pad without a number"
         one = len(pads) == 1
-        return (
-            "note",
-            "pin-pad-mismatch",
-            f"{_of_symbol(list(pads), pair)} no pad on {pair.footprint}. On the board, {where} "
-            f"{'has' if len(named) < 2 else 'have'} the {'net' if one else 'nets'} instead, which "
-            "an update from the schematic would take away",
-        )
+        has = f"{where} {'has' if len(named) < 2 else 'have'} the {'net' if one else 'nets'}"
+        what = f"{_of_symbol(list(pads), pair)} no pad on"
+        if set(pads).issubset(drawn):
+            what += (
+                f" the board's copy of {pair.footprint}, where {has}. The library's version has "
+                f"{'it' if one else 'them'}, so an update from the schematic should replace the "
+                "footprint, too"
+            )
+        else:
+            what += (
+                f" {pair.footprint}. On the board, {has} instead, which an update from the "
+                "schematic would take away"
+            )
+        return "note", "pin-pad-mismatch", what
 
     def _needed(
         self, pair: Pair, pads: Collection[str], drawn: Collection[str], missing: list[str]

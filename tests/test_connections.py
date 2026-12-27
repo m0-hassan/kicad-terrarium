@@ -115,10 +115,15 @@ def test_a_supply_pin_on_ground_is_wrong_whatever_the_ground_pin_is_called(groun
     assert [message for _level, _code, message in _found(chip)] == ["U1: pin 2 (VDDA) is on GND"]
 
 
-def test_the_only_pin_on_ground_is_the_lower_end_whatever_it_is_called():
+@pytest.mark.parametrize(
+    ("other", "level"), [("5 VCC +3V3", "question"), ("5 VCC A", "error"), ("5 0V +3V3", "error")]
+)
+def test_the_only_pin_on_ground_can_be_the_ground_pin_with_a_wrong_name(other, level):
     """One maker's op-amps have VDD at the lower end and VCC at the upper one."""
-    assert _codes(_part("U1", "2 VDD GND", "3 IN A", "4 OUT A", "5 VCC +3V3")) == []
-    assert _codes(_part("U1", "2 VDD GND", "3 IN A", "4 OUT A", "5 VCC A")) == ["supply-mixed-up"]
+    chip = _part("U1", "2 VDD GND", "3 IN A", "4 OUT A", other)
+    [(found, _code, message)] = _found(chip, _part("U2", "1 GND GND", "2 VCC +3V3"))
+    assert found == level
+    assert ("no other pin is" in message) == (level == "question")
 
 
 @pytest.mark.parametrize(

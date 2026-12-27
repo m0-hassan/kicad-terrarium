@@ -225,7 +225,7 @@ def _circuit(nets):
 def laid_out(workspace, monkeypatch):
     """Lays out R1 and R2, and gives another part no footprint. Says what kt finds then."""
 
-    def find(reference="R3", symbol="Parts:R", nets=None, *others):
+    def find(reference="R3", symbol="Parts:R", nets=None, *others, loose=()):
         _part(workspace, cache={"Parts:R": "12", symbol: "12"})
         text = workspace.root.read_text().rstrip().removesuffix(")")
         placed = text[text.index('(symbol (lib_id "Parts:R")') :]
@@ -233,7 +233,7 @@ def laid_out(workspace, monkeypatch):
         names = [reference, *others]
         more = [placed.replace('"R1"', '"R2"'), *(bare.replace('"R1"', f'"{n}"') for n in names)]
         workspace.root.write_text(f"{text} {' '.join(more)})")
-        _on_board(workspace, ("R1", "Parts:Pad"), ("R2", "Parts:Pad"))
+        _on_board(workspace, ("R1", "Parts:Pad"), ("R2", "Parts:Pad"), *loose)
         read = _circuit(nets) if nets else "no netlist"
         monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: read)
         report = audit_project(workspace.root)
@@ -283,6 +283,12 @@ def test_a_part_that_people_wire_by_hand_may_have_no_footprint(laid_out, referen
         f"{reference} has no footprint. Does it belong on the board? If not, tick 'Exclude from "
         "board' in its properties"
     )
+
+
+def test_a_logo_on_the_board_doesnt_hide_a_forgotten_part(laid_out):
+    """It can be a footprint without a link to a library, and such a part has no link either."""
+    found = laid_out("R3", "Parts:R", _between("R3"), loose=[("LOGO1", "")])
+    assert [level for level, _message in found] == ["error"]
 
 
 def test_a_test_point_belongs_on_the_board(laid_out):
@@ -392,6 +398,21 @@ def test_parts_with_the_same_mistake_share_a_message(workspace):
     assert finding.message == "R1 and R2: pin 9 of R has no pad on Parts:Pad"
 
 
+def _level_of_a_lost_pin(workspace, monkeypatch, pin, pads, library):
+    """What kt says about the third pin of a part, which is on GND and has no pad on the board."""
+    body = " ".join(f'(pad "{number}" smd)' for number in library)
+    _part(workspace, cache={"Parts:R": ["1", "2", pin]}, body=body)
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (property "Reference" "R1") {pads}))'
+    )
+    netlist = _circuit({"/A": "R1.1 J1.1", "/B": "R1.2 J1.2", "/GND": f"R1.{pin} J1.3"})
+    monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
+    report = audit_project(workspace.root)
+    found = [*report.findings, *report.questions, *report.updates]
+    [level] = [item.level for item in found if item.code == "pin-pad-mismatch"]
+    return level
+
+
 @pytest.mark.parametrize(
     ("pin", "pad", "written", "library", "level"),
     [
@@ -407,18 +428,20 @@ def test_only_a_net_given_on_the_board_excuses_a_pin_without_a_pad(
     workspace, monkeypatch, pin, pad, written, library, level
 ):
     """KiCad writes the pin beside a net from the schematic. Then the symbol has changed since."""
-    body = " ".join(f'(pad "{number}" smd)' for number in library)
-    _part(workspace, cache={"Parts:R": ["1", "2", pin]}, body=body)
-    workspace.board.write_text(
-        '(kicad_pcb (version 20241229) (footprint "Parts:Pad" (property "Reference" "R1")'
-        ' (pad "1" smd (net "A") (pintype "passive")) (pad "2" smd (net "B") (pintype "passive"))'
-        f' (pad "{pad}" smd (net "/GND") {written})))'
+    pads = (
+        '(pad "1" smd (net "A") (pintype "passive")) (pad "2" smd (net "B") (pintype "passive"))'
+        f' (pad "{pad}" smd (net "/GND") {written})'
     )
-    netlist = _circuit({"/A": "R1.1 J1.1", "/B": "R1.2 J1.2", "/GND": f"R1.{pin} J1.3"})
-    monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
-    report = audit_project(workspace.root)
-    found = [*report.findings, *report.questions, *report.updates]
-    assert [item.level for item in found if item.code == "pin-pad-mismatch"] == [level]
+    assert _level_of_a_lost_pin(workspace, monkeypatch, pin, pads, library) == level
+
+
+@pytest.mark.parametrize(("pad", "level"), [("3", "error"), ("", "note")])
+def test_a_board_without_the_names_of_pins_doesnt_say_who_gave_a_net(
+    workspace, monkeypatch, pad, level
+):
+    """A script can have made it. But no pin ever leads to a pad without a number."""
+    pads = f'(pad "1" smd (net "A")) (pad "2" smd (net "B")) (pad "{pad}" smd (net "/GND"))'
+    assert _level_of_a_lost_pin(workspace, monkeypatch, "4", pads, "123") == level
 
 
 def test_a_lost_library_only_matters_for_a_part_with_pins(workspace):

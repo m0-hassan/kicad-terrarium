@@ -80,9 +80,11 @@ from kicad_terrarium.core.net_names import is_ground_net, is_supply_net, short_n
 from kicad_terrarium.core.netlist import Netlist, read_netlist
 from kicad_terrarium.core.overlay import Drift
 from kicad_terrarium.core.pads import (
+    ConnectedPad,
     connected_pads,
     is_mounting_pad,
     is_through_hole,
+    names_its_pins,
     pad_nets,
 )
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
@@ -669,15 +671,24 @@ class _Auditor:
         free = connected_pads(self.board_text, copies, spare)
         by_hand = []
         for pin in sorted(set(lost).difference(pads), key=number_order):
-            for pad in free:
-                is_meant = (pad.by_hand or pin in in_library) and short_name(pad.net) == nets.get(
-                    pin
-                )
-                if is_meant and (is_shell(pin, pins[pin]) or not is_mounting_pad(pad.name)):
-                    by_hand.append((pin, pad.name))
-                    free.remove(pad)
-                    break
+            fitting = (
+                pad
+                for pad in free
+                if short_name(pad.net) == nets.get(pin)
+                and (pin in in_library or self._is_given_by_hand(pad))
+                and (is_shell(pin, pins[pin]) or not is_mounting_pad(pad.name))
+            )
+            if pad := next(fitting, None):
+                by_hand.append((pin, pad.name))
+                free.remove(pad)
         return reached, tuple(by_hand), not nets
+
+    def _is_given_by_hand(self, pad: ConnectedPad) -> bool:
+        """Whether it is sure that somebody gave a pad its net on the board.
+
+        No pin leads to a pad without a number, so its net never comes from the schematic.
+        """
+        return pad.by_hand and (not pad.name or names_its_pins(self.board_text))
 
     def _nets(self, reference: str, pins: Iterable[str]) -> dict[str, str] | None:
         """The net of each connected pin of a part, or None if KiCad's netlist can't tell."""
@@ -795,10 +806,14 @@ class _Auditor:
         """The board's footprints with a reference that no symbol has, by their link.
 
         Somebody may have changed the text on the board, so a part that seems to be missing there
-        can be one of them.
+        can be one of them. A drawing on the board can have no link, which says nothing.
         """
         known = {item.reference for item in self.items}
-        return {name: copies for (part, name), copies in self.placed.items() if part not in known}
+        return {
+            name: copies
+            for (part, name), copies in self.placed.items()
+            if name and part not in known
+        }
 
     def _copies(self, item: PlacedSymbol) -> list[Node] | None:
         """The part's footprints on the board, also if they don't say which library they are from.

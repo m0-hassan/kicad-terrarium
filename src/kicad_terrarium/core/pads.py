@@ -252,12 +252,21 @@ class ConnectedPad(NamedTuple):
     """A pad on the board and its net.
 
     When the net comes from the schematic, KiCad writes down what the pin there is called and which
-    kind it is. Without both, somebody gave the pad its net on the board: ``by_hand``.
+    kind it is. Without both, somebody gave the pad its net on the board: ``by_hand``. That is only
+    sure if the board has such names at all. See ``names_its_pins``.
     """
 
     name: str
     net: str
     by_hand: bool
+
+
+def names_its_pins(text: str) -> bool:
+    """Whether a board has the names of the pins beside its nets.
+
+    One that a script made has none, and neither has one that KiCad 5 was the last to update.
+    """
+    return "(pintype " in text or "(pinfunction " in text
 
 
 def connected_pads(text: str, copies: list[Node], names: Collection[str]) -> list[ConnectedPad]:

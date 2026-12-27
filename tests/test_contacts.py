@@ -100,6 +100,16 @@ def test_a_pin_whose_net_somebody_gave_to_another_pad_is_a_note(say):
     assert "On the board, a pad without a number has the net instead" in message
 
 
+def test_a_pin_whose_pad_had_another_name_in_an_older_footprint_is_a_note(say):
+    [found] = say("1 2 3", "1 2 3", placed="1 2 X", by_hand=(("3", "X"),))
+    assert found == (
+        "note",
+        "pin 3 of S has no pad on the board's copy of Parts:F, where pad X has the net. The "
+        "library's version has it, so an update from the schematic should replace the footprint, "
+        "too",
+    )
+
+
 def test_a_part_that_nobody_has_connected_needs_most_of_its_pads(say):
     assert say("1 2 3", "1 2 4", idle=True) == []
     for facts in ({}, {"idle": True}):

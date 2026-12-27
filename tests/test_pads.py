@@ -7,6 +7,7 @@ from kicad_terrarium.core.pads import (
     Pad,
     connected_pads,
     is_flat_and_clockwise,
+    names_its_pins,
     pad_nets,
     read_pads,
     runs_clockwise,
@@ -101,6 +102,8 @@ def test_kicad_writes_the_pin_beside_a_net_from_the_schematic():
     [placed] = placed_parts(read_board(board)).values()
     found = connected_pads(board, placed, set("123"))
     assert found == [("1", "GND", False), ("2", "+3V3", False), ("3", "A", True)]
+    assert names_its_pins(board)
+    assert not names_its_pins(board.replace("(pinfunction ", "(x ").replace("(pintype ", "(y "))
 
 
 def test_numbering_direction_needs_one_ring_of_numbered_pads():

@@ -496,9 +496,11 @@ fact in the files that gives it away, and don't leave out the one board.
 - Somebody may have given the net of a pin to a pad with another number, on the board only. That
   works until the next update from the schematic takes it away, so it is a note. KiCad writes the
   name and the kind of the pin beside a net that comes from the schematic. If they are there, the
-  symbol has changed since, and the pin is an error like any other. It stays a note if the library's
-  footprint has the number, because then only the board's copy is old. A tab that holds a plug is
-  often on ground, so it is no pad for a contact.
+  symbol has changed since, and the pin is an error like any other. It is one too on a board that has
+  no such names at all (`names_its_pins`), 250 of 1,408 public ones: a script made it, or KiCad 5
+  was the last to update it, so nobody can tell where the net came from. It stays a note if the
+  library's footprint has the number, because then only the board's copy is old. A tab that holds a
+  plug is often on ground, so it is no pad for a contact.
 - A connector may have the same contact twice, as a USB-C socket has for GND. If one pin of a name
   has a pad, the others of that name need none, unless all pins have the same name. For every other
   part it is a question: a module often has one contact for several pins of its chip, but a chip may
@@ -596,7 +598,7 @@ Without KiCad, `audit` says that nobody looked at the connections.
 
 | Rule | What it leaves out |
 |---|---|
-| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply. It is a question if nothing in the design has the name of a supply, if a plug only has one of the two on the wrong pin, or if a chip stands on a row of pins although its symbol asks for a chip's package. Then it stands for a module, which can have its pins in another order. Some datasheets want it that way: an op-amp or an ECL chip below ground, a sensor that lives off its data line DQ, and a charge pump that doubles a voltage. If a supply pin is the only one of a chip that is on ground, it is the lower end of its supply, whatever its name says |
+| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply. It is a question if nothing in the design has the name of a supply, if a plug only has one of the two on the wrong pin, or if a chip stands on a row of pins although its symbol asks for a chip's package. Then it stands for a module, which can have its pins in another order. Some datasheets want it that way: an op-amp or an ECL chip below ground, a sensor that lives off its data line DQ, and a charge pump that doubles a voltage. If a supply pin is the only one of a chip that is on ground, it can be the ground pin with a wrong name, so it is a question |
 | `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others. It is also a question if no pin at the other end has a fixed name for the line, because a processor can have it on any port, and then the label may be what is wrong |
 | `reversed-part` | diodes that work both ways, and two back to back that limit a signal. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints. The drawing says which end is the cathode |
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
