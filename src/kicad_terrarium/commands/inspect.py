@@ -137,7 +137,7 @@ def audit(
         page.text("Run KiCad's own checks too, ERC and DRC.", "dim")
     if waiting := sorted(set(result.without_footprint), key=number_order):
         need = f"{shortened(waiting)} still {'needs' if len(waiting) == 1 else 'need'} a footprint"
-        page.text(f"Nothing is on the board yet, and {need}.", "dim")
+        page.text(f"Most parts aren't on the board yet, and {need}.", "dim")
     if result.unconnected:
         page.text(f"Their connections weren't checked: {result.unconnected}.", "dim")
     bare = result.without_footprint

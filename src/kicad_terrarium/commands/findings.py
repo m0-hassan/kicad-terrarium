@@ -14,7 +14,7 @@ MOST_LINES, MOST_NAMES = 8, 12
 ELSEWHERE, NOWHERE = "missing on other computers", "missing on this computer too"
 ONCE_THERE = "once their files are in the project's folder"
 _KINDS = (SYMBOLS.stock, FOOTPRINTS.stock, MODELS)
-_NOWHERE = {"missing-library", "missing-model", "unknown-footprint-library"}
+_NOWHERE = {"missing-library", "missing-model"}
 _NOT_MISSING = {"misplaced-model", "unlisted-library", "unreadable-model", "unstored-model"}
 _UNREADABLE = "files that can't be read"
 _ONLY_HERE = "paths that only work here"
@@ -86,7 +86,6 @@ TITLES = {
     "unassigned-footprint": "parts without a footprint",
     "unchecked-footprints": "footprints that weren't compared",
     "unchecked-models": "3D models that weren't checked",
-    "unknown-footprint-library": NOWHERE,
     "unknown-format": "files that this version of kt can't check",
     "unknown-stock-library": "libraries that this version of kt doesn't know",
     "unlisted-library": "in the project, but not in its library table",

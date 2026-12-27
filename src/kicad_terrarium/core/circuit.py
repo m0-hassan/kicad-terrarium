@@ -24,7 +24,8 @@ from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.matching import number_order, pads_in_words, pins_in_words
 from kicad_terrarium.core.models import Diagnostic
-from kicad_terrarium.core.netlist import Netlist, NetPart, Pin, Place, is_unnamed, read_netlist
+from kicad_terrarium.core.net_names import is_unnamed
+from kicad_terrarium.core.netlist import Netlist, NetPart, Pin, Place, read_netlist
 from kicad_terrarium.core.overlay import compare_pads
 from kicad_terrarium.core.pads import read_pads
 from kicad_terrarium.core.parity import board_differences

@@ -1,0 +1,153 @@
+"""Pins without a pad and pads without a pin."""
+
+import pytest
+
+from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.contacts import is_left_out, is_shell, pads_left_over
+from kicad_terrarium.core.kicad import find_setup
+from kicad_terrarium.core.matching import Matcher, Pair
+from kicad_terrarium.core.models import FootprintId
+
+
+@pytest.mark.parametrize(
+    ("number", "name", "is_metal"),
+    [
+        ("SH", "", True),
+        ("S1", "SHIELD", True),
+        ("SH2", "~", True),
+        ("5", "Shell", True),
+        ("S1", "GND", False),
+        ("6", "SHUTDOWN", False),
+        ("G", "G", False),
+    ],
+)
+def test_the_metal_of_a_plug_is_called_so(number, name, is_metal):
+    assert is_shell(number, name) is is_metal
+
+
+@pytest.mark.parametrize(
+    ("pins", "pads", "expected"),
+    [
+        ("1 2", "1 2 3 4", "3 4"),
+        ("1 2 4", "1 2 3 4", ""),
+        ("1 2", "1 2 EP", "EP"),
+        ("1 2", "1 2", ""),
+        ("A1 B1 SH", "A1 A4 B1 S1", "A4 S1"),
+        ("A1 A9 B1", "A1 A4 B1", "A4"),
+        ("A1 A4 A9 B1", "A1 A2 A4 B1", ""),
+    ],
+)
+def test_pads_after_the_last_pin_are_left_over(pins, pads, expected):
+    """One between the others is a contact that the symbol leaves out."""
+    assert pads_left_over(pins.split(), pads.split()) == expected.split()
+
+
+@pytest.mark.parametrize(
+    ("number", "pads", "expected"),
+    [("2", "1 3", True), ("3", "1 2", False), ("A2", "1 2", True), ("B2", "A1 B1", False)],
+)
+def test_a_contact_in_the_middle_was_left_out(number, pads, expected):
+    assert is_left_out(number, pads.split()) is expected
+
+
+@pytest.fixture
+def say(workspace):
+    """What kt says about some pins on some pads, with what else it knows about the part."""
+    matcher = Matcher(find_setup(workspace.root))
+
+    def judge(pins, pads, reference="J1", footprint="Parts:F", placed=None, **facts):
+        named = dict(pin.split("=") if "=" in pin else (pin, f"P{pin}") for pin in pins.split())
+        drawn = " ".join(f'(pad "{name}" smd rect (at 0 0) (size 1 1))' for name in pads.split())
+        on_board = frozenset(placed.split()) if placed is not None else None
+        facts = {name: set(value.split()) for name, value in facts.items() if name == "reached"} | {
+            name: value for name, value in facts.items() if name != "reached"
+        }
+        module = f'(footprint "F" {drawn})'
+        where = FootprintId.parse(footprint)
+        pair = Pair("S", named, where, module, placed=on_board, **facts)
+        return [(level, message) for level, _code, message in matcher.check(pair, [reference])]
+
+    return judge
+
+
+def test_a_pin_that_only_misses_the_metal_of_its_plug_is_fine(say):
+    """Many plugs have none, and their footprint then has no pad for it either."""
+    assert say("1 2 SH", "1 2") == say("1 2 3=SHIELD", "1 2") == []
+    [(level, message)] = say("1 2 SH", "1 2 S1")
+    assert level == "error" and message.endswith("on Parts:F, where pad S1 is left over")
+    [(level, message)] = say("1 2 SH", "1 2 SH", placed="1 2")
+    assert level == "error" and "so the board may be out of date" in message
+
+
+def test_a_ground_tab_that_other_pins_reach_can_be_missing(say):
+    assert say("1 2 G", "1 2", reached="G") == []
+    assert [level for level, _message in say("1 2 G", "1 2")] == ["error"]
+
+
+def test_a_pin_whose_net_somebody_gave_to_another_pad_is_a_note(say):
+    assert say("1 2 SH", "1 2 S1", by_hand=(("SH", "S1"),)) == [
+        (
+            "note",
+            "pin SH of S has no pad on Parts:F. On the board, pad S1 has the net instead, which "
+            "an update from the schematic would take away",
+        )
+    ]
+    [(_level, message)] = say("1 2 3 4", "1 2", by_hand=(("3", "A"), ("4", "B")))
+    assert "pins 3 and 4 of S have no pad on Parts:F. On the board, pads A and B have the nets" in (
+        message
+    )
+    [(_level, message)] = say("1 2 3", "1 2", by_hand=(("3", ""),))
+    assert "On the board, a pad without a number has the net instead" in message
+
+
+def test_a_part_that_nobody_has_connected_needs_most_of_its_pads(say):
+    assert say("1 2 3", "1 2 4", idle=True) == []
+    for facts in ({}, {"idle": True}):
+        assert [level for level, _message in say("1 2 3 4", "1 2 9", **facts)] == ["error"]
+
+
+def test_contacts_that_were_left_out_on_purpose_are_a_question(say):
+    """A plug can have fewer contacts, as long as the same nets reach the others."""
+    question = "Does the part need them all?"
+    [(level, message)] = say("1 2 3", "1 3", reached="2")
+    assert level == "question" and message.endswith(question)
+    for pins, pads, reached in (("1 2 3", "1 2", "3"), ("1 2 3", "1 3", "")):
+        assert [level for level, _message in say(pins, pads, reached=reached)] == ["error"]
+
+
+def test_the_only_pad_of_a_key_can_have_its_other_contact_elsewhere(say):
+    [(level, message)] = say("1 2", "1", "SW1")
+    assert level == "question"
+    assert message == (
+        "pin 2 of S has no pad on Parts:F, which has only one. Is the other contact a part of its "
+        "own?"
+    )
+    assert [level for level, _message in say("1 2", "1", "U1")] == ["error"]
+
+
+def test_a_chip_on_a_footprint_of_your_own_may_not_need_every_pad(say, workspace, monkeypatch):
+    """KiCad's own packages have every lead of a chip, and any other may be a module."""
+    kicads = workspace.machine / "footprints"
+    monkeypatch.setenv("KICAD10_FOOTPRINT_DIR", str(kicads))
+    workspace.footprint(kicads / "Package_SO.pretty", "SOIC", "")
+    [(level, _message)] = say("1 2 3", "1 2", "U1", reached="3")
+    assert level == "question"
+    matcher_sees = Matcher(find_setup(workspace.root))
+    assert matcher_sees.knows(FootprintId("Package_SO", "SOIC"))
+    pins, module = {"1": "A", "2": "B", "3": "C"}, '(footprint "SOIC" (pad "1" smd) (pad "2" smd))'
+    pair = Pair("S", pins, FootprintId("Package_SO", "SOIC"), module, reached=frozenset("3"))
+    assert [level for level, _code, _message in matcher_sees.check(pair, ["U1"])] == ["error"]
+
+
+def test_a_symbol_that_the_sheet_lost_is_one_warning_for_all_its_parts(workspace):
+    workspace.footprint(workspace.project / "library/Parts.pretty", "Pad", '(pad "1" smd)')
+    workspace.table(("Parts", "${KIPRJMOD}/library/Parts.pretty", ""), kind="fp")
+    workspace.sheet("Lib:A", "Lib:A", "Lib:B", footprint="Parts:Pad")
+    drawn = workspace.root.read_text()
+    workspace.root.write_text(drawn.replace('\t\t(symbol "Lib:A")\n', ""))
+    [warning] = audit_project(workspace.root).findings
+    assert (warning.level, warning.code) == ("warning", "missing-cache-symbol")
+    assert warning.message == (
+        "U1 and U2 weren't checked, because their sheet has no copy of the symbol Lib:A. KiCad "
+        "can't draw or connect them"
+    )

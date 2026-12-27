@@ -326,7 +326,8 @@ def test_audit_reports_a_symbol_library_that_hides_kicads_own(kicad, monkeypatch
 
 @pytest.mark.parametrize("here", ["no table", "switched off", "not registered"])
 def test_audit_compares_kicads_footprints_whatever_the_table_here_says(kicad, here):
-    kicad.footprint(kicad.share / "footprints/Resistor_SMD.pretty", RESISTOR, '(pad "1" smd)')
+    pads = '(pad "1" smd) (pad "3" smd)'
+    kicad.footprint(kicad.share / "footprints/Resistor_SMD.pretty", RESISTOR, pads)
     _resistor(kicad)
     if here == "no table":
         (kicad.settings / "fp-lib-table").unlink()
@@ -348,7 +349,7 @@ def test_audit_goes_on_without_kicads_footprints_and_says_so(kicad, monkeypatch,
     assert note.message.startswith("1 placed part(s) ") and RESISTOR in note.message
 
 
-@pytest.mark.parametrize(("pads", "code"), [("12", None), ("1", "pin-pad-mismatch")])
+@pytest.mark.parametrize(("pads", "code"), [("12", None), ("13", "pin-pad-mismatch")])
 def test_audit_without_kicad_compares_the_parts_that_are_on_the_board(
     kicad, monkeypatch, pads, code
 ):
@@ -365,12 +366,16 @@ def test_audit_without_kicad_compares_the_parts_that_are_on_the_board(
 
 @pytest.mark.parametrize("name", ["Resistor_SMD:Homemade", "Unknown:Part"])
 def test_audit_without_kicad_still_knows_what_kicad_lacks(kicad, monkeypatch, name):
+    """`verify` says what is wrong with such a name, so there is no reason to install KiCad."""
     monkeypatch.setenv("KICAD_TERRARIUM_SHARE", str(kicad.machine / "nothing"))
     _resistor(kicad, footprint=name)
-    code = "missing-footprint" if "Homemade" in name else "unknown-footprint-library"
-    placed = '(footprint "Parts:Other" (property "Reference" "X1"))'
-    kicad.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
-    assert _found(audit_project(kicad.root)) == [("error", code)]
+    [note] = audit_project(kicad.root).findings
+    assert (note.level, note.code) == ("warning", "unchecked-footprints")
+    assert note.message == (
+        "R1 wasn't compared with its pads, because its footprint isn't here. kt verify says what "
+        "is missing"
+    )
+    assert "error" in {item.level for item in verify_project(kicad.root).diagnostics}
 
 
 def test_a_datasheet_is_compared_even_without_kicads_footprint(kicad, monkeypatch):

@@ -1,6 +1,9 @@
 import pytest
+from typer.testing import CliRunner
 
+from kicad_terrarium.cli import app
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.netlist import Netlist, NetPart, Pin
 from kicad_terrarium.core.verify import verify_project
 from kicad_terrarium.core.worklist import datasheet_worklist
 
@@ -23,6 +26,13 @@ def _part(workspace, *, cache, placed="Parts:R", extra="", body='(pad "1" smd) (
 
 def _codes(workspace):
     return [item.code for item in audit_project(workspace.root).findings]
+
+
+def _waiting(workspace):
+    """The parts that still need a footprint, if nothing else is wrong."""
+    report = audit_project(workspace.root)
+    assert report.findings == report.questions == []
+    return report.without_footprint
 
 
 @pytest.mark.parametrize(
@@ -60,8 +70,8 @@ def test_a_placement_is_checked_against_the_definition_it_really_uses(workspace)
 
 
 def test_text_that_looks_like_a_pad_is_not_a_pad(workspace):
-    body = '(descr "was (pad 2 smd rect)") (pad "1" smd)'
-    _part(workspace, cache={"Parts:R": "12"}, body=body)
+    body = '(descr "was (pad 2 smd rect)") (pad "1" smd) (pad "3" smd)'
+    _part(workspace, cache={"Parts:R": "123"}, body=body)
     assert _codes(workspace) == ["pin-pad-mismatch"]
 
 
@@ -126,11 +136,12 @@ def test_the_units_of_a_part_are_checked_together(workspace):
         return _codes(workspace)
 
     assert codes(first, second) == codes(first, bare) == codes(bare, first) == []
-    assert codes(bare) == ["unassigned-footprint"]
+    assert _waiting(workspace) == []
+    assert codes(bare) == [] and _waiting(workspace) == ["R1"]
     other = second.replace('"R1"', '"R2"').replace('"Parts:Pad"', '""')
-    assert codes(first, second, other) == ["unassigned-footprint"]
+    assert codes(first, second, other) == [] and _waiting(workspace) == ["R2"]
     unnumbered = [unit.replace('"R1"', '"R?"') for unit in (first, bare)]
-    assert codes(*unnumbered) == ["unassigned-footprint"]
+    assert codes(*unnumbered) == [] and _waiting(workspace) == ["R?"]
 
 
 def test_a_footprint_library_that_is_not_here_is_one_finding(workspace):
@@ -144,8 +155,11 @@ def test_a_footprint_library_that_is_not_here_is_one_finding(workspace):
     drawn = workspace.root.read_text().rstrip().removesuffix(")")
     workspace.root.write_text(f"{drawn}{placed})")
     [finding] = audit_project(workspace.root).findings
-    assert finding.code == "unknown-footprint-library"
-    assert finding.message.startswith("R2, R3, R4 and 1 more: footprint library 'Gone' is")
+    assert (finding.level, finding.code) == ("warning", "unchecked-footprints")
+    assert finding.message == (
+        "R2, R3, R4 and 1 more weren't compared with their pads, because their footprints aren't "
+        "here. kt verify says what is missing"
+    )
 
 
 def test_an_unreadable_board_is_a_finding_rather_than_a_crash(workspace):
@@ -181,37 +195,178 @@ def test_a_part_with_a_pin_map_gets_no_verdict_on_its_pads(workspace, pins):
 def test_a_symbol_that_only_exists_in_the_simulation_needs_no_footprint(workspace):
     _part(workspace, cache={"Simulation_SPICE:VDC": "12"}, placed="Simulation_SPICE:VDC")
     text = workspace.root.read_text().replace('"Parts:Pad"', '""')
-    _on_board(workspace, ("X1", "Parts:Pad"))
-    workspace.root.write_text(text)
-    assert _codes(workspace) == []
-    workspace.root.write_text(text.replace("Simulation_SPICE", "Terrarium__Simulation_SPICE"))
-    assert _codes(workspace) == []
+    flag = text.replace("Simulation_SPICE:VDC", "power:PWR_FLAG").replace("VDC_", "PWR_FLAG_")
+    for other in (text, text.replace("Simulation", "Terrarium__Simulation"), flag):
+        workspace.root.write_text(other)
+        assert _waiting(workspace) == []
     workspace.root.write_text(text.replace("Simulation_SPICE", "Parts"))
-    assert _codes(workspace) == ["unassigned-footprint"]
+    assert _waiting(workspace) == ["R1"]
 
 
-def test_a_part_that_people_wire_by_hand_may_have_no_footprint(workspace):
-    _part(workspace, cache={"Parts:R": "12"})
-    text = workspace.root.read_text().replace('"Parts:Pad"', '""')
-    _on_board(workspace, ("X1", "Parts:Pad"))
-    for reference, is_question in {"M1": 1, "SW12": 1, "J?": 1, "BT137S-600E1": 0, "R1": 0}.items():
-        workspace.root.write_text(text.replace('"R1"', f'"{reference}"'))
+def _circuit(nets):
+    """KiCad's netlist of parts with two pins, from what is on each net, such as "R1.2 R3.1"."""
+    joined, pins = {}, {}
+    for net, places in nets.items():
+        for place in places.split():
+            reference, number = place.split(".")
+            pin = Pin(number, "", "passive", net)
+            joined.setdefault(net, []).append((reference, pin))
+            pins.setdefault(reference, []).append(pin)
+    parts = {
+        name: NetPart(name, "", "", "Parts:R", "/", True, True, tuple(found))
+        for name, found in pins.items()
+    }
+    return Netlist(parts, joined, {}, None, {}, ())
+
+
+@pytest.fixture
+def laid_out(workspace, monkeypatch):
+    """Lays out R1 and R2, and gives another part no footprint. Says what kt finds then."""
+
+    def find(reference="R3", symbol="Parts:R", nets=None, *others):
+        _part(workspace, cache={"Parts:R": "12", symbol: "12"})
+        text = workspace.root.read_text().rstrip().removesuffix(")")
+        placed = text[text.index('(symbol (lib_id "Parts:R")') :]
+        bare = placed.replace("Parts:Pad", "").replace('(lib_id "Parts:R")', f'(lib_id "{symbol}")')
+        names = [reference, *others]
+        more = [placed.replace('"R1"', '"R2"'), *(bare.replace('"R1"', f'"{n}"') for n in names)]
+        workspace.root.write_text(f"{text} {' '.join(more)})")
+        _on_board(workspace, ("R1", "Parts:Pad"), ("R2", "Parts:Pad"))
+        read = _circuit(nets) if nets else "no netlist"
+        monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: read)
         report = audit_project(workspace.root)
-        assert (len(report.questions), len(report.findings)) == (is_question, 1 - is_question)
-    plugs = {"Connector:R": 1, "Terrarium__Connector_Generic:R": 1, "Connector:TestPoint_R": 0}
-    for library, is_question in plugs.items():
-        workspace.root.write_text(text.replace("Parts:R", library))
-        assert len(audit_project(workspace.root).questions) == is_question
-    placement = text[text.index('(symbol (lib_id "Parts:R")') : -1]
-    others = [placement.replace('"R1"', f'"{name}"') for name in ("M1", "J2")]
-    workspace.root.write_text(text.replace(placement, " ".join(others)))
-    [question] = audit_project(workspace.root).questions
-    assert question.message.startswith("J2 and M1 have no footprint. Are they beside the board?")
+        assert report.without_footprint == []
+        found = [*report.findings, *report.questions]
+        return [(item.level, item.message) for item in found if item.code == "unassigned-footprint"]
+
+    return find
+
+
+BETWEEN = {"A": "R1.2 {}.1", "B": "{}.2 R2.1"}
+
+
+def _between(reference, **more):
+    return {**{net: places.format(reference) for net, places in BETWEEN.items()}, **more}
+
+
+def test_a_part_that_the_board_needs_was_forgotten_there(laid_out, workspace):
+    assert laid_out(nets=_between("R3")) == [
+        ("error", "R3 (Parts:R) has no footprint [board.kicad_sch]")
+    ]
+    shown = CliRunner().invoke(app, ["audit", str(workspace.root)])
+    assert shown.exit_code == 1
+    assert "parts without a footprint\n    board.kicad_sch   R3\n" in shown.stdout
+    assert "\n  kt fit " in shown.stdout
+    one = {"A": "R1.2 R3.1 J1.1", "B": "R3.2 R2.1"}
+    assert [level for level, _message in laid_out(nets=one)] == ["error"]
+
+
+@pytest.mark.parametrize(
+    ("reference", "symbol", "nets"),
+    [
+        ("R3", "Parts:R", None),
+        ("R3", "Parts:R", {"A": "R1.2 R2.1", "B": "R3.1 R3.2"}),
+        ("R3", "Parts:R", {"A": "R1.2 R3.1 J1.1", "B": "R3.2 R2.1 TP4.1"}),
+        ("M1", "Parts:R", _between("M1")),
+        ("SW12", "Parts:R", _between("SW12")),
+        ("J?", "Parts:R", _between("J?")),
+        ("R3", "Connector:R", _between("R3")),
+        ("R3", "Terrarium__Connector_Generic:R", _between("R3")),
+    ],
+)
+def test_a_part_that_people_wire_by_hand_may_have_no_footprint(laid_out, reference, symbol, nets):
+    [(level, message)] = laid_out(reference, symbol, nets)
+    assert level == "question"
+    assert message == (
+        f"{reference} has no footprint. Does it belong on the board? If not, tick 'Exclude from "
+        "board' in its properties"
+    )
+
+
+def test_a_test_point_belongs_on_the_board(laid_out):
+    """It is in KiCad's library for plugs."""
+    [(level, _message)] = laid_out("T1", "Connector:TestPoint_R", _between("T1"))
+    assert level == "error"
+
+
+def test_parts_that_may_be_beside_the_board_share_a_question(laid_out):
+    [(level, message)] = laid_out("M1", "Parts:R", None, "J2")
+    assert level == "question"
+    assert message == (
+        "J2 and M1 have no footprint. Do they belong on the board? If not, tick 'Exclude from "
+        "board' in their properties"
+    )
+
+
+@pytest.fixture
+def judged(workspace, monkeypatch):
+    """What kt says about one part, with its symbol, its footprint and the nets of its pins."""
+
+    def judge(reference, symbol, footprint, nets, *, asks_for="", drawing=""):
+        pads = " ".join(f'(pad "{number}" smd)' for number, _name in enumerate(symbol, 1))
+        placed = f'(footprint "{footprint}" (property "Reference" "{reference}") {pads})'
+        workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
+        pins = " ".join(
+            f'(pin passive line (at {-5 if number == 1 else 5} 0 0) (name "{called}")'
+            f' (number "{number}"))'
+            for number, called in enumerate(symbol, 1)
+        )
+        workspace.root.write_text(
+            f'''(kicad_sch (version 20250114) (lib_symbols (symbol "Lib:X"
+            (property "Footprint" "{asks_for}") (symbol "X_1_1" {pins} {drawing})))
+            (symbol (lib_id "Lib:X") (property "Reference" "{reference}")
+              (property "Footprint" "{footprint}")))'''
+        )
+        found = tuple(
+            Pin(str(number), called, "passive", net)
+            for number, (called, net) in enumerate(zip(symbol, nets, strict=True), 1)
+        )
+        part = NetPart(reference, "", footprint, "Lib:X", "/", True, True, found)
+        joined = {pin.net: [(reference, pin)] for pin in found}
+        netlist = Netlist({reference: part}, joined, {}, None, {}, ())
+        monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
+        report = audit_project(workspace.root)
+        return [(item.level, item.code) for item in [*report.findings, *report.questions]]
+
+    return judge
+
+
+def test_only_the_names_of_a_transistor_can_be_wrong(judged):
+    package = "Package_TO_SOT_SMD:SOT-23"
+    assert judged("Q1", "BCE", package, ["IN", "GND", "OUT"]) == [("question", "wrong-pin-order")]
+    assert judged("Q1", "BCE", package, ["IN", "OUT", "GND"]) == [("error", "wrong-pin-order")]
+
+
+def test_a_chip_on_a_row_of_pins_stands_for_a_module(judged):
+    header, pins = "Connector_PinHeader_2.54mm:PinHeader_1x03", ["GND", "OUT", "VCC"]
+    nets, asks_for = ["+5V", "A", "GND"], "Package_TO_SOT_SMD:SOT-23"
+    assert judged("U1", pins, header, nets, asks_for=asks_for) == [("question", "supply-mixed-up")]
+    assert judged("U1", pins, header, nets) == [("error", "supply-mixed-up")]
+    assert judged("U1", pins, header, nets, asks_for=header) == [("error", "supply-mixed-up")]
+
+
+@pytest.mark.parametrize(("tip", "is_wrong"), [(-1, True), (1, False)])
+def test_the_drawing_of_a_diode_says_which_way_round_it_is(judged, tip, is_wrong):
+    corners = f"(xy {-tip} 1) (xy {-tip} -1) (xy {tip} 0) (xy {-tip} 1)"
+    drawing = f"(polyline (pts {corners}))"
+    found = judged("D1", ["", ""], "Mine:D", ["GND", "+5V"], drawing=drawing)
+    assert found == [("error", "reversed-part")] * is_wrong
+
+
+def test_parts_with_the_same_mistake_share_a_message(workspace):
+    """Even if kt knows something else about one of them, such as where it is on the board."""
+    _part(workspace, cache={"Parts:R": "129"})
+    text = workspace.root.read_text().rstrip().removesuffix(")")
+    second = text[text.index('(symbol (lib_id "Parts:R")') :].replace('"R1"', '"R2"')
+    workspace.root.write_text(f"{text} {second})")
+    _on_board(workspace, ("R2", "Parts:Pad"))
+    [finding] = audit_project(workspace.root).findings
+    assert finding.message == "R1 and R2: pin 9 of R has no pad on Parts:Pad"
 
 
 def test_a_lost_library_only_matters_for_a_part_with_pins(workspace):
     """The marks for a tool, such as the tabs of a panel, are drawn as parts, too."""
-    for pins, codes in (("12", ["unknown-footprint-library"]), ("", [])):
+    for pins, codes in (("12", ["unchecked-footprints"]), ("", [])):
         _part(workspace, cache={"Parts:R": pins})
         _on_board(workspace, ("X1", "Parts:Pad"))
         text = workspace.root.read_text().replace('"Parts:Pad"', '"Gone:Tab"')
@@ -238,34 +393,30 @@ def test_a_pin_on_top_of_another_one_needs_no_pad(workspace, place, reference, i
     assert _codes(workspace) == ["pin-pad-mismatch"] * is_wrong
 
 
-@pytest.mark.parametrize(
-    ("written", "code"),
-    [
-        ("", "unassigned-footprint"),
-        ("Pad", "invalid-footprint-id"),
-        ("Gone:Pad", "unknown-footprint-library"),
-        ("Parts:Other", "missing-footprint"),
-    ],
-)
-def test_a_footprint_that_is_on_the_board_needs_no_library(workspace, written, code):
+@pytest.mark.parametrize("written", ["", "Pad", "Gone:Pad", "Parts:Other"])
+def test_a_footprint_that_is_on_the_board_needs_no_library(workspace, written):
     """The board has its own copy, so only `verify` has to look for the library."""
     _part(workspace, cache={"Parts:R": "12"})
     text = workspace.root.read_text()
     workspace.root.write_text(text.replace('"Parts:Pad"', f'"{written}"'))
+    lost = ["unchecked-footprints"] if written else []
     _on_board(workspace, ("R2", "Parts:Pad"))
-    assert _codes(workspace) == [code]
+    assert _codes(workspace) == lost
     _on_board(workspace, ("R2", written or "Parts:Pad"))
-    assert _codes(workspace) == ([] if written else [code])
+    assert _codes(workspace) == []
     for name in (written, "Elsewhere:Pad"):
         _on_board(workspace, ("R1", name or "Parts:Pad"))
-        assert _codes(workspace) == []
+        assert _waiting(workspace) == []
     workspace.root.write_text(workspace.root.read_text().replace('(number "2")', '(number "3")'))
     assert _codes(workspace) == ["pin-pad-mismatch"]
 
 
 @pytest.mark.parametrize("written", ["", "Pad", "Gone:Pad", "Parts:Other"])
 def test_an_empty_board_needs_no_footprints_yet(workspace, written):
-    """Whoever only draws a circuit so far has chosen no footprints, and that is no mistake."""
+    """Whoever only draws a circuit so far has chosen no footprints, and that is no mistake.
+
+    A name that leads nowhere is worth a word, because somebody or something has made it up.
+    """
     _part(workspace, cache={"Parts:R": "12"})
     text = workspace.root.read_text()
     workspace.root.write_text(text.replace('"Parts:Pad"', f'"{written}"'))
@@ -273,9 +424,9 @@ def test_an_empty_board_needs_no_footprints_yet(workspace, written):
         if board is not None:
             workspace.board.write_text(board)
         report = audit_project(workspace.root)
-        is_wrong = written == "Parts:Other"
-        assert report.without_footprint == ([] if is_wrong else ["R1"])
-        assert [item.code for item in report.findings] == ["missing-footprint"] * is_wrong
+        assert report.without_footprint == ([] if written else ["R1"])
+        found = [(item.level, item.code) for item in report.findings]
+        assert found == [("warning", "unchecked-footprints")] * bool(written)
 
 
 def test_a_symbol_without_pins_needs_no_footprint(workspace):
@@ -315,8 +466,8 @@ def test_what_kicad_6_kept_in_the_root_sheet_counts(workspace):
 
     fields = ("reference", '"R7"'), ("unit", 1), ("value", '"1k"'), ("footprint", '"Parts:Pad"')
     assert found("/s1/a1", *fields) == [("pin-pad-mismatch", "R7: ")]
-    assert found("/s1/a2", *fields) == [("unassigned-footprint", "R? (")]
-    assert found("/s1/a1", *fields[:2]) == [("unassigned-footprint", "R7 (")]
+    assert found("/s1/a2", *fields) == [] and _waiting(workspace) == ["R?"]
+    assert found("/s1/a1", *fields[:2]) == [] and _waiting(workspace) == ["R7"]
 
 
 def _child(name, *settings):

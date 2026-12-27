@@ -75,6 +75,7 @@ from kicad_terrarium.core.models import (
     ResolvedLibrary,
     by_library,
 )
+from kicad_terrarium.core.net_names import is_ground_net, is_supply_net, short_name
 from kicad_terrarium.core.netlist import Netlist, read_netlist
 from kicad_terrarium.core.overlay import Drift
 from kicad_terrarium.core.pads import (
@@ -84,6 +85,7 @@ from kicad_terrarium.core.pads import (
 )
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.pin_names import NamedPin
+from kicad_terrarium.core.pin_orders import is_wired_to_fit
 from kicad_terrarium.core.project import (
     project_file_of,
     read_sheet_tree,
@@ -534,13 +536,28 @@ class _Auditor:
         has_pins = definition is None or bool(definition.pins)
         return has_pins and library not in _ONLY_SIMULATED and symbol.name != _FLAG
 
-    def _read_module(self, footprint: str, module: Path) -> str | None:
-        """The footprint's text, or None if it can't be read."""
-        with suppress(OSError, ValueError):
+    def _read_module(self, item: PlacedSymbol, module: Path, *, is_placed: bool) -> str | None:
+        """The footprint's text, or None. It says why if the part isn't on the board either."""
+        try:
             text = read_utf8(module)
-            self.modules[footprint] = read_footprint(text)
+            self.modules[item.footprint] = read_footprint(text)
+        except UnicodeError:
+            reason = "isn't UTF-8 text"
+        except (OSError, ValueError) as error:
+            reason = f"can't be read: {error}"
+        else:
             return text
+        if not is_placed:
+            message = f"{item.reference}: {module.name} {reason}"
+            self.note("invalid-footprint", message, module)
         return None
+
+    def _keep_without_pads(self, placement: Part) -> None:
+        """Remember a part that has no footprint, or one that is nowhere to be found."""
+        if placement.item.footprint:
+            self.unresolved[placement.item.reference] = placement.sheet
+        else:
+            self.bare.append(placement)
 
     def _check_placement(self, placement: Part) -> None:
         """Get a part ready for its comparison, unless there is nothing to compare it with.
@@ -554,14 +571,12 @@ class _Auditor:
         is_placed = copies is not None or others is not None or item.footprint in self.renamed
         named = item.footprint
         module = self._module(item.footprint)
-        if module is not None and module.is_file():
-            text = self._read_module(item.footprint, module)
+        if module is None:
+            if not is_placed and self._is_part(placement):
+                self._keep_without_pads(placement)
+        elif module.is_file():
+            text = self._read_module(item, module, is_placed=is_placed)
             module = module if text is not None else None
-        if module is None and not is_placed and self._is_part(placement):
-            if item.footprint:
-                self.unresolved[item.reference] = placement.sheet
-            else:
-                self.bare.append(placement)
         if text is None and others is not None:
             module, copies, named = None, others, ""
         elif text is None and module is not None and copies is None:
@@ -611,11 +626,12 @@ class _Auditor:
         if self._is_kicads_footprint(footprint):
             needed = pins_of_known_part(self._part_numbers(item), footprint)
         pads = placed if placed is not None else frozenset(known[0]) if known else frozenset()
+        of_symbol = both_ways, needed, self._is_wired_to_fit(item, pins, footprint)
         about = self._about_lost(item.reference, pins, lacking - unconnected, pads, copies or [])
-        facts = unconnected, placed, made, anode_first, redrawn, shipped, both_ways, needed, *about
+        facts = unconnected, placed, made, anode_first, redrawn, shipped, *of_symbol, *about
         pair = Pair(name, pins, footprint, text, datasheet, *facts)
         drawn, source = frozenset(pins.items()), datasheet and datasheet.path
-        same = name, drawn, footprint, source, *facts
+        same = name, drawn, footprint, source, facts
         file = module if module is not None and text is not None else placement.sheet
         self.matches.setdefault(same, _Match(pair, file)).references.append(item.reference)
         self.report.datasheet_parts += datasheet is not None
@@ -632,24 +648,42 @@ class _Auditor:
 
         Only KiCad's netlist can tell, and it doesn't keep parts with the same reference apart.
         """
-        netlist = self.netlist.result() if lost else ""
-        if isinstance(netlist, str) or reference in netlist.doubled:
+        nets = self._nets(reference, pins) if lost else None
+        if nets is None:
             return frozenset(), (), False
-        part = netlist.parts.get(reference)
-        if part is None or any(f"{reference}.{pin}" in netlist.lost for pin in pins):
-            return frozenset(), (), False
-        nets = {pin.number: pin.net.rpartition("/")[2] for pin in part.pins if pin.net}
         there = {nets.get(pin) for pin in pins if pin in pads}
         reached = frozenset(pin for pin in lost if pin in nets and nets[pin] in there)
         spare = {pad.text() or "" for copy in copies for pad in copy.all("pad")}.difference(pins)
         free: dict[str, list[str]] = {}
         for pad, net in nets_of_pads(self.board_text, copies, spare):
-            free.setdefault(net.rpartition("/")[2], []).append(pad)
+            free.setdefault(short_name(net), []).append(pad)
         by_hand = []
         for pin in sorted(lost, key=number_order):
             if pin not in pads and (same := free.get(nets.get(pin, ""))):
                 by_hand.append((pin, same.pop()))
         return reached, tuple(by_hand), not nets
+
+    def _nets(self, reference: str, pins: Iterable[str]) -> dict[str, str] | None:
+        """The net of each connected pin of a part, or None if KiCad's netlist can't tell."""
+        netlist = self.netlist.result()
+        if isinstance(netlist, str) or reference in netlist.doubled:
+            return None
+        part = netlist.parts.get(reference)
+        if part is None or any(f"{reference}.{pin}" in netlist.lost for pin in pins):
+            return None
+        return {pin.number: short_name(pin.net) for pin in part.pins if pin.net}
+
+    def _is_wired_to_fit(
+        self, item: PlacedSymbol, pins: Mapping[str, str], footprint: FootprintId
+    ) -> bool:
+        """Whether only the names of a transistor's legs are wrong. See ``is_wired_to_fit``."""
+        if self.matcher.wrong_order(pins, footprint) is None:
+            return False
+        nets = self._nets(item.reference, pins) or {}
+        low = {pin for pin, net in nets.items() if is_ground_net(net)}
+        high = {pin for pin, net in nets.items() if is_supply_net(net)}
+        kind, package = f"{item.symbol_id.name} {item.value}", self.matcher.original(footprint).name
+        return is_wired_to_fit(kind, pins, package, low, high)
 
     def _look_at_symbol(self, placement: Part) -> None:
         """Remember what the connections of a part can't tell. See ``check_connections``."""
@@ -815,26 +849,31 @@ class _Auditor:
         return (drawn if joined else crossed) - joined
 
     def _check_matches(self) -> None:
+        """Judge each symbol on its footprint, and say the same about several parts only once."""
+        told: dict[tuple[DiagnosticLevel, str, str, str, str], tuple[Path, list[str]]] = {}
         for match in self.matches.values():
-            references, datasheet = sorted(match.references, key=number_order), match.pair.datasheet
-            parts = listed(references)
+            datasheet, used = match.pair.datasheet, match.pair.footprint
+            references = sorted(match.references, key=number_order)
             try:
                 problems = list(self.matcher.check(match.pair, references))
             except SExprError as error:
-                self.note("invalid-footprint", f"{parts}: {match.file.name}: {error}", match.file)
+                message = f"{listed(references)}: {match.file.name}: {error}"
+                self.note("invalid-footprint", message, match.file)
                 continue
             for level, code, message in problems:
-                path, row, name = match.file, "", ""
+                path, name = match.file, used.name if level == "note" else ""
                 if code == "footprint-changed":
-                    used = match.pair.footprint
                     match.update_disconnects = True
                     message += self._way_to_keep_pads(used.library, used.name)
-                    row, name = FOOTPRINTS.stock, used.name
                 if datasheet is not None and datasheet.shown in message:
                     path = datasheet.path
                 elif match.pair.placed is not None and code in _ABOUT_PLACED_PADS:
                     path = self.board
-                self.note(code, f"{parts}: {message}", path, level, row=row, name=name)
+                same = level, code, message, FOOTPRINTS.stock if name else "", name
+                told.setdefault(same, (path, []))[1].extend(references)
+        for (level, code, message, row, name), (path, references) in told.items():
+            parts = listed(sorted(references, key=number_order))
+            self.note(code, f"{parts}: {message}", path, level, row=row, name=name)
         for part, datasheet in self.datasheets.items():
             if datasheet is not None and part not in self.names:
                 reason = "no part here has this value, order number or symbol name"

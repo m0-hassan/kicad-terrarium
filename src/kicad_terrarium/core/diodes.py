@@ -146,8 +146,12 @@ def is_marked_alike(footprint: str, other: str) -> bool:
     """Whether two versions of a diode's footprint have the mark for the cathode at the same pad.
 
     KiCad has drawn many of them anew over the years, but always with the mark on the same side.
+    One with a number that can't be read is like no other.
     """
-    if printed_places(footprint) == printed_places(other):
-        return True
-    one, two = _lean(footprint), _lean(other)
+    try:
+        if printed_places(footprint) == printed_places(other):
+            return True
+        one, two = _lean(footprint), _lean(other)
+    except SExprError:
+        return False
     return min(abs(one), abs(two)) > _LEANS and (one < 0) == (two < 0)

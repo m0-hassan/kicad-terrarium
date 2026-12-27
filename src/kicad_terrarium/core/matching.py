@@ -67,7 +67,8 @@ class Pair:
     that the part has another silkscreen on the board, where a diode has its mark. ``shipped``
     says that KiCad's own symbol asks for this footprint. ``both_ways`` says that a diode has no
     right way round, going by the name of the part. ``needed`` are the pins that KiCad's symbol for
-    this part and package has, or None if it has no such symbol.
+    this part and package has, or None if it has no such symbol. ``wired_to_fit`` says that a
+    transistor has its legs in another order than its package, but is wired as if it hadn't.
 
     The last three are about pins without a pad. ``reached`` are those whose net another pin leads
     to that has one. ``by_hand`` has those whose net somebody gave to a pad that no pin is numbered
@@ -87,6 +88,7 @@ class Pair:
     shipped: bool = False
     both_ways: bool = False
     needed: frozenset[str] | None = None
+    wired_to_fit: bool = False
     reached: frozenset[str] = frozenset()
     by_hand: tuple[tuple[str, str], ...] = ()
     idle: bool = False
@@ -275,10 +277,7 @@ class Matcher:
         module, datasheet = pair.module, pair.datasheet
         wrong = self.wrong_order(pair.pins, pair.footprint) if datasheet is None else None
         if wrong:
-            what = f"{pair.symbol} is a symbol for another package. It {wrong}"
-            if better := self._fitting_symbol(pair):
-                what += f". KiCad's {better} fits"
-            yield "error", "wrong-pin-order", what
+            yield self._other_order(pair, wrong)
         for level, code, message in self._pads(pair, references):
             if not wrong or code != "pad-without-pin":
                 yield level, code, message
@@ -290,18 +289,31 @@ class Matcher:
         elif module is not None and any(_CHIP.match(reference) for reference in references):
             yield from self._mirrored(pair, module)
 
+    def _other_order(self, pair: Pair, wrong: str) -> Problem:
+        if pair.wired_to_fit:
+            return (
+                "question",
+                "wrong-pin-order",
+                f"{pair.symbol} {wrong}. The wires fit the package. Are only the names in the "
+                "drawing wrong?",
+            )
+        what = f"{pair.symbol} is a symbol for another package. It {wrong}"
+        if better := self._fitting_symbol(pair):
+            what += f". KiCad's {better} fits"
+        return "error", "wrong-pin-order", what
+
     def wrong_order(self, pins: Mapping[str, str], footprint: FootprintId) -> str | None:
         """What is wrong if the pins have the order of another package.
 
         Only the pads of a footprint that KiCad ships are sure to be numbered as usual.
         """
-        original = self._original(footprint)
+        original = self.original(footprint)
         return wrong_order(pins, original.name) if self.knows(original) else None
 
     def _fitting_symbol(self, pair: Pair) -> str | None:
         """One of KiCad's own symbols to take instead, if it has one."""
         pads = pair.placed or (pad_names(read_footprint(pair.module)) if pair.module else ())
-        package = self._original(pair.footprint).name
+        package = self.original(pair.footprint).name
         name = fitting_symbol(pair.symbol.rpartition(":")[2], package, has_tab="4" in pads)
         has_it = name and self._stock is not None and self._stock.has_part("symbols", name)
         return name if has_it else None
@@ -330,7 +342,7 @@ class Matcher:
         by_hand = {pin: pad for pin, pad in pair.by_hand if pin in missing}
         if by_hand:
             yield self._joined_by_hand(pair, by_hand)
-        missing = self._needed(pair, pads, [pin for pin in missing if pin not in by_hand])
+        missing = self._needed(pair, pads, drawn or (), [n for n in missing if n not in by_hand])
         if missing:
             asked = list(self._doubtful(pair, pads, missing))
             asked = asked or list(self._left_out(pair, references, pads, missing))
@@ -360,8 +372,10 @@ class Matcher:
             "an update from the schematic would take away",
         )
 
-    def _needed(self, pair: Pair, pads: Collection[str], missing: list[str]) -> list[str]:
-        """Those of the pins that have something to lose.
+    def _needed(
+        self, pair: Pair, pads: Collection[str], drawn: Collection[str], missing: list[str]
+    ) -> list[str]:
+        """Those of the pins that have something to lose. ``drawn`` are the library's own pads.
 
         While nobody has connected a part, a footprint with enough pads that has most of the
         numbers is good enough. A footprint without any pad left over has none for the metal of a
@@ -372,7 +386,11 @@ class Matcher:
         if pads_left_over(pair.pins, pads):
             return missing
         lugs = {_GROUND_LUG} & pair.reached
-        return [pin for pin in missing if pin not in lugs and not is_shell(pin, pair.pins[pin])]
+        return [
+            pin
+            for pin in missing
+            if pin in drawn or not (pin in lugs or is_shell(pin, pair.pins[pin]))
+        ]
 
     def _left_out(
         self, pair: Pair, references: Sequence[str], pads: Collection[str], missing: Sequence[str]
@@ -388,7 +406,7 @@ class Matcher:
         what = f"{_of_symbol(missing, pair)} no pad on {pair.footprint}"
         is_chip = any(map(is_active, references))
         if pair.reached.issuperset(missing):
-            may_be = not self.knows(self._original(pair.footprint))
+            may_be = not self.knows(self.original(pair.footprint))
             if may_be if is_chip else all(is_left_out(pin, pads) for pin in missing):
                 yield (
                     "question",
@@ -468,7 +486,7 @@ class Matcher:
         if nothing else is a ground. Whoever draws a footprint knows which pads the part has. What
         the datasheet file says about a pad comes from ``_pins``.
         """
-        if not self.knows(self._original(pair.footprint)):
+        if not self.knows(self.original(pair.footprint)):
             return
         known = pair.datasheet.pins if pair.datasheet is not None else {}
         last = max((int(number) for number in pair.pins if number.isdecimal()), default=0)
@@ -584,7 +602,7 @@ class Matcher:
         file = self._file(package)
         wanted = _kicad_pads(file) if file is not None else None
         if wanted is None:
-            if self._original(pair.footprint) != package:
+            if self.original(pair.footprint) != package:
                 reason = (
                     "this computer doesn't have KiCad's own footprint"
                     if file is None
@@ -631,7 +649,7 @@ class Matcher:
 
     def _is_kicads_diode(self, pair: Pair) -> bool:
         """Whether KiCad drew this footprint. A copy in another library keeps its description."""
-        if self.knows(self._original(pair.footprint)):
+        if self.knows(self.original(pair.footprint)):
             return True
         if pair.module is None:
             return False
@@ -648,7 +666,7 @@ class Matcher:
                     return read_utf8(file)
         return ""
 
-    def _original(self, footprint: FootprintId) -> FootprintId:
+    def original(self, footprint: FootprintId) -> FootprintId:
         """The footprint of KiCad's that kt has copied, or else the footprint itself."""
         library = footprint.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
         return FootprintId(library, footprint.name)

@@ -10,6 +10,7 @@ import re
 from collections.abc import Collection, Mapping
 
 from kicad_terrarium.core.footprints import pad_names
+from kicad_terrarium.core.net_names import short_name
 from kicad_terrarium.core.netlist import Netlist
 from kicad_terrarium.core.pads import pad_nets
 from kicad_terrarium.core.sexpr import Node
@@ -33,7 +34,7 @@ def nets_for_wires(
         if reference not in known and _TAKES_A_WIRE.fullmatch(reference):
             names = {name for copy in copies for name in pad_names(copy)}
             found.update(*pad_nets(text, copies, names).values())
-    return {net.rpartition("/")[2] for net in found}
+    return {short_name(net) for net in found}
 
 
 def is_missing(
@@ -45,7 +46,7 @@ def is_missing(
         return False
     for net in {pin.net for pin in part.pins} - {""}:
         others = {other for other, _pin in netlist.nets[net]} - {reference}
-        if others.intersection(there) and net.rpartition("/")[2] not in for_wires:
+        if others.intersection(there) and short_name(net) not in for_wires:
             if not any(map(_TAKES_A_WIRE.fullmatch, others)):
                 return True
     return False

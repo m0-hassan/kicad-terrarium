@@ -12,7 +12,8 @@ from kicad_terrarium.core.footprints import (
     read_board,
 )
 from kicad_terrarium.core.matching import listed, number_order
-from kicad_terrarium.core.netlist import Netlist, NetPart, is_unnamed, plain_name
+from kicad_terrarium.core.net_names import is_unnamed
+from kicad_terrarium.core.netlist import Netlist, NetPart, plain_name
 from kicad_terrarium.core.sexpr import Node, parse
 
 _SHOWN = 6

@@ -24,6 +24,7 @@ from kicad_terrarium.core.discover import document_id, doubled_references
 from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.kicad import KicadVersion, copy_settings, kicad_program
 from kicad_terrarium.core.matching import number_order
+from kicad_terrarium.core.net_names import short_name
 from kicad_terrarium.core.project import (
     RootSheet,
     SheetTree,
@@ -100,14 +101,9 @@ def plain_name(net: str) -> str:
     return net.replace("{slash}", "/")
 
 
-def is_unnamed(net: str) -> bool:
-    """Whether KiCad made up the name of this net."""
-    return net.startswith("Net-(")
-
-
 def _labels(nets: Iterable[str]) -> dict[str, str]:
     """The short name of each net, from the names as they are in a file."""
-    ends = {net: net.rpartition("/")[2] for net in nets}
+    ends = {net: short_name(net) for net in nets}
     found = Counter(ends.values())
     return {
         plain_name(net): plain_name(end if found[end] == 1 else net) for net, end in ends.items()

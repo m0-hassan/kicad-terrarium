@@ -7,9 +7,10 @@ pads has its ends on opposite corners. KiCad draws and connects either symbol on
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 LEGS = {"bipolar transistors": frozenset("BCE"), "MOSFETs": frozenset("DGS")}
+_ENDS = {"bipolar transistors": "E", "MOSFETs": "S"}
 _WORDS = re.compile("BASE|COLLECTOR|EMITTER|GATE|DRAIN|SOURCE")
 ORDERS: dict[str, dict[str, tuple[str, ...]]] = {
     "bipolar transistors": {
@@ -40,11 +41,15 @@ def _in_order(letters: str) -> str:
     return ", ".join(letters)
 
 
-def _transistor(pins: Mapping[str, str], package: str) -> str | None:
+def _legs(pins: Mapping[str, str]) -> str:
+    """What is on pins 1, 2 and 3 of a transistor, one letter for each leg."""
     names = [pins.get(number, "").strip("~{} ").upper() for number in "123"]
-    legs = "".join(name[0] if _WORDS.fullmatch(name) else name for name in names)
-    found = _PACKAGE.match(package)
-    if found is None or len(legs) != len(names) or not pins.keys() <= set("1234"):
+    return "".join(name[0] if _WORDS.fullmatch(name) else name for name in names)
+
+
+def _transistor(pins: Mapping[str, str], package: str) -> str | None:
+    legs, found = _legs(pins), _PACKAGE.match(package)
+    if found is None or len(legs) != len("123") or not pins.keys() <= set("1234"):
         return None
     for kind, letters in LEGS.items():
         right = ORDERS[kind].get(found[0], ())
@@ -78,3 +83,22 @@ def wrong_order(pins: Mapping[str, str], package: str) -> str | None:
     if _CRYSTAL.match(package) and pins.keys() == {"1", "2"}:
         return "has pins 1 and 2, but a crystal with four pads has its other end on pad 3, not on 2"
     return _transistor(pins, package)
+
+
+def is_wired_to_fit(
+    kind: str, pins: Mapping[str, str], package: str, low: Collection[str], high: Collection[str]
+) -> bool:
+    """Whether a transistor with the wrong order has wires for the right one.
+
+    Then only the names in the drawing are wrong. The emitter or source is nearly always the end
+    at ground, or at the supply if ``kind`` says that it is a PNP or a P-channel one. ``low`` and
+    ``high`` are the pins that are there.
+    """
+    legs, found, named = _legs(pins), _PACKAGE.match(package), _KIND.search(kind)
+    ends = high if named is not None and named[1].upper().startswith("P") else low
+    return found is not None and any(
+        str(order.index(end) + 1) in ends and str(legs.index(end) + 1) not in ends
+        for family, end in _ENDS.items()
+        if LEGS[family] == set(legs)
+        for order in ORDERS[family].get(found[0], ())
+    )

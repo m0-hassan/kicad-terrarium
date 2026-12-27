@@ -21,14 +21,14 @@ def _resistor(reference, one, other, value="10k"):
     return _part(reference, f"1 ~ {one}", f"2 ~ {other}", value=value, symbol="Device:R")
 
 
-def _found(*parts, lost=()):
+def _found(*parts, lost=(), cathodes=None, stand_ins=()):
     nets: dict[str, list] = {}
     for part in parts:
         for pin in part.pins:
             if pin.net:
                 nets.setdefault(pin.net, []).append((part.reference, pin))
     circuit = Netlist({part.reference: part for part in parts}, nets, {}, None, {}, tuple(lost))
-    return [(level, code, message) for level, code, message in check_connections(circuit)]
+    return [*check_connections(circuit, cathodes or {}, stand_ins)]
 
 
 def _codes(*parts):
@@ -69,9 +69,44 @@ def test_a_chip_with_vss_and_a_ground_can_have_its_supply_on_vss():
 
 def test_the_pins_with_one_mistake_are_named_together():
     pins = [f"{number} GND +3V3" for number in ("A1", "A12", "B1")]
-    [(level, _code, message)] = _found(_part("J1", *pins, value="USB C"))
+    [(level, _code, message)] = _found(_part("U1", *pins, value="BGA"))
     assert level == "error"
-    assert message == "J1 (USB C): pins A1, A12 and B1 (GND) are on +3V3"
+    assert message == "U1 (BGA): pins A1, A12 and B1 (GND) are on +3V3"
+
+
+HEADER = "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+
+
+@pytest.mark.parametrize(
+    ("part", "stand_ins", "asks"),
+    [
+        (_part("U1", "1 VCC GND", "2 OUT A", "3 IN B"), (), "Does the part need power?"),
+        (_part("J1", "1 GND +5V", "2 SCL A", "3 SDA B"), (), "used for something else?"),
+        (
+            _part("H1", "1 GND +5V", "2 A A", "3 B B", symbol="Connector:Conn"),
+            (),
+            "something else?",
+        ),
+        (_part("J1", "1 GND +5V", "2 VCC GND", "3 SDA B"), (), ""),
+        (_part("U1", "1 GND +5V", "2 VCC GND", "3 O A", footprint=HEADER), (), ""),
+        (
+            _part("U1", "1 GND +5V", "2 VCC GND", "3 O A", footprint=HEADER),
+            {"U1"},
+            "but it stands on PinHeader_1x03_P2.54mm_Vertical. Is it a module with its pins in "
+            "another order?",
+        ),
+    ],
+)
+def test_a_supply_on_the_wrong_pin_can_have_another_reason(part, stand_ins, asks):
+    [(level, code, message)] = _found(part, stand_ins=stand_ins)
+    assert (level, code) == ("question" if asks else "error", "supply-mixed-up")
+    assert message.endswith(asks)
+
+
+def test_the_lower_end_of_a_supply_belongs_on_ground():
+    """An op-amp with one supply has its V- there, and V+ is where the supply is."""
+    assert _codes(_part("U1", "1 OUT A", "4 V- GND", "5 IN B", "8 V+ +5V")) == []
+    assert _codes(_part("U1", "1 OUT A", "4 V- +5V", "5 IN B", "8 V+ GND")) == ["supply-mixed-up"]
 
 
 def test_ground_and_a_supply_that_are_one_net_are_one_mistake():
@@ -140,6 +175,32 @@ def test_two_lines_that_are_swapped(first, second, is_wrong):
 
 
 @pytest.mark.parametrize(
+    ("lines", "far", "level"),
+    [
+        ("SDA SCL", "SDA SCL", "error"),
+        ("SDA SCL", "PB7 PB6", "question"),
+        ("SDA SCL", "GPIO4/SDA GPIO5/SCL", "question"),
+        ("D+ D-", "USB_DP USB_DM", "error"),
+        ("D+ D-", "UD+ UD-", "error"),
+        ("MOSI MISO", "MOSI MISO", "error"),
+        ("MOSI MISO", "PA7 PA6", "question"),
+        ("MOSI MISO", "SDI SDO", "question"),
+    ],
+)
+def test_a_label_can_be_what_is_wrong(lines, far, level):
+    """A processor can have a function on any pin, so only a fixed name at the other end is sure."""
+    (one, two), (first, second) = lines.split(" "), far.split(" ")
+    chip = _part("U1", f"1 {one} {two}", f"2 {two} {one}", "3 ~{CS} SELECT input")
+    host = _part("U2", f"1 {first} {one}", f"2 {second} {two}", "3 PA2 X")
+    [(found, code, message)] = _found(chip, host)
+    assert (found, code) == (level, "swapped-lines")
+    assert message.endswith("Are the pins swapped, or only the labels?") is (level == "question")
+    behind = [_resistor("R1", one, "X1"), _resistor("R2", two, "X2")]
+    far_away = _part("U2", f"1 {first} X1", f"2 {second} X2", "3 PA2 X")
+    assert _found(chip, *behind, far_away)[0][0] == level
+
+
+@pytest.mark.parametrize(
     ("select", "names", "is_wrong"),
     [
         ("CS OUT input", "SDI SDO", True),
@@ -167,7 +228,7 @@ def test_the_chip_that_selects_others_reads_from_miso(select, names, is_wrong):
     """
     into, out = names.split(" ")
     chip = _part("U1", f"1 {into} SPI_MISO", f"2 {out} SPI_MOSI", f"3 {select}")
-    other = _part("U2", "1 DOUT SPI_MISO", "2 DIN SPI_MOSI", "3 IO OUT")
+    other = _part("U2", "1 MISO SPI_MISO", "2 MOSI SPI_MOSI", "3 IO OUT")
     level = is_wrong if isinstance(is_wrong, str) else "error"
     assert [found[:2] for found in _found(chip, other)] == [(level, "swapped-lines")] * bool(
         is_wrong
@@ -288,6 +349,23 @@ def test_a_second_diode_doesnt_hide_one_that_shorts_the_supply(net):
     reverse = _diode(net, "GND", "SS34")
     clamp = _part("D2", f"1 K {net}", "2 A GND", value="SS34", symbol="Device:D")
     assert _codes(reverse, clamp) == ["reversed-part"]
+
+
+def test_the_drawing_of_a_diode_counts_more_than_its_names():
+    """Names that a symbol hides can be wrong, and pins without a name are no obstacle."""
+    named, bare = _diode("+5V", "GND"), _part("D1", "1 ~ GND", "2 ~ +5V")
+    assert _found(named, cathodes={"D1": "2"}) == _found(named, cathodes={"D1": None}) == []
+    assert _codes(bare) == []
+    [(level, code, _message)] = _found(bare, cathodes={"D1": "1"})
+    assert (level, code) == ("error", "reversed-part")
+
+
+def test_a_part_with_one_pin_called_c_is_no_diode():
+    """A filter or a test plug can have a drawing with a triangle as well."""
+    other = _part("U1", "1 C GND", "2 IN +5V")
+    assert _codes(_part("U1", "1 X GND", "2 IN +5V")) == []
+    assert _found(_part("U1", "1 X GND", "2 IN +5V"), cathodes={"U1": "1"}) == []
+    assert _codes(other) == []
 
 
 def test_the_resistor_of_an_led_doesnt_hide_its_direction():

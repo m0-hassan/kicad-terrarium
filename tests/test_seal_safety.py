@@ -817,7 +817,8 @@ def test_a_footprint_folder_with_any_name_counts_as_a_library(workspace, folders
     sheet = workspace.root.read_text()
     pin = '(symbol "Foo:A" (symbol "A_1_1" (pin passive line (number "1"))))'
     workspace.root.write_text(sheet.replace('(symbol "Foo:A")', pin))
-    assert [item.code for item in audit_project(workspace.root).findings] == ["unlisted-library"]
+    [unread] = audit_project(workspace.root).findings
+    assert unread.message.endswith("kt verify says what is missing")
     workspace.root.write_text(sheet)
     plan = plan_seal(workspace.root).plan
     assert [change.path.name for change in plan.changes] == ["fp-lib-table"]

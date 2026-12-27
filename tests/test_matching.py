@@ -165,16 +165,14 @@ def test_the_tab_of_a_regulator_needs_no_pin(board):
 
 
 def test_a_footprint_on_the_board_counts_without_the_name_of_its_library(board):
-    board.place(
-        "J1", symbol="J", pins={"1": "A", "S1": "SHIELD"}, footprint="USB", pads=body(SOT5[:1])
-    )
-    board.make(("J1", "USB", [("1", 0, 0), ("S1", 5, 0)]))
+    board.place("J1", symbol="J", pins={"1": "A", "2": "B"}, footprint="USB", pads=body(SOT5[:1]))
+    board.make(("J1", "USB", [("1", 0, 0), ("2", 5, 0)]))
     drawn = board.workspace.board.read_text()
     board.workspace.board.write_text(drawn.replace("Parts:USB", "USB"))
     [finding] = board.audit().updates
     assert (finding.level, finding.code) == ("note", "footprint-changed")
     board.workspace.board.write_text(drawn.replace("Parts:USB", "Other"))
-    assert board.codes() == [("error", "pin-pad-mismatch")]
+    assert board.codes() == [("question", "pin-pad-mismatch")]
 
 
 def test_mounting_pads_and_parts_without_pins_need_no_pin(board):
@@ -273,7 +271,9 @@ def test_a_chip_may_have_several_pins_for_one_contact_or_no_thermal_pad(board):
     ]
     board.symbols["Pico"] = board.symbols["Pico"].replace('"EP"', '"IN"')
     [finding] = board.audit().findings
-    assert finding.message == "U1: pins 2 and 9 of Pico have no pad on Parts:Module"
+    assert finding.message == (
+        "U1: pins 2 and 9 of Pico have no pad on Parts:Module, where pad 5 is left over"
+    )
 
 
 def test_amplifiers_that_share_the_names_of_their_pins_are_not_one_contact(board):
@@ -325,8 +325,9 @@ def test_a_pin_without_a_pad_is_reported_once_and_without_its_consequences(board
     board.place("U10", "U9", symbol="TLV1872", pins=pins, footprint="SOIC", pads=pads)
     [finding] = board.audit().findings
     assert (finding.level, finding.code) == ("error", "pin-pad-mismatch")
-    message = "U9 and U10: pins 9 and 10 of TLV1872 have no pad on Parts:SOIC"
-    assert finding.message == message
+    assert finding.message == (
+        "U9 and U10: pins 9 and 10 of TLV1872 have no pad on Parts:SOIC, where pad EP is left over"
+    )
 
 
 SOCKET = {"A1": "GND", "S1": "SHIELD"}
@@ -393,7 +394,7 @@ def test_a_part_that_was_renamed_on_the_board_is_only_excused_by_it(board):
     board.place("J1", symbol="USB", pins=pins, footprint="Socket", pads=body(RENAMED))
     board.make(("USB 3.0", "Socket", OLD))
     assert [item.message for item in board.audit().findings] == [
-        "J1: pin B7 of USB has no pad on Parts:Socket"
+        "J1: pin B7 of USB has no pad on Parts:Socket, where pad SH is left over"
     ]
 
 
@@ -646,11 +647,13 @@ def test_a_part_without_a_usable_footprint_is_still_compared_with_its_datasheet(
     board.place("U1", symbol="X", pins=AMPLIFIER, footprint="F")
     board.placed = [text.replace("Parts:F", footprint) for text in board.placed]
     before = board.audit()
-    assert (before.findings, before.without_footprint, before.datasheet_parts) == ([], ["U1"], 0)
+    waiting, unread = ([], ["unchecked-footprints"]) if footprint else (["U1"], [])
+    assert (before.without_footprint, before.datasheet_parts) == (waiting, 0)
+    assert [item.code for item in before.findings] == unread
     board.datasheet("X", {**AMPLIFIER, "3": AMPLIFIER["4"], "4": AMPLIFIER["3"]})
     report = board.audit()
-    assert (report.without_footprint, report.datasheet_parts) == (["U1"], 1)
-    assert [item.code for item in report.findings] == ["swapped-pins"]
+    assert (report.without_footprint, report.datasheet_parts) == (waiting, 1)
+    assert [item.code for item in report.findings] == ["swapped-pins", *unread]
 
 
 def test_a_part_that_was_not_compared_does_not_count(board):
@@ -863,7 +866,7 @@ def test_a_footprint_name_that_kicad_cannot_read_does_not_stop_the_audit(board, 
     board.place("U1", "U2", symbol="OPA320", pins=AMPLIFIER, footprint="SOT5", pads=body(SOT5))
     board.placed[0] = board.placed[0].replace("Parts:SOT5", name)
     board.make(("U2", "SOT5", SOT5))
-    assert board.codes() == [("error", "invalid-footprint-id")]
+    assert board.codes() == [("warning", "unchecked-footprints")]
     board.make(("U1", "SOT5", SOT5), ("U2", "SOT5", SOT5))
     assert board.codes() == []
     drawn = board.workspace.board.read_text()

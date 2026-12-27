@@ -4,7 +4,13 @@ import pytest
 
 from kicad_terrarium.core.audit import audit_project
 from kicad_terrarium.core.known_parts import KNOWN_PARTS
-from kicad_terrarium.core.pin_orders import LEGS, ORDERS, fitting_symbol, wrong_order
+from kicad_terrarium.core.pin_orders import (
+    LEGS,
+    ORDERS,
+    fitting_symbol,
+    is_wired_to_fit,
+    wrong_order,
+)
 from kicad_terrarium.core.stock import read_list
 
 SOT_23, CRYSTAL = "Package_TO_SOT_SMD:SOT-23", "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm"
@@ -53,6 +59,31 @@ def test_the_legs_of_a_transistor_have_one_order_in_each_package(names, package,
 )
 def test_which_symbol_of_kicads_fits_the_package(symbol, package, fitting):
     assert fitting_symbol(symbol, package) == fitting
+
+
+@pytest.mark.parametrize(
+    ("kind", "names", "package", "low", "high", "fits"),
+    [
+        ("NPN", "BCE", "SOT-23", "2", "", True),
+        ("NPN", "BCE", "SOT-23", "3", "", False),
+        ("NPN", "BCE", "SOT-23", "23", "", False),
+        ("NPN", "BCE", "SOT-23", "", "2", False),
+        ("PNP", "BCE", "SOT-23", "", "2", True),
+        ("PNP", "BCE", "SOT-23", "2", "", False),
+        ("2N3904", "EBC", "SOT-23", "2", "", True),
+        ("NMOS", "SGD", "SOT-23", "2", "", True),
+        ("NMOS", "SGD", "SOT-23", "3", "", False),
+        ("NMOS", "SGD", "SOT-23", "1", "", False),
+        ("PMOS", "DGS", "TO-252-2", "", "3", False),
+        ("NPN", "BCE", "TO-92", "2", "", False),
+        ("NPN", "AKK", "SOT-23", "2", "", False),
+    ],
+)
+def test_the_wires_can_fit_the_package_although_the_names_do_not(
+    kind, names, package, low, high, fits
+):
+    """An emitter or a source is nearly always on ground, or on a supply for a PNP or P-channel."""
+    assert is_wired_to_fit(kind, _pins(names), package, low, high) is fits
 
 
 def test_a_footprint_whose_tab_is_pad_4_needs_a_symbol_with_four_pins():

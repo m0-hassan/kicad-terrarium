@@ -24,19 +24,9 @@ from kicad_terrarium.core.matching import (
     works_both_ways,
 )
 from kicad_terrarium.core.models import DiagnosticLevel
-from kicad_terrarium.core.netlist import Netlist, NetPart, Pin, is_unnamed
+from kicad_terrarium.core.net_names import is_ground_net, is_supply_net, is_unnamed, short_name
+from kicad_terrarium.core.netlist import Netlist, NetPart, Pin
 
-_POSITIVE = re.compile(
-    r"\+.*|\d+V\d*(_.*)?|\d+\.\d+V(_.*)?|[AD]?V(CC|DD|BUS|BAT|IN|SYS|MOT|M)([^A-Z-].*|IO|A)?",
-    re.IGNORECASE,
-)
-_GROUND = re.compile(
-    r"[ADPS]?GND[AD]?\d*([^A-Z].*)?|VSS[AD]?\d*|0V0?([^A-Z0-9].*)?|EARTH", re.IGNORECASE
-)
-_ONLY_A_SIGNAL = re.compile(
-    r"GND|(?<![A-Z])(ADC|DET|DIV|EN|FB|GOOD|MEAS|MON|OK|PG|SEL|SENSE?|SNS)(?![A-Z])",
-    re.IGNORECASE,
-)
 _GROUND_PIN = re.compile(r"[ADPS]?GND[AD]?\d*", re.IGNORECASE)
 _LOWEST_PIN = re.compile(r"VSS[AD]?\d*", re.IGNORECASE)
 _SUPPLY_PIN = re.compile(r"[AD]?V(CC|DD)(A|IO|\d)*|VCCIO|VDDIO|V\+", re.IGNORECASE)
@@ -93,25 +83,6 @@ _ALMOST_NOTHING = re.compile(r"0*[.,]?0*\d?\s*(R|m|Ω|ohms?)?\d*", re.IGNORECASE
 _AT_MOST_100_OHMS = re.compile(r"(100|\d{1,2}([.,]\d+)?)\s*(R|Ω|ohms?)?\d*", re.IGNORECASE)
 
 
-def _short(net: str) -> str:
-    return net.rpartition("/")[2]
-
-
-def _is_supply(net: str) -> bool:
-    """Whether a net's name says that it is a supply above ground."""
-    name = _short(net)
-    return (
-        not is_unnamed(net)
-        and _POSITIVE.fullmatch(name) is not None
-        and _ONLY_A_SIGNAL.search(name) is None
-        and not _is_ground(net)
-    )
-
-
-def _is_ground(net: str) -> bool:
-    return _GROUND.fullmatch(_short(net)) is not None
-
-
 def _is_low(name: str) -> bool:
     """Whether a pin's name says that it is the lower end of a supply."""
     return any(kind.fullmatch(name) for kind in (_GROUND_PIN, _LOWEST_PIN, _NEGATIVE_PIN))
@@ -136,7 +107,7 @@ def _is_called(line: str, name: str) -> bool:
 
 def _spi_lines(name: str) -> set[str]:
     """Which data lines of SPI a net or a pin is named for: the one to the chips or from them."""
-    found = () if is_unnamed(name) else _SPI_LINE.finditer(_short(name))
+    found = () if is_unnamed(name) else _SPI_LINE.finditer(short_name(name))
     return {"to" if line[1] else "from" for line in found}
 
 
@@ -240,9 +211,11 @@ class _Connections:
         """A pin for ground on a supply, or the other way round."""
         grounds = [pin for pin in part.pins if _is_low(_only_name(pin))]
         supplies = [pin for pin in part.pins if _SUPPLY_PIN.fullmatch(_only_name(pin))]
-        high = [pin for pin in _grounds(part) if pin.net not in self.joined and _is_supply(pin.net)]
-        low = [pin for pin in supplies if _is_ground(pin.net)]
-        if not high and not grounds and any(_is_supply(pin.net) for pin in supplies):
+        high = [
+            pin for pin in _grounds(part) if pin.net not in self.joined and is_supply_net(pin.net)
+        ]
+        low = [pin for pin in supplies if is_ground_net(pin.net)]
+        if not high and not grounds and any(is_supply_net(pin.net) for pin in supplies):
             return
         if not high and not low:
             return
@@ -255,7 +228,7 @@ class _Connections:
 
     def _other_reason(self, part: NetPart, *, is_exchanged: bool) -> str:
         """What else can explain a supply on the wrong pin, as the end of a question."""
-        if not any(map(_is_supply, self.netlist.nets)):
+        if not any(map(is_supply_net, self.netlist.nets)):
             return ", and nothing here has the name of a supply. Does the part need power?"
         if part.reference in self.stand_ins:
             place = part.footprint.partition(":")[2]
@@ -274,9 +247,9 @@ class _Connections:
         users: dict[str, list[NetPart]] = defaultdict(list)
         for part in self.parts:
             nets = {pin.net for pin in _grounds(part)}
-            if any(map(_is_ground, nets)):
+            if any(map(is_ground_net, nets)):
                 return {}
-            for net in filter(_is_supply, nets):
+            for net in filter(is_supply_net, nets):
                 users[net].append(part)
         return {
             net: parts
@@ -308,7 +281,7 @@ class _Connections:
                     self._is_named_for(pin, part, partial(_is_called, line))
                     for pin in wrong
                     for line in (first, second)
-                    if _says(line, _short(pin.net))
+                    if _says(line, short_name(pin.net))
                 )
                 yield self._swapped(wrong, is_sure=is_sure)
 
@@ -333,7 +306,7 @@ class _Connections:
         )
 
     def _is_swapped(self, pin: Pin, own: str, other: str) -> bool:
-        name, net = _only_name(pin), _short(pin.net)
+        name, net = _only_name(pin), short_name(pin.net)
         return (
             pin.net != ""
             and not is_unnamed(pin.net)
@@ -413,8 +386,8 @@ class _Connections:
         if not (is_one or may_be_one) or "" in four or len(nets) > _MOST_CONTACTS:
             return
         places = [
-            next((place for place, net in enumerate(four) if says(_short(net))), None)
-            for says in (_is_ground, partial(_says, "SDA"), partial(_says, "SCL"))
+            next((place for place, net in enumerate(four) if says(short_name(net))), None)
+            for says in (is_ground_net, partial(_says, "SDA"), partial(_says, "SCL"))
         ]
         ground, data, clock = places
         if ground is None or (ground == 0 and data in {None, 2} and clock in {None, 3}):
@@ -475,16 +448,16 @@ class _Connections:
         if not anode or not cathode:
             return
         if _LED.search(part.symbol):
-            from_ground = any(map(_is_ground, self._behind(anode, part)))
-            if from_ground and any(map(_is_supply, self._behind(cathode, part))):
+            from_ground = any(map(is_ground_net, self._behind(anode, part)))
+            if from_ground and any(map(is_supply_net, self._behind(cathode, part))):
                 yield (
                     "error",
                     "reversed-part",
                     "the anode leads to ground and the cathode to the supply, so nothing lights up",
                 )
-        elif _is_supply(anode) and _is_ground(cathode):
+        elif is_supply_net(anode) and is_ground_net(cathode):
             is_fine = works_both_ways(part.value) or works_both_ways(part.symbol)
-            if not _SURELY_A_SUPPLY.search(_short(anode)):
+            if not _SURELY_A_SUPPLY.search(short_name(anode)):
                 is_fine = is_fine or self._has_twin_the_other_way(part, anode, cathode)
             if not is_fine:
                 yield (
@@ -511,7 +484,7 @@ class _Connections:
             return
         ends = {pin.name if pin.name in {"+", "-"} else pin.number: pin.net for pin in part.pins}
         plus, minus = ends.get("+") or ends.get("1", ""), ends.get("-") or ends.get("2", "")
-        if _is_ground(plus) and _is_supply(minus):
+        if is_ground_net(plus) and is_supply_net(minus):
             yield (
                 "error",
                 "reversed-part",
@@ -523,7 +496,7 @@ class _Connections:
         """Two nets for one voltage, such as +3V3 and +3.3V, of which nothing feeds one."""
         nets: dict[float, list[str]] = defaultdict(list)
         for net in self.netlist.nets:
-            if volts := _VOLTAGE.fullmatch(_short(net)):
+            if volts := _VOLTAGE.fullmatch(short_name(net)):
                 nets[float(f"{volts[1]}.{volts[2] or volts[3] or 0}")].append(net)
         fitted: Mapping[str, NetPart] = {part.reference: part for part in self.parts}
         for same in nets.values():
@@ -549,7 +522,7 @@ class _Connections:
             ):
                 continue
             ends = {pin.net for part in parts if part for pin in part.pins}
-            if not any(_is_ground(end) or _SHIELD.search(_short(end)) for end in ends):
+            if not any(is_ground_net(end) or _SHIELD.search(short_name(end)) for end in ends):
                 names = sorted((part.reference for part in parts if part), key=number_order)
                 yield (
                     "warning",
@@ -589,7 +562,7 @@ class _Connections:
     def _is_fed_by(self, diode: NetPart, net: str) -> bool:
         """Whether a diode leads power to a net, and doesn't only protect a coil or a pin."""
         return any(
-            _is_supply(pin.net) or any(map(_FEEDS_A_DIODE.match, self._others(pin.net, diode)))
+            is_supply_net(pin.net) or any(map(_FEEDS_A_DIODE.match, self._others(pin.net, diode)))
             for pin in diode.pins
             if pin.net not in {"", net}
         )

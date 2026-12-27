@@ -165,25 +165,13 @@ def test_verify_rejects_machine_specific_variables_even_when_they_resolve(tmp_pa
     assert "uses a path variable that other computers don't have" in precise.stdout
 
 
-def _begin_a_layout(root):
-    placed = '(footprint "Parts:Hole" (property "Reference" "H1"))'
-    root.with_suffix(".kicad_pcb").write_text(f"(kicad_pcb (version 20241229) {placed})")
-
-
-def test_audit_reports_unassigned_footprints(tmp_path):
+def test_audit_says_which_parts_still_need_a_footprint(tmp_path):
     root = _project(tmp_path / "project")
     early = runner.invoke(app, ["audit", str(root)])
     assert early.exit_code == 0 and "board has nothing to fix" in early.stdout
-    assert "Nothing is on the board yet, and U1 still needs a footprint." in early.stdout
-    _begin_a_layout(root)
-    result = runner.invoke(app, ["audit", str(root), "--precise"])
-    assert result.exit_code == 1
-    assert "parts without a footprint" in result.stdout
-    assert "has no footprint" in result.stdout and "kt fit" not in result.stdout
+    assert "Most parts aren't on the board yet, and U1 still needs a footprint." in early.stdout
+    assert "kt fit" not in early.stdout
     root.write_text(root.read_text().replace('"U1"', '"R1"'))
-    short = runner.invoke(app, ["audit", str(root)])
-    assert "    board.kicad_sch   R1\n" in short.stdout and "\n  kt fit " in short.stdout
-    root.with_suffix(".kicad_pcb").unlink()
     assert "\n  kt fit " in runner.invoke(app, ["audit", str(root)]).stdout
 
 
@@ -212,12 +200,18 @@ def test_audit_reports_warning_only_findings_without_failing(tmp_path):
     assert "datasheet files without a part  warning" in result.stdout
 
 
-def test_audit_rejects_path_like_footprint_ids_before_filesystem_lookup(tmp_path):
+def test_a_footprint_name_that_is_a_path_is_never_looked_up(tmp_path):
     root = _project(tmp_path / "project", footprint="Parts:../../private")
-    _begin_a_layout(root)
+    folder = root.parent / "library/Parts.pretty"
+    folder.mkdir()
+    (root.parent / "fp-lib-table").write_text(
+        '(fp_lib_table (lib (name "Parts")(type "KiCad")(uri "${KIPRJMOD}/library/Parts.pretty")))'
+    )
+    (root.parent / "private.kicad_mod").write_text("(footprint secret")
     result = runner.invoke(app, ["audit", str(root), "--precise"])
-    assert result.exit_code == 1
-    assert "is no name that KiCad can look up" in result.stdout
+    assert result.exit_code == 0 and "its footprint isn't here" in result.stdout
+    result = runner.invoke(app, ["verify", str(root), "--precise"])
+    assert result.exit_code == 1 and "is no name that KiCad can look up" in result.stdout
 
 
 def test_verify_rejects_machine_local_footprint_sources(tmp_path):
