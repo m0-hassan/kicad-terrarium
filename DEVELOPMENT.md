@@ -490,9 +490,11 @@ fact in the files that gives it away, and don't leave out the one board.
   needs none, unless the part is a chip.
 - A pin without a pad is only an error if a connection gets lost. It is a question if its net leads to
   nothing, if it only leads to parts that aren't there although most others are, or if other pins of
-  the part reach it. The last doesn't go for a row of contacts that ends too early, because then the
-  plug is too small, nor for a chip on one of KiCad's packages, which have every lead. In the sixth
-  sample, half of the errors that changed nothing were such pins.
+  the part reach it. In the sixth sample, half of the errors that changed nothing were such pins.
+- That has three exceptions. KiCad's packages have every lead, so a chip on one that is too small is
+  on the wrong one, unless it is a module. A row of contacts that ends too early is too short if
+  something leads to the rest. And if symbol and footprint number their contacts in different ways
+  (`contacts.numbers_differ`), the other pins may be on the wrong pads, too.
 - While nothing at all is attached to a part, all of its pins count but the crossed ones, because
   somebody still has to wire it. A footprint with enough pads that has most of the numbers is good
   enough until then, and any other is a question.

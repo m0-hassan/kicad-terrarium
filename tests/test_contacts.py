@@ -164,7 +164,7 @@ def test_contacts_whose_net_reaches_the_others_are_a_question(say, symbol, pads,
 
 @pytest.mark.parametrize("reference", ["J1", "U1", "SW1"])
 def test_pins_that_nothing_on_the_board_is_connected_to_are_a_question(say, reference):
-    [(level, message)] = say("1 2 3 4", "1 2 9", reference, unused="3 4")
+    [(level, message)] = say("1 2 3 4", "1 2", reference, unused="3 4")
     assert (level, message) == (
         "question",
         "pins 3 and 4 of S have no pad on Parts:F, but nothing on the board is connected to them. "
@@ -177,6 +177,22 @@ def test_pins_that_nothing_on_the_board_is_connected_to_are_a_question(say, refe
     assert level == "question" and "no connection gets lost without them" in message
 
 
+@pytest.mark.parametrize(
+    ("pins", "pads", "unused", "level"),
+    [
+        ("1 2 3 4 5 6", "1 2 3 4 6 7", "5", "error"),
+        ("A1 A2 B1 B2", "1 2 3 4", "A1 A2 B1 B2", "error"),
+        ("1 2 B+ B-", "1 2 3 4", "B+ B-", "question"),
+        ("1", "", "1", "question"),
+    ],
+)
+def test_numbers_that_differ_are_a_mistake_even_if_nobody_uses_the_pin(
+    say, pins, pads, unused, level
+):
+    """A screw terminal without a pad 5 has its sixth contact elsewhere than the symbol says."""
+    assert [level for level, _message in say(pins, pads, unused=unused)] == [level]
+
+
 def test_the_only_pad_of_a_key_can_have_its_other_contact_elsewhere(say):
     [(level, message)] = say("1 2", "1", "SW1")
     assert level == "question"
@@ -187,18 +203,22 @@ def test_the_only_pad_of_a_key_can_have_its_other_contact_elsewhere(say):
     assert [level for level, _message in say("1 2", "1", "U1")] == ["error"]
 
 
-def test_a_chip_on_a_footprint_of_your_own_may_not_need_every_pad(say, workspace, monkeypatch):
-    """KiCad's own packages have every lead of a chip, and any other may be a module."""
+@pytest.mark.parametrize(
+    ("library", "level"),
+    [("Package_SO", "error"), ("RF_Module", "question"), ("Parts", "question")],
+)
+@pytest.mark.parametrize("why", ["reached", "unused"])
+def test_only_kicads_packages_have_every_lead_of_a_chip(
+    workspace, monkeypatch, library, level, why
+):
     kicads = workspace.machine / "footprints"
     monkeypatch.setenv("KICAD10_FOOTPRINT_DIR", str(kicads))
-    workspace.footprint(kicads / "Package_SO.pretty", "SOIC", "")
-    [(level, _message)] = say("1 2 3", "1 2", "U1", reached="3")
-    assert level == "question"
-    matcher_sees = Matcher(find_setup(workspace.root))
-    assert matcher_sees.knows(FootprintId("Package_SO", "SOIC"))
+    for name in ("Package_SO", "RF_Module"):
+        workspace.footprint(kicads / f"{name}.pretty", "SOIC", "")
+    kt = Matcher(find_setup(workspace.root))
     pins, module = {"1": "A", "2": "B", "3": "C"}, '(footprint "SOIC" (pad "1" smd) (pad "2" smd))'
-    pair = Pair("S", pins, FootprintId("Package_SO", "SOIC"), module, reached=frozenset("3"))
-    assert [level for level, _code, _message in matcher_sees.check(pair, ["U1"])] == ["error"]
+    pair = Pair("S", pins, FootprintId(library, "SOIC"), module, **{why: frozenset("3")})
+    assert [level for level, _code, _message in kt.check(pair, ["U1"])] == [level]
 
 
 def test_symbols_that_the_sheets_lost_are_one_warning_for_all_their_parts(workspace):

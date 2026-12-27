@@ -46,3 +46,15 @@ def is_left_out(number: str, pads: Iterable[str]) -> bool:
     letters, count = _place(number)
     same = [place for start, place in map(_place, pads) if start == letters]
     return not same or max(same) > count
+
+
+def numbers_differ(pins: Collection[str], pads: Collection[str], missing: Iterable[str]) -> bool:
+    """Whether the footprint numbers its pads in another way than the symbol numbers its pins.
+
+    Then no pin has a pad, or a pad of the same kind is left over for one that has none, and the
+    other pins may be on the wrong pads, too.
+    """
+    if pads and not set(pins).intersection(pads):
+        return True
+    kinds = {_place(pin)[0] for pin in missing}
+    return any(_place(pad)[0] in kinds for pad in pads_left_over(pins, pads))

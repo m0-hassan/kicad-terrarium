@@ -13,7 +13,12 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from kicad_terrarium.core.contacts import is_left_out, is_shell, pads_left_over
+from kicad_terrarium.core.contacts import (
+    is_left_out,
+    is_shell,
+    numbers_differ,
+    pads_left_over,
+)
 from kicad_terrarium.core.datasheets import Datasheet
 from kicad_terrarium.core.fingerprints import LostPins
 from kicad_terrarium.core.footprints import pad_names, read_footprint
@@ -46,6 +51,8 @@ _CHIP = re.compile(r"(U|IC|Q)\d")
 _CONNECTOR = re.compile(r"(J|P|CN|CONN?|USB)\d")
 _ACTIVE_PART = re.compile(r"(U|IC|Q|D|X|Y)\d")
 _ROW_OF_CONTACTS = re.compile(r"_(\d+)x(\d+)(?:_|$)")
+_MODULES = {"Module", "RF_Module"}
+_NOTHING_LEADS_TO = "nothing on the board is connected to"
 _SAYS_CLOCKWISE = re.compile(r"clockwise|reverse|mirror", re.IGNORECASE)
 _HAS_A_LETTER = re.compile(r"[^\W\d_]")
 _GROUND_LUG = "G"
@@ -439,35 +446,39 @@ class Matcher:
 
         Nothing there is connected to them, or every net of theirs still reaches the part. The
         other contact can also be a part of its own, as on a key that is one spring on one pad. A
-        row of contacts that is too short is too small. KiCad's own packages have every lead of a
-        chip.
+        row of contacts that is too short is too small, and a pad that is left over says that the
+        numbers differ. A pin that is used can be meant for any such pad.
         """
-        what = f"{_of_symbol(missing, pair)} no pad on {pair.footprint}"
         used = [pin for pin in missing if pin not in pair.unused]
-        them = "it" if len(missing) == 1 else "them"
-        needed = f"Does the part need {them}?"
-        if not used:
-            reason = f"but nothing on the board is connected to {them}"
-            yield "question", "pin-pad-mismatch", f"{what}, {reason}. {needed}"
+        if _left_for(pair, pads, used) if used else numbers_differ(pair.pins, pads, missing):
             return
-        if _left_for(pair, pads, used):
-            return
+        what = f"{_of_symbol(missing, pair)} no pad on {pair.footprint}"
         is_chip = any(map(is_active, references))
         if pair.reached.issuperset(used):
             if is_chip:
-                may_be = not self.knows(self.original(pair.footprint))
+                may_be = not self._has_every_lead(pair.footprint)
             else:
                 is_row = _ROW_OF_CONTACTS.search(pair.symbol) is not None
                 may_be = not is_row or all(is_left_out(pin, pads) for pin in used)
             if may_be:
-                reason = f"but no connection gets lost without {them}"
-                yield "question", "pin-pad-mismatch", f"{what}, {reason}. {needed}"
+                them = "it" if len(missing) == 1 else "them"
+                reason = "no connection gets lost without" if used else _NOTHING_LEADS_TO
+                yield (
+                    "question",
+                    "pin-pad-mismatch",
+                    f"{what}, but {reason} {them}. Does the part need {them}?",
+                )
         elif len(pads) == 1 and not is_chip:
             yield (
                 "question",
                 "pin-pad-mismatch",
                 f"{what}, which has only one. Is the other contact a part of its own?",
             )
+
+    def _has_every_lead(self, footprint: FootprintId) -> bool:
+        """Whether it is a package of KiCad's own. Its modules may lack a contact, or call it B+."""
+        original = self.original(footprint)
+        return original.library not in _MODULES and self.knows(original)
 
     def _without_pad(
         self,
