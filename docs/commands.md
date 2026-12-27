@@ -84,9 +84,11 @@ as they are.
 
 ## Can `audit` be wrong?
 
-Yes. It compares names, numbers and positions, and your design can have a reason to differ. So a
-message says what differs and where, and the decision is yours. What only the datasheet can tell is
-at the end, under "what kt can't tell".
+Yes, although the same files always get the same answer. The files don't say everything: that a part
+is beside the board on wires, that a chip stands for a module, or why somebody left out a contact. So
+an error is only what kt knows no harmless reason for. If it knows one, the message is a question at
+the end, under "what kt can't tell". Every message says what differs and where, and the decision is
+yours.
 
 In December 2026 we tried it on 472 KiCad projects from GitHub that kt had never seen, all with fewer
 than ten stars. Boards that many people use have been corrected already, so there is little left to

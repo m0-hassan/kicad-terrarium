@@ -12,7 +12,8 @@ What `audit` finds now:
 - **Mistakes in the connections**: supply and ground mixed up, SDA and SCL or another pair of lines
   swapped, LEDs, diodes and electrolytic capacitors the wrong way round, parts with both ends on one
   net, USB-C sockets without their resistors, and one voltage on two nets that aren't connected. It
-  asks KiCad's `kicad-cli` for them, and says so if that isn't there.
+  asks KiCad's `kicad-cli` for them, and says so if that isn't there. Which end of a diode is the
+  cathode, its drawing says, because some symbols have the names of their pins the wrong way round.
 - **Pins in another order than in the package**, such as a transistor with base and emitter swapped, a
   crystal with four pads, or a Qwiic plug the wrong way round. For a transistor it names KiCad's
   symbol that fits. Capacitors that have lost their ground, too.
@@ -24,30 +25,35 @@ What it no longer says:
 
 - The same thing several times: parts with the same wrong connection share a message.
 - What only matters to others, such as missing 3D models or lost libraries, is left to `verify`, and
-  so is the option `--level`. Sheets that nothing opens, default footprints, and holes that only have
-  another size than in the library are gone too.
+  so is the option `--level`. If a lost library keeps `audit` from comparing some parts, it says so in
+  one line. Sheets that nothing opens, default footprints, and holes that only have another size than
+  in the library are gone too.
 - In some projects of KiCad 6, every part seemed to have no footprint. `audit` and `prepare_audit` now
   read what KiCad 6 kept in the root sheet. Parts whose symbol names no library are checked too, and a
   footprint name that KiCad can't read no longer stops anything.
 - What an update from the library would change is no warning any more. It is in a quiet list at the
   end (`updates` in JSON), because the board is right as it is.
-- Parts without a footprint only count once something is on the board. For motors, switches and plugs,
-  which people wire by hand, it is a question, also if a plug's reference doesn't start with J. A
-  sheet that is set to stay off the board stays out.
-- A pin that nothing leads to needs no pad, nor does the second contact of a connector, or a part that
-  is only an outline on the board. A pin of a changed symbol may move along its wire, and a diode that
-  works both ways has no direction.
-- What only the datasheet can tell is a question now, in a list of its own (`questions` in JSON): a
-  thermal pad without a pin or the other way round, pads after the last pin, several pins of a chip
-  for one contact, pads that run clockwise, and diodes on footprints that KiCad didn't draw.
+- A part without a footprint is only a mistake if the board needs it: most parts are there, and one of
+  its nets leads only to parts on the board. If it may be beside the board, on wires, it is a
+  question. A sheet that is set to stay off the board stays out.
+- A pin that nothing leads to needs no pad, nor does the second contact of a connector, the metal of
+  a plug that has none, or a part that is only an outline on the board. A pin of a changed symbol may
+  move along its wire, and a diode that works both ways has no direction.
+- What the files can't tell is a question now, in a list of its own (`questions` in JSON): a thermal
+  pad without a pin or the other way round, pads after the last pin, contacts that somebody may have
+  left out on purpose, several pins of a chip for one contact, pads that run clockwise, diodes on
+  footprints that KiCad didn't draw, a chip that may stand for a module, data lines that may only have
+  the wrong labels, and a transistor whose symbol is for another package, but whose wires fit.
 - `audit` compares sizes with the pads on your board, not with those in the library, and names the
   one that it means. It also knows a footprint on the board that doesn't say which library it is from,
   and an edited unit of a chip that has its own copy of the symbol.
 
 `seal` finishes many more projects:
 
-- One footprint that kt can't copy no longer stops it, and neither does a symbol that names no
-  library. Everything else is sealed, and `seal` says which parts are left.
+- One symbol or footprint that kt can't copy no longer stops it, and neither does a symbol that names
+  no library. Everything else is sealed, and `seal` says which parts are left and why.
+- A 3D model that is still in Git LFS doesn't stop it either. `seal` and `verify` say that
+  `git lfs pull` downloads it.
 - A footprint that no library and no board has is taken from the project's folder, where many
   downloads of single parts stay.
 - A footprint whose library isn't named gets the one that is meant. A library may have a dollar sign
@@ -76,8 +82,8 @@ The other commands:
 - `circuit` and `scan` read projects in which a symbol names no library. `circuit` crashed there.
 - `seal` only changes the names of libraries in your design rules. It also renamed a net or a group
   that had the same name as a library.
-- `seal` stops at a lost symbol whose copies in the sheets differ in a pin of the type "unconnected".
-  An update from the wrong one would cut that pin off its wire.
+- `seal` leaves out a lost symbol whose copies in the sheets differ in a pin of the type
+  "unconnected". An update from the wrong one would cut that pin off its wire.
 - If a project has its own name for one of KiCad's footprint libraries, `pluck` and `sprout` now write
   KiCad's name into the copied symbol. The old one led nowhere in the new place.
 - `verify` notices a row in the library table that leads to a file that KiCad doesn't have, such as
@@ -87,6 +93,8 @@ The other commands:
 - `kt browse` shows the folder of projects that have the same name.
 - A slow connection no longer closes `kt browse`, which took a late answer of the terminal for the key
   Esc.
+- If a shell said that the terminal has 0 columns, as zsh can in a script, every command printed
+  nothing.
 - `circuit --json` only has the parts that you asked for. The `format` of the JSON output is 2 now,
   because `audit` has new lists.
 
