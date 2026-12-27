@@ -330,10 +330,18 @@ def test_a_second_net_with_a_source_of_its_own_is_fine(source):
     assert _codes(REGULATOR, SENSOR, source) == []
 
 
+@pytest.mark.parametrize(("value", "is_fed"), [("10R", True), ("100", True), ("10k", False)])
+def test_a_filter_behind_a_diode_feeds_a_net(value, is_fed):
+    diode = _part("D7", "1 K IN", "2 A +3.3V", symbol="Device:D_Schottky")
+    found = _codes(REGULATOR, SENSOR, diode, _resistor("R3", "IN", "+3V3", value))
+    assert found == ([] if is_fed else ["split-supply"])
+
+
 @pytest.mark.parametrize(
     "consumer",
     [
         _resistor("R3", "SDA", "+3V3", "4.7k"),
+        _resistor("R3", "LED", "+3V3", "47R"),
         _part("D7", "1 K +3V3", "2 A COIL", symbol="Device:D"),
         _part("C7", "1 ~ +3V3", "2 ~ GND", symbol="Device:C"),
     ],

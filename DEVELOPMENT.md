@@ -557,7 +557,7 @@ Without KiCad, `audit` says that nobody looked at the connections.
 | `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same, or only the name, it is a question |
 | `lost-ground` | fewer than three capacitors, and those of which one goes to ground or to the case |
 | `usb-c-resistors` | plugs, sockets without VBUS, and chips that have the resistors inside |
-| `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed |
+| `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed, also through a filter resistor |
 
 One mistake is said once. Parts with the same one share a message, which names all of them. If three
 kinds of parts have their ground on one supply, and no part has it on a real ground, the two are one

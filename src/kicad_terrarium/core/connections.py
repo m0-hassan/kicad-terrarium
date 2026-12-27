@@ -86,6 +86,7 @@ _OUTPUTS = {"power_out", "output"}
 _NOT_FITTED = re.compile(r"DN[PIF]|N\.?C|N/?[AF]|NO.?POP", re.IGNORECASE)
 _NOTHING = re.compile(r"0+([.,]0+)?\s*(R0*|Ω|ohms?)?(?![\w.,])", re.IGNORECASE)
 _ALMOST_NOTHING = re.compile(r"0*[.,]?0*\d?\s*(R|m|Ω|ohms?)?\d*", re.IGNORECASE)
+_AT_MOST_100_OHMS = re.compile(r"(100|\d{1,2}([.,]\d+)?)\s*(R|Ω|ohms?)?\d*", re.IGNORECASE)
 
 
 def _short(net: str) -> str:
@@ -489,9 +490,21 @@ class _Connections:
                 return True
             if pin.name.upper() in _CATHODE and self._is_fed_by(part, net):
                 return True
-            if _RESISTOR.match(reference) and _ALMOST_NOTHING.fullmatch(part.value.strip()):
+            if _RESISTOR.match(reference) and self._is_fed_through(part, net):
                 return True
         return False
+
+    def _is_fed_through(self, resistor: NetPart, net: str) -> bool:
+        """Whether a resistor only connects a net, or filters what comes from a diode."""
+        value = resistor.value.strip()
+        if _ALMOST_NOTHING.fullmatch(value):
+            return True
+        return bool(_AT_MOST_100_OHMS.fullmatch(value)) and any(
+            other.name.upper() in _CATHODE and self._is_fed_by(self.netlist.parts[reference], end)
+            for end in {pin.net for pin in resistor.pins} - {"", net}
+            for reference, other in self.netlist.nets[end]
+            if reference in self.netlist.parts
+        )
 
     def _is_fed_by(self, diode: NetPart, net: str) -> bool:
         """Whether a diode leads power to a net, and doesn't only protect a coil or a pin."""
