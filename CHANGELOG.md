@@ -11,9 +11,10 @@ What `audit` finds now:
   downloaded them. It finds a part by its order number among about 18,000.
 - **Mistakes in the connections**: supply and ground mixed up, SDA and SCL or another pair of lines
   swapped, LEDs, diodes and electrolytic capacitors the wrong way round, parts with both ends on one
-  net, USB-C sockets without their resistors, and one voltage on two nets that aren't connected. It
-  asks KiCad's `kicad-cli` for them, and says so if that isn't there. Which end of a diode is the
-  cathode, its drawing says, because some symbols have the names of their pins the wrong way round.
+  net, USB-C sockets without the right resistors, a pin number that a symbol has twice, and one voltage
+  on two nets that aren't connected. It asks KiCad's `kicad-cli` for them, and says so if that isn't
+  there. Which end of a diode is the cathode, its drawing says, because some symbols have the names of
+  their pins the wrong way round.
 - **Pins in another order than in the package**, such as a transistor with base and emitter swapped, a
   crystal with four pads, or a Qwiic plug the wrong way round. For a transistor it names KiCad's
   symbol that fits. Capacitors that have lost their ground, too.
@@ -61,6 +62,8 @@ What it no longer says:
   downloads of single parts stay.
 - A footprint whose library isn't named gets the one that is meant. A library may have a dollar sign
   in its name, and its row in the library table may be there twice.
+- Two versions of a footprint that only differ in their 3D models no longer stop it. It takes the one
+  from the library, if its models are here.
 - Two projects in one folder can be sealed one after the other, also if they share a sheet, as long
   as each has one of its own. `seal` stops while KiCad has the other one open, because both use the
   same library tables.

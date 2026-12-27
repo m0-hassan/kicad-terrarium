@@ -102,9 +102,9 @@ against a datasheet.`
 - pins that KiCad's own symbol for the same part has elsewhere. KiCad knows about 18,000 parts, and kt
   finds yours by its order number, its value or the name of its symbol;
 - supply and ground mixed up, swapped lines such as SDA and SCL, LEDs, diodes and electrolytic
-  capacitors the wrong way round, parts with both ends on one net, USB-C sockets without their two
-  resistors, and one voltage on two nets that aren't connected. For these kt needs KiCad's
-  `kicad-cli`, and says so if it isn't there.
+  capacitors the wrong way round, parts with both ends on one net, USB-C sockets without the right
+  resistors, a pin number that a symbol has twice, and one voltage on two nets that aren't connected.
+  For these kt needs KiCad's `kicad-cli`, and says so if it isn't there.
 
 It also asks you about what it can't decide:
 

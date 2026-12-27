@@ -241,7 +241,8 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
   that kt can't take from the board. Without it, its library can need other parts. So `plan_seal`
   makes the plan again until it finds no more of them. One such part used to stop the whole project.
 - If two sources disagree about a part with the same name, the plan fails. If all placements have
-  moved to one of them, the copy is replaced, and the result says so.
+  moved to one of them, the copy is replaced, and the result says so. Footprints that only differ in
+  their 3D models are one part. The library's version counts then, as long as its models are here.
 - A copy that already holds the right parts isn't touched. If something that isn't kt's has a name
   or a place that kt needs, the plan fails.
 - kt writes to the folders that are there, in the spelling that they have. A Mac finds `Library` as
@@ -285,7 +286,9 @@ comes with nothing else. Its 3D view replaces the name of a missing VRML file, b
 leaves the model out.
 
 A model in Git LFS is a small text file until somebody downloads it. The digest in the name of a copy
-would be that of this text, so such a model stays out, and `seal` and `verify` name the command.
+would be that of this text, so such a model stays out, and `seal` and `verify` name the command. A VRML
+model waits for the STEP file beside it, because no later seal would bring that along. If the project
+has a copy of the same VRML model already, it uses that.
 
 A footprint is a stranger's text. With `~/.ssh/id_rsa` as its model it could make `seal` put a
 private key into a folder that gets published. So only files with an ending that KiCad's own readers
@@ -328,7 +331,9 @@ decide.
   connect every placed unit as that unit's own copy does, because the next update could move a pin
   away from its wire. Only the placed units count: KiCad can update one unit of a part and leave the
   others as they were. If no version fits, the symbol keeps its name. Sheets and libraries number
-  their formats apart, and `formats.library_version_for` translates.
+  their formats apart, and `formats.library_version_for` translates. If a library only lacks the
+  symbol that another one is derived from, that comes from the sheets. With it, the other one can get
+  pins that the design doesn't have, and then its own copy comes from the sheets as well.
 - **Footprints.** `core.placement` undoes what KiCad does when it places a footprint, as its own
   "Export Footprints to Library" does (`PCB_IO_KICAD_SEXPR::FootprintSave`). If placements differ,
   the version that most have wins, first by the pads, then by the drawing, then by the texts. A form
@@ -529,7 +534,9 @@ fact in the files that gives it away, and don't leave out the one board.
   to you, and a few forbid any connection. Many symbols leave out pins that lead nowhere in the
   chip, so of the other pads only those after the last pin count: they can mean a larger package. If
   KiCad's own symbol asks for this footprint, KiCad left the pad out on purpose, so there is nothing
-  to ask. It only looks at active parts, and at pin headers with more contacts than their symbol.
+  to ask. If kt knows the part, KiCad's symbol says which pads it has. It can leave out one or two at
+  the end. More of them, or any on a small package, are a question, such as a part with three pins on
+  SOT-23-5. It only looks at active parts, and at pin headers with more contacts than their symbol.
   Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or
   that somebody connected on the board, doesn't count.
 - Which pin of a diode is the cathode, its drawing says (`core.diodes`): the triangle points at it.
@@ -598,13 +605,14 @@ Without KiCad, `audit` says that nobody looked at the connections.
 
 | Rule | What it leaves out |
 |---|---|
-| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply. It is a question if nothing in the design has the name of a supply, if a plug only has one of the two on the wrong pin, or if a chip stands on a row of pins although its symbol asks for a chip's package. Then it stands for a module, which can have its pins in another order. Some datasheets want it that way: an op-amp or an ECL chip below ground, a sensor that lives off its data line DQ, and a charge pump that doubles a voltage. If a supply pin is the only one of a chip that is on ground, it can be the ground pin with a wrong name, so it is a question |
-| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others. It is also a question if no pin at the other end has a fixed name for the line, because a processor can have it on any port, and then the label may be what is wrong |
+| `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply. It is a question if nothing in the design has the name of a supply, if a plug only has one of the two on the wrong pin, or if a chip stands on a row of pins although its symbol asks for a chip's package. Then it stands for a module, which can have its pins in another order. Some datasheets want it that way: an op-amp or an ECL chip below ground, a sensor that lives off its data line DQ, and a charge pump that doubles a voltage. If no pin of a chip is called ground, a supply pin on ground can be it under a wrong name, as long as another one has the supply. That is a question, and so is a chip without a ground pin whose V- is on a net of its own, because it may work below ground |
+| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others. It is also a question if no pin at the other end has a fixed name for the line, because a processor can have it on any port, and then the label may be what is wrong. If the nets say nothing, the pins at both ends do, also through a resistor: D+ of one part that leads to D- of another. That only counts for parts with one net for each of the two lines, because a switch or a hub has several and can turn them round itself |
+| `doubled-pin` | parts without a footprint, such as a block that only stands for something |
 | `reversed-part` | diodes that work both ways, and two back to back that limit a signal. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints. The drawing says which end is the cathode |
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
 | `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same, or only the name, it is a question |
 | `lost-ground` | fewer than three capacitors, and those of which one goes to ground or to the case |
-| `usb-c-resistors` | plugs, sockets without VBUS or with their ground on a supply, as on a tester for cables, and chips that have the resistors inside |
+| `usb-c-resistors` | plugs, sockets without VBUS or with their ground on a supply, as on a tester for cables, and chips that have the resistors inside. A device needs 5.1k, and 20 % more or less is allowed. A resistor to a supply is for the other end of the cable, and a second one or a chip on the net can make up for an odd value |
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed, also through a filter resistor |
 
 One mistake is said once. Parts with the same one share a message, which names all of them. If three

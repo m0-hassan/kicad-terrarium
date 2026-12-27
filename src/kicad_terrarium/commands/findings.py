@@ -34,6 +34,7 @@ TITLES = {
     "bridged-part": "parts with both ends on one net",
     "datasheet-pin-mismatch": "pin numbers that differ from the datasheet",
     "disabled-library": "libraries that are switched off",
+    "doubled-pin": "pin numbers that a symbol has twice",
     "duplicate-registration": "libraries with two paths",
     "duplicate-symbol": "symbols that are defined twice",
     "edited-kicad-part": "KiCad's own parts, changed on this computer",
@@ -103,7 +104,7 @@ TITLES = {
     "unsupported-library-format": "libraries that KiCad can't read",
     "unsupported-library-type": "libraries that aren't files",
     "unused-datasheet-file": "datasheet files without a part",
-    "usb-c-resistors": "USB-C sockets without their resistors",
+    "usb-c-resistors": "USB-C sockets without the right resistors",
     "wrong-pin-order": "symbols for another package",
     "wrong-spelling": "wrong spelling",
 }

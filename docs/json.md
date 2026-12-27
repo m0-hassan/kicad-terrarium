@@ -92,6 +92,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `bridged-part` | both ends of a resistor, a coil or another small part are on the same net, which has no effect; not for 0 Ω |
 | `datasheet-pin-mismatch` | a pin number that only the symbol or only the datasheet file has |
 | `disabled-library` | a used library is switched off in the table |
+| `doubled-pin` | a symbol has one pin number twice, and the two lead to different nets, although a pad has only one |
 | `duplicate-registration` | one library name with two different paths |
 | `duplicate-symbol` | an unpacked library defines a symbol twice, differently |
 | `edited-kicad-part` | one of KiCad's own parts has other pins or pads here, because somebody changed it in KiCad's library on this computer |
@@ -144,8 +145,8 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `reversed-part` | an LED, a diode or an electrolytic capacitor that is connected the wrong way round |
 | `skipped-library` | a library that `list` or a search left out |
 | `split-supply` | one voltage has two nets, such as `+3V3` and `+3.3V`, and nothing feeds one of them |
-| `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground; a question if the part can be a module, or a plug for something else |
-| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, or MOSI and MISO; a question if only their labels may be wrong, or if the chip may also be the one that selects the others |
+| `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground; a question if the part can be a module, a plug for something else, or a chip that works below ground or whose ground has another name |
+| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, MOSI and MISO, or D+ and D-, going by the names of the nets or of the pins at both ends; a question if only their labels may be wrong, or if the chip may also be the one that selects the others |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | in `updates`: the library has moved, renamed or closed pins of a symbol since the part was placed, so updating it can disconnect them |
 | `table-cycle` | library tables that include each other |
@@ -161,6 +162,6 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `unsupported-library-format` | a library that isn't stored as KiCad files |
 | `unsupported-library-type` | a library of another program or service |
 | `unused-datasheet-file` | a datasheet file that belongs to no part |
-| `usb-c-resistors` | a USB-C socket that takes power without its two resistors, so a charger gives none |
+| `usb-c-resistors` | a USB-C socket that takes power without its two resistors, or with other ones than 5.1k, so some or all chargers give none |
 | `wrong-pin-order` | a transistor or crystal whose symbol is numbered for another package than its footprint; a question if its wires fit the package all the same |
 | `wrong-spelling` | upper and lower case differ from the file on disk |

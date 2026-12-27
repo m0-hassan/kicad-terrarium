@@ -430,7 +430,8 @@ A refusal changes nothing, exits with code 2, and says what to do next. `seal` s
   read one of them;
 - a project only opens the sheets of another one, as for a second layout. Name that other project, or
   better give each its own folder;
-- two libraries define a used part differently and the project uses both;
+- two libraries define a used part differently and the project uses both. Other 3D models alone don't
+  count;
 - two libraries have names that differ only in upper and lower case, which most disks can't store
   side by side;
 - a symbol library's name has a character like `/` in it, which the name of a file can't have;
