@@ -13,6 +13,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from kicad_terrarium.core.contacts import is_left_out, is_shell, pads_left_over
 from kicad_terrarium.core.datasheets import Datasheet
 from kicad_terrarium.core.fingerprints import LostPins
 from kicad_terrarium.core.footprints import pad_names, read_footprint
@@ -39,8 +40,6 @@ Problem = tuple[DiagnosticLevel, str, str]
 NO_FOOTPRINT = FootprintId("", "")
 
 _DIODE_LIBRARIES = ("Diode_SMD", "Diode_THT", "LED_SMD", "LED_THT")
-_ANODE = {"A", "ANODE"}
-_CATHODE = {"K", "C", "CATHODE"}
 _BOTH_WAYS = re.compile(r"\d(B|BA|C|CA)(?![A-Z\d])", re.IGNORECASE)
 _CHIP = re.compile(r"(U|IC|Q)\d")
 _CONNECTOR = re.compile(r"(J|P|CN|CONN?|USB)\d")
@@ -48,7 +47,9 @@ _ACTIVE_PART = re.compile(r"(U|IC|Q|D|X|Y)\d")
 _ROW_OF_CONTACTS = re.compile(r"_(\d+)x(\d+)(?:_|$)")
 _SAYS_CLOCKWISE = re.compile(r"clockwise|reverse|mirror", re.IGNORECASE)
 _HAS_A_LETTER = re.compile(r"[^\W\d_]")
+_GROUND_LUG = "G"
 _MOST_SPELLED_OUT = 4
+_MOST_LEFT_OVER = 8
 
 
 @dataclass(frozen=True)
@@ -61,11 +62,16 @@ class Pair:
     without a pin that somebody has connected on the board aren't among them.
     ``unconnected`` are the pins that lead nowhere or are marked so, and may have no pad.
     ``made`` has each version of the pads that the part has on the board, as a library would have
-    it. It is only there if the datasheet names a package to compare it with. ``redrawn`` says
+    it. It is only there if the datasheet names a package to compare it with. ``anode_first`` says
+    that pin 1 is the anode of a diode, and that pin 2 is the cathode. ``redrawn`` says
     that the part has another silkscreen on the board, where a diode has its mark. ``shipped``
     says that KiCad's own symbol asks for this footprint. ``both_ways`` says that a diode has no
     right way round, going by the name of the part. ``needed`` are the pins that KiCad's symbol for
     this part and package has, or None if it has no such symbol.
+
+    The last three are about pins without a pad. ``reached`` are those whose net another pin leads
+    to that has one. ``by_hand`` has those whose net somebody gave to a pad that no pin is numbered
+    for, with that pad. ``idle`` says that nothing at all is connected to the part.
     """
 
     symbol: str
@@ -76,10 +82,14 @@ class Pair:
     unconnected: frozenset[str] = frozenset()
     placed: frozenset[str] | None = None
     made: tuple[str, ...] = ()
+    anode_first: bool = False
     redrawn: bool = False
     shipped: bool = False
     both_ways: bool = False
     needed: frozenset[str] | None = None
+    reached: frozenset[str] = frozenset()
+    by_hand: tuple[tuple[str, str], ...] = ()
+    idle: bool = False
 
 
 def is_active(reference: str) -> bool:
@@ -90,14 +100,6 @@ def is_active(reference: str) -> bool:
 def works_both_ways(name: str) -> bool:
     """Whether a diode protects against both polarities, going by the end of its order number."""
     return _BOTH_WAYS.search(name) is not None
-
-
-def begins_with_anode(pins: Mapping[str, str]) -> bool:
-    """Whether these are the pins of a diode, with the anode first."""
-    if set(pins) != {"1", "2"}:
-        return False
-    first, second = pins["1"].upper(), pins["2"].upper()
-    return bool(first or second) and first in {*_ANODE, ""} and second in {*_CATHODE, ""}
 
 
 def _needs_every_pad(pair: Pair, references: Iterable[str]) -> bool:
@@ -177,6 +179,16 @@ def lost_wires(symbol: str, library: str, pins: Collection[str], lost: LostPins)
 def _of_symbol(pins: Sequence[str], pair: Pair) -> str:
     """The start of a sentence about what some pins of the symbol have."""
     return f"{numbered('pin', pins)} of {pair.symbol} {'has' if len(pins) == 1 else 'have'}"
+
+
+def _beside(pair: Pair, pads: Collection[str], lost: Iterable[str]) -> str:
+    """The pads that have no pin, if they are few enough to be the ones that are meant."""
+    left = pads_left_over(pair.pins, pads) or [pad for pad in pads if pad not in pair.pins]
+    if not all(is_shell(pin, pair.pins[pin]) for pin in lost):
+        left = [pad for pad in left if not is_mounting_pad(pad)]
+    if not 0 < len(left) <= _MOST_LEFT_OVER:
+        return ""
+    return f", where {numbered('pad', left)} {'is' if len(left) == 1 else 'are'} left over"
 
 
 def pins_in_words(pins: Sequence[tuple[str, str, str]], place: str) -> str:
@@ -315,8 +327,14 @@ class Matcher:
         if all(map(_CONNECTOR.match, references)) and len(set(pair.pins.values())) > 1:
             reached = {pair.pins[number] for number in wired if number in pads} - {""}
             missing = [number for number in missing if pair.pins[number] not in reached]
-        asked = list(self._doubtful(pair, pads, missing))
-        yield from asked or self._without_pad(pair, missing, drawn or ())
+        by_hand = {pin: pad for pin, pad in pair.by_hand if pin in missing}
+        if by_hand:
+            yield self._joined_by_hand(pair, by_hand)
+        missing = self._needed(pair, pads, [pin for pin in missing if pin not in by_hand])
+        if missing:
+            asked = list(self._doubtful(pair, pads, missing))
+            asked = asked or list(self._left_out(pair, references, pads, missing))
+            yield from asked or self._without_pad(pair, pads, missing, drawn or ())
         gone = [] if drawn is None else [n for n in wired if n in pads and n not in drawn]
         if gone:
             yield (
@@ -329,8 +347,67 @@ class Matcher:
         if not (missing or pair.shipped) and _needs_every_pad(pair, references):
             yield from self._unused_pads(pair, pads)
 
+    def _joined_by_hand(self, pair: Pair, pads: Mapping[str, str]) -> Problem:
+        """Pins that are connected all the same, because somebody gave their net to another pad."""
+        named = {pad for pad in pads.values() if pad}
+        where = numbered("pad", named) if named else "a pad without a number"
+        one = len(pads) == 1
+        return (
+            "note",
+            "pin-pad-mismatch",
+            f"{_of_symbol(list(pads), pair)} no pad on {pair.footprint}. On the board, {where} "
+            f"{'has' if len(named) < 2 else 'have'} the {'net' if one else 'nets'} instead, which "
+            "an update from the schematic would take away",
+        )
+
+    def _needed(self, pair: Pair, pads: Collection[str], missing: list[str]) -> list[str]:
+        """Those of the pins that have something to lose.
+
+        While nobody has connected a part, a footprint with enough pads that has most of the
+        numbers is good enough. A footprint without any pad left over has none for the metal of a
+        plug, because the plug has none, or somebody has taken it away on purpose.
+        """
+        if pair.idle and len(missing) < len(pair.pins) <= len(pads):
+            return []
+        if pads_left_over(pair.pins, pads):
+            return missing
+        lugs = {_GROUND_LUG} & pair.reached
+        return [pin for pin in missing if pin not in lugs and not is_shell(pin, pair.pins[pin])]
+
+    def _left_out(
+        self, pair: Pair, references: Sequence[str], pads: Collection[str], missing: Sequence[str]
+    ) -> Iterator[Problem]:
+        """A question about contacts that somebody may have left out on purpose.
+
+        That is only possible if every net of theirs still reaches the part, or if the other
+        contact is a part of its own, as on a key that is one spring on one pad. A connector with
+        too few contacts at the end is too small. KiCad's own packages have every lead of a chip.
+        """
+        if pads_left_over(pair.pins, pads):
+            return
+        what = f"{_of_symbol(missing, pair)} no pad on {pair.footprint}"
+        is_chip = any(map(is_active, references))
+        if pair.reached.issuperset(missing):
+            may_be = not self.knows(self._original(pair.footprint))
+            if may_be if is_chip else all(is_left_out(pin, pads) for pin in missing):
+                yield (
+                    "question",
+                    "pin-pad-mismatch",
+                    f"{what}, but other pins lead to the same nets. Does the part need them all?",
+                )
+        elif len(pads) == 1 and not is_chip:
+            yield (
+                "question",
+                "pin-pad-mismatch",
+                f"{what}, which has only one. Is the other contact a part of its own?",
+            )
+
     def _without_pad(
-        self, pair: Pair, missing: Sequence[str], drawn: Collection[str]
+        self,
+        pair: Pair,
+        pads: Collection[str],
+        missing: Sequence[str],
+        drawn: Collection[str],
     ) -> Iterator[Problem]:
         """The pins that can't be connected. ``drawn`` has the pads of the library's version."""
         lost = [number for number in missing if number not in drawn]
@@ -339,7 +416,7 @@ class Matcher:
             yield (
                 "error",
                 "pin-pad-mismatch",
-                f"{_of_symbol(lost, pair)} no pad on {pair.footprint}",
+                f"{_of_symbol(lost, pair)} no pad on {pair.footprint}{_beside(pair, pads, lost)}",
             )
         if outdated:
             yield (
@@ -428,7 +505,7 @@ class Matcher:
             )
 
     def _reversed_diode(self, pair: Pair) -> Iterator[Problem]:
-        if pair.both_ways or not begins_with_anode(pair.pins):
+        if pair.both_ways or not pair.anode_first:
             return
         if not self._ships(pair.footprint, *_DIODE_LIBRARIES):
             return

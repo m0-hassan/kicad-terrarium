@@ -171,6 +171,12 @@ def _on_each_side(text: str) -> tuple[list[Pad], list[Pad]]:
     return front, back
 
 
+def is_printed(item: Node) -> bool:
+    """Whether a line or a shape of a footprint is part of its silkscreen."""
+    layer = item.value_of("layer") or ""
+    return item.head in _PRINTED and layer.endswith((".SilkS", ".Silkscreen"))
+
+
 def printed_places(text: str) -> frozenset[float]:
     """How far to the left and right the lines of a footprint's silkscreen reach.
 
@@ -179,8 +185,7 @@ def printed_places(text: str) -> frozenset[float]:
     """
     found: set[float] = set()
     for item in read_footprint(text, everything=True).children:
-        layer = item.value_of("layer") or ""
-        if item.head in _PRINTED and layer.endswith((".SilkS", ".Silkscreen")):
+        if is_printed(item):
             corners = (corner for corner in item.walk() if corner.head in _CORNERS)
             found.update(round(_numbers(corner, 1)[0], 2) + 0.0 for corner in corners)
     return frozenset(found)
@@ -242,18 +247,28 @@ def is_through_hole(footprint: Node) -> bool:
     return kinds == {"thru_hole"}
 
 
-def pad_nets(text: str, copies: list[Node], names: Collection[str]) -> dict[str, set[str]]:
-    """The nets of some pads that lead somewhere on the board, which ``text`` is the file of.
+def nets_of_pads(text: str, copies: list[Node], names: Collection[str]) -> list[tuple[str, str]]:
+    """The name and the net of every such pad that leads somewhere on the board.
 
-    KiCad also gives a pad a net of its own while nothing is connected to its pin.
+    ``text`` is the file of the board. KiCad also gives a pad a net of its own while nothing is
+    connected to its pin.
     """
-    pads = (pad for footprint in copies for pad in footprint.all("pad") if pad.text() in names)
+    found = []
+    for pad in (pad for footprint in copies for pad in footprint.all("pad")):
+        name = pad.text() or ""
+        if name in names:
+            net = parse(text[pad.start : pad.end], "pad", everything=True).first("net")
+            called = net.words[-1].text if net is not None and net.words else ""
+            if called and not called.startswith(_NOTHING_CONNECTED):
+                found.append((name, called))
+    return found
+
+
+def pad_nets(text: str, copies: list[Node], names: Collection[str]) -> dict[str, set[str]]:
+    """The nets of some pads that lead somewhere on the board, by the names of the pads."""
     found: dict[str, set[str]] = {}
-    for pad in pads:
-        net = parse(text[pad.start : pad.end], "pad", everything=True).first("net")
-        name = net.words[-1].text if net is not None and net.words else ""
-        if name and not name.startswith(_NOTHING_CONNECTED):
-            found.setdefault(pad.text() or "", set()).add(name)
+    for name, net in nets_of_pads(text, copies, names):
+        found.setdefault(name, set()).add(net)
     return found
 
 

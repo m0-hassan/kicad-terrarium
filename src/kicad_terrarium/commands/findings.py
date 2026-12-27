@@ -19,7 +19,7 @@ _NOT_MISSING = {"misplaced-model", "unlisted-library", "unreadable-model", "unst
 _UNREADABLE = "files that can't be read"
 _ONLY_HERE = "paths that only work here"
 _BAD_NAMES = "names that don't say the library"
-_UPDATES = "an update from the library would change these"
+_UPDATES = "an update would change these"
 WITHOUT_MODELS = "The board can be made without 3D models."
 TITLES = {
     "absolute-path": _ONLY_HERE,

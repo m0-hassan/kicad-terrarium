@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from functools import partial
+from types import MappingProxyType
 
+from kicad_terrarium.core.diodes import ANODE, CATHODE
 from kicad_terrarium.core.matching import (
     Problem,
     in_rows,
@@ -38,6 +40,8 @@ _ONLY_A_SIGNAL = re.compile(
 _GROUND_PIN = re.compile(r"[ADPS]?GND[AD]?\d*", re.IGNORECASE)
 _LOWEST_PIN = re.compile(r"VSS[AD]?\d*", re.IGNORECASE)
 _SUPPLY_PIN = re.compile(r"[AD]?V(CC|DD)(A|IO|\d)*|VCCIO|VDDIO|V\+", re.IGNORECASE)
+_NEGATIVE_PIN = re.compile(r"V-|VEE|-V.*|VNEG", re.IGNORECASE)
+_A_PLUG = re.compile(r"(J|P|X|CN|CON|USB)\d", re.IGNORECASE)
 _LINES = (
     ("SDA", "SCL"),
     ("SWDIO", "SWCLK"),
@@ -68,7 +72,7 @@ _USB_PINS = (
 )
 _MOST_CONTACTS = 6
 _FEWEST_ON_A_JOINED_NET = 3
-_ANODE, _CATHODE = {"A", "ANODE"}, {"K", "C", "CATHODE"}
+_DIODE = re.compile(r"(D|LED|CR|ZD|TVS)\d", re.IGNORECASE)
 _LED = re.compile(r"(?<![A-Z])LED(?![A-Z])", re.IGNORECASE)
 _ELECTROLYTIC = re.compile(r"C_Polarized|CP(_|$)", re.IGNORECASE)
 _RESISTOR = re.compile(r"R\d")
@@ -108,6 +112,11 @@ def _is_ground(net: str) -> bool:
     return _GROUND.fullmatch(_short(net)) is not None
 
 
+def _is_low(name: str) -> bool:
+    """Whether a pin's name says that it is the lower end of a supply."""
+    return any(kind.fullmatch(name) for kind in (_GROUND_PIN, _LOWEST_PIN, _NEGATIVE_PIN))
+
+
 def _only_name(pin: Pin) -> str:
     """A pin's name, or nothing if it lists several, because then any of them may count."""
     name = pin.name.replace("{slash}", "/").strip()
@@ -119,10 +128,20 @@ def _says(line: str, name: str) -> bool:
     return re.search(rf"(?<![A-Z])(USB)?{re.escape(line)}(?![A-Z+-])", name.upper()) is not None
 
 
-def _spi_lines(net: str) -> set[str]:
-    """Which data lines of SPI a net is, going by its name: the one to the chips or from them."""
-    found = () if is_unnamed(net) else _SPI_LINE.finditer(_short(net))
+def _is_called(line: str, name: str) -> bool:
+    """The same for a pin, which can also be UD+ or USB_DP for D+."""
+    places = [pair.index(line) for pair in _LINES if line in pair and line.startswith("D")]
+    return _says(line, name) or any(_USB_PINS[place].fullmatch(name) for place in places)
+
+
+def _spi_lines(name: str) -> set[str]:
+    """Which data lines of SPI a net or a pin is named for: the one to the chips or from them."""
+    found = () if is_unnamed(name) else _SPI_LINE.finditer(_short(name))
     return {"to" if line[1] else "from" for line in found}
+
+
+def _is_same_spi_line(net: str, name: str) -> bool:
+    return _spi_lines(name) == _spi_lines(net)
 
 
 def _first_name(pin: Pin) -> str:
@@ -144,8 +163,12 @@ def _names_of(parts: list[NetPart]) -> str:
 
 
 class _Connections:
-    def __init__(self, netlist: Netlist) -> None:
+    def __init__(
+        self, netlist: Netlist, cathodes: Mapping[str, str | None], stand_ins: Collection[str]
+    ) -> None:
         self.netlist = netlist
+        self.cathodes = cathodes
+        self.stand_ins = stand_ins
         self.parts = [
             part
             for part in netlist.parts.values()
@@ -162,6 +185,17 @@ class _Connections:
     def _others(self, net: str, part: NetPart) -> set[str]:
         """The other parts on a net."""
         return {reference for reference, _pin in self.netlist.nets[net]} - {part.reference}
+
+    def _is_cathode(self, part: NetPart, pin: Pin) -> bool:
+        """Whether a pin is the cathode, going by the drawing if that is known."""
+        if part.reference in self.cathodes:
+            return pin.number == self.cathodes[part.reference]
+        return pin.name.upper() in CATHODE
+
+    def _is_anode(self, part: NetPart, pin: Pin) -> bool:
+        if part.reference in self.cathodes:
+            return self.cathodes[part.reference] not in {None, pin.number}
+        return pin.name.upper() in ANODE
 
     def _behind(self, net: str, part: NetPart) -> Iterator[str]:
         """A net, and what the resistors on it lead to."""
@@ -204,16 +238,32 @@ class _Connections:
 
     def _supply(self, part: NetPart) -> Iterator[Problem]:
         """A pin for ground on a supply, or the other way round."""
-        wrong = [
-            *(pin for pin in _grounds(part) if pin.net not in self.joined and _is_supply(pin.net)),
-            *(
-                pin
-                for pin in part.pins
-                if _SUPPLY_PIN.fullmatch(_only_name(pin)) and _is_ground(pin.net)
-            ),
-        ]
-        if wrong:
-            yield "error", "supply-mixed-up", self._pins_on(sorted(wrong, key=part.pins.index))
+        grounds = [pin for pin in part.pins if _is_low(_only_name(pin))]
+        supplies = [pin for pin in part.pins if _SUPPLY_PIN.fullmatch(_only_name(pin))]
+        high = [pin for pin in _grounds(part) if pin.net not in self.joined and _is_supply(pin.net)]
+        low = [pin for pin in supplies if _is_ground(pin.net)]
+        if not high and not grounds and any(_is_supply(pin.net) for pin in supplies):
+            return
+        if not high and not low:
+            return
+        what = self._pins_on(sorted([*high, *low], key=part.pins.index))
+        ask = self._other_reason(part, is_exchanged=bool(high and low))
+        if ask:
+            yield "question", "supply-mixed-up", f"{what}{ask}"
+        else:
+            yield "error", "supply-mixed-up", what
+
+    def _other_reason(self, part: NetPart, *, is_exchanged: bool) -> str:
+        """What else can explain a supply on the wrong pin, as the end of a question."""
+        if not any(map(_is_supply, self.netlist.nets)):
+            return ", and nothing here has the name of a supply. Does the part need power?"
+        if part.reference in self.stand_ins:
+            place = part.footprint.partition(":")[2]
+            return f", but it stands on {place}. Is it a module with its pins in another order?"
+        is_plug = _A_PLUG.match(part.reference) or part.symbol.startswith("Connector")
+        if is_plug and not is_exchanged:
+            return ". Is this plug used for something else?"
+        return ""
 
     def _find_joined_supplies(self) -> dict[str, list[NetPart]]:
         """Supplies that several kinds of parts have their ground on, so that both are one net.
@@ -254,7 +304,33 @@ class _Connections:
                 if self._is_swapped(pin, one, other) and self._others(pin.net, part)
             ]
             if len({pin.net for pin in wrong}) > 1:
-                yield "error", "swapped-lines", self._pins_on(wrong)
+                is_sure = any(
+                    self._is_named_for(pin, part, partial(_is_called, line))
+                    for pin in wrong
+                    for line in (first, second)
+                    if _says(line, _short(pin.net))
+                )
+                yield self._swapped(wrong, is_sure=is_sure)
+
+    def _swapped(self, pins: list[Pin], *, is_sure: bool) -> Problem:
+        what = self._pins_on(pins)
+        if is_sure:
+            return "error", "swapped-lines", what
+        return "question", "swapped-lines", f"{what}. Are the pins swapped, or only the labels?"
+
+    def _is_named_for(self, pin: Pin, part: NetPart, says: Callable[[str], bool]) -> bool:
+        """Whether a pin of another part at the other end has the function in the net's name.
+
+        Many processors can have a function on any pin. If only the label of a net contradicts a
+        chip, the label can be what is wrong.
+        """
+        return any(
+            says(_only_name(end))
+            for net in self._behind(pin.net, part)
+            for reference, end in self.netlist.nets[net]
+            if reference != part.reference
+            and not any(map(_PORT.fullmatch, re.split(r"[^A-Z0-9]+", end.name.upper())))
+        )
 
     def _is_swapped(self, pin: Pin, own: str, other: str) -> bool:
         name, net = _only_name(pin), _short(pin.net)
@@ -275,7 +351,10 @@ class _Connections:
         """
         level = self._selected(part)
         if pins := self._swapped_spi(part, has_inputs=level == "error"):
-            yield "error", "swapped-lines", self._pins_on(pins)
+            is_sure = any(
+                self._is_named_for(pin, part, partial(_is_same_spi_line, pin.net)) for pin in pins
+            )
+            yield self._swapped(pins, is_sure=is_sure)
         elif level == "question" and (pins := self._swapped_spi(part, has_inputs=True)):
             what = f"{self._pins_on(pins)}. That is right only for the chip that selects the others"
             yield "question", "swapped-lines", f"{what}. Is it that one?"
@@ -388,9 +467,11 @@ class _Connections:
             yield "warning", "bridged-part", f"both ends are on {on}, which has no effect"
 
     def _diode(self, part: NetPart) -> Iterator[Problem]:
-        ends = {pin.name.upper(): pin.net for pin in part.pins}
-        anode = next((net for name, net in ends.items() if name in _ANODE), "")
-        cathode = next((net for name, net in ends.items() if name in _CATHODE), "")
+        names = {pin.name.upper() for pin in part.pins}
+        if not (names & (ANODE | CATHODE) or _DIODE.match(part.reference)):
+            return
+        anode = next((pin.net for pin in part.pins if self._is_anode(part, pin)), "")
+        cathode = next((pin.net for pin in part.pins if self._is_cathode(part, pin)), "")
         if not anode or not cathode:
             return
         if _LED.search(part.symbol):
@@ -420,10 +501,9 @@ class _Connections:
         """
         for reference in self._others(anode, part) & self._others(cathode, part):
             twin = self.netlist.parts[reference]
-            ends = {pin.name.upper(): pin.net for pin in twin.pins}
-            if twin.value == part.value and len(ends) == 2:
-                if all(ends[name] == cathode for name in ends.keys() & _ANODE):
-                    return bool(ends.keys() & _ANODE)
+            back = [pin.net for pin in twin.pins if self._is_anode(twin, pin)]
+            if twin.value == part.value and len(twin.pins) == 2 and back:
+                return back == [cathode]
         return False
 
     def _electrolytic(self, part: NetPart) -> Iterator[Problem]:
@@ -488,7 +568,7 @@ class _Connections:
                 return True
             if pin.kind in _OUTPUTS or _GIVES_POWER.search(pin.name):
                 return True
-            if pin.name.upper() in _CATHODE and self._is_fed_by(part, net):
+            if self._is_cathode(part, pin) and self._is_fed_by(part, net):
                 return True
             if _RESISTOR.match(reference) and self._is_fed_through(part, net):
                 return True
@@ -500,10 +580,10 @@ class _Connections:
         if _ALMOST_NOTHING.fullmatch(value):
             return True
         return bool(_AT_MOST_100_OHMS.fullmatch(value)) and any(
-            other.name.upper() in _CATHODE and self._is_fed_by(self.netlist.parts[reference], end)
+            self._is_cathode(other, pin) and self._is_fed_by(other, end)
             for end in {pin.net for pin in resistor.pins} - {"", net}
-            for reference, other in self.netlist.nets[end]
-            if reference in self.netlist.parts
+            for reference, pin in self.netlist.nets[end]
+            if (other := self.netlist.parts.get(reference)) is not None
         )
 
     def _is_fed_by(self, diode: NetPart, net: str) -> bool:
@@ -515,6 +595,15 @@ class _Connections:
         )
 
 
-def check_connections(netlist: Netlist) -> Iterator[Problem]:
-    """What is wrong with the connections, with the level and the code of each finding."""
-    return _Connections(netlist).check()
+def check_connections(
+    netlist: Netlist,
+    cathodes: Mapping[str, str | None] = MappingProxyType({}),
+    stand_ins: Collection[str] = (),
+) -> Iterator[Problem]:
+    """What is wrong with the connections, with the level and the code of each finding.
+
+    ``cathodes`` has the pin at the cathode of each diode, or None if its symbol doesn't make that
+    clear. For parts that aren't in there, the names of the pins decide. ``stand_ins`` are chips
+    on a row of pins, each of which stands for a module that somebody plugs in there.
+    """
+    return _Connections(netlist, cathodes, stand_ins).check()

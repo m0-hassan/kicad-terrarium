@@ -53,3 +53,13 @@ def test_counts_read_naturally():
     assert [counted(n, "library") for n in (0, 1, 2)] == ["0 libraries", "1 library", "2 libraries"]
     assert counted(1, "custom 3D model") == "1 custom 3D model"
     assert counted(3, "error") == "3 errors"
+
+
+def test_a_shell_that_says_0_columns_still_shows_everything(monkeypatch):
+    monkeypatch.setenv("COLUMNS", "0")
+    monkeypatch.setenv("LINES", "0")
+    console = make_console(ColorMode.NEVER)
+    assert console.width >= 80
+    assert console.height > 0
+    monkeypatch.setenv("COLUMNS", "120")
+    assert make_console(ColorMode.NEVER).width == 120
