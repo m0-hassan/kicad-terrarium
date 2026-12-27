@@ -63,23 +63,34 @@ SHARED = """(kicad_sch (version 20250114) (lib_symbols)
 
 
 @pytest.mark.parametrize(
-    ("places", "name"),
+    ("places", "names"),
     [
-        ((), "R9"),
-        (["/a/s"], "R9"),
-        (["/b/t"], "R2"),
-        (["/b/s", "/b/t"], "R1"),
-        (["/a/s", "/b/s"], "R9"),
-        (["/c/s"], "R9"),
+        ((), ["R9"]),
+        (["/a/s"], ["R9"]),
+        (["/b/t"], ["R2"]),
+        (["/b/s", "/b/t"], ["R1", "R2"]),
+        (["/b/s", "/a/s"], ["R9", "R1"]),
+        (["/c/s"], ["R9"]),
     ],
 )
-def test_a_part_has_the_name_that_this_project_gives_it(places, name):
-    """Its field has the name from the last project that somebody opened."""
-    assert placed_symbols(SHARED, places)[0].reference == name
-    later = SHARED.replace('"Reference" "R9"', '"Reference" "R2"')
-    assert placed_symbols(later, ["/b/s", "/b/t"])[0].reference == "R2"
+def test_a_part_has_the_names_that_this_project_gives_it(places, names):
+    """Its field has the name from the last project that somebody opened. That one comes first."""
+    assert [part.reference for part in placed_symbols(SHARED, places)] == names
     sheet = Path("s.kicad_sch")
-    assert parts_by_field({sheet: SHARED}, "footprint", {sheet: places}) == {"Lib:R": [name]}
+    found = {"Lib:R": sorted(names)}
+    assert parts_by_field({sheet: SHARED}, "footprint", {sheet: places}) == found
+
+
+def test_two_uses_of_a_sheet_can_share_the_units_of_one_part():
+    used = SHARED.replace('(reference "R2")', '(reference "R1") (unit 2)')
+    parts = placed_symbols(used, ["/b/s", "/b/t"])
+    assert [(part.reference, part.unit) for part in parts] == [("R1", 1), ("R1", 2)]
+
+
+def test_a_new_footprint_is_for_every_use_of_the_sheet():
+    text, applied = reassign_footprints(SHARED, lambda _part: "Lib:S", ["/b/s", "/b/t"])
+    assert applied == [("R1", "Lib:S"), ("R2", "Lib:S")]
+    assert text == SHARED.replace("Lib:R", "Lib:S")
 
 
 def test_parts_that_share_a_reference_are_counted_but_not_the_units_of_one_part():

@@ -35,7 +35,7 @@ def test_walk_finds_root_and_children_once_even_in_a_circle(workspace):
     child.write_text(
         child.read_text().replace(")\n)", ")\n" + CHILD.format("../board.kicad_sch") + ")")
     )
-    sheets = project_schematics(workspace.root)
+    sheets = project_schematics(workspace.root).sheets
     assert [sheet.name for sheet in sheets] == ["board.kicad_sch", "power.kicad_sch"]
     assert placed_ids(sheets) == ["Device:R"]
 
@@ -44,7 +44,7 @@ def test_walk_finds_root_and_children_once_even_in_a_circle(workspace):
 def test_kicad_6_and_differently_written_sheet_fields_are_followed(workspace, field):
     workspace.sheet(extra=CHILD.format("power.kicad_sch").replace("Sheetfile", field))
     _child(workspace, "power.kicad_sch", "Device:R")
-    assert placed_ids(project_schematics(workspace.root)) == ["Device:R"]
+    assert placed_ids(project_schematics(workspace.root).sheets) == ["Device:R"]
 
 
 def test_a_sheet_without_a_file_name_is_an_error(workspace):
@@ -122,7 +122,7 @@ def test_a_project_with_several_roots_can_be_named_by_each_of_them(workspace):
     assert find_root(workspace.project) == first
     for sheet in (first, second):
         assert require_own_root(sheet).project_file.name == "board.kicad_pro"
-        assert project_schematics(sheet) == [first, second]
+        assert project_schematics(sheet).sheets == [first, second]
     with pytest.raises(NotRootError, match="which opens one.kicad_sch and two.kicad_sch; run kt"):
         require_own_root(workspace.root)
 
@@ -177,8 +177,9 @@ def test_a_project_goes_by_the_sheet_that_only_it_opens(workspace):
     listed = [{"filename": name} for name in names]
     other.write_text(json.dumps({"schematic": {"top_level_sheets": listed}}))
     assert find_root(other) == lamps
-    assert [sheet.name for sheet in project_schematics(lamps)] == names
-    assert project_schematics(find_root(workspace.project / "board.kicad_pro")) == [workspace.root]
+    assert [sheet.name for sheet in project_schematics(lamps).sheets] == names
+    root = find_root(workspace.project / "board.kicad_pro")
+    assert project_schematics(root).sheets == [workspace.root]
 
     other.write_text(json.dumps({"schematic": {"top_level_sheets": listed[:1]}}))
     with pytest.raises(ProjectError, match="the same sheet as board.kicad_pro.*name board.kicad_"):

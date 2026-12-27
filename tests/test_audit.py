@@ -495,6 +495,31 @@ def test_a_sheet_can_be_left_off_the_board_as_a_whole(workspace, children, is_ch
     assert len(datasheet_worklist(workspace.root).candidates) == is_checked
 
 
+@pytest.mark.parametrize(
+    ("names", "settings", "named"),
+    [
+        (("R1", "R101"), (), "R1 and R101: "),
+        (("R1", "R101"), ("(on_board no)",), "R1: "),
+        (("R1", "R1"), (), "R1: "),
+    ],
+)
+def test_a_sheet_that_is_used_twice_has_its_parts_twice(workspace, names, settings, named):
+    _part(workspace, cache={"Parts:R": "123"})
+    text = workspace.root.read_text().replace("20250114)", '20250114) (uuid "x")', 1)
+    first, second = _child("part"), _child("part", "(at 1 1)", *settings)
+    paths = "".join(
+        f'(path "/root/part{number}" (reference "{name}") (unit 1))'
+        for number, name in zip((0, 1 + len(settings)), names, strict=True)
+    )
+    part = workspace.project / "part.kicad_sch"
+    part.write_text(text.replace('"R1")', f'"R1") (instances (project "board" {paths}))'))
+    workspace.sheet(extra=f"{first} {second}")
+    root = workspace.root.read_text().replace("20250114)", '20250114) (uuid "root")', 1)
+    workspace.root.write_text(root)
+    [finding] = audit_project(workspace.root).findings
+    assert finding.message.startswith(named)
+
+
 def test_a_symbol_without_a_library_is_checked_like_any_other(workspace):
     """KiCad opens such a sheet from a script without a word."""
     _part(workspace, cache={"R": "123"}, placed="R")

@@ -287,8 +287,8 @@ class _Auditor:
         """The symbols of a sheet that end up on the board."""
         text, places = self.texts[sheet], self.tree.places.get(sheet, ())
         self.items += placed_symbols(text, places)
-        if sheet not in self.tree.unsoldered:
-            yield from soldered_units(sheet, text, known, places)
+        if sheet in self.tree.soldered:
+            yield from soldered_units(sheet, text, known, self.tree.soldered[sheet])
 
     def _check_hidden(self, placements: list[Part]) -> None:
         """Libraries here that hide different ones of KiCad's own, which others get instead."""

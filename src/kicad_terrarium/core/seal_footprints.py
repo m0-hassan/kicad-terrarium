@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
-from kicad_terrarium.core.discover import footprint_words, parts_by_field
+from kicad_terrarium.core.discover import footprint_words
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     model_words,
@@ -19,7 +19,6 @@ from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import FOOTPRINTS
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX, first_name
-from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.model_files import model_name
 from kicad_terrarium.core.models import by_library
 from kicad_terrarium.core.naming import (
@@ -46,7 +45,6 @@ from kicad_terrarium.core.repoint import (
 from kicad_terrarium.core.seal_models import Origin, SealedModels
 from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
-    LeftPart,
     SealedLibrary,
     SealGroup,
     SourceCase,
@@ -139,13 +137,8 @@ class FootprintSeal:
             used = _used_footprints(self.sheets, self.board)
         except SExprError as error:
             raise WorkflowError(f"cannot read {self.board_file.name}: {error}") from error
-        reasons = {name: why_unreadable(name) for name in used} | self.lost
-        parts = parts_by_field(self.sheets, "footprint")
-        self.left = {
-            name: LeftPart(tuple(sorted(parts.get(name, []), key=number_order)), reason)
-            for name, reason in sorted(reasons.items())
-            if reason
-        }
+        unreadable = {name: reason for name in used if (reason := why_unreadable(name))}
+        self.left = unreadable | self.lost
         self._unclear = {name for left in self.left if (name := name_alone(left))}
         self._unclear |= neighbours.without_library
         self.wanted = by_library(name for name in used if name not in self.left)

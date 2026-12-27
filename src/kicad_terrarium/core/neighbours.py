@@ -56,7 +56,7 @@ def read_neighbours(project_file: Path, plan: OperationPlan) -> Neighbours:
         try:
             top_level_sheets(other)
             root = root_sheet_of(other)
-            sheets = project_schematics(root, project_file=other) if root.is_file() else []
+            sheets = project_schematics(root, project_file=other).sheets if root.is_file() else []
             plan.protect(other, *sheets)
             for sheet in sheets:
                 text = plan.read_text(sheet)

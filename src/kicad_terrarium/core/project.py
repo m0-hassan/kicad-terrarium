@@ -432,8 +432,9 @@ class SheetTree:
     ``complete`` is false when a sheet couldn't be read, so whatever it uses is
     unknown. ``links`` are file-system links on the way to a sheet. ``places`` has the path of
     identifiers that leads to each use of a sheet. ``roots`` are the sheets that KiCad opens first,
-    what the project calls them. Since KiCad 10 a project can have several. ``unsoldered`` are those
-    whose parts never get onto the board, because every use of the sheet is set so, or one above it.
+    what the project calls them. Since KiCad 10 a project can have several. ``soldered`` has the
+    sheets whose parts get onto the board, each with those of its places where they do. A sheet can
+    be set to stay off the board, and then so do the ones below it.
     """
 
     sheets: list[Path] = field(default_factory=list)
@@ -441,7 +442,7 @@ class SheetTree:
     links: list[Path] = field(default_factory=list)
     places: dict[Path, list[str]] = field(default_factory=dict)
     roots: dict[Path, RootSheet] = field(default_factory=dict)
-    unsoldered: set[Path] = field(default_factory=set)
+    soldered: dict[Path, list[str]] = field(default_factory=dict)
     complete: bool = True
 
 
@@ -542,11 +543,11 @@ def read_sheet_tree(
             tree.roots[sheet] = called._replace(identifier=start)
             for place, paths in _places(sheet, start, inside).items():
                 tree.places.setdefault(place, []).extend(paths)
-    tree.unsoldered = {
-        sheet
-        for sheet, paths in tree.places.items()
-        if all(left_out.intersection(path.split("/")) for path in paths)
-    }
+    for sheet in tree.sheets:
+        places = tree.places.get(sheet, [])
+        soldered = [path for path in places if left_out.isdisjoint(path.split("/"))]
+        if soldered or not places:
+            tree.soldered[sheet] = soldered
     return tree
 
 
@@ -564,8 +565,8 @@ def read_sheets(tree: SheetTree) -> dict[Path, str]:
 
 def project_schematics(
     root: Path, read_text: ReadText = read_utf8, project_file: Path | None = None
-) -> list[Path]:
-    """Every sheet of a project that kt may change, or an error when one is unsafe."""
+) -> SheetTree:
+    """The sheets of a project that kt may change, or an error when one is unsafe."""
     tree = read_sheet_tree(root, read_text, project_file)
     if tree.problems:
         raise ProjectError(tree.problems[0].message)
@@ -574,7 +575,7 @@ def project_schematics(
         raise ProjectError(
             f"{link.name} is a link to {link.resolve()}; kt doesn't change files through links"
         )
-    return tree.sheets
+    return tree
 
 
 def placed_ids(sheets: list[Path]) -> list[str]:

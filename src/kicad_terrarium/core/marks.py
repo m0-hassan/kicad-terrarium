@@ -7,7 +7,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 from kicad_terrarium.core.definitions import pin_numbers, unit_and_style
-from kicad_terrarium.core.discover import is_hidden, placed_number, placed_symbols, symbol_name
+from kicad_terrarium.core.discover import is_hidden, placed_in, placed_number, symbol_name
 from kicad_terrarium.core.measures import numbers
 from kicad_terrarium.core.sexpr import Node, parse
 
@@ -82,7 +82,7 @@ def _is_joined_by_name(pin: Node) -> bool:
 def pin_ends(text: str, places: Collection[str] = ()) -> Mapping[str, PinEnds]:
     """What is at the pins of each part in a sheet, by the reference of the part.
 
-    ``places`` are those where the project has this sheet, as for ``placed_symbols``.
+    ``places`` are those where the project has this sheet, as for ``placed_in``.
     """
     sheet = parse(text, "kicad_sch", everything=True)
     crosses = {_spot(mark.first("at")) for mark in sheet.all("no_connect")}
@@ -91,15 +91,16 @@ def pin_ends(text: str, places: Collection[str] = ()) -> Mapping[str, PinEnds]:
         for kept in sheet.all("lib_symbols")
         for symbol in kept.all("symbol")
     }
-    placed: list[tuple[str, list[tuple[Node, Spot]]]] = []
-    for item, placement in zip(placed_symbols(text, places), sheet.all("symbol"), strict=True):
-        symbol = symbols.get(item.definition)
-        if symbol is not None:
-            placed.append((item.reference, list(_ends(placement, symbol, item.unit))))
-    meeting = Counter(end for _part, pins in placed for end in {end for _pin, end in pins})
+    placed = [
+        (part.reference, placement, list(_ends(placement, symbols[part.definition], part.unit)))
+        for placement, part in placed_in(sheet, places)
+        if part.definition in symbols
+    ]
+    ends = {(end, placement.start) for _part, placement, pins in placed for _pin, end in pins}
+    meeting = Counter(end for end, _start in ends)
     attached = _attached(sheet).union(end for end, parts in meeting.items() if parts > 1)
     found: dict[str, PinEnds] = defaultdict(PinEnds)
-    for reference, pins in placed:
+    for reference, _placement, pins in placed:
         same_spot = defaultdict[Spot, set[str]](set)
         for pin, end in pins:
             of_part = found[reference]
@@ -150,7 +151,7 @@ def pins_along_a_wire(
     }
     newer = [parse(block, "symbol", everything=True) for block in library]
     found: dict[str, set[str]] = defaultdict(set)
-    for item, placement in zip(placed_symbols(text, places), sheet.all("symbol"), strict=True):
+    for placement, item in placed_in(sheet, places):
         if str(item.symbol_id) != symbol or item.definition not in kept:
             continue
         before, after = (

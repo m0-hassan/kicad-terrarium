@@ -171,9 +171,8 @@ def datasheet_worklist(root: Path) -> Worklist:
     texts = read_sheets(tree)
     units = (
         unit
-        for sheet, text in texts.items()
-        if sheet not in tree.unsoldered
-        for unit in soldered_units(sheet, text, read_definitions(text), tree.places.get(sheet, ()))
+        for sheet, places in tree.soldered.items()
+        for unit in soldered_units(sheet, texts[sheet], read_definitions(texts[sheet]), places)
     )
     placed = [
         part

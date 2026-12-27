@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 
@@ -158,8 +159,18 @@ def parts_by_field(
         for placement in read_schematic(text).all("symbol"):
             fields = _fields(placement)
             if (value := fields.get(field)) and not _is_virtual(placement):
-                found.setdefault(value, set()).add(_reference(placement, places.get(sheet, ())))
+                names = _names(placement, places.get(sheet, ()))
+                found.setdefault(value, set()).update(reference for reference, _unit in names)
     return {value: sorted(parts) for value, parts in sorted(found.items())}
+
+
+def parts_by_symbol(sheets: Mapping[Path, str], places: Places) -> dict[str, list[str]]:
+    """The references of the parts by the ID of their symbol, for power and ground too."""
+    found: dict[str, set[str]] = {}
+    for sheet, text in sheets.items():
+        for part in placed_symbols(text, places.get(sheet, ())):
+            found.setdefault(str(part.symbol_id), set()).add(part.reference)
+    return {symbol: sorted(parts) for symbol, parts in found.items()}
 
 
 def cached_symbols(text: str) -> list[tuple[str, Node]]:
@@ -177,19 +188,21 @@ def _instance_paths(placement: Node) -> Iterator[Node]:
             yield from project.all("path")
 
 
-def _reference(placement: Node, places: Collection[str]) -> str:
-    """What this project calls a part.
+def _names(placement: Node, places: Collection[str]) -> list[tuple[str, int]]:
+    """What this project calls a part, and the unit it is, for each place that has its sheet.
 
     A sheet can belong to several projects, or lie in one of them several times. Each place has a
-    reference of its own, and the field has the one that KiCad showed last.
+    reference and a unit of its own. The part itself has those that KiCad showed last, which come
+    first here.
     """
     shown = _fields(placement).get("reference", "?")
+    unit = placed_number(placement, "unit")
     here = [
-        path.value_of("reference") or "?"
+        (path.value_of("reference") or "?", placed_number(path, "unit", default=unit))
         for path in _instance_paths(placement)
         if path.text() in places
     ]
-    return shown if shown in here or not here else here[0]
+    return sorted(dict.fromkeys(here), key=lambda name: name[0] != shown) or [(shown, unit)]
 
 
 def doubled_references(sheets: Mapping[Path, str], places: Places) -> dict[str, int]:
@@ -284,13 +297,13 @@ def _switched_on(placement: Node, head: str, default: bool) -> bool:
     return field.text() in {None, "yes", "true"}
 
 
-def placed_number(placement: Node, *heads: str) -> int:
+def placed_number(placement: Node, *heads: str, default: int = 1) -> int:
     """The unit or the body style of a placement. KiCad may leave out the first one."""
-    written = next(filter(None, map(placement.value_of, heads)), "1")
-    return int(written) if written.isdecimal() else 1
+    written = next(filter(None, map(placement.value_of, heads)), "")
+    return int(written) if written.isdecimal() else default
 
 
-def _placed_symbol(placement: Node, blank: set[str], places: Collection[str] = ()) -> PlacedSymbol:
+def _placed_symbol(placement: Node, blank: set[str]) -> PlacedSymbol:
     try:
         written = symbol_name(lib_id_word(placement).text)
         symbol_id = SymbolId.parse(written) if ":" in written else SymbolId("", written)
@@ -302,7 +315,7 @@ def _placed_symbol(placement: Node, blank: set[str], places: Collection[str] = (
     footprints = [word.text for word in _own_footprints(placement)]
     footprint = footprints[-1] if footprints else ""
     return PlacedSymbol(
-        reference=_reference(placement, places),
+        reference=fields.get("reference", "?"),
         symbol_id=symbol_id,
         value=fields.get("value", ""),
         footprint="" if footprint in blank else footprint,
@@ -315,15 +328,22 @@ def _placed_symbol(placement: Node, blank: set[str], places: Collection[str] = (
     )
 
 
-def placed_symbols(text: str, places: Collection[str] = ()) -> list[PlacedSymbol]:
-    """Read placed symbols, excluding definitions in ``lib_symbols``.
+def placed_in(sheet: Node, places: Collection[str] = ()) -> Iterator[tuple[Node, PlacedSymbol]]:
+    """Every part that a sheet places, with its form in the file.
 
-    ``places`` are those where the project has this sheet. Without them each part has the name in
-    its field.
+    ``places`` are those where the project has this sheet. If there are several, each part comes
+    once for every one of them. Without them it has the name in its field.
     """
-    root = read_schematic(text)
-    blank = _means_blank(root)
-    return [_placed_symbol(placement, blank, places) for placement in root.all("symbol")]
+    blank = _means_blank(sheet)
+    for placement in sheet.all("symbol"):
+        part = _placed_symbol(placement, blank)
+        for reference, unit in _names(placement, places):
+            yield placement, replace(part, reference=reference, unit=unit)
+
+
+def placed_symbols(text: str, places: Collection[str] = ()) -> list[PlacedSymbol]:
+    """The parts that a sheet places, as ``placed_in`` names them."""
+    return [part for _placement, part in placed_in(read_schematic(text), places)]
 
 
 def kept_by_kicad_6(text: str) -> dict[str, dict[str, str]]:
@@ -368,20 +388,22 @@ def with_kept_fields(
 Decider = Callable[[PlacedSymbol], str | None]
 
 
-def reassign_footprints(text: str, decide: Decider) -> tuple[str, list[tuple[str, str]]]:
-    """Rewrite the Footprint field of each placement that ``decide`` picks one for."""
-    root = read_schematic(text)
-    blank = _means_blank(root)
-    replacements: list[Replacement] = []
+def reassign_footprints(
+    text: str, decide: Decider, places: Collection[str] = ()
+) -> tuple[str, list[tuple[str, str]]]:
+    """Rewrite the Footprint field of each part that ``decide`` picks one for.
+
+    The copies of a part on a sheet that is used several times share that field.
+    """
+    replacements: dict[int, Replacement] = {}
     applied: list[tuple[str, str]] = []
-    for placement in root.all("symbol"):
+    for placement, part in placed_in(read_schematic(text), places):
         fields = dict(map(_field, placement.all("property")))
         if "footprint" not in fields:
             continue
-        item = _placed_symbol(placement, blank)
-        chosen = decide(item)
-        if chosen is None or chosen == item.footprint:
+        chosen = decide(part)
+        if chosen is None or chosen == part.footprint:
             continue
-        replacements.append(fields["footprint"].replaced_by(chosen))
-        applied.append((item.reference, chosen))
-    return apply_replacements(text, replacements), applied
+        replacements[placement.start] = fields["footprint"].replaced_by(chosen)
+        applied.append((part.reference, chosen))
+    return apply_replacements(text, [*replacements.values()]), applied

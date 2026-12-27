@@ -77,6 +77,17 @@ def test_a_pin_is_joined_by_everything_that_kicad_connects_there(thing):
     assert joined(sheet("0", extra=thing)) >= {"1"} and "2" not in joined(sheet("0", extra=thing))
 
 
+def test_the_copies_of_a_part_do_not_join_each_other():
+    """They are the same symbol, on a sheet that the project uses twice."""
+    paths = "".join(f'(path "/{name}" (reference "{name}") (unit 1))' for name in ("U1", "U2"))
+    twice = sheet("0", FIRST).replace('"U1")', f'"U1") (instances (project "p" {paths}))')
+    found = pin_ends(twice, ["/U1", "/U2"])
+    assert [(part, ends.crossed, ends.joined) for part, ends in found.items()] == [
+        ("U1", {"1"}, set()),
+        ("U2", {"1"}, set()),
+    ]
+
+
 def test_a_pin_that_something_only_passes_or_that_is_stacked_in_its_part_is_not_joined():
     assert joined(sheet("0", extra="(wire (pts (xy 90 48.73) (xy 110 48.73)))")) == set()
     stacked = '(pin input line (at 0 0 0) (number "1")) (pin input line (at 0 0 0) (number "2"))'

@@ -8,7 +8,12 @@ from pathlib import Path
 
 from kicad_terrarium.core.companions import Companion, Companions, FootprintFinder
 from kicad_terrarium.core.definitions import default_footprint
-from kicad_terrarium.core.discover import reassign_footprints
+from kicad_terrarium.core.discover import (
+    Places,
+    parts_by_field,
+    parts_by_symbol,
+    reassign_footprints,
+)
 from kicad_terrarium.core.extract import (
     SymbolDefinition,
     held_definitions,
@@ -34,6 +39,7 @@ from kicad_terrarium.core.library import (
     source_definitions,
 )
 from kicad_terrarium.core.managed import managed_description
+from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol
 from kicad_terrarium.core.neighbours import read_neighbours
 from kicad_terrarium.core.portable import are_twins, existing_spelling
@@ -122,11 +128,11 @@ def _open_project(root: Path) -> tuple[ProjectRoot, OperationPlan]:
     return require_own_root(sheet), plan
 
 
-def _read_sheets(project: ProjectRoot, plan: OperationPlan) -> dict[Path, str]:
-    """Every reachable sheet, each remembered as an input of the plan."""
-    sheets = project_schematics(project.sheet, plan.read_text)
-    plan.protect(*sheets)
-    return {sheet: plan.read_text(sheet) for sheet in sheets}
+def _read_sheets(project: ProjectRoot, plan: OperationPlan) -> tuple[dict[Path, str], Places]:
+    """Every reachable sheet, each remembered as an input of the plan, and where they are used."""
+    tree = project_schematics(project.sheet, plan.read_text)
+    plan.protect(*tree.sheets)
+    return {sheet: plan.read_text(sheet) for sheet in tree.sheets}, tree.places
 
 
 def _symbol_additions(source: SymbolSource) -> dict[str, SymbolDefinition]:
@@ -439,11 +445,21 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
         lost = found
 
 
+def _with_parts(
+    left: Mapping[str, str], owners: Mapping[str, Sequence[str]]
+) -> dict[str, LeftPart]:
+    """What stays as it is and why, with the parts that need it."""
+    return {
+        name: LeftPart(tuple(sorted(owners.get(name, ()), key=number_order)), reason)
+        for name, reason in sorted(left.items())
+    }
+
+
 def _plan_seal(root: Path, level: Level, lost: _Lost) -> tuple[SealResult, _Lost]:
     """A plan that leaves the lost parts alone, and these with the ones that it found."""
     project, plan = _open_project(root)
     neighbours = read_neighbours(project.project_file, plan)
-    sheets = _read_sheets(project, plan)
+    sheets, places = _read_sheets(project, plan)
     used = used_symbols(sheets)
     setup = find_setup(project.sheet)
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
@@ -485,8 +501,8 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> tuple[SealResult, _Lost
         tuple(sorted(footprints.models.missing)),
         tuple(sorted(footprints.models.undownloaded)),
         dict(sorted(footprints.models.corrected.items())),
-        symbols.left,
-        footprints.left,
+        _with_parts(symbols.left, parts_by_symbol(symbols.sheets, places)),
+        _with_parts(footprints.left, parts_by_field(footprints.sheets, "footprint", places)),
         {name: footprints.name_after(full) for name, full in footprints.named.items()},
         dict(sorted(footprints.found.items())),
     )
@@ -506,8 +522,9 @@ def plan_fit(root: Path, rules: Rules) -> FitResult:
             skipped.setdefault(choice.reason, []).append(item)
         return choice.footprint
 
-    for sheet, text in _read_sheets(project, plan).items():
-        output, changed = reassign_footprints(text, decide)
+    sheets, places = _read_sheets(project, plan)
+    for sheet, text in sheets.items():
+        output, changed = reassign_footprints(text, decide, places.get(sheet, ()))
         if changed:
             plan.write(sheet, output, f"apply fit profile {rules.name}")
             applied += changed

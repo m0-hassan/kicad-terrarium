@@ -12,7 +12,7 @@ from kicad_terrarium.core.definitions import (
     own_footprint,
     same_part,
 )
-from kicad_terrarium.core.discover import find_lib_ids, placed_symbols
+from kicad_terrarium.core.discover import find_lib_ids
 from kicad_terrarium.core.extract import (
     FormatVersionError,
     SymbolConflictError,
@@ -28,7 +28,6 @@ from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
-from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.models import SymbolId, by_library
 from kicad_terrarium.core.neighbours import Neighbours
 from kicad_terrarium.core.recover import RecoveryError, SymbolCopies
@@ -39,7 +38,6 @@ from kicad_terrarium.core.repoint import (
 )
 from kicad_terrarium.core.sexpr import SExprError
 from kicad_terrarium.core.sources import (
-    LeftPart,
     SealedLibrary,
     SealGroup,
     SourceCase,
@@ -115,8 +113,7 @@ class SymbolSeal:
         neighbours: Neighbours,
     ) -> None:
         self.sheets = sheets
-        self.lost = dict(lost)
-        self.left = self._left()
+        self.lost, self.left = dict(lost), dict(lost)
         self.wanted = by_library(symbol for symbol in used if symbol not in self.left)
         self.plan = plan
         self.name_after = name_after
@@ -127,18 +124,6 @@ class SymbolSeal:
         self.sources = plan_sources(self.tables, self.wanted, stock, sheets.values(), (), others)
         self.copies = SymbolCopies(sheets)
         self.asked: dict[str, str] = {}
-
-    def _left(self) -> dict[str, LeftPart]:
-        """The lost symbols with the parts that use them, those for power and ground too."""
-        parts: dict[str, set[str]] = {symbol: set() for symbol in sorted(self.lost)}
-        for text in self.sheets.values() if parts else ():
-            for item in placed_symbols(text):
-                if (symbol := str(item.symbol_id)) in parts:
-                    parts[symbol].add(item.reference)
-        return {
-            symbol: LeftPart(tuple(sorted(references, key=number_order)), self.lost[symbol])
-            for symbol, references in parts.items()
-        }
 
     def write_libraries(self) -> list[SealedLibrary]:
         """Plan every library that the project needs inside, the user's own ones first."""

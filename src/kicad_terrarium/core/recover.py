@@ -26,8 +26,8 @@ from kicad_terrarium.core.discover import (
     cached_symbols,
     file_version,
     lib_id_word,
+    placed_in,
     placed_number,
-    placed_symbols,
     read_schematic,
     symbol_name,
 )
@@ -147,9 +147,8 @@ class SymbolCopies:
         found: dict[str, dict[tuple[Path, str], _SheetCopy]] = {}
         for sheet, text in self.sheets.items():
             copies = dict(cached_symbols(text))
-            placements = read_schematic(text).all("symbol")
-            parts = placed_symbols(text, self.places.get(sheet, ()))
-            for placement, part in zip(placements, parts, strict=True):
+            parts = placed_in(read_schematic(text), self.places.get(sheet, ()))
+            for placement, part in parts:
                 symbol = copies.get(part.definition)
                 if symbol is not None:
                     name = lib_id_word(placement).text.partition(":")[2]

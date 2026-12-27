@@ -447,7 +447,9 @@ the same.
 
 **What a part is called.** A sheet can belong to two projects, or be used several times, and each
 use has references of its own. They are in `instances`, beside the path to the sheet. The field
-`Reference` only has what KiCad showed last. KiCad 6 kept the reference, the value and the footprint
+`Reference` only has what KiCad showed last. `discover.placed_in` gives each part once for every use
+of its sheet, because each of them is a part of its own on the board. Two uses can even share one
+part: the first has one half of a dual op-amp, and the second has the other. KiCad 6 kept the reference, the value and the footprint
 of every part in the root sheet, and the fields in the sheets can be empty or old. `read_sheets` puts
 them back into the text, so nothing after it has to know. With that, kt reads the same footprints as
 KiCad's netlist for all 62,000 parts of 630 public projects.
