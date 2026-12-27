@@ -11,6 +11,7 @@ _POSITIVE = re.compile(
 _GROUND = re.compile(
     r"[ADPS]?GND[AD]?\d*([^A-Z].*)?|VSS[AD]?\d*|0V0?([^A-Z0-9].*)?|EARTH", re.IGNORECASE
 )
+_NEGATIVE = re.compile(r"-(V|\d).*|V(EE|NEG|-)", re.IGNORECASE)
 _ONLY_A_SIGNAL = re.compile(
     r"GND|(?<![A-Z])(ADC|DET|DIV|EN|FB|GOOD|MEAS|MON|OK|PG|SEL|SENSE?|SNS)(?![A-Z])",
     re.IGNORECASE,
@@ -36,6 +37,11 @@ def is_supply_net(net: str) -> bool:
         and _ONLY_A_SIGNAL.search(name) is None
         and not is_ground_net(net)
     )
+
+
+def is_negative_net(net: str) -> bool:
+    """Whether a net's name says that it is a supply below ground."""
+    return _NEGATIVE.fullmatch(short_name(net)) is not None
 
 
 def is_ground_net(net: str) -> bool:

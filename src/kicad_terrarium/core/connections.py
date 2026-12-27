@@ -24,7 +24,13 @@ from kicad_terrarium.core.matching import (
     works_both_ways,
 )
 from kicad_terrarium.core.models import DiagnosticLevel
-from kicad_terrarium.core.net_names import is_ground_net, is_supply_net, is_unnamed, short_name
+from kicad_terrarium.core.net_names import (
+    is_ground_net,
+    is_negative_net,
+    is_supply_net,
+    is_unnamed,
+    short_name,
+)
 from kicad_terrarium.core.netlist import Netlist, NetPart, Pin
 from kicad_terrarium.core.part_values import ohms
 from kicad_terrarium.core.pin_names import is_ground, is_thermal_pad
@@ -129,10 +135,14 @@ def _has_a_ground(part: NetPart) -> bool:
 
 
 def _below_ground(part: NetPart) -> list[Pin]:
-    """The pins at the lower end of an op-amp or an ECL chip that can have ground as its supply.
+    """The pins at the lower end of a chip that can have ground, or a supply, at its upper one.
 
-    A chip with a pin for ground can't, and a supply above ground doesn't belong at the lower end.
+    An op-amp or an ECL chip can, but not with a pin for ground, and a supply above ground doesn't
+    belong at the lower end. Early chips such as the 4004 have VDD there and VSS above.
     """
+    supplies = [pin for pin in part.pins if _SUPPLY_PIN.fullmatch(_only_name(pin))]
+    if supplies and all(is_negative_net(pin.net) for pin in supplies):
+        return supplies
     lower = [pin for pin in part.pins if pin.net and _NEGATIVE_PIN.fullmatch(_only_name(pin))]
     can_be = not any(is_ground_net(pin.net) or is_supply_net(pin.net) for pin in lower)
     return lower if can_be and not _has_a_ground(part) else []
@@ -260,8 +270,8 @@ class _Connections:
             low = [] if _lives_off_its_data(part) else low
         if not high and not low:
             return
-        below = [] if high else _below_ground(part)
-        what = self._pins_on(sorted([*high, *low, *below], key=part.pins.index))
+        wrong = [*high, *low, *_below_ground(part)]
+        what = self._pins_on(sorted(wrong, key=part.pins.index))
         ask = self._other_reason(part, is_exchanged=is_exchanged)
         if ask:
             yield "question", "supply-mixed-up", f"{what}{ask}"

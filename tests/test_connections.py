@@ -153,6 +153,9 @@ def test_some_chips_take_their_supply_in_another_way(pins, is_wrong):
         (["1 VCC GND", "2 Q A", "8 VEE +5V"], "error"),
         (["2 V+ C", "6 V- Net-(C4-Pad2)", "15 GND GND", "16 VCC GND"], "error"),
         (["2 VNEG Net-(C2-Pad1)", "9 AGND GND", "8 AVDD GND"], "error"),
+        (["5 VSS +5V", "10 TEST A", "12 VDD -10V"], "question"),
+        (["5 VSS +5V", "10 TEST A", "12 VDD VDD"], "error"),
+        (["5 VSS +5V", "10 TEST A", "12 VDD VEE", "14 VCC +3V3"], "error"),
     ],
 )
 def test_only_a_chip_without_a_ground_can_work_below_ground(pins, level):
