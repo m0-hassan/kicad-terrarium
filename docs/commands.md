@@ -88,26 +88,27 @@ Yes. It compares names, numbers and positions, and your design can have a reason
 message says what differs and where, and the decision is yours. What only the datasheet can tell is
 at the end, under "what kt can't tell".
 
-In December 2026 we tried it on 249 KiCad projects from GitHub that kt had never seen, all with one
-or two stars. Boards that many people use have been corrected already, so there is little left to
-find in them. AI agents that didn't know kt's rules checked the messages with the files, the
-board and the datasheets. If a project had the same message several times, they checked one of them.
+In December 2026 we tried it on 472 KiCad projects from GitHub that kt had never seen, all with fewer
+than ten stars. Boards that many people use have been corrected already, so there is little left to
+find in them. AI agents that didn't know kt's rules checked the messages with the files, the board
+and the datasheets. If a project had the same message several times, they checked one of them.
 
 | | checked | a real mistake | true, but it made no difference | false |
 |---|---|---|---|---|
-| Errors | 33 | 24 | 9 | 0 |
-| Warnings | 7 | 6 | 1 | 0 |
-| Questions | 4 | 1 | 3 | 0 |
+| Errors | 62 | 47 | 13 | 2 |
+| Warnings | 11 | 10 | 1 | 0 |
+| Questions | 8 | 2 | 6 | 0 |
 
-KiCad's own checks don't report 23 of the 31 real mistakes: a transistor whose pins are in another
+KiCad's own checks don't report 37 of the 59 real mistakes: a transistor whose pins are in another
 order than in its package, a chip whose supply pin is on ground, a sensor whose two data lines are
-swapped. For 212 of the projects `audit` had nothing to say. That doesn't mean that they have no
+swapped. For 410 of the projects `audit` had nothing to say. That doesn't mean that they have no
 mistakes, only that kt found none. How many it misses, this doesn't tell.
 
 Where a message made no difference, the design had a reason that kt didn't see. One board uses a USB
-socket for four switches, and another is only a sample of every footprint in a library. Once kt
-misread a name: it took a net called 0V for a supply. That is corrected, and other projects will
-have other surprises. If you find one, please [open an
+socket for four switches, and another is only a sample of every footprint in a library. Two messages
+were false: that nothing feeds a supply, which comes through a diode and a resistor, and that a diode
+is the wrong way round, whose symbol has its two names swapped. The first is corrected, and other
+projects will have other surprises. If you find one, please [open an
 issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
 
 ## The levels portable and sealed

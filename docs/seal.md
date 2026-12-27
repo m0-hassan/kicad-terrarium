@@ -221,15 +221,15 @@ copies of 400 public projects from GitHub, most of them with one or two stars:
 
 | | Projects |
 |---|---|
-| sealed, and nothing is missing any more | 247 |
-| sealed, but something is left that exists nowhere, mostly a 3D model on its designer's computer | 134 |
-| refused, and nothing changed | 19 |
+| everything was there already, so nothing changed | 128 |
+| sealed, and nothing is missing any more | 123 |
+| something is left that exists nowhere, mostly a 3D model on its designer's computer | 138 |
+| refused, and nothing changed | 11 |
 
-244 of the sealed ones have a board and needed a change. KiCad 10 made their Gerber and drill files
-before and after the seal, 6,336 in all, and they are the same. In four files of one project some
-lines are in another order, but KiCad also changes that order between two runs on the untouched
-board. The netlists are the same too, and what KiCad's rule checks say about copper, holes and
-connections.
+`seal` changed 252 of these projects. KiCad 10 made their Gerber, drill and placement files before
+and after it, 6,814 in all, and they are the same. In four files of one project some lines are in
+another order, but KiCad also changes that order between two runs on the untouched board. The
+netlists are the same too, and what KiCad's rule checks say about copper, holes and connections.
 
 Most refusals have a reason in the project: a sheet that KiCad can't open either, a sub-sheet that is
 missing, or files that are still in Git LFS.
