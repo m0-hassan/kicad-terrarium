@@ -28,7 +28,8 @@ class Neighbours:
     """The parts that other projects in the folder use, by library. A seal leaves them alone.
 
     ``without_library`` are the footprints that they name without saying from where. If this project
-    lacks a sheet, what that uses is ``unknown``, so a seal takes nothing out of the project.
+    lacks a sheet, what that uses is ``unknown``, so a seal takes nothing out of the project and
+    gives no part in it another version.
     """
 
     names: tuple[str, ...] = ()
@@ -38,13 +39,19 @@ class Neighbours:
     unknown: bool = False
 
     def refuse_change(self, library: str, parts: list[str]) -> None:
-        """Raise when a seal would give another project a different version of these parts."""
-        if parts:
-            raise WorkflowError(
-                f"{library} would get another version of {', '.join(sorted(parts))}, and "
+        """Raise when a seal would give another project, or a missing sheet, other parts."""
+        if not parts:
+            return
+        if self.unknown:
+            reason = "a sheet that is missing may need the old one; bring that sheet back first"
+        else:
+            reason = (
                 f"{' or '.join(self.names)} in the same folder uses that too; give each project "
                 "its own folder first"
             )
+        raise WorkflowError(
+            f"{library} would get another version of {', '.join(sorted(parts))}, and {reason}"
+        )
 
 
 def read_neighbours(project_file: Path, plan: OperationPlan, *, unknown: bool) -> Neighbours:

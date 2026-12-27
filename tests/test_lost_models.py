@@ -111,7 +111,6 @@ def test_several_files_with_the_name_count_only_if_they_are_the_same(lost):
         ("models/Part.stp", "solid"),
         ("models/Part-2.step", "solid"),
         ("models/Part.step", ""),
-        ("models/Part.step", LFS),
         (".history/Part.step", "solid"),
         ("board-backups/Part.step", "solid"),
         ("another/Part.step", "solid"),
@@ -152,6 +151,62 @@ def test_a_model_that_git_has_not_downloaded_does_not_stop_a_seal(workspace, mon
     assert again["custom_models"] == 1 and bool(again["changes"]) == (place == "machine")
 
 
+def test_a_lost_model_can_be_one_that_git_has_yet_to_download(lost):
+    file = _add(lost, "models/Part.step", LFS)
+    assert _codes(lost) == {"undownloaded-model"}
+    result = plan_seal(lost.root)
+    assert result.undownloaded_models == result.missing_models == (LOST,)
+    file.write_text("solid")
+    assert plan_seal(lost.root).found_models == {LOST: "${KIPRJMOD}/models/Part.step"}
+
+
+def _borrow(workspace, model):
+    """A footprint in a library beside the project, with a model beside that."""
+    parts = workspace.machine / "Parts.pretty"
+    workspace.footprint(parts, "Pad", f'(model "{model}")')
+    workspace.table(("Parts", parts, ""), kind="fp")
+    workspace.board.write_text(
+        f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "{model}")))'
+    )
+    return parts
+
+
+@pytest.mark.parametrize("is_repository", [True, False])
+def test_a_model_beside_its_library_is_still_found_after_git_has_downloaded_it(
+    workspace, is_repository
+):
+    """The path starts at the library, and the copy of the footprint is in another one."""
+    model = _borrow(workspace, "Part.step") / "Part.step"
+    model.write_text(LFS)
+    path = model.resolve().as_posix()
+    if is_repository:
+        (workspace.machine.parent / ".git").mkdir()
+        path = "${KIPRJMOD}/../machine/Parts.pretty/Part.step"
+    done = json.loads(_run(workspace, "seal", "--json", code=1))
+    assert done["missing_models"] == done["undownloaded_models"] == [path]
+    assert f'(model "{path}")' in workspace.board.read_text()
+    assert _codes(workspace) - {"outside-folder"} == {"undownloaded-model"}
+    assert json.loads(_run(workspace, "seal", "--json", code=1))["changes"] == []
+    model.write_text("ISO-10303-21;")
+    assert json.loads(_run(workspace, "seal", "--json", code=0))["custom_models"] == 1
+    assert _codes(workspace) == set()
+
+
+@pytest.mark.parametrize("ending", ["step", "stp"])
+def test_a_picture_waits_for_the_solid_beside_it(workspace, ending):
+    """If only the picture were copied, no later seal would bring the solid."""
+    parts = _borrow(workspace, "Part.wrl")
+    (parts / "Part.wrl").write_text("#VRML V2.0 utf8")
+    solid = parts / f"Part.{ending}"
+    solid.write_text(LFS)
+    page = _run(workspace, "seal", code=1)
+    assert "still in Git LFS, so run 'git lfs pull' and seal again\n    Part\n" in page
+    solid.write_text("ISO-10303-21;")
+    _run(workspace, "seal", code=0)
+    copies = workspace.project / "library/terrarium/models/Terrarium__Parts"
+    assert {file.suffix for file in copies.iterdir()} == {".wrl", f".{ending}"}
+
+
 def test_the_model_that_git_has_downloaded_counts_if_there_are_two(workspace):
     parts = workspace.machine / "Parts.pretty"
     workspace.footprint(parts, "Pad", '(model "Part.step")')
@@ -165,15 +220,10 @@ def test_the_model_that_git_has_downloaded_counts_if_there_are_two(workspace):
     assert (result.missing_models, result.model_files) == ((), 1)
 
 
-def test_the_solid_beside_a_picture_is_only_copied_with_its_content(workspace):
-    parts = workspace.machine / "Parts.pretty"
-    workspace.footprint(parts, "Pad", '(model "Part.wrl")')
-    workspace.table(("Parts", parts, ""), kind="fp", where="global")
-    workspace.board.write_text(
-        '(kicad_pcb (version 20241229) (footprint "Parts:Pad" (model "Part.wrl")))'
-    )
+def test_an_empty_solid_beside_a_picture_stays_where_it_is(workspace):
+    parts = _borrow(workspace, "Part.wrl")
     (parts / "Part.wrl").write_text("#VRML V2.0 utf8")
-    (parts / "Part.step").write_text(LFS)
+    (parts / "Part.step").write_text("")
     plan_seal(workspace.root).plan.apply()
     copies = (workspace.project / "library/terrarium/models").rglob("Part*")
     assert [file.suffix for file in copies] == [".wrl"]

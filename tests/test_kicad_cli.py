@@ -575,13 +575,14 @@ def _tree_of(folder):
     return {file: file.read_bytes() for file in folder.rglob("*") if file.is_file()}
 
 
-@pytest.mark.parametrize("named", ["sheets/{}", "{}", "../sheets/{}"])
+@pytest.mark.parametrize("named", ["sheets/{}", "{}", "../sheets/{}", "../project/sheets/{}"])
 def test_the_circuit_is_kicads_and_the_project_stays_as_it_is(kicad, wired, named):
     """KiCad writes a file into a project that it reads, and says nothing of a missing sheet.
 
-    The sheet is in the project, behind a link there, or beside it in the same repository.
+    The sheet is in the project, behind a link there, or beside it in the same repository. Its
+    path can also lead out of the project and in again.
     """
-    beside = named.startswith("..")
+    beside = named.startswith("../sheets")
     sheets = (wired.parent if beside else wired) / "sheets"
     sheets.mkdir()
     (wired / "board.kicad_sch").rename(sheets / "divider.kicad_sch")

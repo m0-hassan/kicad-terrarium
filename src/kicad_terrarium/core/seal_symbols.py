@@ -28,6 +28,7 @@ from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.matching import shortened
 from kicad_terrarium.core.models import SymbolId, by_library
 from kicad_terrarium.core.neighbours import Neighbours
 from kicad_terrarium.core.recover import RecoveryError, SymbolCopies
@@ -120,7 +121,8 @@ class SymbolSeal:
         self.is_nowhere = is_nowhere
         self.neighbours = neighbours
         self.tables = SourceTables(SYMBOLS, setup, plan)
-        needed = self.wanted if neighbours.unknown else neighbours.symbols
+        needed = {*neighbours.symbols, *by_library(self.left)}
+        needed |= self.wanted.keys() if neighbours.unknown else set()
         self.sources = plan_sources(self.tables, self.wanted, stock, sheets.values(), (), needed)
         self.copies = SymbolCopies(sheets)
         self.asked: dict[str, str] = {}
@@ -243,12 +245,11 @@ class SymbolSeal:
     ) -> dict[str, SymbolDefinition]:
         """What else a library of kt's own has to keep, for others or for a missing sheet."""
         used = self.neighbours.symbols.get(library, set()) & current.keys()
-        needed, _missing = pluck_symbols(current, used)
+        needed = current if self.neighbours.unknown else pluck_symbols(current, used)[0]
         shared = needed.keys() & chosen.keys()
         changed = [name for name in shared if not same_part(chosen[name], needed[name])]
         self.neighbours.refuse_change(library, changed)
-        staying = current if self.neighbours.unknown else needed
-        return {name: item for name, item in staying.items() if name not in chosen}
+        return {name: item for name, item in needed.items() if name not in chosen}
 
     def _choose(
         self, group: SealGroup, current: Definitions, pools: Mapping[str, Definitions]
@@ -269,10 +270,11 @@ class SymbolSeal:
         outdated: list[str] = []
         clashes: set[str] = set()
         for member in group.members:
-            names = wanted[member.nickname]
             available = dict(pools[member.nickname])
             for other in (current, *pools.values()):
                 available = {**other, **available}
+            gaps = wanted[member.nickname] - pools[member.nickname].keys()
+            names = wanted[member.nickname] - self._unlike(member.nickname, gaps, available)
             own = {} if member.switched_off else self._from_sheets(names, available, wanted)
             available |= own
             here = self._complete(member.nickname, names, available, group.whereabouts)
@@ -301,6 +303,27 @@ class SymbolSeal:
         everything = {name for names in wanted.values() for name in names}
         ordered, _ = extends_closure(everything, {name: d.block for name, d in chosen.items()})
         return {name: chosen[name] for name in ordered}, recovered, outdated
+
+    def _unlike(self, nickname: str, gaps: Collection[str], available: Definitions) -> set[str]:
+        """The symbols that only the project's own copy has, with other pins than the design.
+
+        ``gaps`` are those that this library doesn't have. An update from the copy would take wires
+        off their pins, so they are lost.
+        """
+        found = set()
+        for name in sorted(gaps & available.keys()):
+            symbol = f"{nickname}:{name}"
+            blocks = [item.block for item in pluck_symbols(available, {name})[0].values()]
+            outdated = self.copies.outdated([symbol], blocks)
+            if outdated is not None:
+                parts = shortened([*outdated.parts])
+                self.lost[symbol] = (
+                    f"no library here has it, and the project's own copy has other pins than "
+                    f"{parts}. In KiCad, give {parts} that copy with Edit > Change Symbols..., or "
+                    "save the symbol under another name, and seal again"
+                )
+                found.add(name)
+        return found
 
     def _older(
         self,
@@ -378,12 +401,15 @@ class SymbolSeal:
         """The sheets' own copies of the symbols that no library here has, or not completely.
 
         ``wanted`` has the names by the libraries that the project takes them from. One whose
-        copies can't become one library part is lost.
+        copies can't become one library part is lost. One that only lacks its parent comes last,
+        because that can be among the others.
         """
         if not pluck_symbols(available, names)[1]:
             return {}
         found: dict[str, SymbolDefinition] = {}
-        for name in sorted(name for name in names if pluck_symbols(available, {name})[1]):
+        for name in sorted(names, key=lambda name: (name in available, name)):
+            if not pluck_symbols({**available, **found}, {name})[1]:
+                continue
             symbols = _asked_for(name, wanted)
             try:
                 copy = self.copies.library_part(symbols)

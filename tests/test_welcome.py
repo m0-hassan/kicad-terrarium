@@ -60,6 +60,14 @@ def test_a_key_ends_the_movement_and_still_reaches_the_shell(tmp_path, terminal)
     assert b"\x1b[?25h" in shell.shown
 
 
+def test_the_cursor_comes_back_when_something_ends_kt(tmp_path, terminal):
+    kt = terminal([sys.executable, "-c", RUN], tmp_path, {"HOME": str(tmp_path)})
+    kt.wait_for(b"kt --help")
+    kt.end()
+    assert kt.finish() == 143
+    assert kt.shown.count(b"\x1b[?25l") == kt.shown.count(b"\x1b[?25h") == 1
+
+
 @pytest.mark.parametrize("extra", [{"NO_COLOR": "1"}, {"TERM": "dumb"}])
 def test_a_plain_terminal_gets_a_still_picture(tmp_path, terminal, extra):
     kt = terminal([sys.executable, "-c", RUN], tmp_path, {"HOME": str(tmp_path), **extra})

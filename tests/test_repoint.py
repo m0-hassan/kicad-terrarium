@@ -39,6 +39,12 @@ def test_repoint_handles_several_libraries_in_one_pass():
     )
 
 
+def test_a_symbol_that_stays_keeps_its_name_however_the_slash_is_written():
+    slash = "old:A{slash}B"
+    text = _sheet(_cached(slash) + _cached("old:C"), _placed(slash) + _placed("old:C"))
+    assert repoint_libraries(text, {"old": "new"}, {"old:A/B"}) == text.replace("old:C", "new:C")
+
+
 def test_repoint_leaves_design_block_groups_and_text_alone():
     extra = """\t(group "Filter" (lib_id "old:Filter"))\n\t(text "old:C is a capacitor")\n"""
     text = _sheet(_cached("old:C", value="old:C"), _placed("old:C"), extra)

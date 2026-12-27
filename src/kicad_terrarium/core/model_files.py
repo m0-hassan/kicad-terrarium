@@ -83,13 +83,19 @@ class ModelsByName:
                     found[self._key(path.name)].append(path)
         return found
 
+    def _files(self, path: str, problem: str | None) -> list[Path]:
+        """The files with a model's name, those that have this problem or none."""
+        entries = self._entries.get(self._key(path), ())
+        files = (entry for entry in entries if entry.is_file() and not entry.is_symlink())
+        return [file for file in files if content_problem(file) == problem]
+
+    def is_undownloaded(self, path: str) -> bool:
+        """Whether Git LFS has yet to download a file with the name of this model."""
+        return bool(self._files(path, PLACEHOLDER))
+
     def find(self, path: str) -> Path | None:
         """The file that a lost path means, or None if several different ones have its name."""
-        files = [
-            entry
-            for entry in self._entries.get(self._key(path), ())
-            if entry.is_file() and not entry.is_symlink() and not content_problem(entry)
-        ]
+        files = self._files(path, None)
         if len(files) > 1 and len({content_digest(file.read_bytes()) for file in files}) > 1:
             return None
         return min(files, key=lambda file: (len(file.parts), file), default=None)
@@ -237,7 +243,7 @@ class ModelChecker:
             return "misplaced-model", (
                 f"3D model has a path that leads nowhere, but the project has {there}: {written}"
             )
-        if PLACEHOLDER in here:
+        if PLACEHOLDER in here or self.named.is_undownloaded(written):
             return "undownloaded-model", f"3D model {written} {PLACEHOLDER}"
         if problem[0] == "missing-model":
             return problem

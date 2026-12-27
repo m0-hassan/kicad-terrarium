@@ -29,6 +29,7 @@ from kicad_terrarium.core.footprints import (
     pad_names,
     read_footprint,
     rewrite_model_paths,
+    same_footprint,
 )
 from kicad_terrarium.core.formats import BOARD_VERSIONS, kicad_needed, read_module
 from kicad_terrarium.core.installed import edited_parts, kicads_own
@@ -303,11 +304,6 @@ def _alike(first: str, second: str) -> bool:
     return first.replace("\r\n", "\n") == second.replace("\r\n", "\n")
 
 
-def _without_models(text: str) -> str:
-    """A footprint with nothing in the paths to its 3D models."""
-    return rewrite_model_paths(text, lambda _path: "")
-
-
 class Companions:
     """Brings the footprints of copied symbols into one library at their new place.
 
@@ -491,7 +487,7 @@ class Companions:
         the first time. Raises if the source has another footprint, or another 3D model for it.
         """
         original = self.plan.read_text(file)
-        if not _alike(_without_models(before), _without_models(original)):
+        if not same_footprint(before, original):
             raise self._conflict(place, file, "is another footprint")
         repaired = []
         both = zip(

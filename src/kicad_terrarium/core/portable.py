@@ -77,8 +77,9 @@ def repository_of(folder: Path) -> Path | None:
 
     One around the whole home folder isn't about the project.
     """
+    home = Path.home().resolve()
     for place in (folder, *folder.parents):
-        if place == Path.home():
+        if place == home:
             return None
         if (place / ".git").exists():
             return place

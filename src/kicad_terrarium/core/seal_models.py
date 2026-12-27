@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
@@ -29,12 +30,26 @@ from kicad_terrarium.core.portable import (
     existing_spelling,
     fill_in,
     named_after,
+    repository_of,
 )
 from kicad_terrarium.core.sources import WorkflowError, project_uri
-from kicad_terrarium.core.tables import validate_library_nickname
+from kicad_terrarium.core.tables import PROJECT_PREFIX, validate_library_nickname
 
 _FOLDER = TERRARIUM_LIBRARY_DIRECTORY / "models"
 _UNSAFE_IN_A_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_STEP = (".step", ".stp")
+
+
+def _step_files(model: Path) -> list[Path]:
+    """The STEP files beside a VRML model. KiCad draws that one, and exports these."""
+    if model_format(model.name).casefold() != ".wrl":
+        return []
+    return [twin for suffix in _STEP if (twin := model.with_suffix(suffix)).is_file()]
+
+
+def _waits_for_step(model: Path) -> bool:
+    """Whether Git LFS has yet to download the STEP file beside a VRML model."""
+    return PLACEHOLDER in map(content_problem, _step_files(model))
 
 
 @dataclass(frozen=True)
@@ -112,13 +127,15 @@ class ModelCopies(ABC):
                 self.corrected[written] = kicads
             return kicads
         model = self._find(written, beside)
-        if model is None:
-            model = self._find_by_name(written)
-            if model is None:
-                self.missing.add(written)
-                if self._is_undownloaded(written, beside):
-                    self.undownloaded.add(written)
-                return written
+        by_name = self._find_by_name(written) if model is None else None
+        model = model or by_name
+        waiting = self._until_downloaded(written, beside, model)
+        if model is None or waiting is not None:
+            path = waiting or written
+            self.missing.add(path)
+            self.undownloaded |= {path} if waiting else set()
+            return path
+        if by_name is not None:
             self.corrected[written] = self._written(model)
         if not self._stays(model):
             model = self._copy(model, group)
@@ -215,29 +232,28 @@ class ModelCopies(ABC):
             )
         return next(iter(found), None)
 
-    def _is_undownloaded(self, written: str, beside: Path) -> bool:
-        """Whether a path leads to what Git LFS leaves in the place of a file."""
-        places = self.origin.places(written, beside)
-        return any(
-            self._is_model(place) and content_problem(place) == PLACEHOLDER for place in places
-        )
+    def _placeholder(self, written: str, beside: Path) -> Path | None:
+        """What Git LFS leaves in the place of a file, if a path leads to that."""
+        for place in self.origin.places(written, beside):
+            if self._is_model(place) and content_problem(place) == PLACEHOLDER:
+                return place
+        return None
+
+    def _until_downloaded(self, written: str, beside: Path, model: Path | None) -> str | None:
+        """The path to keep for a model that Git LFS has yet to download, or None for any other."""
+        return written if model is None and self._placeholder(written, beside) else None
 
     def _find_by_name(self, written: str) -> Path | None:
         """The file that a path without one can mean."""
         return None
 
     def _copy(self, model: Path, group: str) -> Path:
-        """Where the copy of a model goes. A name with a digest says what is in the file.
-
-        KiCad draws a VRML file and exports the STEP file beside it, so that comes along.
-        """
+        """Where the copy of a model goes. A name with a digest says what is in the file."""
         written = model_format(model.name)
         contents = {written.casefold(): self.plan.read_bytes(model)}
-        if written.casefold() == ".wrl":
-            for suffix in (".step", ".stp"):
-                twin = model.with_suffix(suffix)
-                if twin.is_file() and content_problem(twin) is None:
-                    contents[suffix] = self.plan.read_bytes(twin)
+        for twin in _step_files(model):
+            if content_problem(twin) is None:
+                contents[twin.suffix] = self.plan.read_bytes(twin)
         digest = hashlib.sha256()
         for suffix, content in contents.items():
             digest.update(suffix.encode("ascii", errors="ignore") + b"\0" + content)
@@ -303,6 +319,26 @@ class SealedModels(ModelCopies):
 
     def _stays(self, model: Path) -> bool:
         return model.is_relative_to(self.project_dir)
+
+    def _until_downloaded(self, written: str, beside: Path, model: Path | None) -> str | None:
+        """The same in a seal, where the path has to lead there from another library too.
+
+        A VRML model waits as well, as long as the STEP file beside it isn't there. The next seal
+        wouldn't bring that along.
+        """
+        if self._named is None:
+            return super()._until_downloaded(written, beside, model)
+        place = self._placeholder(written, beside) if model is None else None
+        if model is None and place is None:
+            return written if self._named.is_undownloaded(written) else None
+        if model is not None and not self._stays(model) and _waits_for_step(model):
+            place = model
+        if place is None or place == self.origin.places(written, beside)[0]:
+            return written if place is not None else None
+        top = repository_of(self.project_dir) or self.project_dir
+        if not place.is_relative_to(top):
+            return place.as_posix()
+        return f"{PROJECT_PREFIX}{Path(os.path.relpath(place, self.project_dir)).as_posix()}"
 
     def _folder(self, group: str) -> Path:
         return existing_spelling(self.project_dir, self.project_dir / _FOLDER / named_after(group))

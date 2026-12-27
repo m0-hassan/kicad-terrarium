@@ -223,6 +223,18 @@ def rewrite_model_paths(text: str, decide: Callable[[str], str]) -> str:
     return apply_replacements(text, _new_models(read_footprint(text), decide))
 
 
+def same_footprint(first: str, second: str) -> bool:
+    """Whether two files have the same footprint, wherever the paths to its 3D models lead."""
+    try:
+        plain = {
+            rewrite_model_paths(text, lambda _path: "").replace("\r\n", "\n")
+            for text in (first, second)
+        }
+    except SExprError:
+        return False
+    return len(plain) == 1
+
+
 def rewrite_board_assets(
     text: str,
     library_mapping: Mapping[str, str],

@@ -508,7 +508,7 @@ fact in the files that gives it away, and don't leave out the one board.
   than half of the parts are on the board, `without_footprint` lists those that still need one. In 30
   judged messages, 17 were harmless: parts beside the board, and boards that were barely begun or not
   made from the schematic.
-- A sheet can be left off the board as a whole, and so can one above it (`SheetTree.unsoldered`).
+- A sheet can be left off the board as a whole, and so can one above it (`SheetTree.soldered`).
 - A part that is on the board already gets made as it is there. If it isn't, and its footprint can't be
   found either, nobody can compare it. `audit` says that in one line for all such parts, and `verify`
   says which library is missing. A part without pins, such as a tab for a panel, needs none.

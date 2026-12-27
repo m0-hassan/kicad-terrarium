@@ -14,7 +14,7 @@ from kicad_terrarium.core.fern import GROWING, Breeze, draw_fern, stand
 from kicad_terrarium.core.page import SHADES
 from kicad_terrarium.core.strokes import Canvas
 from kicad_terrarium.presentation import GREENS
-from kicad_terrarium.terminal import watch_keys
+from kicad_terrarium.terminal import ending_in_order, watch_keys
 
 GROWN = 60.0
 _FRAMES, _CLEAR, _LEAST_ROWS = 20, 3, 12
@@ -28,7 +28,8 @@ def can_move(console: Console) -> bool:
 
 def play(console: Console, picture: Callable[[float], Text], seconds: float) -> None:
     """Show how a picture comes to be, and leave it there. Any key ends the movement at once."""
-    with watch_keys() as pressed, Live(console=console, auto_refresh=False) as live:
+    moving = Live(console=console, auto_refresh=False)
+    with ending_in_order(), watch_keys() as pressed, moving as live:
         began = time.monotonic()
         for frame in range(1, int(seconds * _FRAMES) + 1):
             live.update(picture(time.monotonic() - began), refresh=True)

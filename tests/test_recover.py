@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
 from kicad_terrarium.core.extract import symbol_blocks
+from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.models import Level
 from kicad_terrarium.core.recover import FootprintCopies, RecoveryError, SymbolCopies
 from kicad_terrarium.core.verify import verify_project
@@ -567,6 +568,37 @@ def test_a_symbol_that_the_sheets_have_with_different_pins_stays(lost):
     assert '(lib_id "Terrarium__Old:More")' in lost.root.read_text()
     page = CliRunner().invoke(app, ["seal", str(lost.root)]).stdout
     assert "Change Symbols" in page and "another symbol" not in page
+
+
+def test_the_projects_copy_of_a_lost_symbol_is_only_for_parts_with_its_pins(lost):
+    """A part that came later under the same name can be another one."""
+    _seal(lost)
+    copy = SENSOR.replace("Old:", "Terrarium__Old:")
+    later = SENSOR.replace('"Old:Sensor"', '"Sensor_1"').replace("Sensor_1_1", "Sensor_1_1_1")
+    parts = [("U1", "Terrarium__Old:Sensor", "Terrarium__Old:Sensor")]
+    parts.append(("U2", "Old:Sensor", "Sensor_1"))
+    lost.root.write_text(_sheet(copy, later.replace('(number "1")', '(number "2")'), parts=parts))
+    result = _seal(lost)
+    assert list(result.left_symbols) == ["Old:Sensor"] and not result.plan.changes
+    [left] = result.left_symbols.values()
+    assert left.parts == ("U2",) and "the project's own copy has other pins than U2" in left.reason
+    lost.root.write_text(_sheet(copy, later, parts=parts))
+    assert not _seal(lost).left_symbols
+    assert '"Old:Sensor"' not in lost.root.read_text()
+
+
+def test_a_symbol_is_not_lost_if_only_its_parent_is_and_that_is_found(lost):
+    """The sheets have two versions of it, but nobody needs these."""
+    child = '(symbol "Sensor" (extends "Base"))'
+    lost.table(("Old", lost.library(lost.project / "parts/Old.kicad_sym", child), ""))
+    other = SENSOR.replace('"Old:Sensor"', '"Sensor_1"').replace("Sensor_1_1", "Sensor_1_1_1")
+    copies = SENSOR, other.replace('(number "1")', '(number "2")'), SENSOR.replace("Sensor", "Base")
+    parts = [("U1", "Old:Sensor", "Old:Sensor"), ("U2", "Old:Sensor", "Sensor_1")]
+    lost.root.write_text(_sheet(*copies, parts=[*parts, ("U3", "Old:Base", "Old:Base")]))
+    result = _seal(lost)
+    assert not result.left_symbols and verify_project(lost.root).ok
+    [mine] = (library for library in result.libraries if library.kind is SYMBOLS)
+    assert mine.recovered == ("Old:Base",)
 
 
 def test_a_symbol_of_the_project_that_lacks_its_parent_stays(lost):

@@ -324,6 +324,59 @@ def test_a_missing_sheet_doesnt_stop_the_seal_and_keeps_its_copies(workspace, is
     assert seal()[1:] == ("BC", "BC")
 
 
+def _lacks_a_sheet(workspace):
+    """A sealed project without one of its sheets, whose libraries have other parts by now."""
+    _sealed_project(workspace, _part("A", "old"), "B", shared=[_part("A", "new"), "B"])
+    copies = workspace.project / "library/terrarium/footprints/Parts.pretty"
+    pad, parts = '(pad "1" smd rect) (model "{}")', workspace.machine / "Parts.pretty"
+    workspace.footprint(copies, "Same", pad.format("part.step"))
+    workspace.footprint(parts, "Same", pad.format("${KIPRJMOD}/models/part.step"))
+    workspace.footprint(copies, "Other", '(pad "1" smd rect)')
+    workspace.footprint(parts, "Other", '(pad "2" smd rect)')
+    workspace.table(("Terrarium__Parts", SEALED_PARTS, MANAGED), kind="fp")
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    (workspace.project / "models").mkdir()
+    (workspace.project / "models/part.step").write_text("solid")
+    return '(sheet (property "Sheetname" "S") (property "Sheetfile" "gone.kicad_sch"))'
+
+
+@pytest.mark.parametrize(("symbol", "footprint"), [("A", "Same"), ("B", "Other")])
+def test_a_missing_sheet_may_need_the_part_that_the_project_has(workspace, symbol, footprint):
+    """With other pins or pads, the next update would take the parts of that sheet off its wires."""
+    link = _lacks_a_sheet(workspace)
+    workspace.sheet(f"Foo:{symbol}", footprint=f"Parts:{footprint}", extra=link)
+    name = symbol if symbol == "A" else footprint
+    _refused(workspace, f"another version of {name}, and a sheet that is missing may need the old")
+
+
+def test_a_part_that_only_gets_its_3d_model_is_the_same_for_a_missing_sheet(workspace):
+    workspace.sheet("Foo:B", footprint="Parts:Same", extra=_lacks_a_sheet(workspace))
+    plan_seal(workspace.root).plan.apply()
+    copy = workspace.project / "library/terrarium/footprints/Parts.pretty/Same.kicad_mod"
+    assert '"${KIPRJMOD}/models/part.step"' in copy.read_text()
+
+
+def test_a_library_stays_in_the_table_as_long_as_a_part_that_it_lacks_names_it(workspace):
+    """Once the part is in there, the next seal copies it, and then the row can go."""
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
+    pads = workspace.footprint(workspace.machine / "Pads.pretty", "A").parent
+    tables = workspace.table(("Foo", source, "")), workspace.table(("Pads", pads, ""), kind="fp")
+    second = '(symbol (lib_id "Foo:B") (property "Footprint" "Pads:B"))'
+    workspace.sheet("Foo:A", footprint="Pads:A", extra=second)
+
+    def rows():
+        result = plan_seal(workspace.root)
+        result.plan.apply()
+        named = [bool(re.search(r'name "(Foo|Pads)"', table.read_text())) for table in tables]
+        return named, [*result.left_symbols, *result.left_footprints]
+
+    assert rows() == rows() == ([True, True], ["Foo:B", "Pads:B"])
+    workspace.library(source, "A", "B")
+    workspace.footprint(pads, "B")
+    assert rows() == ([False, False], [])
+    assert '"Terrarium__Foo:B"' in workspace.root.read_text()
+
+
 def test_a_seal_never_changes_what_another_project_in_the_folder_uses(workspace):
     sealed = _sealed_project(workspace, _part("A", "old"), shared=[_part("A", "new")])
     workspace.sheet("Foo:A")

@@ -13,6 +13,7 @@ from kicad_terrarium.core.footprints import (
     repoint_schematic_footprints,
     rewrite_board_assets,
     rewrite_model_paths,
+    same_footprint,
 )
 from kicad_terrarium.core.formats import kicad_for_sheets, read_module
 from kicad_terrarium.core.io import OperationPlan
@@ -145,7 +146,7 @@ class FootprintSeal:
         self.copies = FootprintCopies(self.board)
         boards = [self.board] if self.board is not None else []
         drifted = self.tables.installed.drifted(self.wanted, self.copies) if stock else {}
-        needed = {*neighbours.footprints, *self._maybe_meant(folders)}
+        needed = {*neighbours.footprints, *self._maybe_meant(folders), *by_library(self.left)}
         needed |= self.wanted.keys() if neighbours.unknown else set()
         self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted, needed)
         kicad = kicad_for_sheets(sheets.values())
@@ -243,8 +244,10 @@ class FootprintSeal:
             if before == text.encode("utf-8"):
                 continue
             group.refuse_change(adding=before is None)
-            if before is not None and name in elsewhere:
-                self.neighbours.refuse_change(group.nickname, [name])
+            if before is not None and (name in elsewhere or self.neighbours.unknown):
+                kept = before.decode("utf-8", errors="replace")
+                changes = [] if same_footprint(kept, text) else [name]
+                self.neighbours.refuse_change(group.nickname, changes)
             self.plan.write(file, text, f"seal {group.nickname}:{name}")
             changed = True
             if before is not None:

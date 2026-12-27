@@ -63,12 +63,13 @@ folder of the project, gets a library of its own, `Terrarium__Board` or `Terrari
 
 A symbol or footprint that is nowhere keeps its name, and everything else is sealed. `seal` lists it
 with its parts and the reason, and exits with 1. It treats a footprint in the same way if the board
-was last saved before KiCad 6, or if something in it can't be turned back, such as a dimension. A
-symbol that names no library stays as it is too. KiCad draws it from the sheet, but nobody can place
-it again.
+was last saved before KiCad 6, or if something in it can't be turned back, such as a dimension, and
+a symbol if the project only has a copy with other pins. A symbol that names no library stays as it
+is too. KiCad draws it from the sheet, but nobody can place it again.
 
 If a whole sheet doesn't exist, `seal` names it and seals the others. Until the sheet is there again,
-`seal` leaves every earlier copy in the project, because the sheet may use it.
+`seal` leaves every earlier copy in the project, because the sheet may use it. If one of them would
+have to change, `seal` stops.
 
 If the library is only switched off in KiCad, `seal` stops. One click brings it back.
 

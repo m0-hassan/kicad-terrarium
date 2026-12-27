@@ -139,8 +139,9 @@ def test_the_repository_is_the_nearest_one_and_never_the_home_folder(tmp_path, m
     (tmp_path / "boards/.git").write_text("gitdir: ../.git/modules/boards")
     assert repository_of(project) == tmp_path / "boards"
     (tmp_path / "boards/.git").unlink()
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    assert repository_of(project) is None
+    for home in (tmp_path, tmp_path / "boards/.."):
+        monkeypatch.setattr(Path, "home", lambda home=home: home)
+        assert repository_of(project) is None
 
 
 @pytest.mark.parametrize("names", [(), ("board.kicad_sch",), ("gone.kicad_sch",)])

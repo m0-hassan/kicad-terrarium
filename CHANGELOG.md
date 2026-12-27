@@ -106,7 +106,7 @@ The other commands:
 - If a shell said that the terminal has 0 columns, as zsh can in a script, every command printed
   nothing.
 - kt also works for a program that starts it without an input or an output, and `kt browse` puts the
-  terminal back in order if it is ended from outside.
+  terminal back in order if it is ended from outside. One Ctrl+C is enough to end `kt mcp`.
 - `circuit --json` only has the parts that you asked for. The `format` of the JSON output is 2 now,
   because `audit` has new lists.
 

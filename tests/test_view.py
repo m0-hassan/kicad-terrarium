@@ -361,7 +361,10 @@ def test_quiet_words_suit_the_background_of_the_terminal(
     assert (b"38;5;242m" in kt.shown) is grey
 
 
-def test_the_terminal_gets_its_lines_back_when_something_ends_kt(workspace, tmp_path, terminal):
+@pytest.mark.parametrize("times", [1, 2])
+def test_the_terminal_gets_its_lines_back_when_something_ends_kt(
+    workspace, tmp_path, terminal, times
+):
     vault = workspace.library(tmp_path / "vault/sensors.kicad_sym", CHIP)
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"vault": str(vault.parent)}))
@@ -369,7 +372,8 @@ def test_the_terminal_gets_its_lines_back_when_something_ends_kt(workspace, tmp_
     command = [sys.executable, "-c", run, "browse"]
     kt = terminal(command, workspace.project, {"KICAD_TERRARIUM_CONFIG": str(config)})
     kt.wait_for(b"quit")
-    kt.end()
+    for _ in range(times):
+        kt.end()
     assert kt.finish() == 143
     assert kt.shown.count(b"\x1b[?1049h") == kt.shown.count(b"\x1b[?1049l") == 1
 

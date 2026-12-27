@@ -66,7 +66,7 @@ def repoint_libraries(text: str, mapping: Mapping[str, str], staying: Collection
 
     def renamed(value: str) -> str:
         library, separator, symbol = value.partition(":")
-        if not separator or value in staying:
+        if not separator or symbol_name(value) in staying:
             return value
         return f"{mapping.get(library, library)}:{symbol}"
 

@@ -43,8 +43,16 @@ def open_streams() -> None:
 
 @contextmanager
 def ending_in_order() -> Iterator[None]:
-    """Clean up the terminal also when another program ends kt, which is then no accident."""
-    before = signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))
+    """Clean up the terminal also when another program ends kt, which is then no accident.
+
+    Nothing can interrupt that, however often the other program asks.
+    """
+
+    def end(number: int, _frame: object) -> None:
+        signal.signal(number, signal.SIG_IGN)
+        sys.exit(128 + number)
+
+    before = signal.signal(signal.SIGTERM, end)
     try:
         yield
     finally:

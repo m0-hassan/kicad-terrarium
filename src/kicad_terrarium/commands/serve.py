@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import sys
 
 import typer
@@ -11,6 +13,14 @@ from kicad_terrarium.commands.layout import Layout
 from kicad_terrarium.commands.overview import Explained
 
 _GUIDE = "https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md"
+
+
+def _end_at_once(number: int, _frame: object) -> None:
+    """Stop the server while it waits for a request, which it does in a thread that can't stop.
+
+    The tools only read, so there is nothing to put back.
+    """
+    os._exit(128 + number)
 
 
 def mcp() -> None:
@@ -31,6 +41,7 @@ def mcp() -> None:
         page.gap()
         page.text("Ctrl+C stops it.", "dim")
         page.show()
+    signal.signal(signal.SIGINT, _end_at_once)
     build_server().run()
 
 

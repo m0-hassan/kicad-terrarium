@@ -16,11 +16,11 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory, mkdtemp
 from types import MappingProxyType
 
-from kicad_terrarium.core.discover import document_id, doubled_references
+from kicad_terrarium.core.discover import document_id, doubled_references, sheet_files
 from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.kicad import KicadVersion, copy_settings, kicad_program
 from kicad_terrarium.core.matching import number_order
@@ -123,17 +123,28 @@ def _sheet_with(roots: Mapping[Path, RootSheet], folder: Path) -> str:
     (lib_symbols) {inside} (sheet_instances (path "/" (page "1"))))"""
 
 
+def _highest(start: Path, written: str) -> Path:
+    """The uppermost folder on the way from one sheet to another."""
+    place = highest = start
+    for step in PurePosixPath(written).parts:
+        place = place.parent if step == ".." else place / step
+        highest = min(highest, place, key=lambda folder: len(folder.parts))
+    return highest
+
+
 @contextmanager
 def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator[Path]:
     """The root sheet in a temporary copy of the project that has only what KiCad needs.
 
-    KiCad says nothing about a sheet that it doesn't find, so the links on the way to one have to
-    be there too. ``kicad-cli`` only takes a project file with the name of the root sheet. If the
-    identifiers of the two differ, it goes by the sheet and loses every net without a name. It
-    also takes only one root sheet, so several get a sheet above them.
+    KiCad says nothing about a sheet that it doesn't find, so the links and folders on the way to
+    one have to be there too. ``kicad-cli`` only takes a project file with the name of the root
+    sheet. If the identifiers of the two differ, it goes by the sheet and loses every net without a
+    name. It also takes only one root sheet, so several get a sheet above them.
     """
-    files = (*sheets, *tree.links)
-    above = Path(os.path.commonpath([root.parent, *(file.parent for file in files)]))
+    folders = [root.parent, *(file.parent for file in (*sheets, *tree.links))]
+    for sheet, text in sheets.items():
+        folders += [_highest(sheet.parent, name) for name in sheet_files(text) if ".." in name]
+    above = Path(os.path.commonpath(folders))
     with TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True) as folder:
 
         def place(file: Path) -> Path:

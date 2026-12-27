@@ -313,8 +313,13 @@ def _show_outcome(
             )
     else:
         page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)
+    told = {finding.name for finding in left if finding.code == "undownloaded-model"}
+    waiting = set(map(model_name, result.undownloaded_models)) - told
+    if waiting:
+        page.title("STEP files that are still in Git LFS, so run 'git lfs pull' and seal again")
+        page.text(in_a_row(waiting), indent=INDENT)
     if changes:
-        _show_copied(page, result, "copied into the project" if left else "")
+        _show_copied(page, result, "copied into the project" if left or waiting else "")
     elif not left:
         show_counts(page, found)
         return

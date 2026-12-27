@@ -187,6 +187,15 @@ def test_somebody_who_starts_the_server_by_hand_learns_what_it_is_for(tmp_path, 
     kt.finish()
 
 
+def test_ctrl_c_ends_a_server_that_waits_for_requests(tmp_path, terminal):
+    kt = terminal([shutil.which("kt", path=str(Path(sys.executable).parent)), "mcp"], tmp_path, {})
+    kt.wait_for(b"docs/agents.md")
+    kt.type(b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n')
+    kt.wait_for(b'"result"')
+    kt.type(b"\x03")
+    assert kt.finish() == 130
+
+
 def test_without_the_extra_package_the_command_says_what_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "kicad_terrarium.server", None)
     monkeypatch.setitem(sys.modules, "mcp", None)
