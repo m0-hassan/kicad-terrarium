@@ -21,6 +21,7 @@ from kicad_terrarium.core.extract import (
     extends_closure,
     merge_symbols,
     pluck_symbols,
+    shared_version,
 )
 from kicad_terrarium.core.formats import check_part, unsupported_feature
 from kicad_terrarium.core.io import OperationPlan
@@ -273,11 +274,15 @@ class SymbolSeal:
             available = dict(pools[member.nickname])
             for other in (current, *pools.values()):
                 available = {**other, **available}
-            gaps = wanted[member.nickname] - pools[member.nickname].keys()
-            names = wanted[member.nickname] - self._unlike(member.nickname, gaps, available)
-            own = {} if member.switched_off else self._from_sheets(names, available, wanted)
+            names = wanted[member.nickname]
+            unlike = self._unlike(member.nickname, names - pools[member.nickname].keys(), available)
+            for name in unlike.keys() - current.keys():
+                del available[name]
+            lost = unlike.keys() & current.keys()
+            self.lost |= {f"{member.nickname}:{name}": unlike[name] for name in lost}
+            own = {} if member.switched_off else self._from_sheets(names - lost, available, wanted)
             available |= own
-            here = self._complete(member.nickname, names, available, group.whereabouts)
+            here = self._complete(member.nickname, names - lost, available, group.whereabouts)
             if member.switched_off and here != names:
                 raise WorkflowError(
                     f"{', '.join(group.sources)}: cannot seal missing definition(s): "
@@ -304,25 +309,26 @@ class SymbolSeal:
         ordered, _ = extends_closure(everything, {name: d.block for name, d in chosen.items()})
         return {name: chosen[name] for name in ordered}, recovered, outdated
 
-    def _unlike(self, nickname: str, gaps: Collection[str], available: Definitions) -> set[str]:
-        """The symbols that only the project's own copy has, with other pins than the design.
+    def _unlike(
+        self, nickname: str, gaps: Collection[str], available: Definitions
+    ) -> dict[str, str]:
+        """The symbols that this library lacks, and that have other pins elsewhere.
 
-        ``gaps`` are those that this library doesn't have. An update from the copy would take wires
-        off their pins, so they are lost.
+        ``gaps`` are those that it lacks. An update from the other version would take wires off
+        their pins. If the project's own copy is that version, they are lost, because it can't have
+        both. The result has the reason for that.
         """
-        found = set()
+        found = {}
         for name in sorted(gaps & available.keys()):
-            symbol = f"{nickname}:{name}"
             blocks = [item.block for item in pluck_symbols(available, {name})[0].values()]
-            outdated = self.copies.outdated([symbol], blocks)
+            outdated = self.copies.outdated([f"{nickname}:{name}"], blocks)
             if outdated is not None:
                 parts = shortened([*outdated.parts])
-                self.lost[symbol] = (
+                found[name] = (
                     f"no library here has it, and the project's own copy has other pins than "
                     f"{parts}. In KiCad, give {parts} that copy with Edit > Change Symbols..., or "
                     "save the symbol under another name, and seal again"
                 )
-                found.add(name)
         return found
 
     def _older(
@@ -402,23 +408,35 @@ class SymbolSeal:
 
         ``wanted`` has the names by the libraries that the project takes them from. One whose
         copies can't become one library part is lost. One that only lacks its parent comes last,
-        because that can be among the others.
+        because that can be among the others. If it isn't the symbol of the design with that, its
+        own copy is taken as well.
         """
         if not pluck_symbols(available, names)[1]:
             return {}
         found: dict[str, SymbolDefinition] = {}
         for name in sorted(names, key=lambda name: (name in available, name)):
-            if not pluck_symbols({**available, **found}, {name})[1]:
-                continue
             symbols = _asked_for(name, wanted)
+            needed, missing = pluck_symbols({**available, **found}, {name})
+            if not missing and (found.keys().isdisjoint(needed) or self._fits(symbols, needed)):
+                continue
             try:
                 copy = self.copies.library_part(symbols)
             except RecoveryError as error:
-                self.lost |= dict.fromkeys(symbols, f"no library here has it, and {error}")
+                if missing:
+                    self.lost |= dict.fromkeys(symbols, f"no library here has it, and {error}")
                 continue
             if copy is not None:
                 found[name] = copy
         return found
+
+    def _fits(self, symbols: Collection[str], needed: Definitions) -> bool:
+        """Whether a symbol and its parents can share a library, and have the design's pins."""
+        try:
+            shared_version(needed)
+        except FormatVersionError:
+            return False
+        blocks = [definition.block for definition in needed.values()]
+        return self.copies.outdated(symbols, blocks) is None
 
     def write_table(self) -> None:
         self.sources.table.write(self.plan, "register the copied symbol libraries")

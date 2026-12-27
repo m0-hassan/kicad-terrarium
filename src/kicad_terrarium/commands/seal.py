@@ -289,6 +289,25 @@ def _show_copied(page: Layout, result: SealResult, title: str = "") -> None:
     page.rows(rows)
 
 
+def _still_waiting(
+    project: Path, result: SealResult, found: Sequence[Diagnostic]
+) -> list[Diagnostic]:
+    """The models that kt couldn't copy yet, although others would find them where they are."""
+    told = {finding.name for finding in found}
+    return [
+        Diagnostic(
+            "error",
+            f"3D model {path} can't be copied yet",
+            project,
+            "undownloaded-model",
+            MODELS,
+            name,
+        )
+        for path in result.undownloaded_models
+        if (name := model_name(path)) not in told
+    ]
+
+
 def _show_outcome(
     page: Layout,
     project: Path,
@@ -313,13 +332,8 @@ def _show_outcome(
             )
     else:
         page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)
-    told = {finding.name for finding in left if finding.code == "undownloaded-model"}
-    waiting = set(map(model_name, result.undownloaded_models)) - told
-    if waiting:
-        page.title("STEP files that are still in Git LFS, so run 'git lfs pull' and seal again")
-        page.text(in_a_row(waiting), indent=INDENT)
     if changes:
-        _show_copied(page, result, "copied into the project" if left or waiting else "")
+        _show_copied(page, result, "copied into the project" if left else "")
     elif not left:
         show_counts(page, found)
         return
@@ -372,6 +386,7 @@ def seal(
         carry_out(result.plan)
         found = verify_project(project, level)
         left = [item for item in found.diagnostics if item.level == "error"]
+        left += _still_waiting(project, result, left)
         _show_outcome(page, project, result, found, left)
     if result.setup.notes and any(item.copied_from for item in result.libraries):
         page.title("about KiCad on this computer", "warning")

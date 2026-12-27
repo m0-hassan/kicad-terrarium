@@ -192,19 +192,63 @@ def test_a_model_beside_its_library_is_still_found_after_git_has_downloaded_it(
     assert _codes(workspace) == set()
 
 
+@pytest.mark.parametrize("is_repository", [True, False])
 @pytest.mark.parametrize("ending", ["step", "stp"])
-def test_a_picture_waits_for_the_solid_beside_it(workspace, ending):
+def test_a_picture_waits_for_the_solid_beside_it(workspace, ending, is_repository):
     """If only the picture were copied, no later seal would bring the solid."""
     parts = _borrow(workspace, "Part.wrl")
     (parts / "Part.wrl").write_text("#VRML V2.0 utf8")
     solid = parts / f"Part.{ending}"
     solid.write_text(LFS)
+    if is_repository:
+        (workspace.machine.parent / ".git").mkdir()
     page = _run(workspace, "seal", code=1)
-    assert "still in Git LFS, so run 'git lfs pull' and seal again\n    Part\n" in page
+    assert "only lacks a 3D model" in page
+    assert "still in Git LFS, so run 'git lfs pull'\n    3D models    Part\n" in page
+    assert ("undownloaded-model" in _codes(workspace)) != is_repository
     solid.write_text("ISO-10303-21;")
     _run(workspace, "seal", code=0)
     copies = workspace.project / "library/terrarium/models/Terrarium__Parts"
     assert {file.suffix for file in copies.iterdir()} == {".wrl", f".{ending}"}
+
+
+@pytest.mark.parametrize("was_placed_again", [True, False])
+def test_the_projects_copy_does_for_a_model_that_waits(workspace, was_placed_again):
+    """The library got a STEP file after the seal. Git LFS doesn't have to download it for this."""
+    parts = _borrow(workspace, "Part.wrl")
+    (parts / "Part.wrl").write_text("#VRML V2.0 utf8")
+    plan_seal(workspace.root).plan.apply()
+    sealed = workspace.board.read_text()
+    (parts / "Part.step").write_text(LFS)
+    placed = '(footprint "Parts:Pad" (model "Part.wrl"))'
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    workspace.board.write_text(
+        f"(kicad_pcb (version 20241229) {placed})"
+        if was_placed_again
+        else sealed.rstrip().removesuffix(")") + f"{placed})"
+    )
+    _run(workspace, "seal", code=0)
+    assert workspace.board.read_text().replace(placed, "").count("Part.wrl") == 0
+    assert _codes(workspace) == set() and not plan_seal(workspace.root).plan.changes
+    (parts / "Part.wrl").write_text("#VRML V2.0 utf8 another one")
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
+    assert plan_seal(workspace.root).undownloaded_models
+
+
+def test_a_copy_that_fills_the_place_of_a_missing_model_ends_the_wait(workspace):
+    """A clone without Git LFS, whose library is here with the real file."""
+    parts = _borrow(workspace, "Part.step")
+    (parts / "Part.step").write_text("ISO-10303-21;")
+    plan_seal(workspace.root).plan.apply()
+    [copy] = (workspace.project / "library/terrarium/models").rglob("Part-*")
+    copy.write_text(LFS)
+    assert plan_seal(workspace.root).undownloaded_models
+    placed = '(footprint "Parts:Pad" (model "Part.step"))'
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    board = workspace.board.read_text().rstrip().removesuffix(")")
+    workspace.board.write_text(f"{board}{placed})")
+    done = json.loads(_run(workspace, "seal", "--json", code=0))
+    assert done["missing_models"] == [] and copy.read_text() == "ISO-10303-21;"
 
 
 def test_the_model_that_git_has_downloaded_counts_if_there_are_two(workspace):

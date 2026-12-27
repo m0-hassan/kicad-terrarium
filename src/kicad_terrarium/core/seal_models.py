@@ -20,6 +20,8 @@ from kicad_terrarium.core.model_files import (
     StockModels,
     model_format,
     names_a_folder,
+    step_files,
+    waits_for_step,
 )
 from kicad_terrarium.core.portable import (
     PLACEHOLDER,
@@ -37,19 +39,6 @@ from kicad_terrarium.core.tables import PROJECT_PREFIX, validate_library_nicknam
 
 _FOLDER = TERRARIUM_LIBRARY_DIRECTORY / "models"
 _UNSAFE_IN_A_NAME = re.compile(r"[^A-Za-z0-9._-]+")
-_STEP = (".step", ".stp")
-
-
-def _step_files(model: Path) -> list[Path]:
-    """The STEP files beside a VRML model. KiCad draws that one, and exports these."""
-    if model_format(model.name).casefold() != ".wrl":
-        return []
-    return [twin for suffix in _STEP if (twin := model.with_suffix(suffix)).is_file()]
-
-
-def _waits_for_step(model: Path) -> bool:
-    """Whether Git LFS has yet to download the STEP file beside a VRML model."""
-    return PLACEHOLDER in map(content_problem, _step_files(model))
 
 
 @dataclass(frozen=True)
@@ -126,16 +115,15 @@ class ModelCopies(ABC):
             if self.stock.meant_by(written) == kicads:
                 self.corrected[written] = kicads
             return kicads
-        model = self._find(written, beside)
-        by_name = self._find_by_name(written) if model is None else None
-        model = model or by_name
+        found = self._find(written, beside)
+        model = self._instead_of(found, written) or found
         waiting = self._until_downloaded(written, beside, model)
         if model is None or waiting is not None:
             path = waiting or written
             self.missing.add(path)
             self.undownloaded |= {path} if waiting else set()
             return path
-        if by_name is not None:
+        if found is None:
             self.corrected[written] = self._written(model)
         if not self._stays(model):
             model = self._copy(model, group)
@@ -189,6 +177,12 @@ class ModelCopies(ABC):
             if self._is_model(place):
                 return self.plan.read_bytes(place)
         return None
+
+    def still_missing(self) -> set[str]:
+        """The paths to missing models that no copy fills."""
+        copies = {place.resolve() for place in self._copies}
+        folder = self.home.setup.project_dir
+        return {path for path in self.missing if copies.isdisjoint(self.home.places(path, folder))}
 
     def _is_model(self, place: Path) -> bool:
         """Whether there is a file that KiCad reads as a 3D model, or one that is where it stays.
@@ -247,11 +241,15 @@ class ModelCopies(ABC):
         """The file that a path without one can mean."""
         return None
 
+    def _instead_of(self, model: Path | None, written: str) -> Path | None:
+        """The file to take for a path that leads nowhere, or to one that can't be copied yet."""
+        return self._find_by_name(written) if model is None else None
+
     def _copy(self, model: Path, group: str) -> Path:
         """Where the copy of a model goes. A name with a digest says what is in the file."""
         written = model_format(model.name)
         contents = {written.casefold(): self.plan.read_bytes(model)}
-        for twin in _step_files(model):
+        for twin in step_files(model):
             if content_problem(twin) is None:
                 contents[twin.suffix] = self.plan.read_bytes(twin)
         digest = hashlib.sha256()
@@ -320,18 +318,30 @@ class SealedModels(ModelCopies):
     def _stays(self, model: Path) -> bool:
         return model.is_relative_to(self.project_dir)
 
-    def _until_downloaded(self, written: str, beside: Path, model: Path | None) -> str | None:
-        """The same in a seal, where the path has to lead there from another library too.
+    def _waits(self, model: Path) -> bool:
+        """Whether a VRML model can't be copied yet, because the STEP file beside it isn't there.
 
-        A VRML model waits as well, as long as the STEP file beside it isn't there. The next seal
-        wouldn't bring that along.
+        The next seal wouldn't bring that along.
         """
+        return self._named is not None and not self._stays(model) and waits_for_step(model)
+
+    def _instead_of(self, model: Path | None, written: str) -> Path | None:
+        """The same, and the project's own copy of a model that waits for its STEP file."""
+        if model is None or not self._waits(model):
+            return super()._instead_of(model, written)
+        own = self._find_by_name(written)
+        if own is not None and self.plan.read_bytes(own) != self.plan.read_bytes(model):
+            return None
+        return own
+
+    def _until_downloaded(self, written: str, beside: Path, model: Path | None) -> str | None:
+        """The same in a seal, where the path has to lead there from another library too."""
         if self._named is None:
             return super()._until_downloaded(written, beside, model)
         place = self._placeholder(written, beside) if model is None else None
         if model is None and place is None:
             return written if self._named.is_undownloaded(written) else None
-        if model is not None and not self._stays(model) and _waits_for_step(model):
+        if model is not None and self._waits(model):
             place = model
         if place is None or place == self.origin.places(written, beside)[0]:
             return written if place is not None else None

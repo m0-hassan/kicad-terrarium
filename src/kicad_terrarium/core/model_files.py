@@ -54,6 +54,18 @@ def names_a_folder(path: str) -> bool:
     return _NAMED_FOLDER.match(path) is not None
 
 
+def step_files(model: Path) -> list[Path]:
+    """The STEP files beside a VRML model. KiCad draws that one, and exports these."""
+    if model_format(model.name).casefold() != ".wrl":
+        return []
+    return [twin for suffix in (".step", ".stp") if (twin := model.with_suffix(suffix)).is_file()]
+
+
+def waits_for_step(model: Path) -> bool:
+    """Whether Git LFS has yet to download the STEP file beside a VRML model."""
+    return PLACEHOLDER in map(content_problem, step_files(model))
+
+
 def model_name(path: str) -> str:
     """The name of a 3D model without its folder, its format, and the digest that a copy has."""
     name = PurePosixPath(_NAMED_FOLDER.sub("", path.replace("\\", "/"))).name
@@ -222,12 +234,14 @@ class ModelChecker:
 
     def _here(self, written: str, beside: Path | None) -> set[str | None]:
         """What is wrong with each file that the path leads to on this computer, wherever it is."""
+        return {content_problem(file) for file in self._files(written, beside)}
+
+    def _files(self, written: str, beside: Path | None) -> list[Path]:
         path = self.stock.setup.with_variable(written.replace("\\", "/"))
         expand = self.stock.setup.expand
         places = [expand(path, folder) for folder in (self.files.folder, beside) if folder]
         places.append(expand(self.stock.below(path)))
-        files = (place for place in places if place.is_file() and model_format(place.name))
-        return {content_problem(file) for file in files}
+        return [place for place in places if place.is_file() and model_format(place.name)]
 
     def _lost(
         self, written: str, problem: tuple[str, str], here: set[str | None]
@@ -274,8 +288,13 @@ class ModelChecker:
             problem = self._file_problem(written, beside)
         if problem is None:
             return None
-        if problem[0] in _NOT_FOR_OTHERS and None not in (here := self._here(written, beside)):
-            problem = self._lost(written, problem, here)
+        if problem[0] in _NOT_FOR_OTHERS:
+            here = self._here(written, beside)
+            if None not in here:
+                problem = self._lost(written, problem, here)
+            elif any(map(waits_for_step, self._files(written, beside))):
+                what = f"3D model {written} has a STEP file beside it that {PLACEHOLDER}"
+                problem = "undownloaded-model", what
         code, message = problem
         name = model_name(written)
         return Diagnostic("error", f"{owner.name}: {message}", owner, code, MODELS, name)

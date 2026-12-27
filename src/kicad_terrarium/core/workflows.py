@@ -443,10 +443,10 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     """
     lost = _Lost()
     while True:
-        result, found = _plan_seal(root, level, lost)
-        if lost.is_all_of(found):
-            return result
-        lost = found
+        outcome = _plan_seal(root, level, lost)
+        if isinstance(outcome, SealResult):
+            return outcome
+        lost = outcome
 
 
 def _with_parts(
@@ -459,8 +459,8 @@ def _with_parts(
     }
 
 
-def _plan_seal(root: Path, level: Level, lost: _Lost) -> tuple[SealResult, _Lost]:
-    """A plan that leaves the lost parts alone, and these with the ones that it found."""
+def _plan_seal(root: Path, level: Level, lost: _Lost) -> SealResult | _Lost:
+    """A plan that leaves the lost parts alone, or these with others that are lost as well."""
     project, plan = _open_project(root)
     sheets, tree = _read_sheets(project, plan, may_lack_sheets=True)
     neighbours = read_neighbours(project.project_file, plan, unknown=bool(tree.problems))
@@ -482,19 +482,21 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> tuple[SealResult, _Lost
         footprints.is_nowhere,
         neighbours,
     )
-    libraries = symbols.write_libraries()
+    libraries = symbols.write_libraries() + footprints.write_libraries()
+    found = _Lost(symbols.lost, footprints.lost)
+    if not lost.is_all_of(found):
+        return found
     symbols.write_table()
-
-    libraries += footprints.write_libraries()
     sheets = footprints.repointed_sheets(symbols.repointed_sheets())
     footprints.write_board()
     footprints.write_rules()
     footprints.write_table()
     changed_model_files = footprints.models.write()
+    missing_models = footprints.missing_models()
 
     for sheet, text in sheets.items():
         plan.write(sheet, text, "use the copied parts")
-    result = SealResult(
+    return SealResult(
         plan,
         setup,
         level,
@@ -502,8 +504,8 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> tuple[SealResult, _Lost
         {"symbols": symbols.sources.left_out, "footprints": footprints.sources.left_out},
         len(footprints.models.inside),
         changed_model_files,
-        tuple(sorted(footprints.models.missing)),
-        tuple(sorted(footprints.models.undownloaded)),
+        tuple(sorted(missing_models)),
+        tuple(sorted(missing_models & footprints.models.undownloaded)),
         dict(sorted(footprints.models.corrected.items())),
         _with_parts(symbols.left, parts_by_symbol(symbols.sheets, tree.places)),
         _with_parts(footprints.left, parts_by_field(footprints.sheets, "footprint", tree.places)),
@@ -511,7 +513,6 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> tuple[SealResult, _Lost
         dict(sorted(footprints.found.items())),
         tuple(problem.message for problem in tree.problems),
     )
-    return result, _Lost(symbols.lost, footprints.lost)
 
 
 def plan_fit(root: Path, rules: Rules) -> FitResult:

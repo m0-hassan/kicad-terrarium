@@ -35,6 +35,7 @@ SENSOR_IN_A_LIBRARY = f"""\
 			{PIN.format("2.54", "A", 1)}
 		)
 	)"""
+MANAGED = '(descr "Managed by kicad-terrarium; mode=sealed; source=Old")'
 PAD = '(pad "1" smd rect (at 0 {}) (size {} 1) (layers "F.Cu" "F.Mask") (net 1 "GND"))'
 
 
@@ -587,6 +588,50 @@ def test_the_projects_copy_of_a_lost_symbol_is_only_for_parts_with_its_pins(lost
     assert '"Old:Sensor"' not in lost.root.read_text()
 
 
+@pytest.fixture
+def later(lost):
+    """The sealed project with a second part of the same name, whose copy has other pins."""
+    _seal(lost)
+    copy = SENSOR.replace("Old:", "Terrarium__Old:")
+    second = SENSOR.replace('(number "1")', '(number "2")')
+    names = "Terrarium__Old:Sensor", "Old:Sensor"
+    parts = [(f"U{index}", name, name) for index, name in enumerate(names, 1)]
+    lost.root.write_text(_sheet(copy, second, parts=parts))
+    return lost
+
+
+def test_a_part_that_is_lost_does_not_stop_the_others_of_its_sheet(later):
+    """Both would have one name after the seal. But one of them keeps the name that it has."""
+    assert list(_seal(later).left_symbols) == ["Old:Sensor"]
+
+
+def test_a_library_that_is_switched_off_may_have_the_pins(later):
+    rows = [("Terrarium__Old", "${KIPRJMOD}/library/terrarium/Old.kicad_sym", MANAGED)]
+    elsewhere = later.library(later.machine / "Old.kicad_sym", "Sensor")
+    later.table(*rows, ("Old", elsewhere, "(disabled)"))
+    _refused(later, "missing definition.*: Sensor; .*registers Old, but it is switched off")
+
+
+def test_a_copy_that_was_lost_comes_from_the_sheets_and_not_from_a_newer_library(later):
+    """The library has other pins by now, and another part has this version."""
+    mine = later.library(later.project / "library/terrarium/Old.kicad_sym", "More")
+    newer = SENSOR_IN_A_LIBRARY.replace('(number "1")', '(number "3")')
+    more = SENSOR.replace("Sensor", "More")
+    later.table(
+        ("Terrarium__Old", "${KIPRJMOD}/library/terrarium/Old.kicad_sym", MANAGED),
+        ("Old", later.library(later.machine / "Old.kicad_sym", newer, "More"), ""),
+    )
+    parts = [("U1", "Terrarium__Old:Sensor", "Terrarium__Old:Sensor")]
+    parts.append(("U2", "Old:More", "Old:More"))
+    copy = SENSOR.replace("Old:", "Terrarium__Old:")
+    later.root.write_text(_sheet(copy, more, parts=parts))
+    result = _seal(later)
+    assert not result.left_symbols
+    [symbols] = (library for library in result.libraries if library.kind is SYMBOLS)
+    assert symbols.recovered == ("Terrarium__Old:Sensor",)
+    assert '(number "1")' in symbol_blocks(mine.read_text())["Sensor"]
+
+
 def test_a_symbol_is_not_lost_if_only_its_parent_is_and_that_is_found(lost):
     """The sheets have two versions of it, but nobody needs these."""
     child = '(symbol "Sensor" (extends "Base"))'
@@ -599,6 +644,24 @@ def test_a_symbol_is_not_lost_if_only_its_parent_is_and_that_is_found(lost):
     assert not result.left_symbols and verify_project(lost.root).ok
     [mine] = (library for library in result.libraries if library.kind is SYMBOLS)
     assert mine.recovered == ("Old:Base",)
+
+
+@pytest.mark.parametrize("reason", ["pins", "format"])
+def test_a_symbol_whose_parent_was_found_stays_the_one_of_the_design(lost, reason):
+    """The found parent can have other pins, or be too new for the library of the child."""
+    child = '(symbol "Sensor" (extends "Base") (property "Value" "~"))'
+    version = "20251024" if reason == "pins" else "20211014"
+    source = lost.library(lost.machine / "Old.kicad_sym", child, version=version)
+    lost.table(("Old", source, ""))
+    parent = SENSOR.replace("Sensor", "Base")
+    if reason == "pins":
+        parent = parent.replace('(number "1")', '(number "2")')
+    parts = [("U1", "Old:Sensor", "Old:Sensor"), ("U2", "Old:Base", "Old:Base")]
+    lost.root.write_text(_sheet(SENSOR, parent, parts=parts))
+    result = _seal(lost)
+    assert not result.left_symbols
+    sealed = symbol_blocks((lost.project / "library/terrarium/Old.kicad_sym").read_text())
+    assert "extends" not in sealed["Sensor"] and '(number "1")' in sealed["Sensor"]
 
 
 def test_a_symbol_of_the_project_that_lacks_its_parent_stays(lost):

@@ -386,6 +386,24 @@ def test_a_seal_never_changes_what_another_project_in_the_folder_uses(workspace)
     assert sealed.read_text() == before
 
 
+def test_a_seal_never_takes_a_3d_model_from_another_project_in_the_folder(workspace):
+    """The library is a newer one, whose model is on somebody else's computer."""
+    pad = '(pad "1" smd rect) (model "{}")'
+    parts = workspace.footprint(workspace.machine / "Parts.pretty", "Pad", pad.format("Red.step"))
+    parts.with_name("Red.step").write_text("red")
+    row = ("Parts", parts.parent, "")
+    workspace.table(row, kind="fp", where="global")
+    board = f'(kicad_pcb (version 20241229) (footprint "Parts:Pad" {pad}))'
+    workspace.board.write_text(board.format("Red.step"))
+    plan_seal(workspace.root).plan.apply()
+    other = _second_project(workspace)
+    other.with_suffix(".kicad_pcb").write_text(workspace.board.read_text())
+    workspace.footprint(parts.parent, "Pad", pad.format("C:/Users/kim/Red-v2.step"))
+    workspace.board.write_text(board.format("C:/Users/kim/Red-v2.step"))
+    _refused(workspace, "another version of Pad, and other.kicad_pro in the same folder uses that")
+    assert verify_project(other).ok
+
+
 def test_another_project_that_kt_cannot_read_is_a_reason_to_stop(workspace):
     _second_project(workspace).write_text("(kicad_sch")
     _refused(workspace, "board.kicad_pro shares its folder and library tables with other.kicad_pro")
@@ -465,6 +483,28 @@ def test_two_footprint_sources_that_disagree_are_a_conflict(workspace):
         ' (footprint "Terrarium__Parts:Widget"))'
     )
     _refused(workspace, "define the footprint Widget differently")
+
+
+def test_two_versions_of_a_footprint_that_only_differ_in_3d_models_are_no_conflict(workspace):
+    """The library's own model is the newer one, as long as it is here."""
+    old = workspace.project / "library/terrarium/footprints/Parts.pretty"
+    pad, parts = '(pad "1" smd rect) (model "{}")', workspace.machine / "Parts.pretty"
+    workspace.footprint(old, "Widget", pad.format("${KIPRJMOD}/old.step"))
+    (workspace.project / "old.step").write_text("old")
+    workspace.footprint(parts, "Widget", pad.format("new.step"))
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    workspace.table(("Terrarium__Parts", SEALED_PARTS, MANAGED), kind="fp")
+    placed = '(footprint "Parts:Widget") (footprint "Terrarium__Parts:Widget")'
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
+
+    def model():
+        plan_seal(workspace.root).plan.apply()
+        return re.search(r'model "[^"]*/([^"]*)"', (old / "Widget.kicad_mod").read_text())[1]
+
+    assert model() == "old.step"
+    (parts / "new.step").write_text("new")
+    workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
+    assert model().startswith("new-") and verify_project(workspace.root).ok
 
 
 def test_an_old_symbol_that_would_change_meaning_is_not_filed_under_a_new_version(workspace):

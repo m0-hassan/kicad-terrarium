@@ -153,6 +153,7 @@ class FootprintSeal:
         self._stock = stock_libraries(kicad)
         self.models = SealedModels(Origin(setup), plan, kicad)
         self._texts: dict[str, str] = {}
+        self._models_on_board: set[str] = set()
 
     def _maybe_meant(self, folders: Mapping[str, Path]) -> set[str]:
         """The libraries that have a footprint which a part names without saying from where.
@@ -195,6 +196,7 @@ class FootprintSeal:
                     continue
                 text, from_board = lost
                 place = used.path / f"{name}.kicad_mod"
+                self._texts[f"{used.nickname}:{name}"] = text
                 self.plan.write(place, text, f"add what {used.nickname} lacks")
                 recovered += from_board
                 added.append(name)
@@ -246,8 +248,8 @@ class FootprintSeal:
             group.refuse_change(adding=before is None)
             if before is not None and (name in elsewhere or self.neighbours.unknown):
                 kept = before.decode("utf-8", errors="replace")
-                changes = [] if same_footprint(kept, text) else [name]
-                self.neighbours.refuse_change(group.nickname, changes)
+                stays = same_footprint(kept, text) and self._keeps_models(kept, text, file.parent)
+                self.neighbours.refuse_change(group.nickname, [] if stays else [name])
             self.plan.write(file, text, f"seal {group.nickname}:{name}")
             changed = True
             if before is not None:
@@ -276,6 +278,17 @@ class FootprintSeal:
             replaced=tuple(replaced),
         )
 
+    def _keeps_models(self, kept: str, text: str, beside: Path) -> bool:
+        """Whether a footprint has the same 3D models as before, apart from lost ones."""
+        before, after = (
+            [
+                self.models.content_at_home(word.text, beside)
+                for word in model_words(read_footprint(version))
+            ]
+            for version in (kept, text)
+        )
+        return all(old is None or old == new for old, new in zip(before, after, strict=True))
+
     def _staying(self, group: SealGroup, current: Collection[str]) -> set[str]:
         """What a library of kt's own keeps, if it has it, although no sheet here uses it.
 
@@ -292,8 +305,8 @@ class FootprintSeal:
         The group's other sources only fill gaps, and the board's own copy the last one. Then
         the second result has the footprint's IDs. The third has them if the board has other
         pads or holes than KiCad's version, so that the board's was taken. Two libraries that are
-        both asked for one name have to agree on it, once their model paths are comparable. There
-        is no result if the footprint is lost.
+        both asked for one name have to agree on it, except for its 3D models. There is no result if
+        the footprint is lost.
         """
         texts: dict[str, str] = {}
         without: list[str] = []
@@ -324,14 +337,22 @@ class FootprintSeal:
                 return None
             text, recovered = lost
             texts |= dict.fromkeys(without, text)
-        if len({text.replace("\r\n", "\n") for text in texts.values()}) > 1:
+        first, *others = texts.values()
+        if not all(same_footprint(first, other) for other in others):
             raise WorkflowError(
                 f"{' and '.join(sorted(texts))} define the footprint {name} differently, and the "
                 "project uses both. In KiCad, use Edit > Change Footprints... on the board and "
                 "check the Footprint field in the schematic so that only one is used, then seal "
                 "again"
             )
-        return next(iter(texts.values())), recovered, drifted
+        newest = sorted(texts, key=lambda library: library == group.nickname)
+        text = min((texts[library] for library in newest), key=self._count_missing)
+        return text, recovered, drifted
+
+    def _count_missing(self, text: str) -> int:
+        """How many of a footprint's 3D models are still missing."""
+        words = model_words(read_footprint(text)) if self.models.missing else []
+        return sum(word.text in self.models.missing for word in words)
 
     def _as_designed(self, group: SealGroup, nickname: str, name: str, text: str) -> str | None:
         """The design's version of one of KiCad's own footprints, if the pads or holes differ.
@@ -490,8 +511,20 @@ class FootprintSeal:
             path = self.models.portable_path if copied else self.models.kept_path
             return path(model, beside=beside, group=name or "Board")
 
-        text = rewrite_board_assets(self.board, self.sources.renamed, portable_path, self.left)
+        def noted(footprint: str, model: str) -> str:
+            path = portable_path(footprint, model)
+            self._models_on_board.add(path)
+            return path
+
+        text = rewrite_board_assets(self.board, self.sources.renamed, noted, self.left)
         self.plan.write(self.board_file, text, "use the copied footprints and 3D models")
+
+    def missing_models(self) -> set[str]:
+        """The paths to missing 3D models that a footprint still has after the seal."""
+        missing = self.models.still_missing()
+        texts = self._texts.values() if missing else ()
+        paths = {word.text for text in texts for word in model_words(read_footprint(text))}
+        return missing & (paths | self._models_on_board)
 
     def _found_again(self, footprint: str, lost: str) -> str | None:
         """The path to a lost 3D model of the board in the library's copy of the same footprint.
