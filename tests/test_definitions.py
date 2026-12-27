@@ -38,6 +38,17 @@ def test_units_with_copies_of_their_own_are_still_one_part():
     assert joined([first]) == first
 
 
+def test_what_else_a_pin_can_do_is_read():
+    """KiCad's symbols for processors say it. Each unit can have some of the pins."""
+    others = '(alternate "I2C1_SDA" bidirectional line) (alternate "TIM4_CH2" output line)'
+    first = _pin("1", "PB7").removesuffix(")") + f"{others})"
+    known = read_definitions(_sheet(first + _pin("2", "GND"), _pin("3", "PB8")))["L:X"]
+    assert known.functions == {"1": ("I2C1_SDA", "TIM4_CH2")}
+    third = _pin("3", "PB8").removesuffix(")") + '(alternate "I2C1_SCL" bidirectional line))'
+    whole = joined([known, read_definitions(_sheet(third))["L:X"]])
+    assert whole.functions == {"1": ("I2C1_SDA", "TIM4_CH2"), "3": ("I2C1_SCL",)}
+
+
 def test_the_default_footprint_and_pin_maps_are_read():
     plain = read_definitions(_sheet(_pin("1")))["L:X"]
     assert (plain.footprint, plain.mapped) == (None, False)

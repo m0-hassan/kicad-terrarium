@@ -1,8 +1,8 @@
-"""What the value of a resistor says."""
+"""What the value of a resistor or a capacitor says."""
 
 import pytest
 
-from kicad_terrarium.core.part_values import ohms
+from kicad_terrarium.core.part_values import farads, ohms
 
 
 @pytest.mark.parametrize(
@@ -30,3 +30,26 @@ from kicad_terrarium.core.part_values import ohms
 )
 def test_the_resistance_that_a_value_says(value, expected):
     assert ohms(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("22p", 22e-12),
+        ("22pF", 22e-12),
+        ("4n7", 4.7e-9),
+        ("0.1uF", 1e-7),
+        ("0,1 \u00b5F", 1e-7),
+        ("1\u03bc", 1e-6),
+        ("100nF/50V", 1e-7),
+        ("100nF 0402", 1e-7),
+        ("10UF_0805", 1e-5),
+        ("22", None),
+        ("22pcs", None),
+        ("4.7n7", None),
+        ("C", None),
+        ("", None),
+    ],
+)
+def test_the_capacitance_that_a_value_says(value, expected):
+    assert farads(value) == (expected and pytest.approx(expected))

@@ -269,12 +269,15 @@ class PartNames:
         return [name for name in part.names if self._means(name, part)]
 
     def alone(self, item: PlacedSymbol) -> list[str]:
-        """Those that say by themselves which part it is, without LCSC's numbers."""
+        """Those that say by themselves which part it is, even if other symbols have them too.
+
+        LCSC's numbers don't, and neither does a symbol that KiCad has for many parts.
+        """
         part = self._parts[_facts(item).folded()]
         return [
             name
             for name, kind in part.names.items()
-            if kind < _BOTH and not _LCSC_NUMBER.fullmatch(name) and self._means(name, part)
+            if kind < _BOTH and not _LCSC_NUMBER.fullmatch(name)
         ]
 
     def new(self, item: PlacedSymbol) -> str:

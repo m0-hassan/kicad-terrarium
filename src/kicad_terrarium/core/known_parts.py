@@ -20,6 +20,7 @@ from kicad_terrarium.core.pin_names import (
     NamedPin,
     compare_pins,
     is_blank,
+    is_ground,
     is_rail,
     is_unconnected,
     same_name,
@@ -46,6 +47,7 @@ _MOST_PINS_OF_A_PROTECTION = 10
 _NUMBERS_OF_ITS_OWN = re.compile(
     r"(LED|Display|RF_Module|MCU_Module|Transistor|Diode|Converter|Sensor|Audio_Module)"
 )
+_FEWEST_FOR_AN_ORDER, _NEARLY_ALL = 10, 0.8
 _A_MODULE = re.compile(r"breakout|module|board|shield|socket|adapter|adafruit", re.IGNORECASE)
 
 
@@ -176,6 +178,39 @@ def _only_other_lines(part: KnownPart, swapped: Iterable[NamedPin]) -> bool:
     )
 
 
+def _odd_word(own: str, other: str) -> tuple[str, str, str] | None:
+    """The only letter or number that two names differ in: the name without it, and both."""
+    one, two = (re.findall(r"\d+|\D", name.upper()) for name in (own, other))
+    odd = [place for place, (a, b) in enumerate(zip(one, two, strict=False)) if a != b]
+    if len(one) != len(two) or len(odd) != 1:
+        return None
+    [place] = odd
+    return "".join([*one[:place], "?", *one[place + 1 :]]), one[place], two[place]
+
+
+def _only_other_channels(pins: Mapping[str, str], swapped: tuple[NamedPin, ...]) -> bool:
+    """Whether whole channels are exchanged, such as two gates of a 7400. They are all alike.
+
+    A channel has several pins, and each of them has to be exchanged. Pins such as CFG1 and CFG2
+    also differ only in a number, but there is just one of each, and they do different things.
+    """
+    channels: dict[str, str] = {}
+    kinds = set()
+    for _number, own, right in swapped:
+        found = _odd_word(own, right)
+        if found is None or channels.setdefault(found[1], found[2]) != found[2]:
+            return False
+        kinds.add(found[0])
+    of_these = {
+        number
+        for number, name in pins.items()
+        for other in pins.values()
+        if (found := _odd_word(name, other)) and channels.get(found[1]) == found[2]
+    }
+    is_exchange = channels.keys() == {*channels.values()}
+    return is_exchange and len(kinds) > 1 and of_these == {number for number, _own, _ in swapped}
+
+
 def _is_tied(pin: NamedPin, pins: Mapping[str, str], part: KnownPart) -> bool:
     """Whether somebody named a pin after the rail that it is tied to, such as a FSEL on GND.
 
@@ -200,8 +235,15 @@ def _says_nothing(name: str) -> bool:
 def _really_swapped(
     swapped: Iterable[NamedPin], pins: Mapping[str, str], part: KnownPart
 ) -> tuple[NamedPin, ...]:
-    """The pins that are elsewhere, if at least one of them has a name here and there."""
-    left = tuple(pin for pin in swapped if not _is_tied(pin, pins, part))
+    """The pins that are elsewhere, if at least one of them has a name here and there.
+
+    A ground that KiCad calls after another ground is none of them.
+    """
+    left = tuple(
+        pin
+        for pin in swapped
+        if not _is_tied(pin, pins, part) and not (is_ground(pin[1]) and is_ground(pin[2]))
+    )
     named = any(not _says_nothing(own) and not _says_nothing(right) for _pin, own, right in left)
     return left if named else ()
 
@@ -217,6 +259,12 @@ def _has_its_own_numbers(part: KnownPart, footprint: FootprintId) -> bool:
         or _NUMBERS_OF_ITS_OWN.match(part.name) is not None
         or _A_MODULE.search(str(footprint)) is not None
     )
+
+
+def _counts_alike(part: KnownPart, pins: Mapping[str, str]) -> bool:
+    """Whether nearly all pins are where KiCad has them. Then the others are mistakes."""
+    same = sum(same_name(name, part.pins.get(number, "")) for number, name in pins.items())
+    return len(part.pins) >= _FEWEST_FOR_AN_ORDER and same >= _NEARLY_ALL * len(part.pins)
 
 
 def _shapes(names: Iterable[str]) -> set[str]:
@@ -243,7 +291,7 @@ def _can_be_compared(
         return False
     if through_hole and part.packages and not any(map(_THROUGH_HOLE.search, part.packages)):
         return False
-    return not _has_its_own_numbers(part, footprint)
+    return not _has_its_own_numbers(part, footprint) or _counts_alike(part, pins)
 
 
 def pins_elsewhere(
@@ -277,8 +325,12 @@ def pins_elsewhere(
                 for part in known
             ]
             part, swapped = min(found, key=lambda one: len(one[1]))
-            harmless = _counts_from_another_number(swapped) or _only_other_lines(part, swapped)
-            return (part, swapped) if swapped and not harmless else None
+            is_harmless = (
+                _counts_from_another_number(swapped)
+                or _only_other_lines(part, swapped)
+                or _only_other_channels(pins, swapped)
+            )
+            return (part, swapped) if swapped and not is_harmless else None
     return None
 
 

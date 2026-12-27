@@ -94,6 +94,58 @@ def test_the_lines_of_a_protection_chip_are_all_alike():
     assert pins_elsewhere(["SRV05-4"], turned, footprint, is_kicads=True) is not None
 
 
+def test_a_ground_that_has_the_name_of_another_ground_is_no_mistake():
+    """Many symbols call the ground of the standby circuit SGND, and so does KiCad another pin."""
+    footprint = FootprintId("Package_TO_SOT_THT", "TO-220-15_StaggerOdd")
+    [part] = _known_parts().find("TDA7293")
+    renamed = {**part.pins, "1": "STBY-GND", "4": "SGND"}
+    assert pins_elsewhere(["TDA7293"], renamed, footprint, is_kicads=True) is None
+    turned = {**renamed, "4": "+", "3": "SGND"}
+    found = pins_elsewhere(["TDA7293"], turned, footprint, is_kicads=True)
+    assert found is not None and [number for number, _own, _right in found[1]] == ["3", "4"]
+
+
+def test_the_channels_of_a_chip_are_all_alike():
+    """Two of them may be exchanged as a whole, with all their pins."""
+    footprint = FootprintId("Package_DIP", "DIP-16_W7.62mm")
+    [part] = _known_parts().find("74LS157")
+
+    def exchanged(*kinds):
+        """The symbol with these pins of channel c and channel d exchanged."""
+        turned = {f"{kind}c": f"{kind}d" for kind in kinds}
+        turned |= {there: here for here, there in turned.items()}
+        pins = {number: turned.get(name, name) for number, name in part.pins.items()}
+        return pins_elsewhere(["74LS157"], pins, footprint, is_kicads=True)
+
+    assert exchanged("I0", "I1", "Z") is None
+    for some in (["Z"], ["I0", "I1"], ["I0", "Z"]):
+        assert exchanged(*some) is not None
+
+
+def test_two_settings_that_only_differ_in_a_number_arent_alike():
+    [part] = _known_parts().find("TPS63900")
+    turned = {"CFG1": "CFG2", "CFG2": "CFG1"}
+    pins = {number: turned.get(name, name) for number, name in part.pins.items()}
+    found = pins_elsewhere(["TPS63900"], pins, FootprintId("Mine", "TPS63900"), is_kicads=False)
+    assert found is not None and len(found[1]) == 2
+
+
+def test_a_module_of_ones_own_is_compared_if_it_counts_like_kicads():
+    """Pads that somebody drew can have other numbers. Two exchanged pins can't be meant."""
+    footprint = FootprintId("Mine", "ESP32-WROOM-32")
+    [part] = _known_parts().find("ESP32-WROOM-32")
+
+    def compared(change):
+        pins = {number: change(int(number), name) for number, name in part.pins.items()}
+        return pins_elsewhere(["ESP32-WROOM-32"], pins, footprint, is_kicads=False)
+
+    turned = {36: part.pins["37"], 37: part.pins["36"]}
+    found = compared(lambda number, name: turned.get(number, name))
+    assert found is not None and [number for number, _own, _right in found[1]] == ["36", "37"]
+    assert compared(lambda _number, name: name) is None
+    assert compared(lambda number, _name: part.pins[str(40 - number)]) is None
+
+
 def test_a_pin_named_after_the_rail_that_it_is_tied_to():
     """FSW and DEF of this regulator are settings, and many designs put both on ground."""
     footprint = FootprintId("Package_DFN_QFN", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm")
@@ -187,6 +239,23 @@ def test_the_name_of_a_symbol_says_which_part_it_is(workspace, value, field, num
     fields = f'(property "{field}" "{number}")' if field else ""
     found = _place(workspace, SWAPPED, value=value, name="Mine:LM358", fields=fields)
     assert bool(found) is is_compared
+
+
+def test_a_symbol_that_became_another_part_is_a_question(workspace):
+    """Somebody can change a symbol into something else, and only give it a new value."""
+    [finding] = _place(workspace, SWAPPED, value="Display", name="Mine:LM358")
+    assert finding.level == "question"
+    assert finding.message.endswith("pin 8 (V-) is V+ there. Is Display another part?")
+    for value in ("LM358", "lm358dr", "LM35"):
+        [finding] = _place(workspace, SWAPPED, value=value, name="Mine:LM358")
+        assert finding.level == "error"
+
+
+def test_a_footprint_doesnt_need_a_library_for_the_comparison(workspace):
+    """KiCad's oldest projects name only the footprint, and so does a board without a library."""
+    [finding] = _place(workspace, SWAPPED, footprint="SOIC-8")
+    assert finding.level == "error"
+    assert _place(workspace, SWAPPED, footprint="") == []
 
 
 def test_audit_looks_at_the_pads_of_a_module(workspace):

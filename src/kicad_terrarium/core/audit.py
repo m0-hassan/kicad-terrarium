@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from kicad_terrarium.core.connections import check_connections, suits_other_way
+from kicad_terrarium.core.connections import check_connections
 from kicad_terrarium.core.contacts import is_shell
 from kicad_terrarium.core.datasheets import Datasheet, PartNames, read_datasheets
 from kicad_terrarium.core.definitions import (
@@ -90,6 +90,7 @@ from kicad_terrarium.core.pads import (
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
 from kicad_terrarium.core.pin_names import NamedPin
 from kicad_terrarium.core.pin_orders import is_wired_to_fit
+from kicad_terrarium.core.polarity import suits_other_way
 from kicad_terrarium.core.project import (
     project_file_of,
     read_sheet_tree,
@@ -160,13 +161,14 @@ class _Auditor:
         self.matcher = Matcher(self.setup)
         self.matches: dict[object, _Match] = {}
         self.disputed: dict[
-            tuple[str, str, bool, tuple[NamedPin, ...]], list[tuple[str, Path]]
+            tuple[str, str, bool, str, tuple[NamedPin, ...]], list[tuple[str, Path]]
         ] = {}
         self.ends: dict[Path, Mapping[str, PinEnds]] = {}
         self.known_cathodes: dict[tuple[Path, str], str | None] = {}
         self.cathodes: dict[str, str | None] = {}
         self.turned: set[str] = set()
         self.stand_ins: set[str] = set()
+        self.functions: dict[str, dict[str, tuple[str, ...]]] = {}
         self.datasheets: dict[str, Datasheet | None] = {}
         self.items: list[PlacedSymbol] = []
         self.names = PartNames(())
@@ -223,8 +225,8 @@ class _Auditor:
         if isinstance(netlist, str):
             self.report.unconnected = netlist
             return
-        found = check_connections(netlist, self.cathodes, self.turned, self.stand_ins)
-        for level, code, message in found:
+        known = self.cathodes, self.turned, self.stand_ins, self.functions
+        for level, code, message in check_connections(netlist, *known):
             self.note(code, message, self.root, level)
 
     def _check_parts(self) -> None:
@@ -639,13 +641,14 @@ class _Auditor:
         if self._is_kicads_footprint(footprint):
             kicads = pins_of_known_part(self._part_numbers(item), footprint)
         pads = placed if placed is not None else frozenset(known[0]) if known else frozenset()
-        of_symbol = both_ways, kicads, self._is_wired_to_fit(item, pins, footprint)
+        is_misnamed = self._is_wired_to_fit(item, pins, footprint)
+        of_symbol = both_ways, kicads, is_misnamed
         lost, in_library = lacking - unconnected, pad_names(library[0]) if library else None
         about = self._about_lost(item.reference, pins, lost, pads, in_library, copies or [])
         diode = anode_first, backwards, redrawn
         facts = unconnected, placed, made, *diode, shipped, *of_symbol, *about
         pair = Pair(name, pins, footprint, text, datasheet, *facts)
-        if self.matcher.turns_around(pair):
+        if is_misnamed or self.matcher.turns_around(pair):
             self.turned.add(item.reference)
         drawn, source = frozenset(pins.items()), datasheet and datasheet.path
         same = name, drawn, footprint, source, facts
@@ -736,6 +739,7 @@ class _Auditor:
         item, definition = placement.item, placement.definition
         if definition is None:
             return
+        self.functions[item.reference] = definition.functions
         if len(definition.pins) == 2:
             self.cathodes[item.reference] = self._cathode(placement)
         asked = definition.footprint or ""
@@ -758,11 +762,8 @@ class _Auditor:
         item, definition = placement.item, placement.definition
         if definition is None or definition.mapped or item.remapped or self._datasheet(item):
             return
-        try:
-            footprint = FootprintId.parse(item.footprint)
-        except ValueError:
-            return
-        if self.matcher.wrong_order(definition.pins, footprint):
+        footprint = _identity(item.footprint)
+        if not footprint.name or self.matcher.wrong_order(definition.pins, footprint):
             return
         names, is_kicads = self._part_numbers(item), self._is_kicads_footprint(footprint)
         found = pins_elsewhere(
@@ -774,7 +775,9 @@ class _Auditor:
         )
         if found is not None:
             part, swapped = found
-            key = item.symbol_id.name, part.name, len(part.pins) > FEWEST_PINS, swapped
+            is_chip = len(part.pins) > FEWEST_PINS
+            other = self._another_part(item, names) if is_chip else ""
+            key = item.symbol_id.name, part.name, is_chip, other, swapped
             self.disputed.setdefault(key, []).append((item.reference, placement.sheet))
 
     def _is_through_hole(self, item: PlacedSymbol) -> bool:
@@ -794,16 +797,29 @@ class _Auditor:
             names.append(symbol)
         return names
 
+    def _another_part(self, item: PlacedSymbol, names: list[str]) -> str:
+        """The value, if only the symbol says which part it is, and the value something else.
+
+        Somebody may have changed a symbol into another part then, and only given it a new value.
+        """
+        symbol, value = item.symbol_id.name.casefold(), item.value.strip()
+        is_same = value.casefold() in symbol or symbol in value.casefold()
+        return "" if names != [symbol] or is_same or value == "~" else value
+
     def _report_disputed(self) -> None:
         """One message for each symbol. Transistors with three pins differ between makers."""
-        for (symbol, name, is_chip, swapped), parts in self.disputed.items():
+        for (symbol, name, is_chip, other, swapped), parts in self.disputed.items():
             references = sorted((reference for reference, _sheet in parts), key=number_order)
             message = (
                 f"{shortened(references)}: the symbol {symbol} has other pins than KiCad's own "
-                f"{name}: {pins_in_words(swapped, 'there')}. One of the two is wrong, and only the "
-                "datasheet says which"
+                f"{name}: {pins_in_words(swapped, 'there')}. "
             )
-            self.note("pins-elsewhere", message, parts[0][1], "error" if is_chip else "question")
+            if other:
+                message += f"Is {other} another part?"
+            else:
+                message += "One of the two is wrong, and only the datasheet says which"
+            is_sure = is_chip and not other
+            self.note("pins-elsewhere", message, parts[0][1], "error" if is_sure else "question")
 
     def _asks_for(self, item: PlacedSymbol, default: str | None) -> bool:
         """Whether a part is KiCad's own symbol on the footprint that KiCad chose for it."""

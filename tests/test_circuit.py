@@ -318,6 +318,13 @@ def test_texts_on_the_sheet_come_along_on_one_line(show):
     )
 
 
+def test_what_kicad_says_about_a_part_comes_along():
+    text = _netlist(_chip({"1": "A"}), _resistor("R1", "1k", "A", "B"))
+    said = text.replace("<libsource", "<description>N-Channel</description><libsource", 1)
+    parts = parse_netlist(said).parts
+    assert [parts[name].description for name in ("U1", "R1")] == ["N-Channel", ""]
+
+
 def test_the_board_is_compared_by_its_connections_not_by_names():
     parts = parse_netlist(
         _netlist(

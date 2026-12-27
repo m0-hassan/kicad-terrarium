@@ -58,6 +58,12 @@ class Pin:
     kind: str
     net: str
 
+    @property
+    def only_name(self) -> str:
+        """The name, or nothing if it lists several, because then any of them may count."""
+        name = self.name.replace("{slash}", "/").strip()
+        return "" if re.search(r"[/,;|()\s]", name) else name
+
 
 Place = tuple[str, Pin]
 
@@ -72,6 +78,23 @@ class NetPart:
     fitted: bool
     on_board: bool
     pins: tuple[Pin, ...]
+    description: str = ""
+
+    @property
+    def is_resistor(self) -> bool:
+        return self._is_a("R")
+
+    @property
+    def is_capacitor(self) -> bool:
+        return self._is_a("CP?")
+
+    def _is_a(self, letters: str) -> bool:
+        """Whether it has two pins and the letters of a kind, as its reference or its symbol."""
+        symbol = self.symbol.partition(":")[2]
+        return len(self.pins) == 2 and any(
+            re.match(pattern, name)
+            for pattern, name in ((rf"{letters}\d", self.reference), (rf"{letters}(_|$)", symbol))
+        )
 
 
 @dataclass(frozen=True)
@@ -104,6 +127,22 @@ class Netlist:
     def parts_on(self, net: str) -> set[str]:
         """The references of the parts on a net."""
         return {reference for reference, _pin in self.nets.get(net, ())}
+
+    def others(self, net: str, part: NetPart) -> set[str]:
+        """The other parts on a net."""
+        return self.parts_on(net) - {part.reference}
+
+    def behind(self, net: str, part: NetPart) -> Iterator[str]:
+        """A net, and what the resistors on it lead to."""
+        yield net
+        for reference in self.others(net, part):
+            other = self.parts[reference]
+            if other.is_resistor:
+                yield from (pin.net for pin in other.pins if pin.net not in {"", net})
+
+    def called(self, net: str) -> str:
+        """A net's name as it's written on its sheet."""
+        return self.labels.get(net, net)
 
 
 def plain_name(net: str) -> str:
@@ -366,6 +405,7 @@ def parse_netlist(
             fitted="dnp" not in marks,
             on_board="exclude_from_board" not in marks,
             pins=_merged([*joined[reference], *known.get(key, [])]),
+            description=component.findtext("description") or "",
         )
     nets: dict[str, list[Place]] = {plain_name(name): [] for name in names}
     for reference, part in parts.items():

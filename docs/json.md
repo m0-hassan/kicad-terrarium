@@ -90,6 +90,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `absolute-path` | a path that only exists on this computer |
 | `backslash-path` | a path written with `\` |
 | `bridged-part` | both ends of a resistor, a coil or another small part are on the same net, which has no effect; not for 0 Ω |
+| `crystal-capacitors` | a crystal with nanofarads at both pins, where it needs picofarads |
 | `datasheet-pin-mismatch` | a pin number that only the symbol or only the datasheet file has |
 | `disabled-library` | a used library is switched off in the table |
 | `doubled-pin` | a symbol has one pin number twice, and the two lead to different nets, although a pad has only one |
@@ -138,15 +139,16 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `pin-map-not-checked` | a part with a KiCad 11 pin map, which `audit` can't judge |
 | `pin-name-differs` | a pin has another name in the datasheet file, or none in the symbol |
 | `pin-pad-mismatch` | a pin without a pad; a question if the part may not need it, and in `updates` if somebody connected another pad on the board instead |
-| `pins-elsewhere` | the symbol has pins that KiCad's own symbol for the same part to buy has elsewhere, so one of the two is wrong; a question for parts with three pins, which differ between makers |
+| `pins-elsewhere` | the symbol has pins that KiCad's own symbol for the same part to buy has elsewhere, so one of the two is wrong; a question for parts with three pins, which differ between makers, and if the value says that it is another part |
 | `plug-order` | a plug for Qwiic or STEMMA QT cables whose pins aren't GND, 3.3V, SDA and SCL in this order; a question if only its shape or its name is the same |
 | `project-root` | the sheet is only part of the project in its folder |
 | `reversed-diode` | a diode or LED with its anode on the pad for the cathode; a question if KiCad didn't draw the footprint, or if its wires fit the footprint all the same |
-| `reversed-part` | an LED, a diode or an electrolytic capacitor that is connected the wrong way round |
+| `reversed-part` | an LED, a diode, a transistor or an electrolytic capacitor that is connected the wrong way round; a question for an LED that leads to a chip, and for a bipolar transistor |
 | `skipped-library` | a library that `list` or a search left out |
 | `split-supply` | one voltage has two nets, such as `+3V3` and `+3.3V`, and nothing feeds one of them |
+| `start-pin` | a pin of an ESP32 module or an STM32 that keeps it from starting its program, such as EN left open or BOOT0 on the supply |
 | `supply-mixed-up` | a ground pin on a supply, or a supply pin on ground; a question if the part can be a module, a plug for something else, or a chip that works below ground or whose ground has another name |
-| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, MOSI and MISO, or D+ and D-, going by the names of the nets or of the pins at both ends; a question if only their labels may be wrong, or if the chip may also be the one that selects the others |
+| `swapped-lines` | two data lines that are swapped, such as SDA and SCL, MOSI and MISO, or D+ and D-, going by the names of the nets or of the pins at both ends; a question if only their labels may be wrong, if a program can exchange the lines itself, or if the chip may also be the one that selects the others |
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | in `updates`: the library has moved, renamed or closed pins of a symbol since the part was placed, so updating it can disconnect them |
 | `table-cycle` | library tables that include each other |

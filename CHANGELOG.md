@@ -10,11 +10,14 @@ What `audit` finds now:
 - **Pins that KiCad has elsewhere.** It compares your symbols with KiCad's, even if you drew or
   downloaded them. It finds a part by its order number among about 18,000.
 - **Mistakes in the connections**: supply and ground mixed up, SDA and SCL or another pair of lines
-  swapped, LEDs, diodes and electrolytic capacitors the wrong way round, parts with both ends on one
-  net, USB-C sockets without the right resistors, a pin number that a symbol has twice, and one voltage
-  on two nets that aren't connected. It asks KiCad's `kicad-cli` for them, and says so if that isn't
-  there. Which end of a diode is the cathode, its drawing says, because some symbols have the names of
-  their pins the wrong way round.
+  swapped, LEDs, diodes, transistors and electrolytic capacitors the wrong way round, parts with both
+  ends on one net, USB-C sockets without the right resistors, a pin number that a symbol has twice, and
+  one voltage on two nets that aren't connected. It asks KiCad's `kicad-cli` for them, and says so if
+  that isn't there. Which end of a diode is the cathode, its drawing says, because some symbols have
+  the names of their pins the wrong way round. For a processor, it looks at what KiCad's symbol says
+  that each pin can do.
+- **Boards that would never start**: a crystal with nanofarads instead of picofarads, an ESP32 module
+  whose EN pin is left open or whose IO0 is held low, and an STM32 with BOOT0 on the supply.
 - **Pins in another order than in the package**, such as a transistor with base and emitter swapped, a
   crystal with four pads, or a Qwiic plug the wrong way round. For a transistor it names KiCad's
   symbol that fits. Capacitors that have lost their ground, too.

@@ -1,4 +1,5 @@
 import pytest
+from circuits import a_resistor
 from typer.testing import CliRunner
 
 from kicad_terrarium.cli import app
@@ -317,7 +318,7 @@ def test_parts_that_may_be_beside_the_board_share_a_question(laid_out):
 def judged(workspace, monkeypatch):
     """What kt says about one part, with its symbol, its footprint and the nets of its pins."""
 
-    def judge(reference, symbol, footprint, nets, *, asks_for="", drawing="", description=""):
+    def judge(reference, symbol, footprint, nets, *others, asks_for="", drawing="", description=""):
         pads = " ".join(f'(pad "{number}" smd)' for number, _name in enumerate(symbol, 1))
         placed = f'(footprint "{footprint}" (property "Reference" "{reference}") {pads})'
         workspace.board.write_text(f"(kicad_pcb (version 20241229) {placed})")
@@ -336,9 +337,13 @@ def judged(workspace, monkeypatch):
             Pin(str(number), called, "passive", net)
             for number, (called, net) in enumerate(zip(symbol, nets, strict=True), 1)
         )
-        part = NetPart(reference, "", footprint, "Lib:X", "/", True, True, found)
-        joined = {pin.net: [(reference, pin)] for pin in found}
-        netlist = Netlist({reference: part}, joined, {}, None, {}, ())
+        part = NetPart(reference, "", footprint, "Lib:X", "/", True, True, found, description)
+        joined = {}
+        for one in (part, *others):
+            for pin in one.pins:
+                joined.setdefault(pin.net, []).append((one.reference, pin))
+        parts = {one.reference: one for one in (part, *others)}
+        netlist = Netlist(parts, joined, {}, None, {}, ())
         monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
         report = audit_project(workspace.root)
         return [(item.level, item.code) for item in [*report.findings, *report.questions]]
@@ -350,6 +355,11 @@ def test_only_the_names_of_a_transistor_can_be_wrong(judged):
     package = "Package_TO_SOT_SMD:SOT-23"
     assert judged("Q1", "BCE", package, ["IN", "GND", "OUT"]) == [("question", "wrong-pin-order")]
     assert judged("Q1", "BCE", package, ["IN", "OUT", "GND"]) == [("error", "wrong-pin-order")]
+    pull_up = a_resistor("R1", "OUT", "+5V")
+    one = judged("Q1", "BCE", package, ["IN", "GND", "OUT"], pull_up, description="NPN")
+    assert one == [("question", "wrong-pin-order")]
+    other = judged("Q1", "BEC", package, ["IN", "OUT", "GND"], pull_up, description="NPN")
+    assert other == [("question", "reversed-part")]
 
 
 @pytest.mark.parametrize("reversed_supply", ["VBUS", "VIN"])

@@ -177,6 +177,14 @@ def test_no_file_counts_for_parts_with_different_numbers_of_the_maker():
                 assert len(numbers) < 2, (one, other)
 
 
+def test_a_value_that_two_symbols_share_still_says_which_part_it_is():
+    """One of the two symbols may be the wrong one for it. LCSC's numbers say nothing here."""
+    parts = [placed("Mine:BC161", "BC338", lcsc="C713613"), placed("Mine:BC337", "BC338")]
+    names = PartNames(parts)
+    assert [sorted(names.alone(part)) for part in parts] == [["bc161", "bc338"], ["bc337", "bc338"]]
+    assert "bc338" not in names.of(parts[0]) + names.of(parts[1])
+
+
 def test_part_names_become_file_names():
     assert written_name("LM358/NS:A") == "LM358_NS_A"
 

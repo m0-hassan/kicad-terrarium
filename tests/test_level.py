@@ -260,18 +260,21 @@ def test_the_project_decides_which_kicad_counts_and_not_this_computer(
 @pytest.mark.parametrize(
     ("symbol", "asked_for", "expected"),
     [
-        ("Reference_Voltage:LM4040DBZ-2.5", "Package_TO_SOT_SMD:SOT-23", []),
-        ("Reference_Voltage:LM4040DBZ-2.5", "", [("question", "pad-without-pin")]),
-        ("Mine:LM4040", "Package_TO_SOT_SMD:SOT-23", [("question", "pad-without-pin")]),
+        ("Device:D_Zener", "Package_TO_SOT_SMD:SOT-23", []),
+        ("Device:D_Zener", "", [("question", "pad-without-pin")]),
+        ("Mine:D_Zener", "Package_TO_SOT_SMD:SOT-23", [("question", "pad-without-pin")]),
+        ("Mine:LM4040DBZ-2.5", "", []),
+        ("Mine:LM4040", "", [("question", "pad-without-pin")]),
     ],
 )
 def test_a_pad_that_kicads_own_symbol_leaves_out_is_no_question(kicad, symbol, asked_for, expected):
+    """Either a symbol from KiCad asks for the footprint, or its name is that of a part there."""
     pads = " ".join(
         f'(pad "{number}" smd rect (at {number} 0) (size 1 1) (layers "F.Cu"))' for number in "123"
     )
     kicad.footprint(kicad.share / "footprints/Package_TO_SOT_SMD.pretty", "SOT-23", pads)
     for kind, name, ending in (
-        ("sym", "Reference_Voltage", "kicad_sym"),
+        ("sym", "Device", "kicad_sym"),
         ("fp", "Package_TO_SOT_SMD", "pretty"),
     ):
         folder = "SYMBOL" if kind == "sym" else "FOOTPRINT"
