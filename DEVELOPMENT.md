@@ -236,7 +236,10 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
   (`FootprintSeal.is_nowhere`). If two projects in a folder share the symbol, it keeps what the first
   one gave it.
 - The project's own libraries stay as they are. A part comes from the library that the project asks
-  for, and if a part or a parent is nowhere, the whole plan fails.
+  for.
+- A part that is nowhere, or whose parent is, keeps its name (`LeftPart`), and so does a footprint
+  that kt can't take from the board. Without it, its library can need other parts. So `plan_seal`
+  makes the plan again until it finds no more of them. One such part used to stop the whole project.
 - If two sources disagree about a part with the same name, the plan fails. If all placements have
   moved to one of them, the copy is replaced, and the result says so.
 - A copy that already holds the right parts isn't touched. If something that isn't kt's has a name
@@ -281,6 +284,9 @@ file comes first (`meant_by`, `kicads_own`). The new path always names a STEP fi
 comes with nothing else. Its 3D view replaces the name of a missing VRML file, but its STEP export
 leaves the model out.
 
+A model in Git LFS is a small text file until somebody downloads it. The digest in the name of a copy
+would be that of this text, so such a model stays out, and `seal` and `verify` name the command.
+
 A footprint is a stranger's text. With `~/.ssh/id_rsa` as its model it could make `seal` put a
 private key into a folder that gets published. So only files with an ending that KiCad's own readers
 know are copied (`model_format`, from `plugins/3d` in its source), and the file at the end of all
@@ -321,8 +327,8 @@ decide.
 - **Symbols.** If the copies in the sheets differ, the version that most parts have wins. It has to
   connect every placed unit as that unit's own copy does, because the next update could move a pin
   away from its wire. Only the placed units count: KiCad can update one unit of a part and leave the
-  others as they were. If no version fits, kt refuses. Sheets and libraries number their formats
-  apart, and `formats.library_version_for` translates.
+  others as they were. If no version fits, the symbol keeps its name. Sheets and libraries number
+  their formats apart, and `formats.library_version_for` translates.
 - **Footprints.** `core.placement` undoes what KiCad does when it places a footprint, as its own
   "Export Footprints to Library" does (`PCB_IO_KICAD_SEXPR::FootprintSave`). If placements differ,
   the version that most have wins, first by the pads, then by the drawing, then by the texts. A form
