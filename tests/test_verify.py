@@ -124,6 +124,28 @@ def test_a_library_path_has_to_work_on_every_computer(complete, monkeypatch, uri
     assert _codes(complete) == {code}
 
 
+def test_files_beside_the_project_come_along_with_the_repository(complete):
+    """The project folder alone isn't enough, so ``seal`` still copies the parts into it."""
+    shared = complete.machine.parent / "shared"
+    (complete.project / "library").rename(shared)
+    beside = MODEL.replace("library", "../shared")
+    complete.footprint(shared / "Parts.pretty", "Pad", f'(model "{beside}")')
+    for kind, uri in (("sym", SYMBOLS), ("fp", FOOTPRINTS)):
+        complete.table(("Parts", uri.replace("library", "../shared"), ""), kind=kind)
+    complete.board.write_text(complete.board.read_text().replace(MODEL, beside))
+    assert _errors(complete) == {"external-path", "external-model"}
+
+    (complete.machine.parent / ".git").mkdir()
+    [note] = verify_project(complete.root).diagnostics
+    assert (note.level, note.code) == ("warning", "outside-folder")
+    assert "../shared/Parts.kicad_sym, ../shared/Parts.pretty and ../shared/part.step" in (
+        note.message
+    )
+
+    plan_seal(complete.root).plan.apply()
+    assert _codes(complete) == set()
+
+
 @pytest.mark.parametrize(
     ("header", "code"),
     [

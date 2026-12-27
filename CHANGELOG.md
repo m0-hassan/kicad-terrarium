@@ -73,6 +73,13 @@ The other commands:
 
 - Projects with several top-level sheets, which KiCad 10 allows, work with every command. If one of
   these sheets is gone, `verify` says so, and `seal`, `scan` and `circuit` stop.
+- Each use of a sheet has parts of its own. If a project uses one several times, all of them count and
+  are named. kt used to see only one, so a chip with a half in each copy seemed to lack the other.
+- A library, sheet or 3D model beside the project folder is no error any more if it is in the same Git
+  repository. `verify` warns that the folder alone isn't enough, and `audit` and `circuit` read such
+  sheets.
+- `circuit` says once what many parts have in common, such as another footprint on the board than in
+  the schematic.
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
   characters are higher than usual.
@@ -95,6 +102,8 @@ The other commands:
   Esc.
 - If a shell said that the terminal has 0 columns, as zsh can in a script, every command printed
   nothing.
+- kt also works for a program that starts it without an input or an output, and `kt browse` puts the
+  terminal back in order if it is ended from outside.
 - `circuit --json` only has the parts that you asked for. The `format` of the JSON output is 2 now,
   because `audit` has new lists.
 

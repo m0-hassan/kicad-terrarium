@@ -406,6 +406,22 @@ def test_a_part_without_a_footprint_cannot_be_on_the_board():
     ]
 
 
+def test_parts_with_the_same_difference_share_a_sentence():
+    """On a keyboard, each of forty switches has another footprint than in the schematic."""
+    small = [_resistor(f"R{number}", "1k", "A", "B", footprint="Lib:R") for number in range(1, 31)]
+    parts = parse_netlist(_netlist(_chip({"1": "A", "2": "B"}), *small))
+    pads = [_pad("1", "A"), _pad("2", "B")]
+    chip = _on_board("U1", "Lib:SO", *pads)
+    others = [_on_board(f"R{number}", "Lib:R_Big", *pads) for number in (1, 2)]
+    [swapped, missing] = board_differences(parts, _board(chip, *others)) or []
+    assert swapped == "R1 and R2 have the footprint R_Big on the board, not R"
+    assert missing.startswith("R3, R4, R5,") and missing.endswith(" and 8 more aren't on the board")
+    bare = [_resistor(name, "1k", "A", "B") for name in ("R1", "R2")]
+    assert board_differences(parse_netlist(_netlist(*bare)), _board(chip)) == [
+        "R1 and R2 aren't on the board, because they have no footprint"
+    ]
+
+
 def test_open_pins_in_one_place_are_open_on_the_board_too():
     """KiCad puts pins that lie on each other on one net, also if nothing else is on it."""
     net = "unconnected-(U1-NC-Pad1)"

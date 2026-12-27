@@ -24,7 +24,12 @@ from kicad_terrarium.core.discover import (
 from kicad_terrarium.core.formats import check_sheet
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.models import Diagnostic
-from kicad_terrarium.core.portable import PathError, ProjectFiles, content_problem
+from kicad_terrarium.core.portable import (
+    PathError,
+    ProjectFiles,
+    content_problem,
+    repository_of,
+)
 from kicad_terrarium.core.sexpr import SExprError
 
 ReadText = Callable[[Path], str]
@@ -434,7 +439,8 @@ class SheetTree:
     identifiers that leads to each use of a sheet. ``roots`` are the sheets that KiCad opens first,
     what the project calls them. Since KiCad 10 a project can have several. ``soldered`` has the
     sheets whose parts get onto the board, each with those of its places where they do. A sheet can
-    be set to stay off the board, and then so do the ones below it.
+    be set to stay off the board, and then so do the ones below it. ``outside`` are those that lie
+    beside the project folder in the same Git repository, as their paths are written.
     """
 
     sheets: list[Path] = field(default_factory=list)
@@ -443,6 +449,7 @@ class SheetTree:
     places: dict[Path, list[str]] = field(default_factory=dict)
     roots: dict[Path, RootSheet] = field(default_factory=dict)
     soldered: dict[Path, list[str]] = field(default_factory=dict)
+    outside: dict[str, Path] = field(default_factory=dict)
     complete: bool = True
 
 
@@ -489,8 +496,8 @@ def read_sheet_tree(
     root = root.resolve()
     folder = root.parent
     project_file = project_file.resolve() if project_file else project_file_of(root)
-    files = ProjectFiles(folder)
-    tree = SheetTree(links=files.links)
+    files = ProjectFiles(folder, repository=repository_of(folder))
+    tree = SheetTree(links=files.links, outside=files.outside)
     seen: set[Path] = set()
     worklist: list[Path] = []
     inside: dict[Path, list[tuple[str, Path]]] = {}
@@ -574,6 +581,11 @@ def project_schematics(
         link = tree.links[0]
         raise ProjectError(
             f"{link.name} is a link to {link.resolve()}; kt doesn't change files through links"
+        )
+    if tree.outside:
+        raise ProjectError(
+            f"the sheet {next(iter(tree.outside))} is outside the project folder, where another "
+            "project may use it too, so kt doesn't change it"
         )
     return tree
 

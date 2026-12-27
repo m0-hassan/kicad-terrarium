@@ -209,6 +209,11 @@ file into KiCad's folder yourself, `verify` says so on your computer, because ot
 Nearly half of KiCad's footprints name a model that doesn't exist yet, and old boards name models
 that newer versions no longer have. These are missing for everybody, so `verify` only mentions them.
 
+A library, a sheet or a 3D model may also lie beside the project folder, in the same Git repository,
+for example because two boards share it. Whoever clones the repository has it, so `verify` only warns
+that the folder alone isn't enough. `seal` copies the parts from such a library into the project. It
+stops at such a sheet, because it could change the other board with it.
+
 `seal` doesn't copy SPICE models and drawing sheets. If one lies outside the project, `verify`
 warns, but still passes.
 

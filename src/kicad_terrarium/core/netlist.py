@@ -112,11 +112,12 @@ def _labels(nets: Iterable[str]) -> dict[str, str]:
 
 def _sheet_with(roots: Mapping[Path, RootSheet], folder: Path) -> str:
     """One more sheet that holds all root sheets of a project, as KiCad has it in its memory."""
+    files = [Path(os.path.relpath(sheet, folder)).as_posix() for sheet in roots]
     inside = "".join(
         f"""(sheet (at {20 * number} 20) (size 10 10) (uuid "{called.identifier}")
         (property "Sheetname" {quote(called.name)} (at {20 * number} 20 0))
-        (property "Sheetfile" {quote(sheet.relative_to(folder).as_posix())} (at 0 0 0)))"""
-        for number, (sheet, called) in enumerate(roots.items(), 1)
+        (property "Sheetfile" {quote(file)} (at 0 0 0)))"""
+        for number, (file, called) in enumerate(zip(files, roots.values(), strict=True), 1)
     )
     return f"""(kicad_sch (version 20250114) (generator "kt") (uuid "{_ABOVE_ALL}") (paper "A4")
     (lib_symbols) {inside} (sheet_instances (path "/" (page "1"))))"""
@@ -131,10 +132,12 @@ def _copied(root: Path, tree: SheetTree, sheets: Mapping[Path, str]) -> Iterator
     identifiers of the two differ, it goes by the sheet and loses every net without a name. It
     also takes only one root sheet, so several get a sheet above them.
     """
+    files = (*sheets, *tree.links)
+    above = Path(os.path.commonpath([root.parent, *(file.parent for file in files)]))
     with TemporaryDirectory(prefix="kt-", ignore_cleanup_errors=True) as folder:
 
         def place(file: Path) -> Path:
-            copy = folder / file.relative_to(root.parent)
+            copy = folder / file.relative_to(above)
             copy.parent.mkdir(parents=True, exist_ok=True)
             return copy
 

@@ -99,7 +99,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `external-footprint-library` | a footprint library of yours hides KiCad's own with the same name, so others get other footprints |
 | `external-library` | a used library that is neither in the project nor in its table |
 | `external-model` | a 3D model outside the project |
-| `external-path` | a path or link that leaves the project |
+| `external-path` | a path or link that leaves the project and its Git repository |
 | `external-project-table` | the library table is a link that leaves the project |
 | `external-simulation-model` | a part's SPICE model is a file outside the project, or its path has backslashes, which only Windows follows |
 | `external-symbol-library` | a symbol library of yours hides KiCad's own with the same name, so others get other symbols |
@@ -128,6 +128,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `newer-stock-part` | one of KiCad's own parts that older releases don't have yet |
 | `nonportable-model` | a 3D model that only this computer has: others can't follow its path, or it is in KiCad's folder but doesn't come with KiCad |
 | `nonportable-path` | a table path that only works on this computer |
+| `outside-folder` | libraries, sheets or 3D models beside the project folder, in the same Git repository |
 | `package-differs` | pads that are small, or only partly where the datasheet's package has them |
 | `package-mismatch` | the footprint isn't the package that the datasheet file names |
 | `package-not-compared` | this computer lacks KiCad's own footprint for that package, or its file is damaged |

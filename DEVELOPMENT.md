@@ -179,8 +179,11 @@ there are several, kt doesn't guess.
 there and what to name. It never looks below the home folder, because macOS would ask for permission
 to read the documents, the downloads and the desktop. Commands that write need the root sheet next
 to its `.kicad_pro` (`require_own_root`), because with anything less the rest of the project's parts
-would count as unused. A project can use a sheet outside its folder. kt refuses that, because it
-could change another project.
+would count as unused. A project can use files beside its folder, such as a sheet that two keyboards
+share. If they are in the same Git repository (`repository_of`), whoever clones it has them, so
+everything that only reads follows them, and `verify` says that the folder alone isn't enough. `seal`
+copies parts from there like from any other folder, and refuses such a sheet, because it could change
+another project.
 
 **Several top-level sheets.** Since KiCad 10 a project can open several, listed in its `.kicad_pro`
 with a name and an identifier each. `read_sheet_tree` always follows all of them, whichever one it

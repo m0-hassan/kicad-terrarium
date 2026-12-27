@@ -72,16 +72,38 @@ def are_twins(first: str, second: str) -> bool:
     return len(composed) == 2 and len(set(map(_same_letters, composed))) == 1
 
 
+def repository_of(folder: Path) -> Path | None:
+    """The top of the Git repository around a folder, which everybody gets who clones it.
+
+    One around the whole home folder isn't about the project.
+    """
+    for place in (folder, *folder.parents):
+        if place == Path.home():
+            return None
+        if (place / ".git").exists():
+            return place
+    return None
+
+
 class ProjectFiles:
     """Lookups below one project folder, which must already be resolved.
 
-    ``variables`` are the project's own. They travel with it, so a path can use them.
+    ``variables`` are the project's own. They travel with it, so a path can use them. A path may
+    also lead out of the project folder, but not out of its ``repository`` if there is one.
+    ``outside`` has the paths that did so, as they are written.
     """
 
-    def __init__(self, folder: Path, variables: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        variables: Mapping[str, str] | None = None,
+        repository: Path | None = None,
+    ) -> None:
         self.folder = folder
         self.variables = variables or {}
         self.links: list[Path] = []
+        self.outside: dict[str, Path] = {}
+        self._top = repository or folder
         self._names: dict[Path, frozenset[str]] = {}
 
     def names(self, folder: Path) -> frozenset[str]:
@@ -104,7 +126,7 @@ class ProjectFiles:
         """The file or folder a relative path leads to on any computer.
 
         ``start`` is the folder the path is relative to, by default the project's.
-        Links are followed as long as they stay inside the project.
+        Links are followed as long as they stay inside the project, or its repository.
         """
         if written.startswith("/") or PureWindowsPath(written).is_absolute():
             raise PathError("absolute-path", f"{written} only exists on this computer")
@@ -112,14 +134,15 @@ class ProjectFiles:
             raise PathError("backslash-path", f"{written} uses a backslash; use / instead")
         current = start or self.folder
         steps = written.split("/")
-        links = 0
+        links, has_left = 0, False
         while steps:
             step = steps.pop(0)
             if step in {"", "."}:
                 continue
             if step == "..":
-                if current == self.folder:
+                if current == self._top:
                     raise PathError("external-path", f"{written} leaves the project folder")
+                has_left |= current == self.folder
                 current = current.parent
                 continue
             if step not in self.names(current):
@@ -145,6 +168,8 @@ class ProjectFiles:
             if links > _MOST_LINKS:
                 raise PathError("missing-path", f"{written} goes through links in a circle")
             steps = [*Path(target).parts, *steps]
+        if has_left and not current.is_relative_to(self.folder):
+            self.outside[written] = current
         return current
 
     def find_written(self, written: str, *starts: Path) -> Path:

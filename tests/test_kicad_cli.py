@@ -575,15 +575,20 @@ def _tree_of(folder):
     return {file: file.read_bytes() for file in folder.rglob("*") if file.is_file()}
 
 
-@pytest.mark.parametrize("behind_a_link", [False, True])
-def test_the_circuit_is_kicads_and_the_project_stays_as_it_is(kicad, wired, behind_a_link):
-    """KiCad writes a file into a project that it reads, and says nothing of a missing sheet."""
-    sheets = wired / "sheets"
+@pytest.mark.parametrize("named", ["sheets/{}", "{}", "../sheets/{}"])
+def test_the_circuit_is_kicads_and_the_project_stays_as_it_is(kicad, wired, named):
+    """KiCad writes a file into a project that it reads, and says nothing of a missing sheet.
+
+    The sheet is in the project, behind a link there, or beside it in the same repository.
+    """
+    beside = named.startswith("..")
+    sheets = (wired.parent if beside else wired) / "sheets"
     sheets.mkdir()
     (wired / "board.kicad_sch").rename(sheets / "divider.kicad_sch")
-    named = "sheets/divider.kicad_sch"
-    if behind_a_link:
-        named = "divider.kicad_sch"
+    named = named.format("divider.kicad_sch")
+    if beside:
+        (wired.parent / ".git").mkdir()
+    elif "/" not in named:
         (wired / named).symlink_to("sheets/divider.kicad_sch")
     uuid, child = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
     small = "(effects (font (size 1.27 1.27)))"
@@ -594,9 +599,9 @@ def test_the_circuit_is_kicads_and_the_project_stays_as_it_is(kicad, wired, behi
         f' (property "Sheetfile" "{named}" (at 20 41 0) {small})'
         f' (instances (project "board" (path "/{uuid}" (page "2"))))))'
     )
-    before = _tree_of(wired)
+    before = _tree_of(wired) | _tree_of(sheets)
     report = describe_circuit(wired / "board.kicad_sch")
-    assert _tree_of(wired) == before
+    assert _tree_of(wired) | _tree_of(sheets) == before
     written = kicad.out / "netlist.xml"
     kicad.run(
         *("sch", "export", "netlist", "--format", "kicadxml", "-o", written),

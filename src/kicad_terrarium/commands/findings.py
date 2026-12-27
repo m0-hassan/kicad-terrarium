@@ -71,6 +71,7 @@ TITLES = {
     "newer-stock-part": "parts that need a newer KiCad",
     "nonportable-model": ELSEWHERE,
     "nonportable-path": _ONLY_HERE,
+    "outside-folder": "beside the project folder",
     "package-differs": "pads that differ from the datasheet's package",
     "package-mismatch": "another package than in the datasheet",
     "package-not-compared": "packages that weren't compared",

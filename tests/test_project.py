@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.portable import repository_of
 from kicad_terrarium.core.project import (
     NotRootError,
     ProjectError,
@@ -92,6 +93,54 @@ def test_a_child_that_only_opens_on_this_computer_is_reported(workspace, written
     assert tree.complete is (code == "absolute-path")
     with pytest.raises(ProjectError):
         project_schematics(workspace.root)
+
+
+def _shared_sheet(workspace):
+    """Two keyboards of one repository share this sheet, so it lies beside both projects."""
+    shared = workspace.machine.parent / "common/left.kicad_sch"
+    shared.parent.mkdir()
+    workspace.sheet("Parts:R", path=shared)
+    workspace.sheet(extra=CHILD.format("../common/left.kicad_sch"))
+    return shared
+
+
+def test_a_sheet_beside_the_project_is_there_for_whoever_clones_the_repository(workspace):
+    shared = _shared_sheet(workspace)
+    tree = read_sheet_tree(workspace.root)
+    assert [problem.code for problem in tree.problems] == ["external-path"]
+    (workspace.machine.parent / ".git").mkdir()
+    tree = read_sheet_tree(workspace.root)
+    assert tree.sheets == [workspace.root, shared] and tree.complete
+    assert tree.outside == {"../common/left.kicad_sch": shared} and not tree.problems
+
+
+def test_seal_leaves_a_sheet_alone_that_another_project_may_use(workspace):
+    _shared_sheet(workspace)
+    (workspace.machine.parent / ".git").mkdir()
+    with pytest.raises(ProjectError, match="another project may use it too"):
+        project_schematics(workspace.root)
+
+
+def test_a_path_that_comes_back_into_the_project_is_inside_it(workspace):
+    _child(workspace, "power.kicad_sch", "Device:R")
+    (workspace.machine.parent / ".git").mkdir()
+    workspace.sheet(extra=CHILD.format("../project/power.kicad_sch"))
+    tree = read_sheet_tree(workspace.root)
+    assert len(tree.sheets) == 2 and not tree.outside
+    assert project_schematics(workspace.root).sheets == tree.sheets
+
+
+def test_the_repository_is_the_nearest_one_and_never_the_home_folder(tmp_path, monkeypatch):
+    project = tmp_path / "boards/lamp"
+    project.mkdir(parents=True)
+    assert repository_of(project) is None
+    (tmp_path / ".git").mkdir()
+    assert repository_of(project) == tmp_path
+    (tmp_path / "boards/.git").write_text("gitdir: ../.git/modules/boards")
+    assert repository_of(project) == tmp_path / "boards"
+    (tmp_path / "boards/.git").unlink()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert repository_of(project) is None
 
 
 @pytest.mark.parametrize("names", [(), ("board.kicad_sch",), ("gone.kicad_sch",)])

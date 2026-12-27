@@ -45,7 +45,7 @@ from kicad_terrarium.core.formats import (
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
-from kicad_terrarium.core.matching import number_order
+from kicad_terrarium.core.matching import number_order, shortened
 from kicad_terrarium.core.model_files import ModelChecker
 from kicad_terrarium.core.models import (
     DEFAULT_LEVEL,
@@ -57,7 +57,7 @@ from kicad_terrarium.core.models import (
     SymbolId,
     by_library,
 )
-from kicad_terrarium.core.portable import PathError, ProjectFiles
+from kicad_terrarium.core.portable import PathError, ProjectFiles, repository_of
 from kicad_terrarium.core.project import (
     drawing_sheets,
     placed_ids,
@@ -121,7 +121,8 @@ class _Verifier:
         self.root = root
         self.project_file = project_file_of(root)
         self.report = report
-        self.files = ProjectFiles(root.parent, text_variables(self.project_file))
+        folder = root.parent
+        self.files = ProjectFiles(folder, text_variables(self.project_file), repository_of(folder))
         self.folders: dict[str, Path] = {}
         self.kicad = OLDEST_SUPPORTED
 
@@ -161,9 +162,24 @@ class _Verifier:
             self._valid_ids(words, FootprintId.parse, "invalid-footprint-id", owners)
         )
         self._check_board_models(placed)
+        self._note_outside_folder([*tree.outside, *self.files.outside])
         self.report.diagnostics += self.models.notes(self.project_file)
         self.report.model_files = len(self.models.found)
         self.report.undrawn_models = tuple(sorted(self.models.undrawn))
+
+    def _note_outside_folder(self, written: list[str]) -> None:
+        """Files beside the project folder, which a clone of the repository brings along."""
+        names = list(dict.fromkeys(written))
+        if names:
+            one = len(names) == 1
+            self.note(
+                "outside-folder",
+                f"{shortened(names)} {'is' if one else 'are'} outside the project folder, in the "
+                f"same Git repository. Whoever clones that has {'it' if one else 'them'}, but the "
+                "folder alone isn't enough",
+                self.root,
+                "warning",
+            )
 
     def _is_readable_format(self, sheet: Path) -> bool:
         try:

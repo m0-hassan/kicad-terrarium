@@ -17,9 +17,11 @@ from kicad_terrarium.core.netlist import Netlist, NetPart, plain_name
 from kicad_terrarium.core.sexpr import Node, parse
 
 _SHOWN = 6
+_MOST_PARTS = 20
 
 Pad = tuple[str, str]
 Pads = Mapping[Pad, Collection[str]]
+Said = tuple[str, str]
 
 
 def board_differences(netlist: Netlist, board: str) -> list[str] | None:
@@ -39,9 +41,15 @@ def board_differences(netlist: Netlist, board: str) -> list[str] | None:
         return None
     pads = _pads(board, placed)
     connected = {reference for (reference, _number), nets in pads.items() if nets}
-    found: list[str] = []
+    alike: dict[Said, list[str]] = defaultdict(list)
     for reference in sorted(netlist.parts.keys() - netlist.doubled.keys(), key=number_order):
-        found += _about_part(netlist, netlist.parts[reference], placed.get(reference, []), pads)
+        copies = placed.get(reference, [])
+        for said in _about_part(netlist, netlist.parts[reference], copies, pads):
+            alike[said].append(reference)
+    found = [
+        f"{_some(references, _MOST_PARTS)} {one if len(references) == 1 else several}"
+        for (one, several), references in alike.items()
+    ]
     if extra := [
         reference or "a part without a reference"
         for reference in sorted(connected - netlist.parts.keys(), key=number_order)
@@ -51,9 +59,9 @@ def board_differences(netlist: Netlist, board: str) -> list[str] | None:
     return [*found, *_apart(netlist, pads), *_joined(netlist, pads)]
 
 
-def _some(items: list[str]) -> str:
-    more = len(items) - _SHOWN
-    return listed([*items[:_SHOWN], f"{more} more"] if more > 0 else items)
+def _some(items: list[str], most: int = _SHOWN) -> str:
+    more = len(items) - most
+    return listed([*items[:most], f"{more} more"] if more > 0 else items)
 
 
 def _named(pads: Iterable[Pad]) -> list[str]:
@@ -98,26 +106,32 @@ def _pads(board: str, placed: Mapping[str, list[Node]]) -> dict[Pad, list[str]]:
     return {pad: [net for net in nets if used[net] > 1] for pad, nets in found.items()}
 
 
-def _about_part(netlist: Netlist, part: NetPart, copies: list[Node], pads: Pads) -> Iterator[str]:
-    reference = part.reference
+def _about_part(netlist: Netlist, part: NetPart, copies: list[Node], pads: Pads) -> Iterator[Said]:
+    """What is otherwise about one part, in the words for one part and for several alike."""
     if not copies:
-        if part.on_board and (part.pins or part.footprint):
-            reason = "" if part.footprint else ", because it has no footprint"
-            yield f"{reference} isn't on the board{reason}"
+        if part.on_board and part.footprint:
+            yield "isn't on the board", "aren't on the board"
+        elif part.on_board and part.pins:
+            yield (
+                "isn't on the board, because it has no footprint",
+                "aren't on the board, because they have no footprint",
+            )
         return
     names = {(copy.text() or "").rpartition(":")[2] for copy in copies}
     wanted = part.footprint.rpartition(":")[2]
     if wanted and wanted not in names:
-        yield f"{reference} has the footprint {min(names)} on the board, not {wanted}"
+        other = f"the footprint {min(names)} on the board, not {wanted}"
+        yield f"has {other}", f"have {other}"
     missing = {
         pin.number: None
         for pin in part.pins
         if pin.number
-        and (reference, pin.number) not in pads
+        and (part.reference, pin.number) not in pads
         and len(netlist.nets.get(pin.net, ())) > 1
     }
     if missing:
-        yield f"{reference} has no pad {', '.join(missing)} on the board"
+        lacks = f"no pad {', '.join(missing)} on the board"
+        yield f"has {lacks}", f"have {lacks}"
 
 
 def _apart(netlist: Netlist, pads: Pads) -> Iterator[str]:
