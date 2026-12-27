@@ -9,10 +9,10 @@
   A CLI and MCP server that checks and seals your PCB design, for you and for your AI agent.
 </p>
 
-`kt` checks a KiCad project before you order the board or share it. Is every part right, also the
-ones that you or an AI model drew? And is every part in the project, or are some only on *your*
-computer? Those it copies in. It is for everyone who shares KiCad projects: with a team, a client,
-a manufacturer, or the whole open-source hardware community.
+`kt` checks a KiCad project before you order the board or share it. It finds wrong parts, whether
+you drew them, downloaded them, or let an AI model draw them. It also finds the parts that are only
+on *your* computer, and copies them into the project. It is for everyone who shares KiCad projects:
+with a team, a client, a manufacturer, or the whole open-source hardware community.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/seal-dark.webp">
@@ -30,7 +30,8 @@ a manufacturer, or the whole open-source hardware community.
 - **`kt browse`** walks through your own library of symbols, footprints and 3D models. A few keys
   put a part into your project.
 - **`kt mcp`** gives your AI agent all of this. The agent finds a mistake, fixes it, and checks
-  again.
+  again, [in less time and with fewer
+  tokens](https://github.com/m0-hassan/kicad-terrarium#time-and-cost).
 
 kt works on your computer and uploads nothing: no account, no cloud.
 
@@ -42,7 +43,7 @@ kt works on your computer and uploads nothing: no account, no cloud.
 agent draw them: at least 94 of the [100 most-starred KiCad projects on
 GitHub](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#how-many-projects-have-this-problem)
 use such symbols or footprints. KiCad checks your wiring and your layout, and a part with the wrong
-footprint can pass both. Then you find out when the boards arrive. `kt audit` looks before you order.
+footprint can pass both. `kt audit` finds it.
 
 **AI agents are starting to design hardware.** An agent that writes code has a compiler and tests
 that tell it at once what is wrong. kt does that for the parts of a board. The agent draws a symbol,
@@ -51,12 +52,6 @@ repository. When a small model [drew 22 chips from their
 datasheets](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#draw-a-part), seven
 footprints were wrong, and six of these were mirror images. KiCad doesn't notice that, and `kt audit`
 does. Larger models drew theirs right.
-
-The MCP server knows what a healthy hardware project looks like, so your agent doesn't have to work
-that out from megabytes of KiCad files. [In tests with ten projects
-each](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves), a small
-model made a project complete in a quarter of the time and checked a design in little more than
-half. A large one saved a quarter of the time on both. They found as many mistakes as without kt.
 
 **KiCad doesn't warn you on your own computer.** All your libraries are there, so it finds
 everything. The next person who opens the project gets the warnings, can't update those parts, and
@@ -81,7 +76,41 @@ the 100, updating the symbols takes at least one pin off its net, and `kt audit`
 ones](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#parts-that-kicad-has-changed)
 before you do it.
 
-Why the name? A terrarium has everything it needs inside its glass.
+A terrarium has everything it needs inside its glass. That is where the name comes from.
+
+## Time and cost
+
+**One command instead of 34 steps.** What every project needs should be so easy that you do it every
+time. That is the idea behind kt. KiCad can collect a project's parts too, and it gets [nearly as
+far](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#what-kicad-can-do-itself).
+But that takes about 34 steps, and some of them can fail without telling you. Work like that gets
+put off and forgotten, until somebody else opens the project and parts are missing. `kt seal` is one
+command and takes half a second.
+
+**Less work for your agent.** You pay for everything that your agent reads, and KiCad's files are
+long: the schematic of a typical project has 360 kB. `kt circuit` [says in 9 kB what is connected to
+what](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#the-circuit-in-short-form).
+We gave [two
+tasks](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#what-it-saves) to a
+small and a large model, on ten public projects each. This is what they saved with kt:
+
+| | Time | Tokens | Cost |
+|---|---|---|---|
+| **Make a project complete**, small model | 78 % | 72 % | 70 % |
+| **Make a project complete**, large model | 24 % | 28 % | 5 % |
+| **Find the mistakes in a design**, small model | 43 % | 66 % | 50 % |
+| **Find the mistakes in a design**, large model | 25 % | 6 % | 23 % |
+
+The results were as good as without kt. The small model is enough to make a project complete: with
+kt it took 37 seconds and one cent. The large one without kt took 114 seconds and 75 cents.
+
+**A check costs nothing.** kt is a program and no AI model, so a check needs no tokens. `kt audit`
+takes [a second or
+two](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#how-long-the-commands-take).
+Your agent reads a datasheet once and notes what it says, and every later `kt audit` compares the
+part with these notes again.
+
+**A wrong part costs the most.** It shows when the boards arrive. Then you pay again and wait again.
 
 ## Install
 
@@ -98,8 +127,8 @@ kt
 
 ```bash
 cd path/to/your/project
-kt verify                 # is every part in the project, or does it come with KiCad?
-kt audit                  # do symbols, footprints, datasheets and wiring fit together?
+kt verify                 # finds parts that others don't have
+kt audit                  # finds parts and wiring that don't fit together
 ```
 
 <picture>
@@ -116,15 +145,12 @@ agent has noted the datasheet, it knows. It also finds:
 - a symbol of your own whose pins are elsewhere than in KiCad's symbol for the same part, and a
   transistor whose pins are in another order than in its package;
 - connections that KiCad's rule check lets pass: supply and ground mixed up, SDA and SCL swapped, an
-  LED or a capacitor the wrong way round, a USB-C socket without its resistors. For these it asks
-  KiCad itself, so KiCad has to be installed.
+  LED the wrong way round, a USB-C socket without its resistors, an ESP32 that never starts. For
+  these it asks KiCad itself, so KiCad has to be installed.
 
-What it can't know for certain it asks, instead of calling it wrong. AI agents that didn't know kt
-checked the errors that it found in 482 projects from GitHub. Of 63 different ones, [51 were real
-mistakes](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong),
-10 made no difference, and 2 were wrong. KiCad's own checks don't report most of these mistakes.
-Swapped pins mostly show only in the datasheet, so for those [your agent reads it
-first](#let-your-ai-agent-do-it).
+Four out of five errors that kt reports are real mistakes: [51 of
+63](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong) on 482
+public projects. KiCad's own checks miss most of them. When kt isn't sure, it asks.
 
 ## Seal it
 
@@ -135,16 +161,8 @@ kt seal
 
 The parts that only you have are now in `library/terrarium/`, and the project uses these copies.
 This includes a footprint that you changed on the board, such as a display with its holes moved, so
-that the next update from KiCad's library can't move them back.
-
-Your board stays the same. We sealed 257 public boards, and [KiCad made the same Gerber and drill
-files](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#does-a-seal-change-the-board)
-for each of them before and after.
-
-KiCad [can collect parts too](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#what-kicad-can-do-itself),
-and it gets nearly as far, in about 34 steps. Somebody has to click through them, because KiCad's
-command line can't do it, and some of them can fail without telling you. `kt seal` is one command,
-for you or your agent. It says at the end whether something is missing.
+that the next update from KiCad's library can't move them back. If something is still missing, `seal`
+says what.
 
 KiCad's own parts stay outside, because everyone who has KiCad has them. But a later KiCad version
 can change or drop them. For an archive, or a product that has to last for years, `kt seal --level
@@ -167,9 +185,6 @@ cd path/to/another/project
 kt pluck OPA320                          # from your vault into this one
 ```
 
-In a terminal that can show pictures, such as Ghostty or Kitty, the drawing is a sharp one. All
-others get it in lines and dots, as above.
-
 Its footprint and 3D model [come
 along](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/settings.md#what-a-part-brings-along),
 unless KiCad has them anyway. `sprout` also takes a part from a download or from somebody else's
@@ -189,8 +204,6 @@ pipx install --force "kicad-terrarium[mcp]"
 claude mcp add --scope user kicad-terrarium -- kt mcp
 codex mcp add kicad-terrarium -- kt mcp
 ```
-
-Then ask in your own words:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/docs/agent-dark.webp">
@@ -223,6 +236,9 @@ to. It doesn't need KiCad.
 
 `verify` and `audit` never change a file. The commands that do, such as `seal`:
 
+- leave the board as it is, so KiCad makes [the same Gerber and drill
+  files](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#does-a-seal-change-the-board)
+  before and after;
 - show every change first if you add `--dry-run`;
 - keep the old version of each file beside it, as `board.kicad_sch.bak`, so you can [undo a
   seal](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#undo-a-seal);

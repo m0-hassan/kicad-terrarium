@@ -77,10 +77,24 @@ U6 MP1584EN, SOIC-8_3.9x4.9mm_P1.27mm (symbol MP1584EN:MP1584EN)
   until you annotate the schematic.
 
 Above the parts are the results of KiCad's own rule check (ERC), what is different on the board, and
-the texts on the sheets. `kt circuit . U6 L1` shows only these two parts, and `kt circuit . +5V` what
-is on this net. This is the one command that needs KiCad itself, because only KiCad knows for certain
-which wires belong together. It gets temporary copies of your project and your settings, so both stay
-as they are.
+the texts on the sheets. On the 100 most-starred KiCad projects this has 9 kB (median), and the
+schematic files have 360 kB. `kt circuit . U6 L1` shows only these two parts, and `kt circuit . +5V`
+what is on this net. This is the one command that needs KiCad itself, because only KiCad knows for
+certain which wires belong together. It gets temporary copies of your project and your settings, so
+both stay as they are.
+
+## How long the commands take
+
+On the [100 most-starred KiCad projects](seal.md#how-many-projects-have-this-problem) and a Mac with
+an M4 chip:
+
+| | half of the projects | 90 of 100 | the slowest |
+|---|---|---|---|
+| `verify` | 0.4 s | 1.0 s | 2.8 s |
+| `audit` | 1.1 s | 2.3 s | 5.0 s |
+| `circuit` | 2.0 s | 3.3 s | 5.2 s |
+
+Most of the time for `audit` and `circuit` is KiCad's own program, which works out the connections.
 
 ## Can `audit` be wrong?
 

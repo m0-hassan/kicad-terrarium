@@ -124,8 +124,8 @@ file into the project's folder. `kt seal` finds it there by its name.
 ## What it saves
 
 In December 2026 we gave two tasks to Claude Haiku 5.5, a small model, and to Claude Opus 5.6, a
-large one, with kt and without it. Without kt they had KiCad's own command line and Python. Each
-model did each task once per project, with and without kt, so there are 80 runs.
+large one, with the first beta of kt 1.0 and without kt. Without it they had KiCad's own command line
+and Python. Each model did each task once per project, with and without kt, so there are 80 runs.
 
 **Make a project complete.** We took ten public projects that are complete as published, and moved
 their own symbols, footprints and 3D models to a folder outside, as if they had always been in the
