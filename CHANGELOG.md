@@ -98,7 +98,7 @@ The other commands:
   a folder with the ending `.kicad_symdir`.
 - The files called `._board.kicad_pro`, which macOS leaves on some disks, no longer count as projects.
 - The next step that a command suggests names your project if you are in another folder.
-- `kt browse` shows the folder of projects that have the same name.
+- If several projects have the same name, `kt browse` puts their folder before it, in the search too.
 - A slow connection no longer closes `kt browse`, which took a late answer of the terminal for the key
   Esc.
 - If a shell said that the terminal has 0 columns, as zsh can in a script, every command printed

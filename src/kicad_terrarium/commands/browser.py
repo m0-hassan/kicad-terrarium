@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -45,30 +45,33 @@ def _pluck(item: SymbolSource, root: Path, project: str, note: str = "") -> Item
     return Item(f"Pluck into {project}", action=action, note=note, part=item)
 
 
-def _place(project: Path, names: Counter[str]) -> str:
-    """Where a project is, if another one has the same name."""
-    return short_path(project.parent) if names[project.stem] > 1 else ""
+def _names(projects: Collection[Path]) -> dict[Path, str]:
+    """What each project is called: its name, after folders if others have the same one."""
+    paths = {project: project.with_suffix("").parts[1:] for project in projects}
+    ends = {path: [path[start:] for start in range(len(path))][::-1] for path in paths.values()}
+    shared = Counter(end for path in paths.values() for end in ends[path])
+    return {
+        project: "/".join(next((end for end in ends[path] if shared[end] == 1), path))
+        for project, path in paths.items()
+    }
 
 
 def _vault_items(
-    symbols: list[SymbolSource], root: Path | None, others: Iterable[Path]
+    symbols: list[SymbolSource], root: Path | None, names: Mapping[Path, str]
 ) -> list[Item]:
     """A row for each symbol of a vault library, which brings it into the project.
 
-    Without a project here, the user chooses one of the ``others``.
+    Without a project here, the user chooses one of the others, which have these ``names``.
     """
     if root is not None:
         return [
             Item(item.symbol, action=partial(execute_pluck, item, root), part=item)
             for item in symbols
         ]
-    others = list(others)
-    names = Counter(project.stem for project in others)
-    targets = []
-    for project in others:
-        place = _place(project, names)
-        name = f"{project.parent.name}/{project.stem}" if place else project.stem
-        targets.append((root_sheet_of(project), name, place))
+    targets = [
+        (root_sheet_of(project), name, "" if name == project.stem else short_path(project.parent))
+        for project, name in names.items()
+    ]
     return [
         Item(item.symbol, [_pluck(item, *target) for target in targets] or None, part=item)
         for item in symbols
@@ -105,9 +108,8 @@ def _parts(item: Item) -> int:
     return sum(map(_parts, item.children))
 
 
-def _folder(label: str, children: list[Item], note: str = "") -> Item:
-    count = str(sum(map(_parts, children)))
-    return Item(label, children, note=f"{count}  {note}" if note else count)
+def _folder(label: str, children: list[Item]) -> Item:
+    return Item(label, children, note=str(sum(map(_parts, children))))
 
 
 @dataclass
@@ -144,11 +146,10 @@ def _build_browse_tree(config: Config, root: Path | None, problems: list[Diagnos
     """The vault and the user's other projects, as screens that end in something to do."""
     top: list[Item] = []
     vault = config.vault
-    found_projects = find_projects(config.project_roots, ignore=config.project_ignore)[0]
+    names = _names(find_projects(config.project_roots, ignore=config.project_ignore)[0])
     if vault is not None and vault.exists():
         libraries = [
-            (item, _vault_items(found, root, found_projects))
-            for item, found in _symbols(vault, problems)
+            (item, _vault_items(found, root, names)) for item, found in _symbols(vault, problems)
         ]
         single = vault.is_file() and len(libraries) == 1
         items = libraries[0][1] if single else _nest_vault_libraries(libraries)
@@ -156,8 +157,7 @@ def _build_browse_tree(config: Config, root: Path | None, problems: list[Diagnos
             top.append(_folder("Vault", items))
 
     projects: list[Item] = []
-    names = Counter(project.stem for project in found_projects)
-    for project in found_projects:
+    for project, name in names.items():
         if root is not None and project.parent.resolve() == root.parent.resolve():
             continue
         symbols: list[Item] = []
@@ -168,7 +168,7 @@ def _build_browse_tree(config: Config, root: Path | None, problems: list[Diagnos
                 message = f"skipped {library.label}: {error}"
                 problems.append(Diagnostic("warning", message, library.files[0], "skipped-library"))
         if symbols:
-            projects.append(_folder(project.stem, symbols, _place(project, names)))
+            projects.append(_folder(name, symbols))
     if projects:
         top.append(_folder("Projects", projects))
     return Screen("", top)

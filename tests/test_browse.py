@@ -1,6 +1,8 @@
 from pathlib import Path
 
-from kicad_terrarium.commands.browser import _build_browse_tree
+import pytest
+
+from kicad_terrarium.commands.browser import _build_browse_tree, _names
 from kicad_terrarium.core.browse import Browser, Item, Screen, search_items
 from kicad_terrarium.core.config import Config
 
@@ -118,10 +120,31 @@ def test_projects_of_the_same_name_are_told_apart_by_their_folder(workspace, tmp
         name = "sensor" if place.endswith("sensor") else "main"
         (folder / f"{name}.kicad_pro").write_text("{}")
     config = Config(project_roots=[tmp_path / "boards"])
-    [projects] = _build_browse_tree(config, workspace.root, []).items
-    notes = {(item.label, item.note) for item in projects.children}
-    assert ("sensor", "2") in notes
-    assert {Path(note).name for label, note in notes if label == "main"} == {"one", "two"}
+    tree = _build_browse_tree(config, workspace.root, [])
+    [projects] = tree.items
+    rows = {(item.label, item.note) for item in projects.children}
+    assert rows == {("sensor", "2"), ("one/main", "2"), ("two/main", "2")}
+    found = [item.note for item in search_items(tree.items, "main") if item.label == "A"]
+    assert sorted(found) == ["one/main/Parts", "two/main/Parts"]
+
+
+@pytest.mark.parametrize(
+    "places, names",
+    [
+        (["a/x", "b/y"], ["x", "y"]),
+        (["a/x", "b/x"], ["a/x", "b/x"]),
+        (["old/a/x", "new/a/x", "x"], ["old/a/x", "new/a/x", "home/x"]),
+        (["a/x", "b/a/x"], ["home/a/x", "b/a/x"]),
+    ],
+)
+def test_a_project_has_the_shortest_name_that_no_other_one_has(places, names):
+    projects = [Path(f"/home/{place}.kicad_pro") for place in places]
+    assert list(_names(projects).values()) == names
+
+
+def test_even_a_project_at_the_top_of_the_disk_has_a_name():
+    projects = [Path("/a/x.kicad_pro"), Path("/b/a/x.kicad_pro")]
+    assert list(_names(projects).values()) == ["a/x", "b/a/x"]
 
 
 def test_the_project_being_worked_on_is_not_offered_as_a_source(workspace):
