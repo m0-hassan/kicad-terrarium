@@ -574,11 +574,14 @@ those that we know. In KiCad 10 that is BAV99, whose pin 1 is an anode.
 
 - The end of an order number names the package or the reel, so `LM358DR2G` is KiCad's LM358. An `x` in
   KiCad's name stands for any character.
+- The name of the symbol doesn't count if the maker's number says another part. A shop's own number
+  can't tell that if the maker's number or the value is the name of the symbol.
 - A chip has the same numbers in every package with leads on two sides. In any other package KiCad's
   filters for the symbol have to allow the footprint.
 - Modules, displays, LEDs, transistors and sensors on a footprint of the user's own are left out: its
-  pads can have numbers that nobody else uses. If four out of five of ten or more pins agree, it
-  counts like KiCad's, and the others are mistakes.
+  pads can have numbers that nobody else uses. So is a symbol with at least two pins more or less
+  than KiCad's. But if four out of five of ten or more pins agree, it counts like KiCad's, and the
+  others are mistakes. Some symbols have a pin for each part of the thermal pad, for example.
 - Three pins are only a question, because makers order the pins of a transistor differently. So is a
   symbol with the name of a part whose value says something else, because somebody may have changed it
   into another part.

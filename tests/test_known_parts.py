@@ -131,17 +131,22 @@ def test_two_settings_that_only_differ_in_a_number_arent_alike():
 
 
 def test_a_module_of_ones_own_is_compared_if_it_counts_like_kicads():
-    """Pads that somebody drew can have other numbers. Two exchanged pins can't be meant."""
+    """Pads that somebody drew can have other numbers. Two exchanged pins can't be meant.
+
+    More pins for the same large ground pad don't change that.
+    """
     footprint = FootprintId("Mine", "ESP32-WROOM-32")
     [part] = _known_parts().find("ESP32-WROOM-32")
 
-    def compared(change):
+    def compared(change, more=()):
         pins = {number: change(int(number), name) for number, name in part.pins.items()}
+        pins |= dict.fromkeys(more, "GND")
         return pins_elsewhere(["ESP32-WROOM-32"], pins, footprint, is_kicads=False)
 
     turned = {36: part.pins["37"], 37: part.pins["36"]}
-    found = compared(lambda number, name: turned.get(number, name))
-    assert found is not None and [number for number, _own, _right in found[1]] == ["36", "37"]
+    for more in ((), ("40", "41", "42")):
+        found = compared(lambda number, name: turned.get(number, name), more)
+        assert found is not None and [number for number, _own, _right in found[1]] == ["36", "37"]
     assert compared(lambda _number, name: name) is None
     assert compared(lambda number, _name: part.pins[str(40 - number)]) is None
 
@@ -231,6 +236,9 @@ def test_audit_compares_a_symbol_of_ones_own_with_kicads(workspace):
         ("~", "", "", True),
         ("LM358", "LCSC", "C7950", True),
         ("LM358", "Mouser", "595-LM358DR", True),
+        ("LM358", "Mouser", "595-OPAMP8", True),
+        ("~", "Mouser", "595-OPAMP8", True),
+        ("my amplifier", "Mouser", "595-OPAMP8", False),
         ("LM358", "MPN", "XYZ12345", False),
     ],
 )

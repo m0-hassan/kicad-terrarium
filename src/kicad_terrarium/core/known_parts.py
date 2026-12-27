@@ -280,7 +280,8 @@ def _can_be_compared(
     is_kicads: bool,
     through_hole: bool,
 ) -> bool:
-    if len(part.pins.keys() ^ pins.keys()) > 1:
+    is_alike = _counts_alike(part, pins)
+    if len(part.pins.keys() ^ pins.keys()) > 1 and not is_alike:
         return False
     if _LEADS_AT_ITS_ENDS.search(footprint.name):
         return part.is_meant_for(footprint)
@@ -291,7 +292,7 @@ def _can_be_compared(
         return False
     if through_hole and part.packages and not any(map(_THROUGH_HOLE.search, part.packages)):
         return False
-    return not _has_its_own_numbers(part, footprint) or _counts_alike(part, pins)
+    return is_alike or not _has_its_own_numbers(part, footprint)
 
 
 def pins_elsewhere(

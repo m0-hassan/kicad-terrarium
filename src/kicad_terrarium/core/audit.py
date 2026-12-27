@@ -790,12 +790,19 @@ class _Auditor:
         return library is not None and self._kicad_has(FOOTPRINTS, library, footprint.name)
 
     def _part_numbers(self, item: PlacedSymbol) -> list[str]:
-        """What names the part to buy. The symbol only counts if nothing else says another one."""
+        """What names the part to buy, the best name first.
+
+        The symbol only counts if nothing else says another part. A shop's number says nothing
+        about that if the maker's number or the value is the name of the symbol.
+        """
         symbol = item.symbol_id.name.casefold()
-        names = [n for n in self.names.alone(item) if n != symbol and is_part_number(n)]
-        if not names or any(symbol.startswith(name) or symbol in name for name in names):
-            names.append(symbol)
-        return names
+        names = [name for name in self.names.alone(item) if is_part_number(name)]
+        if names[:1] == [symbol]:
+            return names
+        others = [name for name in names if name != symbol]
+        if not others or any(symbol.startswith(name) or symbol in name for name in others):
+            others.append(symbol)
+        return others
 
     def _another_part(self, item: PlacedSymbol, names: list[str]) -> str:
         """The value, if only the symbol says which part it is, and the value something else.
