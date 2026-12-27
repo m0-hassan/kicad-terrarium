@@ -415,13 +415,17 @@ class _Connections:
             yield "question", "plug-order", f"{what}. {order}. Is it for one of them?"
 
     def _usb_c(self, part: NetPart) -> Iterator[Problem]:
-        """A socket that takes power. Its two resistors tell the charger to switch on."""
+        """A socket that takes power. Its two resistors tell the charger to switch on.
+
+        One whose ground is on a supply is for something else, such as testing cables.
+        """
         pins = {pin.name.upper(): pin for pin in part.pins}
         if not {"CC1", "CC2", "VBUS"} <= pins.keys() or _CHIP.match(part.reference):
             return
         is_plug = "plug" in f"{part.symbol} {part.footprint} {part.value}".casefold()
         power = pins["VBUS"].net
-        if is_plug or not power or not self._others(power, part):
+        is_other = any(is_supply_net(pin.net) for pin in _grounds(part))
+        if is_plug or is_other or not power or not self._others(power, part):
             return
         lost = {f"{part.reference}.{pins[name].number}" for name in ("CC1", "CC2")}
         if not lost.isdisjoint(self.netlist.lost):

@@ -284,6 +284,14 @@ def _usb(first, second, *, name="USB_C_Receptacle", vbus="VBUS", reference="J1")
     return _part(reference, *pins, symbol=f"Connector:{name}")
 
 
+def test_a_usb_c_socket_with_its_ground_on_a_supply_is_no_usb_port():
+    """A tester for cables lights an LED for each wire like this."""
+    charger = _part("U2", "1 IN VBUS", "2 GND GND")
+    pins = "A1 GND +3V3", "A4 VBUS VBUS", "A5 CC1 A", "B5 CC2 A"
+    socket = _part("J1", *pins, symbol="Connector:USB_C_Receptacle")
+    assert _codes(socket, charger) == ["supply-mixed-up"]
+
+
 def test_a_usb_c_socket_needs_a_resistor_on_each_of_two_pins():
     pull = [_resistor("R1", "A", "GND", "5.1k"), _resistor("R2", "B", "GND", "5.1k")]
     charger = _part("U2", "1 IN VBUS", "2 GND GND")
