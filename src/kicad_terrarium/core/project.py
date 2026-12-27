@@ -571,12 +571,20 @@ def read_sheets(tree: SheetTree) -> dict[Path, str]:
 
 
 def project_schematics(
-    root: Path, read_text: ReadText = read_utf8, project_file: Path | None = None
+    root: Path,
+    read_text: ReadText = read_utf8,
+    project_file: Path | None = None,
+    *,
+    may_lack_sheets: bool = False,
 ) -> SheetTree:
-    """The sheets of a project that kt may change, or an error when one is unsafe."""
+    """The sheets of a project that kt may change, or an error when one is unsafe.
+
+    One that doesn't exist is an error too, unless the project ``may_lack_sheets``.
+    """
     tree = read_sheet_tree(root, read_text, project_file)
-    if tree.problems:
-        raise ProjectError(tree.problems[0].message)
+    for problem in tree.problems:
+        if not (may_lack_sheets and problem.code == "missing-path"):
+            raise ProjectError(problem.message)
     if tree.links:
         link = tree.links[0]
         raise ProjectError(

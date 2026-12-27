@@ -27,13 +27,15 @@ Used = Mapping[str, set[str]]
 class Neighbours:
     """The parts that other projects in the folder use, by library. A seal leaves them alone.
 
-    ``without_library`` are the footprints that they name without saying from where.
+    ``without_library`` are the footprints that they name without saying from where. If this project
+    lacks a sheet, what that uses is ``unknown``, so a seal takes nothing out of the project.
     """
 
     names: tuple[str, ...] = ()
     symbols: Used = field(default_factory=dict)
     footprints: Used = field(default_factory=dict)
     without_library: frozenset[str] = frozenset()
+    unknown: bool = False
 
     def refuse_change(self, library: str, parts: list[str]) -> None:
         """Raise when a seal would give another project a different version of these parts."""
@@ -45,7 +47,7 @@ class Neighbours:
             )
 
 
-def read_neighbours(project_file: Path, plan: OperationPlan) -> Neighbours:
+def read_neighbours(project_file: Path, plan: OperationPlan, *, unknown: bool) -> Neighbours:
     """Read the other projects in the folder. Each has to be readable, or a seal could harm it."""
     plan.list_folder(project_file.parent, "*.kicad_pro")
     symbols: list[str] = []
@@ -74,4 +76,5 @@ def read_neighbours(project_file: Path, plan: OperationPlan) -> Neighbours:
         by_library(symbols),
         by_library(name for name in footprints if name_alone(name) is None),
         frozenset(name for used in footprints if (name := name_alone(used))),
+        unknown,
     )

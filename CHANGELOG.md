@@ -54,6 +54,8 @@ What it no longer says:
   no library. Everything else is sealed, and `seal` says which parts are left and why.
 - A 3D model that is still in Git LFS doesn't stop it either. `seal` and `verify` say that
   `git lfs pull` downloads it.
+- Neither does a sheet that is missing. `seal` names it, and until it is there again it throws no copy
+  away that the sheet may need.
 - A footprint that no library and no board has is taken from the project's folder, where many
   downloads of single parts stay.
 - A footprint whose library isn't named gets the one that is meant. A library may have a dollar sign
@@ -71,8 +73,7 @@ What it no longer says:
 
 The other commands:
 
-- Projects with several top-level sheets, which KiCad 10 allows, work with every command. If one of
-  these sheets is gone, `verify` says so, and `seal`, `scan` and `circuit` stop.
+- Projects with several top-level sheets, which KiCad 10 allows, work with every command.
 - Each use of a sheet has parts of its own. If a project uses one several times, all of them count and
   are named. kt used to see only one, so a chip with a half in each copy seemed to lack the other.
 - A library, sheet or 3D model beside the project folder is no error any more if it is in the same Git

@@ -271,6 +271,7 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
             for name in names
         ],
         "libraries": [_sealed_library(item) for item in result.libraries],
+        "missing_sheets": list(result.missing_sheets),
         "custom_models": result.model_files,
         "missing_models": list(result.missing_models),
         "undownloaded_models": list(result.undownloaded_models),

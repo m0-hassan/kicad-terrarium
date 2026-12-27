@@ -257,6 +257,10 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
         page.title("no longer in the library table")
         page.text(in_a_row(dropped), indent=INDENT)
         page.text("They lead out of the project.", "dim", INDENT)
+    if result.missing_sheets:
+        page.title("sheets that don't exist, so their parts stay as they are", "warning")
+        for sheet in result.missing_sheets:
+            page.text(sheet, indent=INDENT)
     _show_left(page, result, "warning")
     waiting = result.undownloaded_models
     if waiting:

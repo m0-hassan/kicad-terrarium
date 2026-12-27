@@ -9,7 +9,6 @@ from pathlib import Path
 from kicad_terrarium.core.companions import Companion, Companions, FootprintFinder
 from kicad_terrarium.core.definitions import default_footprint
 from kicad_terrarium.core.discover import (
-    Places,
     parts_by_field,
     parts_by_symbol,
     reassign_footprints,
@@ -45,6 +44,7 @@ from kicad_terrarium.core.neighbours import read_neighbours
 from kicad_terrarium.core.portable import are_twins, existing_spelling
 from kicad_terrarium.core.project import (
     ProjectRoot,
+    SheetTree,
     locate_root,
     project_file_of,
     project_schematics,
@@ -93,7 +93,7 @@ class SealResult:
     under its name in the project, or among KiCad's own. ``left_symbols`` and ``left_footprints``
     are those that kt couldn't copy, by their names. ``named_footprints`` has the new name for each
     that didn't say which library it is from, and ``found_footprints`` the file of each that was in
-    no library, but in a folder of the project.
+    no library, but in a folder of the project. ``missing_sheets`` says which sheets don't exist.
     """
 
     plan: OperationPlan
@@ -110,6 +110,7 @@ class SealResult:
     left_footprints: Mapping[str, LeftPart]
     named_footprints: Mapping[str, str]
     found_footprints: Mapping[str, Path]
+    missing_sheets: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -128,11 +129,13 @@ def _open_project(root: Path) -> tuple[ProjectRoot, OperationPlan]:
     return require_own_root(sheet), plan
 
 
-def _read_sheets(project: ProjectRoot, plan: OperationPlan) -> tuple[dict[Path, str], Places]:
-    """Every reachable sheet, each remembered as an input of the plan, and where they are used."""
-    tree = project_schematics(project.sheet, plan.read_text)
+def _read_sheets(
+    project: ProjectRoot, plan: OperationPlan, *, may_lack_sheets: bool = False
+) -> tuple[dict[Path, str], SheetTree]:
+    """Every reachable sheet, each remembered as an input of the plan, and how they are used."""
+    tree = project_schematics(project.sheet, plan.read_text, may_lack_sheets=may_lack_sheets)
     plan.protect(*tree.sheets)
-    return {sheet: plan.read_text(sheet) for sheet in tree.sheets}, tree.places
+    return {sheet: plan.read_text(sheet) for sheet in tree.sheets}, tree
 
 
 def _symbol_additions(source: SymbolSource) -> dict[str, SymbolDefinition]:
@@ -435,7 +438,8 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     First come the symbols and then the footprints, each with their libraries and what refers
     to them. The symbols need the new names of the footprints. The sheets refer to both, so
     they are written at the end. A part that is lost keeps its name. That can change what its
-    library needs, so the plan is made again without it.
+    library needs, so the plan is made again without it. A missing sheet doesn't stop the others,
+    but then nothing leaves the project, because that sheet may need it.
     """
     lost = _Lost()
     while True:
@@ -458,8 +462,8 @@ def _with_parts(
 def _plan_seal(root: Path, level: Level, lost: _Lost) -> tuple[SealResult, _Lost]:
     """A plan that leaves the lost parts alone, and these with the ones that it found."""
     project, plan = _open_project(root)
-    neighbours = read_neighbours(project.project_file, plan)
-    sheets, places = _read_sheets(project, plan)
+    sheets, tree = _read_sheets(project, plan, may_lack_sheets=True)
+    neighbours = read_neighbours(project.project_file, plan, unknown=bool(tree.problems))
     used = used_symbols(sheets)
     setup = find_setup(project.sheet)
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
@@ -501,10 +505,11 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> tuple[SealResult, _Lost
         tuple(sorted(footprints.models.missing)),
         tuple(sorted(footprints.models.undownloaded)),
         dict(sorted(footprints.models.corrected.items())),
-        _with_parts(symbols.left, parts_by_symbol(symbols.sheets, places)),
-        _with_parts(footprints.left, parts_by_field(footprints.sheets, "footprint", places)),
+        _with_parts(symbols.left, parts_by_symbol(symbols.sheets, tree.places)),
+        _with_parts(footprints.left, parts_by_field(footprints.sheets, "footprint", tree.places)),
         {name: footprints.name_after(full) for name, full in footprints.named.items()},
         dict(sorted(footprints.found.items())),
+        tuple(problem.message for problem in tree.problems),
     )
     return result, _Lost(symbols.lost, footprints.lost)
 
@@ -522,9 +527,9 @@ def plan_fit(root: Path, rules: Rules) -> FitResult:
             skipped.setdefault(choice.reason, []).append(item)
         return choice.footprint
 
-    sheets, places = _read_sheets(project, plan)
+    sheets, tree = _read_sheets(project, plan)
     for sheet, text in sheets.items():
-        output, changed = reassign_footprints(text, decide, places.get(sheet, ()))
+        output, changed = reassign_footprints(text, decide, tree.places.get(sheet, ()))
         if changed:
             plan.write(sheet, output, f"apply fit profile {rules.name}")
             applied += changed

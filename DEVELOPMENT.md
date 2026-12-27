@@ -188,7 +188,8 @@ another project.
 **Several top-level sheets.** Since KiCad 10 a project can open several, listed in its `.kicad_pro`
 with a name and an identifier each. `read_sheet_tree` always follows all of them, whichever one it
 gets. KiCad opens the sheet named after the project in place of one that is gone. Otherwise a listed
-sheet that is gone is an error: without its parts, `seal` would throw their copies away. `kicad-cli`
+sheet that is gone is an error, like a missing sub-sheet. `seal` goes on without either, but then it
+takes nothing out of the project, because it can't know which copies that sheet uses. `kicad-cli`
 takes only one. So for the netlist kt writes one more sheet above them into its temporary copy, as
 KiCad has it in memory, and puts its identifier before the paths of all parts. The nets then have
 the same names as on the board, with the sheet's name from the project file.

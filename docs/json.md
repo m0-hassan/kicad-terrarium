@@ -59,7 +59,8 @@ project are relative to it.
 - **`fit`**: `project`, `policy`, `assigned`, `left_unassigned` with `reference`, `value`, and
   `reason`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
-  stay outside at the `portable` level, with `kind` and `name`), `custom_models`,
+  stay outside at the `portable` level, with `kind` and `name`), `missing_sheets` (a sentence for
+  each sheet that doesn't exist), `custom_models`,
   `missing_models`, `undownloaded_models` (those of them that are still in Git LFS), `found_models`
   (3D models whose `path` leads nowhere, with the `file` that is meant: one of the same name in the
   project, or KiCad's own), `recovered` (parts that no library here has, taken from the project's

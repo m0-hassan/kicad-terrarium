@@ -146,6 +146,7 @@ class FootprintSeal:
         boards = [self.board] if self.board is not None else []
         drifted = self.tables.installed.drifted(self.wanted, self.copies) if stock else {}
         needed = {*neighbours.footprints, *self._maybe_meant(folders)}
+        needed |= self.wanted.keys() if neighbours.unknown else set()
         self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted, needed)
         kicad = kicad_for_sheets(sheets.values())
         self._stock = stock_libraries(kicad)
@@ -248,7 +249,8 @@ class FootprintSeal:
             changed = True
             if before is not None:
                 replaced.append(name)
-        removed = [name for name in current if name not in {*names, *self._staying(group)}]
+        staying = {*names, *self._staying(group, current)}
+        removed = [name for name in current if name not in staying]
         if removed:
             group.refuse_change()
         for name in removed:
@@ -259,7 +261,7 @@ class FootprintSeal:
             FOOTPRINTS,
             group.nickname,
             len(names),
-            len(elsewhere.intersection(current).union(names)),
+            len({*names, *current} - {*removed}),
             changed or bool(removed),
             group.sources,
             origins=group.origins,
@@ -271,11 +273,14 @@ class FootprintSeal:
             replaced=tuple(replaced),
         )
 
-    def _staying(self, group: SealGroup) -> set[str]:
-        """What a library of kt's own keeps, if it has it, although this project doesn't use it.
+    def _staying(self, group: SealGroup, current: Collection[str]) -> set[str]:
+        """What a library of kt's own keeps, if it has it, although no sheet here uses it.
 
-        Another project in the folder does, or a part may mean it that names no library.
+        Another project in the folder does, or a part may mean it that names no library, or a
+        missing sheet may use it.
         """
+        if self.neighbours.unknown:
+            return set(current)
         return self._unclear | self.neighbours.footprints.get(group.nickname, set())
 
     def _choose(self, group: SealGroup, name: str) -> tuple[str, list[str], list[str]] | None:
@@ -444,7 +449,8 @@ class FootprintSeal:
         """
         group = self.sources.groups.get(library)
         if group is not None:
-            stays = name in self._staying(group) and _file_of(group.destination, name) is not None
+            is_there = _file_of(group.destination, name) is not None
+            stays = is_there and name in self._staying(group, {name})
             return stays or any(name in self.wanted[used.nickname] for used in group.members)
         seen = self.tables.visible.libraries.get(library)
         if seen is None or not seen.path.resolve().is_relative_to(self.tables.project_dir):

@@ -67,6 +67,9 @@ was last saved before KiCad 6, or if something in it can't be turned back, such 
 symbol that names no library stays as it is too. KiCad draws it from the sheet, but nobody can place
 it again.
 
+If a whole sheet doesn't exist, `seal` names it and seals the others. Until the sheet is there again,
+`seal` leaves every earlier copy in the project, because the sheet may use it.
+
 If the library is only switched off in KiCad, `seal` stops. One click brings it back.
 
 ## Parts that KiCad has changed
@@ -396,7 +399,7 @@ How it was counted:
 A refusal changes nothing, exits with code 2, and says what to do next. `seal` stops when:
 
 - the sheet isn't one that the project opens first;
-- a sheet of the project is gone;
+- KiCad can't read a sheet of the project, or it lies outside the project's folder;
 - KiCad has the project open, or another one in the same folder;
 - two projects share a folder, and one would get another version of a part that both use, or kt can't
   read one of them;
@@ -409,9 +412,7 @@ A refusal changes nothing, exits with code 2, and says what to do next. `seal` s
 - symbols in different file formats would change meaning in one library;
 - a symbol uses a KiCad 11 pin map, which kt doesn't support yet;
 - a file it would change is a link, wasn't created by kt, or is registered under a second name;
-- a symbol is missing, and the sheets
-  [have no copy that would do](#parts-that-no-library-here-has). The message says whether its library
-  isn't registered, can't be found, or doesn't contain it.
+- the library of a used part is only switched off in KiCad.
 
 The preview and the real run both list every part that is removed from, or replaced in, the
 project's own copies. After a real run `seal` verifies the project. If something is left that it

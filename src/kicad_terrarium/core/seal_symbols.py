@@ -120,8 +120,8 @@ class SymbolSeal:
         self.is_nowhere = is_nowhere
         self.neighbours = neighbours
         self.tables = SourceTables(SYMBOLS, setup, plan)
-        others = neighbours.symbols
-        self.sources = plan_sources(self.tables, self.wanted, stock, sheets.values(), (), others)
+        needed = self.wanted if neighbours.unknown else neighbours.symbols
+        self.sources = plan_sources(self.tables, self.wanted, stock, sheets.values(), (), needed)
         self.copies = SymbolCopies(sheets)
         self.asked: dict[str, str] = {}
 
@@ -193,7 +193,7 @@ class SymbolSeal:
     def _build(self, group: SealGroup) -> SealedLibrary:
         """Build a library of kt's own with exactly the symbols that the project uses.
 
-        Another project in the folder keeps those that it uses.
+        Another project in the folder keeps those that it uses, and a missing sheet all.
         """
         exists = group.destination.exists()
         current = self._read(group.nickname, group.destination) if exists else {}
@@ -241,13 +241,14 @@ class SymbolSeal:
     def _for_neighbours(
         self, library: str, chosen: Definitions, current: Definitions
     ) -> dict[str, SymbolDefinition]:
-        """What else a library of kt's own has to keep for the other projects in the folder."""
+        """What else a library of kt's own has to keep, for others or for a missing sheet."""
         used = self.neighbours.symbols.get(library, set()) & current.keys()
         needed, _missing = pluck_symbols(current, used)
         shared = needed.keys() & chosen.keys()
         changed = [name for name in shared if not same_part(chosen[name], needed[name])]
         self.neighbours.refuse_change(library, changed)
-        return {name: item for name, item in needed.items() if name not in chosen}
+        staying = current if self.neighbours.unknown else needed
+        return {name: item for name, item in staying.items() if name not in chosen}
 
     def _choose(
         self, group: SealGroup, current: Definitions, pools: Mapping[str, Definitions]

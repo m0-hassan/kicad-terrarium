@@ -279,17 +279,49 @@ def test_no_sheet_or_neighbour_may_be_open_in_kicad(workspace, is_neighbour, end
     assert verify_project(workspace.root).ok
 
 
-def test_a_top_level_sheet_that_is_gone_stops_the_seal(workspace):
-    """Its parts would leave the project's libraries, although it may come back."""
-    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B")
-    workspace.table(("Foo", source, ""))
-    workspace.sheet("Foo:A")
-    second = workspace.sheet("Foo:B", path=workspace.project / "second.kicad_sch")
-    workspace.list_sheets("board.kicad_sch", "second.kicad_sch")
-    plan_seal(workspace.root).plan.apply()
+@pytest.mark.parametrize("is_top_level", [False, True])
+def test_a_missing_sheet_doesnt_stop_the_seal_and_keeps_its_copies(workspace, is_top_level):
+    """Nobody knows what it uses. So nothing leaves the project until it is there again."""
+    pads = workspace.machine / "Pads.pretty"
+    for name in "ABC":
+        workspace.footprint(pads, name)
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B", "C")
+    workspace.table(("Foo", source, ""), where="machine")
+    workspace.table(("Pads", pads, ""), kind="fp", where="machine")
+    link = '(sheet (property "Sheetname" "S") (property "Sheetfile" "second.kicad_sch"))'
+    if is_top_level:
+        link = ""
+        workspace.list_sheets("board.kicad_sch", "second.kicad_sch")
+    second = workspace.project / "second.kicad_sch"
+    workspace.sheet("Foo:B", footprint="Pads:B", path=second)
+    workspace.sheet("Foo:A", footprint="Pads:A", extra=link)
+    copies = workspace.project / "library/terrarium"
+
+    def seal():
+        """Seal, and say which symbols and footprints are in the project afterwards."""
+        result = plan_seal(workspace.root)
+        result.plan.apply()
+        symbols = symbol_blocks((copies / "Foo.kicad_sym").read_text())
+        folder = copies / "footprints/Pads.pretty"
+        return (
+            result,
+            "".join(sorted(symbols)),
+            "".join(sorted(f.stem for f in folder.glob("*.kicad_mod"))),
+        )
+
+    assert seal()[1:] == ("AB", "AB")
     second.rename(workspace.project / "renamed.kicad_sch")
-    _refused(workspace, "has a top-level sheet that is missing: second.kicad_sch")
+    again, *_parts = seal()
+    assert not again.plan.changes
+    [missing] = again.missing_sheets
+    assert "second.kicad_sch does not exist" in missing
+
+    workspace.sheet("Foo:C", footprint="Pads:C", extra=link)
+    assert seal()[1:] == ("ABC", "ABC")
     assert [item.code for item in verify_project(workspace.root).diagnostics] == ["missing-path"]
+    (workspace.project / "renamed.kicad_sch").rename(second)
+    assert verify_project(workspace.root).ok
+    assert seal()[1:] == ("BC", "BC")
 
 
 def test_a_seal_never_changes_what_another_project_in_the_folder_uses(workspace):
