@@ -137,7 +137,7 @@ The parts that only you have are now in `library/terrarium/`, and the project us
 This includes a footprint that you changed on the board, such as a display with its holes moved, so
 that the next update from KiCad's library can't move them back.
 
-Your board stays the same. We sealed 252 public boards, and [KiCad made the same Gerber and drill
+Your board stays the same. We sealed 257 public boards, and [KiCad made the same Gerber and drill
 files](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/seal.md#does-a-seal-change-the-board)
 for each of them before and after.
 

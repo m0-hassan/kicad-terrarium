@@ -249,23 +249,24 @@ don't match, and connections that can't be right. Only errors make `audit` fail;
 
 ## Does a seal change the board?
 
-No. It gives parts another library, and nothing else about them. On 26 December 2026 we tried that on
+No. It gives parts another library, and nothing else about them. On 27 December 2026 we tried that on
 copies of 400 public projects from GitHub, most of them with one or two stars:
 
 | | Projects |
 |---|---|
 | everything was there already, so nothing changed | 128 |
 | sealed, and nothing is missing any more | 123 |
-| something is left that exists nowhere, mostly a 3D model on its designer's computer | 138 |
-| refused, and nothing changed | 11 |
+| something is left that exists nowhere, mostly a 3D model on its designer's computer | 143 |
+| refused, and nothing changed | 6 |
 
-`seal` changed 252 of these projects. KiCad 10 made their Gerber, drill and placement files before
-and after it, 6,814 in all, and they are the same. In four files of one project some lines are in
+`seal` changed 257 of these projects. KiCad 10 made their Gerber, drill and placement files before
+and after it, 6,952 in all, and they are the same. In four files of one project some lines are in
 another order, but KiCad also changes that order between two runs on the untouched board. The
 netlists are the same too, and what KiCad's rule checks say about copper, holes and connections.
 
-Most refusals have a reason in the project: a sheet that KiCad can't open either, a sub-sheet that is
-missing, or files that are still in Git LFS.
+Five of the six refused projects have a file that KiCad can't read either. In the sixth, two symbols
+from different versions of KiCad don't fit into one library, and `seal` names the command that
+settles it.
 
 ## How many projects have this problem?
 
