@@ -33,7 +33,7 @@ ORDERS: dict[str, dict[str, tuple[str, ...]]] = {
 _KIND = re.compile(
     r"(?<![A-Z])(NPN|PNP|[NP]MOS)(_Darlington|_BRT|_Depletion)?(?![A-Z])", re.IGNORECASE
 )
-_P_CHANNEL = re.compile(r"(?<![A-Z])P[ -]?(CH|MOS)", re.IGNORECASE)
+_P_CHANNEL = re.compile(r"(?<![A-Z\d])P[ -]?(CH|MOS)", re.IGNORECASE)
 _PACKAGE = re.compile(r"(SOT|TO)-(\d+)(?!-[4-9]|\d)")
 _CRYSTAL = re.compile(r"Crystal_SMD_.*-4Pin", re.IGNORECASE)
 

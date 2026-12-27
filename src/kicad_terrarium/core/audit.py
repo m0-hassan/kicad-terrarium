@@ -634,7 +634,7 @@ class _Auditor:
             needed = pins_of_known_part(self._part_numbers(item), footprint)
         pads = placed if placed is not None else frozenset(known[0]) if known else frozenset()
         of_symbol = both_ways, needed, self._is_wired_to_fit(item, pins, footprint)
-        lost, in_library = lacking - unconnected, pad_names(library[0]) if library else ()
+        lost, in_library = lacking - unconnected, pad_names(library[0]) if library else None
         about = self._about_lost(item.reference, pins, lost, pads, in_library, copies or [])
         diode = anode_first, backwards, redrawn
         facts = unconnected, placed, made, *diode, shipped, *of_symbol, *about
@@ -653,14 +653,15 @@ class _Auditor:
         pins: Mapping[str, str],
         lost: Collection[str],
         pads: Collection[str],
-        in_library: Collection[str],
+        in_library: Collection[str] | None,
         copies: list[Node],
     ) -> tuple[frozenset[str], tuple[tuple[str, str], ...], bool]:
         """What ``Pair`` says about pins without a pad: ``reached``, ``by_hand`` and ``idle``.
 
         Only KiCad's netlist can tell, and it doesn't keep parts with the same reference apart. If
         the pin's pad is ``in_library``, the board just has an older footprint. Then the net can
-        also come from the schematic, from before the symbol changed.
+        also come from the schematic, from before the symbol changed. Without the library, that
+        can't be ruled out.
         """
         nets = self._nets(reference, pins) if lost else None
         if nets is None:
@@ -675,7 +676,7 @@ class _Auditor:
                 pad
                 for pad in free
                 if short_name(pad.net) == nets.get(pin)
-                and (pin in in_library or self._is_given_by_hand(pad))
+                and (in_library is None or pin in in_library or self._is_given_by_hand(pad))
                 and (is_shell(pin, pins[pin]) or not is_mounting_pad(pad.name))
             )
             if pad := next(fitting, None):

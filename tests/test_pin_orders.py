@@ -79,6 +79,7 @@ def test_which_symbol_of_kicads_fits_the_package(symbol, package, fitting):
         ("PMOS", "GDS", "SOT-23", "", "2", False),
         ("PMOS", "GDS", "SOT-23", "2", "", False),
         ("AO3401A, P-Channel MOSFET", "GDS", "SOT-23", "2", "", False),
+        ("2N7002P MOSFET N-CH 60V", "GDS", "SOT-23", "2", "", True),
         ("NPN", "BCE", "TO-92", "2", "", False),
         ("NPN", "AKK", "SOT-23", "2", "", False),
     ],

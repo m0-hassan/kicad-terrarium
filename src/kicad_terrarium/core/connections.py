@@ -26,6 +26,8 @@ from kicad_terrarium.core.matching import (
 from kicad_terrarium.core.models import DiagnosticLevel
 from kicad_terrarium.core.net_names import is_ground_net, is_supply_net, is_unnamed, short_name
 from kicad_terrarium.core.netlist import Netlist, NetPart, Pin
+from kicad_terrarium.core.part_values import ohms
+from kicad_terrarium.core.pin_names import is_ground, is_thermal_pad
 
 _GROUND_PIN = re.compile(r"[ADPS]?GND[AD]?\d*", re.IGNORECASE)
 _LOWEST_PIN = re.compile(r"VSS[AD]?\d*", re.IGNORECASE)
@@ -38,6 +40,12 @@ _LINES = (
     ("D+", "D-"),
     ("DP", "DM"),
     ("CANH", "CANL"),
+)
+_PAIRS_OF_LINES = (
+    (("SDA",), ("SCL",)),
+    (("SWDIO",), ("SWCLK",)),
+    (("D+", "DP"), ("D-", "DM")),
+    (("CANH",), ("CANL",)),
 )
 _TO_THE_CHIP = re.compile(r"MOSI|COPI", re.IGNORECASE)
 _FROM_THE_CHIP = re.compile(r"MISO|CIPO", re.IGNORECASE)
@@ -71,6 +79,7 @@ _FEWEST_IN_A_STAR = 3
 _SHIELD = re.compile(r"CHASSIS|SHIELD|CASE|EARTH|(?<![A-Z])PE(?![A-Z])", re.IGNORECASE)
 _TWO_ENDS = re.compile(r"(R|C|L|FB|F|D)\d")
 _CHIP = re.compile(r"(U|IC|Q|D)\d")
+_CONTROLS = re.compile(r"(U|IC|Q)\d")
 _VOLTAGE = re.compile(r"\+?(\d+)(?:V(\d*)|\.(\d+)V)", re.IGNORECASE)
 _FEEDS = re.compile(r"(J|P|X|CN|CON|BT|BAT|TP|H|L|FB|F|Q|T|JP|SW|S|K|M|MOD|A|NT|PS)\d")
 _FEEDS_BY_SYMBOL = re.compile(r"Conn|Jumper|Switch|SW_|Battery|TestPoint", re.IGNORECASE)
@@ -81,11 +90,8 @@ _NOT_FITTED = re.compile(r"DN[PIF]|N\.?C|N/?[AF]|NO.?POP", re.IGNORECASE)
 _NOTHING = re.compile(r"0+([.,]0+)?\s*(R0*|Ω|ohms?)?(?![\w.,])", re.IGNORECASE)
 _ALMOST_NOTHING = re.compile(r"0*[.,]?0*\d?\s*(R|m|Ω|ohms?)?\d*", re.IGNORECASE)
 _AT_MOST_100_OHMS = re.compile(r"(100|\d{1,2}([.,]\d+)?)\s*(R|Ω|ohms?)?\d*", re.IGNORECASE)
-
-
-def _is_low(name: str) -> bool:
-    """Whether a pin's name says that it is the lower end of a supply."""
-    return any(kind.fullmatch(name) for kind in (_GROUND_PIN, _LOWEST_PIN, _NEGATIVE_PIN))
+_OF_A_USB_DEVICE = 5_100
+_AT_MOST_OFF = 0.2
 
 
 def _only_name(pin: Pin) -> str:
@@ -126,32 +132,37 @@ def _grounds(part: NetPart) -> list[Pin]:
     return grounds or [pin for pin in part.pins if _LOWEST_PIN.fullmatch(_only_name(pin))]
 
 
-def _works_from_ground(part: NetPart) -> bool:
-    """Whether a pin for the supply can belong on ground.
+def _has_a_ground(part: NetPart) -> bool:
+    """Whether a part has a pin for ground, going by the names. That can be its thermal pad."""
+    return any(
+        (is_ground(pin.name) and not _NEGATIVE_PIN.fullmatch(_only_name(pin)))
+        or is_ground_net(pin.name)
+        or (is_thermal_pad(pin.name) and is_ground_net(pin.net))
+        for pin in part.pins
+    )
 
-    That goes for an op-amp or an ECL chip between ground and a negative supply, and for a sensor
-    that lives off its only wire for data, DQ.
+
+def _below_ground(part: NetPart) -> list[Pin]:
+    """The pins at the lower end of an op-amp or an ECL chip that can have ground as its supply.
+
+    A chip with a pin for ground can't, and a supply above ground doesn't belong at the lower end.
     """
-    nets = {_only_name(pin).upper(): pin.net for pin in part.pins}
-    lower = (net for name, net in nets.items() if net and _NEGATIVE_PIN.fullmatch(name))
-    return "DQ" in nets or any(not (is_ground_net(net) or is_supply_net(net)) for net in lower)
+    lower = [pin for pin in part.pins if pin.net and _NEGATIVE_PIN.fullmatch(_only_name(pin))]
+    can_be = not any(is_ground_net(pin.net) or is_supply_net(pin.net) for pin in lower)
+    return lower if can_be and not _has_a_ground(part) else []
 
 
-def _has_no_other_ground(part: NetPart) -> bool:
-    """Whether a pin for the supply on ground can be the ground pin with a wrong name.
-
-    It can if no other pin is on ground or is called so, and another one has the supply.
-    """
-    supplies = [pin for pin in part.pins if _SUPPLY_PIN.fullmatch(_only_name(pin))]
-    others = [pin for pin in part.pins if pin not in supplies]
-    has_ground = any(_is_low(_only_name(pin)) or is_ground_net(pin.net) for pin in others)
-    return not has_ground and any(is_supply_net(pin.net) for pin in supplies)
+def _lives_off_its_data(part: NetPart) -> bool:
+    """Whether a sensor gets its power from its only wire, DQ. Then its supply pin is on ground."""
+    names = {_only_name(pin).upper() for pin in part.pins}
+    return "DQ" in names and len({pin.net for pin in part.pins} - {""}) == 2
 
 
 def _doubles_a_voltage(part: NetPart) -> bool:
     """Whether a charge pump is turned round. Then its ground pin takes the supply."""
     nets = {_only_name(pin).upper(): pin.net for pin in part.pins}
-    return {"CAP+", "CAP-"} <= nets.keys() and is_ground_net(nets.get("OUT", ""))
+    outputs = [nets.get(name, "") for name in ("OUT", "VOUT")]
+    return {"CAP+", "CAP-"} <= nets.keys() and any(map(is_ground_net, outputs))
 
 
 def _names_of(parts: list[NetPart]) -> str:
@@ -228,7 +239,7 @@ class _Connections:
                 rules = (self._bridged, self._diode, self._electrolytic)
             else:
                 rules = (self._supply, self._lines, self._spi, self._qwiic, self._usb_c)
-            for rule in rules:
+            for rule in (self._doubled, self._crossed, *rules):
                 for problem in rule(part):
                     found[problem].append(part)
         for (level, code, message), parts in found.items():
@@ -260,10 +271,11 @@ class _Connections:
         is_exchanged = bool(high and low)
         if not is_exchanged:
             high = [] if _doubles_a_voltage(part) else high
-            low = [] if _works_from_ground(part) else low
+            low = [] if _lives_off_its_data(part) else low
         if not high and not low:
             return
-        what = self._pins_on(sorted([*high, *low], key=part.pins.index))
+        below = [] if high else _below_ground(part)
+        what = self._pins_on(sorted([*high, *low, *below], key=part.pins.index))
         ask = self._other_reason(part, is_exchanged=is_exchanged)
         if ask:
             yield "question", "supply-mixed-up", f"{what}{ask}"
@@ -277,8 +289,11 @@ class _Connections:
         if part.reference in self.stand_ins:
             place = part.footprint.partition(":")[2]
             return f", but it stands on {place}. Is it a module with its pins in another order?"
-        if _has_no_other_ground(part):
-            return ", and no other pin is. Is that the ground pin, with a wrong name?"
+        if _below_ground(part):
+            return ". Does it work below ground?"
+        supplies = [pin for pin in part.pins if _SUPPLY_PIN.fullmatch(_only_name(pin))]
+        if not _has_a_ground(part) and any(is_supply_net(pin.net) for pin in supplies):
+            return ", and no pin is called ground. Is that the ground, in spite of the name?"
         is_plug = _A_PLUG.match(part.reference) or part.symbol.startswith("Connector")
         if is_plug and not is_exchanged:
             return ". Is this plug used for something else?"
@@ -330,6 +345,65 @@ class _Connections:
                     if _says(line, short_name(pin.net))
                 )
                 yield self._swapped(wrong, is_sure=is_sure)
+
+    def _crossed(self, part: NetPart) -> Iterator[Problem]:
+        """Two lines that lead to each other's pins of another part, as far as names tell.
+
+        ``_lines`` goes by the names of nets. This is for nets that say nothing, and for lines with
+        a resistor in them.
+        """
+        for lines in _PAIRS_OF_LINES:
+            own = self._ends_of(part, *lines)
+            there = [{*self._behind(pin.net, part)} for pin in own]
+            near = {name for nets in there for net in nets for name in self._others(net, part)}
+            for name in sorted(near, key=number_order):
+                ends = self._ends_of(self.netlist.parts[name], *lines)
+                if not ends or number_order(name) < number_order(part.reference):
+                    continue
+                is_crossed = ends[1].net in there[0] and ends[0].net in there[1]
+                is_right = ends[0].net in there[0] or ends[1].net in there[1]
+                if is_crossed and not is_right:
+                    led = [
+                        f"pin {pin.number} ({pin.name}) leads to pin {end.number} ({end.name})"
+                        for pin, end in zip(own, reversed(ends), strict=True)
+                    ]
+                    yield "error", "swapped-lines", f"{listed(led)} of {name}"
+
+    def _ends_of(
+        self, part: NetPart, first: Collection[str], second: Collection[str]
+    ) -> tuple[Pin, ...]:
+        """A part's pins for two lines, or nothing if it doesn't have one net for each of them.
+
+        A switch or a hub has several, and can turn the lines itself. Pins whose net has the name
+        of the other line are left to ``_lines``.
+        """
+        ends = []
+        for own, other in ((first, second), (second, first)):
+            pins = [pin for pin in part.pins if any(_is_called(line, pin.name) for line in own)]
+            clear = [pin for pin in pins if _only_name(pin) and pin.net]
+            if not clear or len({pin.net for pin in pins}) > 1:
+                return ()
+            net = "" if is_unnamed(clear[0].net) else short_name(clear[0].net)
+            if any(_is_called(line, clear[0].name) or _says(line, net) for line in other):
+                return ()
+            ends.append(clear[0])
+        return tuple(ends) if ends[0].net != ends[1].net else ()
+
+    def _doubled(self, part: NetPart) -> Iterator[Problem]:
+        """A number that two pins of a symbol share, although they lead to different nets."""
+        nets: dict[str, dict[str, Pin]] = defaultdict(dict)
+        for pin in part.pins if part.footprint else ():
+            if pin.number and pin.net:
+                nets[pin.number].setdefault(pin.net, pin)
+        for number, pins in nets.items():
+            if len(pins) > 1:
+                often = "twice" if len(pins) == 2 else f"{len(pins)} times"
+                named = [f"as {pin.name} on {self._called(net)}" for net, pin in pins.items()]
+                yield (
+                    "error",
+                    "doubled-pin",
+                    f"the symbol has pin {number} {often}, {listed(named)}. A pad has only one net",
+                )
 
     def _swapped(self, pins: list[Pin], *, is_sure: bool) -> Problem:
         what = self._pins_on(pins)
@@ -476,9 +550,33 @@ class _Connections:
         elif idle:
             what = f"{idle[0]} leads nowhere, so a USB-C charger gives no power with the plug one "
             what += "way round. A device needs 5.1k to ground on CC1 and on CC2"
+        elif odd := {
+            name: value
+            for name, net in (("CC1", first), ("CC2", second))
+            if (value := self._odd_to_ground(net, part))
+        }:
+            what = f"{listed([*odd])} {'leads' if len(odd) == 1 else 'lead'} to ground over "
+            what += f"{listed(sorted(set(odd.values())))}, so many USB-C chargers give no power. "
+            what += "A device needs 5.1k on each"
         else:
             return
         yield "warning", "usb-c-resistors", what
+
+    def _odd_to_ground(self, net: str, socket: NetPart) -> str:
+        """The value of the resistor that leads a net to ground, if a USB device has another one.
+
+        A second resistor or a chip on the net can make up for it.
+        """
+        others = [self.netlist.parts[name] for name in self._others(net, socket)]
+        resistors = [part for part in others if _RESISTOR.match(part.reference)]
+        if len(resistors) != 1 or any(_CONTROLS.match(part.reference) for part in others):
+            return ""
+        [resistor] = resistors
+        is_there = resistor in self.parts and len(resistor.pins) == 2
+        value = ohms(resistor.value) if is_there else None
+        is_odd = value and abs(value - _OF_A_USB_DEVICE) > _AT_MOST_OFF * _OF_A_USB_DEVICE
+        leads_to_ground = any(is_ground_net(pin.net) for pin in resistor.pins)
+        return resistor.value.strip() if is_odd and leads_to_ground else ""
 
     def _bridged(self, part: NetPart) -> Iterator[Problem]:
         """A part that does nothing. A resistor of 0 ohms has the same net on both ends often."""

@@ -16,12 +16,16 @@ from kicad_terrarium.core.models import FootprintId
         ("S1", "SHIELD", True),
         ("SH2", "~", True),
         ("5", "Shell", True),
+        ("3", "MP", True),
+        ("MP1", "MountPin", True),
+        ("4", "Mount", True),
         ("S1", "GND", False),
         ("6", "SHUTDOWN", False),
         ("G", "G", False),
+        ("7", "MPX", False),
     ],
 )
-def test_the_metal_of_a_plug_is_called_so(number, name, is_metal):
+def test_the_metal_of_a_plug_and_what_holds_it_are_called_so(number, name, is_metal):
     assert is_shell(number, name) is is_metal
 
 

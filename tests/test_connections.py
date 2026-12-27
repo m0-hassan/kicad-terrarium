@@ -109,21 +109,22 @@ def test_the_lower_end_of_a_supply_belongs_on_ground():
     assert _codes(_part("U1", "1 OUT A", "4 V- +5V", "5 IN B", "8 V+ GND")) == ["supply-mixed-up"]
 
 
-@pytest.mark.parametrize("ground", ["3 EP GND", "3 GND_1 GND", "3 COM 0V", "3 GND A"])
+@pytest.mark.parametrize("ground", ["3 EP GND", "3 GND_1 GND", "3 0V GND", "3 GND A"])
 def test_a_supply_pin_on_ground_is_wrong_whatever_the_ground_pin_is_called(ground):
     chip = _part("U1", "1 VDD +3V3", "2 VDDA GND", ground)
     assert [message for _level, _code, message in _found(chip)] == ["U1: pin 2 (VDDA) is on GND"]
 
 
+@pytest.mark.parametrize("signal", ["3 IN+ A", "3 IN+ GND"])
 @pytest.mark.parametrize(
     ("other", "level"), [("5 VCC +3V3", "question"), ("5 VCC A", "error"), ("5 0V +3V3", "error")]
 )
-def test_the_only_pin_on_ground_can_be_the_ground_pin_with_a_wrong_name(other, level):
+def test_a_supply_pin_can_be_the_ground_pin_with_a_wrong_name(other, level, signal):
     """One maker's op-amps have VDD at the lower end and VCC at the upper one."""
-    chip = _part("U1", "2 VDD GND", "3 IN A", "4 OUT A", other)
+    chip = _part("U1", "2 VDD GND", signal, "4 OUT B", other)
     [(found, _code, message)] = _found(chip, _part("U2", "1 GND GND", "2 VCC +3V3"))
     assert found == level
-    assert ("no other pin is" in message) == (level == "question")
+    assert ("no pin is called ground" in message) == (level == "question")
 
 
 @pytest.mark.parametrize(
@@ -131,17 +132,34 @@ def test_the_only_pin_on_ground_can_be_the_ground_pin_with_a_wrong_name(other, l
     [
         (["1 GND GND", "2 DQ A", "3 VDD GND"], False),
         (["1 GND +3V3", "2 DQ A", "3 VDD GND"], True),
-        (["1 OUT A", "4 V- -12V", "5 IN B", "8 V+ GND"], False),
-        (["1 VCC GND", "2 Q A", "8 VEE Net-(FB1-Pad2)"], False),
-        (["1 VCC GND", "2 Q A", "8 VEE GND"], True),
+        (["1 GND GND", "2 DQ A", "3 CLK B", "4 VCC GND"], True),
         (["2 CAP+ A", "3 GND +5V", "4 CAP- B", "5 OUT GND", "8 V+ +10V"], False),
+        (["2 CAP+ A", "3 GND +5V", "4 CAP- B", "5 VOUT GND", "8 V+ +10V"], False),
         (["2 CAP+ A", "3 GND +5V", "4 CAP- B", "5 OUT C", "8 V+ +10V"], True),
         (["2 CAP+ A", "3 GND +5V", "4 CAP- B", "5 OUT GND", "8 V+ GND"], True),
     ],
 )
 def test_some_chips_take_their_supply_in_another_way(pins, is_wrong):
-    """From the only wire for data, from below ground, or turned round to double a voltage."""
+    """From the only wire for data, or turned round to double a voltage."""
     assert _codes(_part("U1", *pins)) == ["supply-mixed-up"] * is_wrong
+
+
+@pytest.mark.parametrize(
+    ("pins", "level"),
+    [
+        (["1 OUT A", "4 V- -12V", "5 IN B", "8 V+ GND"], "question"),
+        (["1 VCC GND", "2 Q A", "8 VEE Net-(FB1-Pad2)"], "question"),
+        (["1 VCC GND", "2 Q A", "8 VEE GND"], "error"),
+        (["1 VCC GND", "2 Q A", "8 VEE +5V"], "error"),
+        (["2 V+ C", "6 V- Net-(C4-Pad2)", "15 GND GND", "16 VCC GND"], "error"),
+        (["2 VNEG Net-(C2-Pad1)", "9 AGND GND", "8 AVDD GND"], "error"),
+    ],
+)
+def test_only_a_chip_without_a_ground_can_work_below_ground(pins, level):
+    """The negative pin of an RS-232 driver is always on a capacitor, and says nothing."""
+    [(found, code, message)] = _found(_part("U1", *pins), _part("U2", "1 VCC +5V", "2 GND GND"))
+    assert (found, code) == (level, "supply-mixed-up")
+    assert message.endswith("Does it work below ground?") == (level == "question")
 
 
 def test_ground_and_a_supply_that_are_one_net_are_one_mistake():
@@ -233,6 +251,64 @@ def test_a_label_can_be_what_is_wrong(lines, far, level):
     behind = [_resistor("R1", one, "X1"), _resistor("R2", two, "X2")]
     far_away = _part("U2", f"1 {first} X1", f"2 {second} X2", "3 PA2 X")
     assert _found(chip, *behind, far_away)[0][0] == level
+
+
+@pytest.mark.parametrize(
+    ("pins", "is_wrong"),
+    [
+        (("D+", "D-", "USB_DM", "USB_DP"), True),
+        (("D+", "D-", "USB_DP", "USB_DM"), False),
+        (("DP", "DM", "D-", "D+"), True),
+        (("SDA", "SCL", "SCL", "SDA"), True),
+        (("SWDIO", "SWCLK", "SWCLK", "SWDIO"), True),
+        (("CANH", "CANL", "CANL", "CANH"), True),
+        (("SDA", "SCL", "SCL/PB6", "SDA/PB7"), False),
+        (("SDA", "SCL", "SCL", "OUT"), False),
+    ],
+)
+def test_lines_that_lead_to_each_others_pins(pins, is_wrong):
+    """The nets have no names, or a resistor is in between."""
+    a, b, c, d = pins
+    one = _part("J1", f"1 {a} A", f"2 {b} B", "3 X C")
+    other = _part("U1", "1 VCC D", f"3 {c} A", f"4 {d} B")
+    assert _codes(one, other) == ["swapped-lines"] * is_wrong
+    behind = _part("U1", "1 VCC D", f"3 {c} E", f"4 {d} F")
+    series = _resistor("R1", "A", "E", "22"), _resistor("R2", "B", "F", "22")
+    found = _found(one, behind, *series)
+    assert [(level, code) for level, code, _message in found] == [
+        ("error", "swapped-lines")
+    ] * is_wrong
+    if is_wrong:
+        assert (
+            f"pin 1 ({a}) leads to pin 3 ({c}) and pin 2 ({b}) leads to pin 4 ({d})" in found[0][2]
+        )
+
+
+def test_lines_that_only_look_crossed():
+    plug = _part("J1", "1 D+ A", "2 D- B", "3 X C")
+    switch = _part("U1", "1 D+ E", "2 D- F", "3 1D- A", "4 1D+ B")
+    assert _codes(plug, switch) == []
+    named = _part("U1", "1 D+ USB_D-", "2 D- USB_D+", "3 X C")
+    far = _part("U2", "1 D+ USB_D+", "2 D- USB_D-", "3 X C")
+    assert _codes(named, far) == ["swapped-lines"]
+    ends = (
+        _part("U1", "6 CANL L", "7 CANH H", "3 X C"),
+        _part("U2", "6 CANL L", "7 CANH H", "3 X D"),
+    )
+    assert _codes(*ends, _resistor("R1", "L", "H", "120")) == []
+    one_net = _part("U1", "1 D- A", "2 D+ A", "3 X C")
+    assert _codes(_part("J1", "1 D+ A", "2 D- A", "3 X C"), one_net) == []
+
+
+def test_a_symbol_with_one_number_for_two_pins():
+    """KiCad gives the pad only one of the two nets."""
+    memory = _part("U1", "13 IO3 D3", "15 IO5 D5", "15 IO7 D7", footprint="Package_DIP:DIP-24")
+    [(level, code, message)] = _found(memory)
+    assert (level, code) == ("error", "doubled-pin")
+    assert message.startswith("U1: the symbol has pin 15 twice, as IO5 on D5 and as IO7 on D7.")
+    same = _part("U1", "1 GND GND", "1 GNDA GND", "2 A A", footprint="Lib:F")
+    assert _codes(same) == []
+    assert _codes(_part("U1", "1 A A", "1 B B", "2 C C")) == []
 
 
 @pytest.mark.parametrize(
@@ -340,6 +416,37 @@ def test_a_usb_c_socket_needs_a_resistor_on_each_of_two_pins():
     assert _codes(_usb("-", "-", name="USB_C_Plug"), charger) == []
     assert _codes(_usb("-", "-", reference="U1"), charger) == []
     assert _codes(_usb("-", "-", vbus="-"), charger) == _codes(_usb("-", "-")) == []
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "said"),
+    [
+        ("10k", "10k", "CC1 and CC2 lead to ground over 10k"),
+        ("1K5", "5.1k", "CC1 leads to ground over 1K5"),
+        ("5.1k", "56k 1%", "CC2 leads to ground over 56k 1%"),
+        ("1.5k", "10k", "CC1 and CC2 lead to ground over 1.5k and 10k"),
+        ("5.6k", "4.7k", None),
+        ("5100", "512", None),
+    ],
+)
+def test_other_resistors_on_a_usb_c_socket_tell_a_charger_something_else(first, second, said):
+    charger = _part("U2", "1 IN VBUS", "2 GND GND")
+    pull = [_resistor("R1", "A", "GND", first), _resistor("R2", "B", "GND", second)]
+    found = _found(_usb("A", "B"), charger, *pull)
+    assert [message.partition(",")[0] for _level, _code, message in found] == (
+        [f"J1: {said}"] if said else []
+    )
+    assert (
+        _codes(_usb("A", "B"), charger, *pull, _part("U3", "1 C1 A", "2 C2 B", "3 GND GND")) == []
+    )
+
+
+def test_a_usb_c_socket_can_have_other_resistors_for_another_reason():
+    charger = _part("U2", "1 IN VBUS", "2 GND GND")
+    source = [_resistor("R1", "A", "+5V", "56k"), _resistor("R2", "B", "+5V", "56k")]
+    assert _codes(_usb("A", "B"), charger, *source) == []
+    pairs = [_resistor(f"R{number}", "AABB"[number], "GND", "10k") for number in range(4)]
+    assert _codes(_usb("A", "B"), charger, *pairs) == []
 
 
 def test_a_part_with_both_ends_on_one_net():

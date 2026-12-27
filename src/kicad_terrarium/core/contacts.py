@@ -6,7 +6,10 @@ import re
 from collections.abc import Collection, Iterable
 
 _DIGITS = "0123456789"
-_SHELL = re.compile(r"SH(IELD|ELL|LD)?\d*|CASE|CHASSIS|HOUSING", re.IGNORECASE)
+_SHELL = re.compile(
+    r"SH(IELD|ELL|LD)?\d*|CASE|CHASSIS|HOUSING|MP\d*|MOUNT(ING)?[ _]?(PIN|PAD|TAB)?\d*",
+    re.IGNORECASE,
+)
 
 
 def _place(name: str) -> tuple[str, int]:
@@ -16,7 +19,7 @@ def _place(name: str) -> tuple[str, int]:
 
 
 def is_shell(number: str, name: str) -> bool:
-    """Whether a pin is the metal around a plug, which some plugs don't have."""
+    """Whether a pin is the metal around a plug or only holds it, which some plugs don't have."""
     return any(_SHELL.fullmatch(word) for word in (number, name))
 
 
