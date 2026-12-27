@@ -201,6 +201,24 @@ def test_two_projects_with_their_own_footprints_for_one_symbol_dont_undo_each_ot
     assert not plan_seal(workspace.root).plan.changes and not plan_seal(other).plan.changes
 
 
+def test_a_footprint_that_is_used_under_its_old_and_its_new_name_is_one(workspace):
+    """The symbol only says Pad. The first seal has to see already that one Pad is meant."""
+    symbol = '(symbol "S" (property "Value" "x") (property "Footprint" "Pad"))'
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", symbol)
+    workspace.table(("Foo", source, ""), where="global")
+    parts = workspace.footprint(workspace.machine / "Parts.pretty", "Pad").parent
+    workspace.table(("Parts", parts, ""), kind="fp", where="global")
+    workspace.footprint(workspace.project / "library/terrarium/footprints/Parts.pretty", "Pad")
+    workspace.table(("Terrarium__Parts", SEALED_PARTS, MANAGED), kind="fp")
+    workspace.sheet("Foo:S", footprint="Parts:Pad")
+    board = '(kicad_pcb (version 20241229) (footprint "Terrarium__Parts:Pad"))'
+    workspace.board.write_text(board)
+    plan_seal(workspace.root).plan.apply()
+    sealed = workspace.project / "library/terrarium/Foo.kicad_sym"
+    assert '"Terrarium__Parts:Pad"' in sealed.read_text()
+    assert not plan_seal(workspace.root).plan.changes
+
+
 def test_a_neighbours_footprint_without_a_library_stays_where_it_is_found(workspace):
     """Its part says only Two. If Mine left the table, nobody would find that any more."""
     workspace.table(("Foo", workspace.library(workspace.machine / "Foo.kicad_sym", "A"), ""))

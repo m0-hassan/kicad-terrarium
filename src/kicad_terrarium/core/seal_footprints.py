@@ -420,8 +420,9 @@ class FootprintSeal:
         if self.is_nowhere(footprint):
             name = name_alone(footprint) or name
             used = [place for place, names in self.wanted.items() if name in names]
-            if len(used) == 1:
-                return self.name_after(f"{used[0]}:{name}")
+            meant = {self.name_after(f"{place}:{name}") for place in used}
+            if len(meant) == 1:
+                return meant.pop()
         source = library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
         moved = self.sources.renamed.get(library)
         for place in (moved,) if moved else (library, TERRARIUM_LIBRARY_PREFIX + source):
