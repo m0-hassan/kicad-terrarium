@@ -34,19 +34,16 @@ _LOWEST_PIN = re.compile(r"VSS[AD]?\d*", re.IGNORECASE)
 _SUPPLY_PIN = re.compile(r"[AD]?V(CC|DD)(A|IO|\d)*|VCCIO|VDDIO|V\+", re.IGNORECASE)
 _NEGATIVE_PIN = re.compile(r"V-|VEE|-V.*|VNEG", re.IGNORECASE)
 _A_PLUG = re.compile(r"(J|P|X|CN|CON|USB)\d", re.IGNORECASE)
-_LINES = (
-    ("SDA", "SCL"),
-    ("SWDIO", "SWCLK"),
-    ("D+", "D-"),
-    ("DP", "DM"),
-    ("CANH", "CANL"),
+_LINES = tuple(
+    tuple(re.compile(rf"(?<![A-Z])({words})(?![A-Z+-])", re.IGNORECASE) for words in pair)
+    for pair in (
+        ("SDA", "SCL"),
+        ("SWDIO", "SWCLK"),
+        (r"(USB|U)?(D\+|DP)", "(USB|U)?(D-|DM|DN)"),
+        ("CANH", "CANL"),
+    )
 )
-_PAIRS_OF_LINES = (
-    (("SDA",), ("SCL",)),
-    (("SWDIO",), ("SWCLK",)),
-    (("D+", "DP"), ("D-", "DM")),
-    (("CANH",), ("CANL",)),
-)
+_DATA, _CLOCK = _LINES[0]
 _TO_THE_CHIP = re.compile(r"MOSI|COPI", re.IGNORECASE)
 _FROM_THE_CHIP = re.compile(r"MISO|CIPO", re.IGNORECASE)
 _INTO_IT = re.compile(r"S?DI|SI|S?DIN", re.IGNORECASE)
@@ -98,17 +95,6 @@ def _only_name(pin: Pin) -> str:
     """A pin's name, or nothing if it lists several, because then any of them may count."""
     name = pin.name.replace("{slash}", "/").strip()
     return "" if re.search(r"[/,;|()\s]", name) else name
-
-
-def _says(line: str, name: str) -> bool:
-    """Whether a name has this word, also in USB_D+, USBD+ or SDA1."""
-    return re.search(rf"(?<![A-Z])(USB)?{re.escape(line)}(?![A-Z+-])", name.upper()) is not None
-
-
-def _is_called(line: str, name: str) -> bool:
-    """The same for a pin, which can also be UD+ or USB_DP for D+."""
-    places = [pair.index(line) for pair in _LINES if line in pair and line.startswith("D")]
-    return _says(line, name) or any(_USB_PINS[place].fullmatch(name) for place in places)
 
 
 def _spi_lines(name: str) -> set[str]:
@@ -329,21 +315,22 @@ class _Connections:
             )
 
     def _lines(self, part: NetPart) -> Iterator[Problem]:
-        """Two lines that are swapped. If only one of the two is, a label may just be odd."""
+        """Two lines that are swapped. If only one of the two is, a label may just be odd.
+
+        So may both, if the pin at the other end has the same name as this one.
+        """
         for first, second in _LINES:
-            wrong = [
-                pin
-                for one, other in ((first, second), (second, first))
-                for pin in part.pins
-                if self._is_swapped(pin, one, other) and self._others(pin.net, part)
-            ]
+            wrong: list[Pin] = []
+            is_sure = False
+            for own, other in ((first, second), (second, first)):
+                for pin in part.pins:
+                    if not self._is_swapped(pin, own, other) or not self._others(pin.net, part):
+                        continue
+                    differs = self._is_named_for(pin, part, other.search)
+                    if differs or not self._is_named_for(pin, part, own.search):
+                        wrong.append(pin)
+                        is_sure = is_sure or differs
             if len({pin.net for pin in wrong}) > 1:
-                is_sure = any(
-                    self._is_named_for(pin, part, partial(_is_called, line))
-                    for pin in wrong
-                    for line in (first, second)
-                    if _says(line, short_name(pin.net))
-                )
                 yield self._swapped(wrong, is_sure=is_sure)
 
     def _crossed(self, part: NetPart) -> Iterator[Problem]:
@@ -352,7 +339,7 @@ class _Connections:
         ``_lines`` goes by the names of nets. This is for nets that say nothing, and for lines with
         a resistor in them.
         """
-        for lines in _PAIRS_OF_LINES:
+        for lines in _LINES:
             own = self._ends_of(part, *lines)
             there = [{*self._behind(pin.net, part)} for pin in own]
             near = {name for nets in there for net in nets for name in self._others(net, part)}
@@ -370,7 +357,7 @@ class _Connections:
                     yield "error", "swapped-lines", f"{listed(led)} of {name}"
 
     def _ends_of(
-        self, part: NetPart, first: Collection[str], second: Collection[str]
+        self, part: NetPart, first: re.Pattern[str], second: re.Pattern[str]
     ) -> tuple[Pin, ...]:
         """A part's pins for two lines, or nothing if it doesn't have one net for each of them.
 
@@ -379,18 +366,21 @@ class _Connections:
         """
         ends = []
         for own, other in ((first, second), (second, first)):
-            pins = [pin for pin in part.pins if any(_is_called(line, pin.name) for line in own)]
+            pins = [pin for pin in part.pins if own.search(pin.name)]
             clear = [pin for pin in pins if _only_name(pin) and pin.net]
             if not clear or len({pin.net for pin in pins}) > 1:
                 return ()
             net = "" if is_unnamed(clear[0].net) else short_name(clear[0].net)
-            if any(_is_called(line, clear[0].name) or _says(line, net) for line in other):
+            if other.search(clear[0].name) or other.search(net):
                 return ()
             ends.append(clear[0])
         return tuple(ends) if ends[0].net != ends[1].net else ()
 
     def _doubled(self, part: NetPart) -> Iterator[Problem]:
-        """A number that two pins of a symbol share, although they lead to different nets."""
+        """A number that two pins of a symbol share, although they lead to different nets.
+
+        The mistake is in the symbol, so the message names no net. Then its parts share one.
+        """
         nets: dict[str, dict[str, Pin]] = defaultdict(dict)
         for pin in part.pins if part.footprint else ():
             if pin.number and pin.net:
@@ -398,11 +388,13 @@ class _Connections:
         for number, pins in nets.items():
             if len(pins) > 1:
                 often = "twice" if len(pins) == 2 else f"{len(pins)} times"
-                named = [f"as {pin.name} on {self._called(net)}" for net, pin in pins.items()]
+                names = dict.fromkeys(pin.name for pin in pins.values())
+                called = f", as {listed([*names])}," if len(names) > 1 else ""
                 yield (
                     "error",
                     "doubled-pin",
-                    f"the symbol has pin {number} {often}, {listed(named)}. A pad has only one net",
+                    f"the symbol has pin {number} {often}{called} on different nets. A pad has "
+                    "only one net",
                 )
 
     def _swapped(self, pins: list[Pin], *, is_sure: bool) -> Problem:
@@ -411,7 +403,7 @@ class _Connections:
             return "error", "swapped-lines", what
         return "question", "swapped-lines", f"{what}. Are the pins swapped, or only the labels?"
 
-    def _is_named_for(self, pin: Pin, part: NetPart, says: Callable[[str], bool]) -> bool:
+    def _is_named_for(self, pin: Pin, part: NetPart, says: Callable[[str], object]) -> bool:
         """Whether a pin of another part at the other end has the function in the net's name.
 
         Many processors can have a function on any pin. If only the label of a net contradicts a
@@ -425,16 +417,11 @@ class _Connections:
             and not any(map(_PORT.fullmatch, re.split(r"[^A-Z0-9]+", end.name.upper())))
         )
 
-    def _is_swapped(self, pin: Pin, own: str, other: str) -> bool:
+    def _is_swapped(self, pin: Pin, own: re.Pattern[str], other: re.Pattern[str]) -> bool:
         name, net = _only_name(pin), short_name(pin.net)
-        return (
-            pin.net != ""
-            and not is_unnamed(pin.net)
-            and _says(own, name)
-            and not _says(other, name)
-            and _says(other, net)
-            and not _says(own, net)
-        )
+        is_named = bool(pin.net) and not is_unnamed(pin.net)
+        says_own = own.search(name) and not other.search(name)
+        return is_named and bool(says_own and other.search(net) and not own.search(net))
 
     def _spi(self, part: NetPart) -> Iterator[Problem]:
         """The two data lines of SPI. Unlike those of a UART, they never cross.
@@ -507,7 +494,7 @@ class _Connections:
             return
         places = [
             next((place for place, net in enumerate(four) if says(short_name(net))), None)
-            for says in (is_ground_net, partial(_says, "SDA"), partial(_says, "SCL"))
+            for says in (is_ground_net, _DATA.search, _CLOCK.search)
         ]
         ground, data, clock = places
         if ground is None or (ground == 0 and data in {None, 2} and clock in {None, 3}):

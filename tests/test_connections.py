@@ -213,6 +213,10 @@ def test_parts_with_the_same_mistake_share_a_message():
         ("PA6/MISO MOSI", "PA7/MOSI MISO", False),
         ("CANH CANL", "CANL CANH", True),
         ("SWDIO SWCLK", "SWCLK SWDIO", True),
+        ("D- USB_DP", "D+ USB_DM", True),
+        ("UDP USBD-", "UDN USBD+", True),
+        ("Dp1 USB_DN", "Dn1 USB_DP", True),
+        ("D- USB_DN", "D+ USB_DP", False),
         ("SDA SDA", "SCL SCL", False),
         ("SDA SCL", "SCL CLOCK", False),
         ("SDA/MOSI SCL", "SCL/SCK SDA", False),
@@ -284,6 +288,18 @@ def test_lines_that_lead_to_each_others_pins(pins, is_wrong):
         )
 
 
+def test_two_labels_that_are_exchanged_change_nothing():
+    """D+ leads to D+, whatever the net is called. That needs the names of the pins at both ends."""
+    plug = _part("J1", "1 DP1 USB_DN", "2 DN1 USB_DP", "3 X C")
+    chip = _part("U1", "1 D+ A", "2 D- B", "3 X C")
+    series = _resistor("R1", "USB_DN", "A", "22"), _resistor("R2", "USB_DP", "B", "22")
+    assert _codes(plug, chip, *series) == []
+    unnamed = _part("U1", "1 PA12 A", "2 PA11 B", "3 X C")
+    assert [found[0] for found in _found(plug, unnamed, *series)] == ["question"]
+    third = _part("U2", "1 D- USB_DN", "2 D+ USB_DP", "3 X C")
+    assert {found[0] for found in _found(plug, chip, third, *series)} == {"error"}
+
+
 def test_lines_that_only_look_crossed():
     plug = _part("J1", "1 D+ A", "2 D- B", "3 X C")
     switch = _part("U1", "1 D+ E", "2 D- F", "3 1D- A", "4 1D+ B")
@@ -303,9 +319,11 @@ def test_lines_that_only_look_crossed():
 def test_a_symbol_with_one_number_for_two_pins():
     """KiCad gives the pad only one of the two nets."""
     memory = _part("U1", "13 IO3 D3", "15 IO5 D5", "15 IO7 D7", footprint="Package_DIP:DIP-24")
-    [(level, code, message)] = _found(memory)
+    second = _part("U2", "13 IO3 D3", "15 IO5 D4", "15 IO7 D6", footprint="Package_DIP:DIP-24")
+    [(level, code, message)] = _found(memory, second)
     assert (level, code) == ("error", "doubled-pin")
-    assert message.startswith("U1: the symbol has pin 15 twice, as IO5 on D5 and as IO7 on D7.")
+    what = "the symbol has pin 15 twice, as IO5 and IO7, on different nets"
+    assert message == f"U1 and U2: {what}. A pad has only one net"
     same = _part("U1", "1 GND GND", "1 GNDA GND", "2 A A", footprint="Lib:F")
     assert _codes(same) == []
     assert _codes(_part("U1", "1 A A", "1 B B", "2 C C")) == []
