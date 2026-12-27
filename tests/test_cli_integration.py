@@ -171,8 +171,12 @@ def test_audit_says_which_parts_still_need_a_footprint(tmp_path):
     assert early.exit_code == 0 and "board has nothing to fix" in early.stdout
     assert "Most parts aren't on the board yet, and U1 still needs a footprint." in early.stdout
     assert "kt fit" not in early.stdout
-    root.write_text(root.read_text().replace('"U1"', '"R1"'))
-    assert "\n  kt fit " in runner.invoke(app, ["audit", str(root)]).stdout
+    before = root.read_text()
+    for reference, helps in (("RV1", False), ("R1", True)):
+        root.write_text(before.replace('"U1"', f'"{reference}"'))
+        shown = runner.invoke(app, ["audit", str(root)]).stdout
+        assert f"and {reference} still needs a footprint." in shown
+        assert ("\n  kt fit " in shown) is helps
 
 
 def test_audit_excludes_virtual_power_references_after_seal_namespacing(tmp_path):
@@ -245,7 +249,7 @@ def test_list_reads_nested_vault_libraries(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("folders", "message"), [(0, "run 'kt init'"), (1, "no projects found in configured roots")]
+    ("folders", "message"), [(0, "Run 'kt init'"), (1, "no KiCad project in your project folders")]
 )
 def test_list_treats_an_empty_project_catalog_as_a_valid_result(
     tmp_path, monkeypatch, folders, message

@@ -728,6 +728,17 @@ def test_only_pads_that_really_differ_from_kicads_are_noted(show, tmp_path, monk
     assert note(pads[0]).endswith("footprint perhaps with other pads than KiCad's")
 
 
+def test_a_footprint_without_a_library_is_said_to_have_none(show):
+    notes = [
+        show(_part("U1", "", PASSIVE, {"1": "A"}, footprint=footprint)).notes["U1"]
+        for footprint in ("Mine:SO-8", "SO-8")
+    ]
+    assert [note.rpartition(" and ")[2] for note in notes] == [
+        "footprint from Mine",
+        "footprint from no library",
+    ]
+
+
 def test_the_comparison_with_kicad_only_counts_what_there_is(show, tmp_path, monkeypatch):
     name = "Resistor_SMD:R_0603_1608Metric"
     _library(tmp_path, monkeypatch, name, '(pad "1" smd rect (at 0 0) (size 1 1))')

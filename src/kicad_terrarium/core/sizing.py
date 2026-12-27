@@ -116,9 +116,8 @@ def default_rules() -> Rules:
         ],
         name="hand-solder",
         description=(
-            "Hand-assembly baseline: 0603 resistors; generic non-polar capacitors use "
-            "0603 through 1 µF, then 0805. Does not validate voltage, dielectric, power, "
-            "tolerance, or stock."
+            "0603 for resistors and for capacitors up to 1 µF, and 0805 for larger ones. "
+            "kt doesn't check voltage, power, tolerance, or whether you can buy the part."
         ),
     )
 
@@ -191,7 +190,7 @@ def _custom_rules(sizing: dict[str, Any]) -> Rules:
         resistor=resistor,
         capacitor=base.capacitor if capacitor is None else _capacitor_footprints(capacitor),
         name="custom",
-        description="Custom passive footprint policy.",
+        description="Your own, from the settings.",
         libraries=libraries,
     )
 

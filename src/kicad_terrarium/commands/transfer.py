@@ -34,7 +34,7 @@ from kicad_terrarium.core.model_files import model_format, model_name
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.project import find_projects
 from kicad_terrarium.core.workflows import TransferResult, plan_pluck, plan_sprout
-from kicad_terrarium.presentation import ATTENTION, GOOD, UNCHANGED, WARNING
+from kicad_terrarium.presentation import ATTENTION, GOOD, WARNING
 
 
 def show_skipped(problems: list[Diagnostic]) -> None:
@@ -82,14 +82,16 @@ def _list_projects(*, everything: bool) -> None:
     projects, copies = find_projects(
         config.project_roots, ignore=config.project_ignore, everything=everything
     )
-    if not config.project_roots:
-        say(UNCHANGED, "kt doesn't know your project folders yet; run 'kt init'")
-    elif not projects:
-        say(UNCHANGED, "no projects found in configured roots")
+    page = Layout(console())
     if projects:
-        page = Layout(console())
         page.rows([(item.stem, short_path(item.parent)) for item in projects], value="dim")
-        page.show()
+    elif config.project_roots:
+        page.text("There is no KiCad project in your project folders.")
+    else:
+        page.text(
+            "kt doesn't know where your projects are yet. Run 'kt init' to choose the folders."
+        )
+    page.show()
     if copies:
         page = Layout(console(stderr=True))
         page.text(f"{copies} more in backup or ignored folders; --all shows them", "dim")

@@ -229,7 +229,7 @@ def _show_steps(
             steps.clear()
             page.text(f"kt seal can't work here: {error}.", "dim")
     bare = [item.name for item in findings if item.code == "unassigned-footprint"]
-    if any(name[:1] in {"R", "C"} for name in [*bare, *without_footprint]):
+    if any(name.rstrip("0123456789") in {"R", "C"} for name in [*bare, *without_footprint]):
         steps[on_project("kt fit", root)] = "gives resistors and capacitors a footprint"
     if cut:
         steps[f"{on_project(command, root, level)} --precise"] = "shows everything"

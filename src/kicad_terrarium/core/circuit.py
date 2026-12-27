@@ -367,7 +367,7 @@ def _not_kicads(
         )
         placed = fingerprints_on_board(board, footprint) if board else set()
         if not known:
-            footprints[footprint] = f"footprint from {library}"
+            footprints[footprint] = f"footprint from {library if name else 'no library'}"
         elif not placed <= known:
             file = share / FOOTPRINTS.stock / f"{library}.pretty/{name}.kicad_mod"
             if not file.is_file():

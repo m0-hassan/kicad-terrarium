@@ -89,7 +89,6 @@ class Status:
 
 WARNING = Status("warning", ATTENTION)
 ERROR = Status("error", WRONG)
-UNCHANGED = Status("unchanged", "dim")
 
 
 def counted(number: int, noun: str) -> str:
