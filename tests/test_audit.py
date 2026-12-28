@@ -319,6 +319,18 @@ def test_a_test_point_is_nowhere_but_on_the_board(laid_out, reference, symbol, n
     ]
 
 
+@pytest.mark.parametrize("name", ["Testpad-Jig__", "Terrarium__", ""])
+def test_a_copy_is_judged_by_its_name_in_kicad(laid_out, workspace, name):
+    """The name that a project gives its copies says nothing, and a pasted part has another one."""
+    workspace.table(
+        ("Testpad-Jig__Own", "${KIPRJMOD}/Own.kicad_sym", '(descr "Managed by kicad-terrarium")')
+    )
+    [(level, _message)] = laid_out("R3", f"{name}Connector_Generic:R", _between("R3"))
+    assert level == "question"
+    [(level, _message)] = laid_out("CLOCK1", f"{name}Connector:TestPoint")
+    assert level == "error"
+
+
 def test_test_points_without_a_footprint_share_a_message(laid_out):
     [(level, message)] = laid_out("TP10", "Parts:R", None, "TP2")
     assert level == "error"

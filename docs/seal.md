@@ -130,19 +130,21 @@ Sensors:SHT41                 your library with all its parts, on your computer
 Terrarium__Sensors:SHT41      the project's copy with the parts it uses
 ```
 
-`Terrarium` is only the usual name. At the first seal of a project, kt asks what you want to have
-there, and Enter keeps it. Scripts and agents get no question. For them, `kt seal --name my_board`
-makes it `my_board__Sensors`. The project keeps that name: `pluck` and later seals take it as well,
-and kt can't change it afterwards. The files are in `library/terrarium/` with every name.
+`Terrarium` is only the usual name. When `seal`, `pluck` or `browse` copies the first part into a
+project, kt asks what you want to have there, and Enter keeps it. A script, or an agent without a
+terminal, gets no question. For them, `kt seal --name my_board` makes it `my_board__Sensors`. A name
+can have letters and digits, with single `-` or `_` between them. The project keeps it, and kt can't
+change it afterwards. The files are in `library/terrarium/` with every name.
 
 The new name goes into the schematics, onto the board, and into custom design rules that name the
 library. The copied symbols ask for the copied footprints, so a part that somebody places again
 still has its footprint. Symbols from the web often ask for a library that nobody has, and `seal`
 corrects that too if the project uses one footprint of that name.
 
-`seal` stops if a pattern in a rule, such as `'Sens*'`, would no longer cover the same footprints. It
-also stops if a component class names the library, because it never changes the project file. Both
-times it says what to write instead. All of that also goes for a footprint that had no library before.
+`seal` stops if a pattern in a rule, such as `'S*:SOT-23'`, would no longer cover the same
+footprints. It also stops if a component class names the library, because it never changes the
+project file. Both times it says what to write instead. All of that also goes for a footprint that
+had no library before.
 
 Everybody who opens the project finds `Terrarium__Sensors` in KiCad's chooser and can place more of
 its parts. Your complete `Sensors` library stays in your own list. If only the project's table

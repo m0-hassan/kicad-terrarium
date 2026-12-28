@@ -106,7 +106,7 @@ class _KicadsOwn:
     def _original(self, kind: LibraryKind, part: str) -> str | None:
         """The library of KiCad's own that a part would be in."""
         nickname = part.partition(":")[0]
-        library: str | None = self.setup.original(nickname)
+        library: str | None = self.setup.kicads_name(nickname)
         if library == nickname:
             row = self.rows[kind.table_name].get(nickname)
             library = kicads_own(self.setup, kind, nickname, row)

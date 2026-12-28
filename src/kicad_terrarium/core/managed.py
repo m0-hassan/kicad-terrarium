@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.models import LibraryEntry
+from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.tables import (
     MANAGED_DESCRIPTION,
     parse_library_entries,
@@ -18,23 +21,34 @@ TERRARIUM_LIBRARY_DIRECTORY = Path("library/terrarium")
 USUAL_NAME = "Terrarium"
 _JOINT = "__"
 USUAL_PREFIX = USUAL_NAME + _JOINT
+_LIBRARIES = {".kicad_sym", ".pretty"}
+_PLAIN_NAME = r"[^\W_]+(?:[-_][^\W_]+)*"
 
 
 def prefix_for(name: str) -> str:
     """What the copies' libraries begin with if a project calls them ``name``.
 
-    The joint ends the name, so it can't be in there.
+    KiCad allows more in a name, but an apostrophe would end it in a design rule, and the joint
+    ends it everywhere.
     """
-    if _JOINT in name or name.startswith("_") or name.endswith("_"):
+    if re.fullmatch(_PLAIN_NAME, name) is None:
         raise ValueError(
-            f"the name {name!r} can't have two underscores in a row, or one at its start or end"
+            f"{name!r} can't be the name; take letters and digits, with single - or _ between them"
         )
-    try:
-        return validate_library_nickname(name) + _JOINT
-    except ValueError:
-        raise ValueError(
-            f"no library can have the name {name!r}; take letters, digits, - and _"
-        ) from None
+    return name + _JOINT
+
+
+def name_of(prefix: str) -> str:
+    """The name that somebody has given to the copies."""
+    return prefix.removesuffix(_JOINT)
+
+
+def kicads_name(prefix: str, library: str) -> str:
+    """The name in KiCad for a copy of one of its own libraries, here or in another project.
+
+    Nothing says what another project calls its copies, so only the usual name counts there.
+    """
+    return library.removeprefix(prefix).removeprefix(USUAL_PREFIX)
 
 
 def terrarium_library_nickname(prefix: str, source_nickname: str, *group: str) -> str:
@@ -45,19 +59,42 @@ def terrarium_library_nickname(prefix: str, source_nickname: str, *group: str) -
     return validate_library_nickname(prefix + _JOINT.join(components))
 
 
-def own_prefix(project_dir: Path) -> str:
-    """What the copies' libraries begin with in this project, or nothing if it has none yet.
-
-    Its library tables say so. If somebody has renamed a few, the name of most of them counts.
-    """
-    found: Counter[str] = Counter()
+def _names_in_tables(project_dir: Path) -> Iterator[str]:
+    """The name in front of each library that the project's tables have from kt."""
     for table_name in ("sym-lib-table", "fp-lib-table"):
         with suppress(OSError, ValueError):
             for entry in parse_library_entries(read_utf8(project_dir / table_name), table_name):
                 name, joint, _source = entry.nickname.partition(_JOINT)
                 if joint and is_terrarium_managed(entry):
-                    found[name + joint] += 1
-    return max(found, key=found.__getitem__, default="")
+                    yield name
+
+
+def _names_in_files(project_dir: Path) -> Iterator[str]:
+    """The name in front of each library that lies in the folder of the copies, where a file has it.
+
+    A part from another project can have another name in front, but then its library isn't there.
+    """
+    copies = existing_spelling(project_dir, project_dir / TERRARIUM_LIBRARY_DIRECTORY)
+    libraries = {file.stem for file in copies.rglob("*") if file.suffix in _LIBRARIES}
+    if not libraries:
+        return
+    ends = "|".join(map(re.escape, sorted(libraries)))
+    named = re.compile(rf"""["'/]({_PLAIN_NAME}){_JOINT}(?:[^"'/:]+{_JOINT})?(?:{ends})["'/:]""")
+    files = [*project_dir.glob("*.kicad_*"), *copies.rglob("*.kicad_sym")]
+    for file in files:
+        with suppress(OSError, ValueError):
+            yield from named.findall(read_utf8(file))
+
+
+def own_prefix(project_dir: Path) -> str:
+    """What the copies' libraries begin with in this project, or nothing if it has none yet.
+
+    Its library tables say so. If somebody has renamed a few, the name of most of them counts. The
+    tables can be lost, and a seal that was cut off hasn't written them yet. Then the files say so
+    that name the copies.
+    """
+    found = Counter(_names_in_tables(project_dir)) or Counter(_names_in_files(project_dir))
+    return max(found, key=found.__getitem__) + _JOINT if found else ""
 
 
 def prefix_in(project_dir: Path) -> str:

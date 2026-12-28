@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from kicad_terrarium.core.discover import read_schematic
 from kicad_terrarium.core.io import content_digest, home_path, read_utf8
-from kicad_terrarium.core.managed import USUAL_PREFIX, own_prefix
+from kicad_terrarium.core.managed import USUAL_PREFIX, kicads_name, name_of, own_prefix
 from kicad_terrarium.core.portable import fill_in
 from kicad_terrarium.core.project import project_file_of, text_variables
 
@@ -101,7 +101,8 @@ class KicadSetup:
 
     ``settings`` is None when no KiCad settings were found. ``notes`` are things
     the user should know before libraries are copied from this setup. ``own_prefix`` is what the
-    libraries of the copies begin with that the project has already, or nothing.
+    libraries of the copies begin with that the project has already, or nothing. Then
+    ``chosen_prefix`` counts, if the user has said one.
     """
 
     project_dir: Path
@@ -113,15 +114,28 @@ class KicadSetup:
     notes: tuple[str, ...] = ()
     inputs: Mapping[Path, str | None] = field(default_factory=dict)
     own_prefix: str = ""
+    chosen_prefix: str = ""
 
     @property
     def prefix(self) -> str:
         """What a library begins with that kt copies into the project."""
-        return self.own_prefix or USUAL_PREFIX
+        return self.own_prefix or self.chosen_prefix or USUAL_PREFIX
+
+    @property
+    def option(self) -> str:
+        """What a command needs to give the copies the same name again, or nothing."""
+        return "" if self.own_prefix else f" --name {name_of(self.prefix)}"
 
     def original(self, nickname: str) -> str:
         """What a library was called before kt copied it, apart from the folders of a vault."""
         return nickname.removeprefix(self.prefix)
+
+    def kicads_name(self, nickname: str) -> str:
+        """The name in KiCad that one of KiCad's own libraries has, if this is a copy of it.
+
+        A part that was pasted from another project has the name of the copy there in front.
+        """
+        return kicads_name(self.prefix, nickname)
 
     def global_table(self, table_name: str) -> Path | None:
         """The user's own library table, if KiCad has made one."""

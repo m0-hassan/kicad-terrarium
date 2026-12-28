@@ -552,7 +552,7 @@ class _Auditor:
     def _is_part(self, placement: Part) -> bool:
         """Whether a symbol stands for something with pads, and not for a drawing or a supply."""
         definition = placement.definition
-        library = self.setup.original(placement.item.symbol_id.library)
+        library = self.setup.kicads_name(placement.item.symbol_id.library)
         if library in _WITHOUT_PADS:
             return False
         return definition is None or (bool(definition.pins) and not definition.is_power)
@@ -992,11 +992,12 @@ class _Auditor:
         probed, asked = {}, {}
         for reference, placement in bare.items():
             symbol, sheet = placement.item.symbol_id, placement.sheet
-            if is_test_point(reference, str(symbol)):
+            library = self.setup.kicads_name(symbol.library)
+            if is_test_point(reference, f"{library}:{symbol.name}"):
                 probed[reference] = sheet
             elif (
                 isinstance(netlist, str)
-                or _PLUG.fullmatch(self.setup.original(symbol.library))
+                or _PLUG.fullmatch(library)
                 or _OFTEN_BESIDE_THE_BOARD.fullmatch(reference)
                 or not is_missing(reference, netlist, self.there, for_wires)
             ):

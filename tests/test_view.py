@@ -336,7 +336,14 @@ def test_browsing_in_a_real_terminal_copies_the_part(workspace, tmp_path, termin
     command = [sys.executable, "-c", run, "browse"]
     kt = terminal(command, workspace.project, {**extra, "KICAD_TERRARIUM_CONFIG": str(config)})
     kt.wait_for(b"Vault")
-    for text, keys in ((b"/ ", b"/"), (b"DFN-4", b"sht"), (b"copy", b"\r"), (b" now", b"\r")):
+    steps = (
+        (b"/ ", b"/"),
+        (b"DFN-4", b"sht"),
+        (b"copy", b"\r"),
+        (b"Name [", b"\r"),
+        (b" now", b"\r"),
+    )
+    for text, keys in steps:
         kt.type(keys)
         kt.wait_for(text)
     assert kt.finish() == 0
@@ -388,8 +395,12 @@ def test_browsing_works_from_any_folder(workspace, tmp_path, terminal):
         [sys.executable, "-c", run, "browse"], tmp_path, {"KICAD_TERRARIUM_CONFIG": str(config)}
     )
     kt.wait_for(b"Vault")
-    for text, keys in ((b"DFN-4", b"/sht"), (b"open", b"\r"), (b"Pluck", b"\r"), (b" now", b"\r")):
+    steps = ((b"DFN-4", b"/sht"), (b"open", b"\r"), (b"Pluck", b"\r"), (b"Name [", b"\r"))
+    for text, keys in steps:
         kt.type(keys)
         kt.wait_for(text)
+    kt.type(b"lamp\r")
+    kt.wait_for(b" now")
     assert kt.finish() == 0
+    assert '"lamp__sensors"' in (workspace.project / "sym-lib-table").read_text()
     assert '"SHT41"' in (workspace.project / "library/terrarium/sensors.kicad_sym").read_text()

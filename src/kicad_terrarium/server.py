@@ -60,7 +60,7 @@ with the datasheet, too. Do the same after you have drawn a symbol or a footprin
 passes KiCad's own checks. If the user wants faults fixed, change the project and call the tool that
 found them again.
 To make a project complete for others, call verify, run "kt seal", and call verify again. The first
-seal decides for good what the copies' libraries are called in KiCad, such as "Terrarium__Sensors".
+copy decides for good what the copies' libraries are called in KiCad, such as "Terrarium__Sensors".
 --name puts another word there, so ask the user if they want one. If a 3D model is missing on this
 computer too, get its file, put it into the project's folder under the name that it has in the path,
 and run "kt seal" again.

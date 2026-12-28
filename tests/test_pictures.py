@@ -121,6 +121,8 @@ def test_a_late_answer_of_the_terminal_is_no_key(browse, cell):
     kt.wait_for(b"SDA")
     kt.type(b"\x1b_Gi=1;OK\x1b\\\x1b[6;19;9t\x1b]11;rgb:0000/0000/0000\x1b\\\x1b[?62;22c")
     kt.type(b"jj\r")
+    kt.wait_for(b"Name [")
+    kt.type(b"\r")
     assert kt.finish() == 0
     assert b"Sun" in kt.shown.split(SHELL)[1]
 
@@ -139,6 +141,9 @@ def test_no_picture_stays_after_an_error_an_interruption_or_a_copy(browse, key, 
     kt = browse(code=BROKEN)
     kt.wait_for(DONE)
     kt.type(key)
+    if not code:
+        kt.wait_for(b"Name [")
+        kt.type(b"\r")
     assert kt.finish() == code
     browser, shell = kt.shown.split(SHELL)
     assert kinds(browser) == ["picture", "gone"] and not kinds(shell)

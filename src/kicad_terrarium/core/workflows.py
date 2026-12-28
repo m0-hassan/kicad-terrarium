@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -39,10 +39,12 @@ from kicad_terrarium.core.library import (
     source_definitions,
 )
 from kicad_terrarium.core.managed import (
-    USUAL_PREFIX,
+    kicads_name,
     managed_description,
+    name_of,
     prefix_for,
     prefix_in,
+    terrarium_library_nickname,
 )
 from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol, SymbolId
@@ -211,7 +213,7 @@ class _Workbench:
         self.library = library
         self.plan = plan
         self.project_dir = setup.project_dir
-        self.nickname = library.nickname_in(setup.project_dir)
+        self.nickname = terrarium_library_nickname(setup.prefix, library.nickname, *library.folders)
         self.place = _place_in_project(kind, library, setup.project_dir)
         self.tables = SourceTables(kind, setup, plan)
         claimed, self.entry = self.tables.claim(self.nickname, self.place)
@@ -247,12 +249,15 @@ def _registered_footprints(setup: KicadSetup, plan: OperationPlan) -> dict[str, 
     return {name: item.path for name, item in libraries if item.entry.scope == "project"}
 
 
-def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
-    """Plan to bring one symbol into a project, with its footprint and 3D models."""
+def plan_pluck(source: SymbolSource, root: Path, name: str | None = None) -> TransferResult:
+    """Plan to bring one symbol into a project, with its footprint and 3D models.
+
+    ``name`` is for the project's libraries of such parts, if it has none yet.
+    """
     project, plan = _open_project(root)
     for file in source.library.files:
         plan.guard(file)
-    setup = find_setup(project.sheet)
+    setup = _find_setup(project.sheet, name)
     workbench = _Workbench(SYMBOLS, source.library, setup, plan)
     kicad = kicad_for_sheets([plan.read_text(project.sheet)])
     finder = FootprintFinder(source.library, plan, kicad)
@@ -443,7 +448,7 @@ class _Lost:
         )
 
 
-def plan_seal(root: Path, level: Level = DEFAULT_LEVEL, name: str = "") -> SealResult:
+def plan_seal(root: Path, level: Level = DEFAULT_LEVEL, name: str | None = None) -> SealResult:
     """Copy the parts that others don't have into the project, under names of its own.
 
     ``PORTABLE`` leaves out what KiCad itself ships, as ``verify_project`` accepts it.
@@ -472,26 +477,22 @@ def _with_parts(
     }
 
 
-def _named(setup: KicadSetup, name: str, sheets: Iterable[str]) -> KicadSetup:
-    """The same setup for copies with this name. Those that the project has already keep theirs.
-
-    The sheets still name them if the library tables are lost.
-    """
-    if not setup.own_prefix and any(f'"{USUAL_PREFIX}' in text for text in sheets):
-        setup = replace(setup, own_prefix=USUAL_PREFIX)
-    if not name:
+def _find_setup(root: Path, name: str | None) -> KicadSetup:
+    """The KiCad here for copies with this name. Those that the project has already keep theirs."""
+    setup = find_setup(root)
+    if name is None:
         return setup
     prefix = prefix_for(name)
     if setup.own_prefix not in ("", prefix):
         raise WorkflowError(
-            f"the copies in this project are called {setup.own_prefix.rstrip('_')} already, and kt "
+            f"the copies in this project are called {name_of(setup.own_prefix)} already, and kt "
             "can't rename them; leave --name out"
         )
-    return replace(setup, own_prefix=prefix)
+    return replace(setup, chosen_prefix=prefix)
 
 
 def _plan_seal(
-    root: Path, level: Level, name: str, lost: _Lost, downloads: Downloads
+    root: Path, level: Level, name: str | None, lost: _Lost, downloads: Downloads
 ) -> SealResult | _Lost:
     """A plan that leaves the lost parts alone, or these with others that are lost as well."""
     project, plan = _open_project(root)
@@ -500,7 +501,7 @@ def _plan_seal(
         project.project_file, plan, unknown=bool(tree.problems), listed=bool(tree.gone)
     )
     used = used_symbols(sheets)
-    setup = _named(find_setup(project.sheet), name, sheets.values())
+    setup = _find_setup(project.sheet, name)
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
 
     footprints = FootprintSeal(
@@ -563,7 +564,7 @@ def plan_fit(root: Path, rules: Rules) -> FitResult:
     def decide(item: PlacedSymbol) -> str | None:
         if item.footprint or not item.on_board or item.dnp:
             return None
-        library = item.symbol_id.library.removeprefix(prefix)
+        library = kicads_name(prefix, item.symbol_id.library)
         choice = choose_footprint(SymbolId(library, item.symbol_id.name), item.value, rules)
         if choice.reason is not None:
             skipped.setdefault(choice.reason, []).append(item)

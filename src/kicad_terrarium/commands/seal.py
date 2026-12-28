@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -39,12 +38,13 @@ from kicad_terrarium.commands.garden import can_move, play, with_fern
 from kicad_terrarium.commands.inspect import show_counts
 from kicad_terrarium.commands.layout import INDENT, Layout
 from kicad_terrarium.commands.overview import Explained
+from kicad_terrarium.commands.question import NAME_OPTION, ask_for_name, can_ask
 from kicad_terrarium.core import report
 from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.footprints import is_stock_model_path
 from kicad_terrarium.core.io import PlannedChange
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, USUAL_NAME, prefix_for
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
 from kicad_terrarium.core.matching import listed
 from kicad_terrarium.core.model_files import MODELS, model_name
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
@@ -56,6 +56,12 @@ from kicad_terrarium.presentation import ATTENTION, GOOD, counted, detect_theme
 
 _COPIES = TERRARIUM_LIBRARY_DIRECTORY.as_posix()
 _GROWS, _BESIDE = 1.4, 24
+
+
+def _copies(result: SealResult) -> list[str]:
+    """The libraries that kt has made for the project, by their names in KiCad."""
+    names = (library.nickname for library in result.libraries)
+    return sorted((name for name in names if name.startswith(result.setup.prefix)), key=by_name)
 
 
 def _joined(
@@ -358,7 +364,8 @@ def _show_outcome(
     page.gap()
     if any(change.path.is_relative_to(project.parent / _COPIES) for change in changes):
         page.text(f"The copies are in {_COPIES}.", "dim")
-        page.text(f"In KiCad, their libraries begin with {result.setup.prefix}.", "dim")
+        if _copies(result):
+            page.text(f"In KiCad, their libraries begin with {result.setup.prefix}.", "dim")
     show_backups(page, changes)
     names = {name for found in result.left_out.values() for name in found}
     if names and changes:
@@ -381,41 +388,6 @@ def _celebrate(page: Layout) -> None:
         play(console, picture, _GROWS)
 
 
-def _is_first(result: SealResult) -> bool:
-    """Whether the project gets its first copies, so that somebody has to give them a name."""
-    copies = (item.nickname.startswith(result.setup.prefix) for item in result.libraries)
-    return not result.setup.own_prefix and any(copies)
-
-
-def _can_ask() -> bool:
-    """Whether a person is at the other end, and not a script, a pipe or an agent."""
-    return runtime.json_command is None and sys.stdin.isatty() and sys.stdout.isatty()
-
-
-def _checked_name(name: str) -> str:
-    """What somebody typed, or the reason why it can't be a name, and then kt asks again."""
-    try:
-        prefix_for(name)
-    except ValueError as error:
-        raise typer.BadParameter(str(error)) from error
-    return name
-
-
-def _ask_for_name(result: SealResult) -> str:
-    """What the project's own libraries should be called. Enter takes the usual name."""
-    copies = [item for item in result.libraries if item.nickname.startswith(result.setup.prefix)]
-    first = min((item.nickname for item in copies), key=by_name)
-    page = Layout(console())
-    page.headline("What should the project's own libraries be called in KiCad?", "")
-    page.text(
-        f"With {USUAL_NAME}, the copy of {result.setup.original(first)} is called {first}. You "
-        "choose this once for each project.",
-        "dim",
-    )
-    page.show()
-    return str(typer.prompt("  Name", USUAL_NAME, value_proc=_checked_name))
-
-
 def seal(
     root: Path | None = PROJECT_ARGUMENT,
     level: Level = typer.Option(
@@ -423,23 +395,17 @@ def seal(
         "--level",
         help="portable: copy what KiCad itself doesn't ship. sealed: copy every used part.",
     ),
-    name: str | None = typer.Option(
-        None,
-        "--name",
-        help="What the copied libraries begin with in KiCad: NAME__Sensors. The first seal of a "
-        f"project decides that.  [default: {USUAL_NAME}]",
-        show_default=False,
-    ),
+    name: str | None = NAME_OPTION,
     dry_run: bool = DRY_RUN_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Copy used symbols, footprints, and 3D models that others don't have into the project."""
     project = resolve_root(root)
     with fail_on_error():
-        result = plan_seal(project, level, name or "")
-        if name is None and not dry_run and _is_first(result) and _can_ask():
-            chosen = _ask_for_name(result)
-            result = plan_seal(project, level, chosen) if chosen != USUAL_NAME else result
+        result = plan_seal(project, level, name)
+        is_new = not result.setup.own_prefix
+        if is_new and name is None and not dry_run and can_ask() and (copies := _copies(result)):
+            result = plan_seal(project, level, ask_for_name(copies[0]))
     page, left = Layout(console()), []
     if dry_run:
         _show_preview(page, project, result)
@@ -451,6 +417,9 @@ def seal(
         left += _still_waiting(project, result, left)
         _show_outcome(page, project, result, found, left)
     show_gone_sheets(page, result.gone_sheets)
+    if name is not None and is_new and not _copies(result):
+        page.gap()
+        page.text(f"No library had to be copied, so kt doesn't keep the name {name}.", "dim")
     if result.setup.notes and any(item.copied_from for item in result.libraries):
         page.title("about KiCad on this computer", "warning")
         for note in result.setup.notes:
@@ -460,7 +429,8 @@ def seal(
         page.text("Nothing is written yet.", "dim")
         lost = counted(len(result.missing_models), "3D model")
         still = f", but {lost} will still be missing" if result.missing_models else ""
-        written = {on_project("kt seal", root, level): f"writes it{still}"}
+        option = result.setup.option if name is not None and _copies(result) else ""
+        written = {on_project("kt seal", root, level) + option: f"writes it{still}"}
         page.steps(written if result.plan.changes else {})
     if result.plan.changes and not dry_run and not left:
         _celebrate(page)

@@ -55,8 +55,9 @@ What it no longer says:
   one that it means. It also knows a footprint on the board that doesn't say which library it is from,
   and an edited unit of a chip that has its own copy of the symbol.
 
-`seal` asks at the first seal of a project what its own libraries should be called in KiCad. Enter
-takes `Terrarium`, as until now. Scripts and agents answer with `--name`.
+When kt copies the first part into a project, with `seal`, `pluck` or `browse`, it asks what the
+project's own libraries should be called in KiCad. Enter takes `Terrarium`, as until now. Scripts
+and agents answer with `--name`.
 
 It also finishes many more projects:
 

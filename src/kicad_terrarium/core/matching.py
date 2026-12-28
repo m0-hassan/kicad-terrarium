@@ -784,4 +784,4 @@ class Matcher:
 
     def original(self, footprint: FootprintId) -> FootprintId:
         """The footprint of KiCad's that kt has copied, or else the footprint itself."""
-        return FootprintId(self.setup.original(footprint.library), footprint.name)
+        return FootprintId(self.setup.kicads_name(footprint.library), footprint.name)

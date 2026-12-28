@@ -336,8 +336,6 @@ class SourceTables:
 
     def _unregistered(self, nickname: str) -> Path | None:
         """The project's only library with this name, which no table mentions."""
-        if nickname.startswith(self.setup.prefix):
-            return None
         found = self.kind.named(nickname, self.project_dir)
         if len(found) > 1:
             places = ", ".join(path.relative_to(self.project_dir).as_posix() for path in found)
@@ -381,6 +379,11 @@ class SourceTables:
             and (not path.exists() or path.is_dir() == self.kind.is_folder)
         )
 
+    def _taken(self, nickname: str, where: str) -> WorkflowError:
+        """The refusal of a name that belongs to somebody else's library."""
+        way_out = "" if self.setup.own_prefix else "; --name gives the copies another one"
+        return WorkflowError(f"{nickname}: this reserved name is already {where}{way_out}")
+
     def claim(self, nickname: str, default: Path) -> tuple[Path, LibraryEntry | None]:
         """Where the managed library ``nickname`` lives, once kt is sure it owns it.
 
@@ -398,10 +401,7 @@ class SourceTables:
                 or row.entry.library_type != KICAD_TYPE
                 or not self._is_output(row.path)
             ):
-                raise WorkflowError(
-                    f"{nickname}: this reserved name is already used by a {self.kind.noun} "
-                    "that kt doesn't manage"
-                )
+                raise self._taken(nickname, f"used by a {self.kind.noun} that kt doesn't manage")
             refuse_link(row.path, self.project_dir)
             return row.path, row.entry
         if any(row.entry.nickname == nickname for row in self.rows):
@@ -410,9 +410,7 @@ class SourceTables:
                 "switch it on or remove its row, then try again"
             )
         if nickname in self.visible.libraries:
-            raise WorkflowError(
-                f"{nickname}: this reserved name already exists outside the project's own table"
-            )
+            raise self._taken(nickname, "in use outside the project's own table")
         place = existing_spelling(self.project_dir, default)
         twin = next((p for p in (place, *self.claimed) if are_twins(p.name, default.name)), None)
         if twin is not None:

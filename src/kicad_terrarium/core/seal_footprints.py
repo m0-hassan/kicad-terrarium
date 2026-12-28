@@ -616,7 +616,9 @@ class FootprintSeal:
                 text = repoint_rules(self.plan.read_text(rules), names)
                 self.plan.write(rules, text, "use the copied footprints in the design rules")
         except RuleError as error:
-            raise WorkflowError(f"{file.name}: {error}") from error
+            option = self.tables.setup.option
+            again = f" with{option}" if option else ""
+            raise WorkflowError(f"{file.name}: {error}{again}") from error
 
     def write_table(self) -> None:
         self.sources.table.write(self.plan, "register the copied footprint libraries")

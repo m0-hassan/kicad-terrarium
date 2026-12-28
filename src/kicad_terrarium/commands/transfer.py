@@ -27,9 +27,11 @@ from kicad_terrarium.commands.common import (
 from kicad_terrarium.commands.findings import show_findings
 from kicad_terrarium.commands.layout import Layout
 from kicad_terrarium.commands.overview import Explained
+from kicad_terrarium.commands.question import NAME_OPTION, ask_for_name, can_ask
 from kicad_terrarium.core import report
 from kicad_terrarium.core.companions import Companion, State
 from kicad_terrarium.core.library import SymbolSource, choose_source, read_libraries
+from kicad_terrarium.core.managed import own_prefix
 from kicad_terrarium.core.model_files import model_format, model_name
 from kicad_terrarium.core.models import Diagnostic
 from kicad_terrarium.core.project import find_projects
@@ -132,6 +134,7 @@ def pluck(
         "--into",
         help="The project to copy it into; defaults to the project here.",
     ),
+    name: str | None = NAME_OPTION,
     dry_run: bool = DRY_RUN_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
@@ -141,7 +144,7 @@ def pluck(
     if source_path is None:
         fail("no source given and no vault configured; run 'kt init'")
     source = _choose_source(source_path, symbol, from_library)
-    execute_pluck(source, resolve_root(into), dry_run=dry_run)
+    execute_pluck(source, resolve_root(into), name=name, dry_run=dry_run)
 
 
 def _show_footprint(page: Layout, footprint: Companion) -> None:
@@ -189,10 +192,15 @@ def _show_transfer(symbol: str, place: str, result: TransferResult, *, dry_run: 
     return page
 
 
-def execute_pluck(source: SymbolSource, root: Path, *, dry_run: bool = False) -> None:
+def execute_pluck(
+    source: SymbolSource, root: Path, *, name: str | None = None, dry_run: bool = False
+) -> None:
     """Copy a part into a project, once it is clear where it comes from."""
     with fail_on_error():
-        result = plan_pluck(source, root)
+        result = plan_pluck(source, root, name)
+        is_new = result.plan.changes and not own_prefix(root.parent)
+        if is_new and name is None and not dry_run and can_ask():
+            result = plan_pluck(source, root, ask_for_name(result.nickname))
     page = _show_transfer(source.symbol, project_name(root), result, dry_run=dry_run)
     if not dry_run:
         page.rows({"in KiCad": f"{result.nickname}:{source.symbol}"})
