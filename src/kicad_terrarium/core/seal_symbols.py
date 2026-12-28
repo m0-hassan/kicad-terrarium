@@ -30,6 +30,7 @@ from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
 from kicad_terrarium.core.matching import shortened
 from kicad_terrarium.core.models import SymbolId, by_library
+from kicad_terrarium.core.naming import why_unreadable
 from kicad_terrarium.core.neighbours import Neighbours
 from kicad_terrarium.core.recover import RecoveryError, SymbolCopies
 from kicad_terrarium.core.repoint import (
@@ -49,7 +50,6 @@ from kicad_terrarium.core.sources import (
     refuse_shared_change,
 )
 from kicad_terrarium.core.stock import StockLibraries
-from kicad_terrarium.core.tables import validate_library_nickname
 
 Definitions = Mapping[str, SymbolDefinition]
 
@@ -78,11 +78,6 @@ def used_symbols(sheets: Mapping[Path, str]) -> list[str]:
         if feature is not None:
             raise WorkflowError(f"{sheet.name} uses {feature}, which kt can't seal safely yet")
         ids += [name for name in find_lib_ids(text) if ":" in name]
-    for value in ids:
-        try:
-            validate_library_nickname(SymbolId.parse(value).library)
-        except ValueError as error:
-            raise WorkflowError(str(error)) from error
     return ids
 
 
@@ -114,7 +109,9 @@ class SymbolSeal:
         neighbours: Neighbours,
     ) -> None:
         self.sheets = sheets
-        self.lost, self.left = dict(lost), dict(lost)
+        unreadable = ((name, why_unreadable(name, SymbolId.parse)) for name in used)
+        self.lost = dict(lost)
+        self.left = {name: reason for name, reason in unreadable if reason} | self.lost
         self.wanted = by_library(symbol for symbol in used if symbol not in self.left)
         self.plan = plan
         self.name_after = name_after

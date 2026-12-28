@@ -190,7 +190,7 @@ def test_custom_rules_take_what_they_leave_out_from_the_bundled_ones():
             "unique",
         ),
         ({"libraries": []}, "non-empty list"),
-        ({"libraries": ["a:b"]}, "unsafe library nickname"),
+        ({"libraries": ["a:b"]}, "no library can be called 'a:b'"),
         ({"resistor": ":"}, "Library:Footprint"),
         ({"resistor": "Parts:../../escape"}, "Library:Footprint"),
     ],

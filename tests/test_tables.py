@@ -80,7 +80,7 @@ def test_portable_project_uri_rejects_machine_specific_locations():
 
 def test_generated_library_names_are_portable_to_windows():
     for name in ("CON", "bad.", "bad?name", "bad/name"):
-        with pytest.raises(ValueError, match="unsafe"):
+        with pytest.raises(ValueError, match="no library can be called"):
             validate_library_nickname(name)
 
 

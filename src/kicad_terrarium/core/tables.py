@@ -75,7 +75,7 @@ def validate_library_nickname(name: str) -> str:
         or name.split(".", 1)[0].upper() in _WINDOWS_RESERVED
         or not _SAFE_NICKNAME.fullmatch(name)
     ):
-        raise ValueError(f"unsafe library nickname: {name!r}")
+        raise ValueError(f"no library can be called {name!r} on every computer")
     return name
 
 

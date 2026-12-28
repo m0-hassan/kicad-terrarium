@@ -10,7 +10,7 @@ from pathlib import Path
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
 from kicad_terrarium.core.footprints import board_footprints, placed_parts, read_board
 from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
-from kicad_terrarium.core.models import FootprintId
+from kicad_terrarium.core.models import FootprintId, SymbolId
 from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.sexpr import Word, apply_replacements
@@ -20,10 +20,15 @@ OF_THE_BOARD = "Board"
 IN_THE_FOLDER = "Project"
 
 
-def why_unreadable(footprint: str) -> str:
-    """Why no library can have a footprint of this name, or nothing if one can."""
+def why_unreadable(
+    part: str, read: Callable[[str], SymbolId | FootprintId] = FootprintId.parse
+) -> str:
+    """Why no library can have a footprint of this name, or nothing if one can.
+
+    With ``SymbolId.parse`` as ``read`` it is about a symbol.
+    """
     try:
-        validate_library_nickname(FootprintId.parse(footprint).library)
+        validate_library_nickname(read(part).library)
     except ValueError as error:
         return str(error)
     return ""

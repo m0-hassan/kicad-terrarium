@@ -218,9 +218,11 @@ def _show_left(page: Layout, result: SealResult, level: str = "") -> None:
             page.text(f"In KiCad, give these parts {another}, and seal again.", "", INDENT)
 
 
-def _is_about(finding: Diagnostic, left: Mapping[LibraryKind, Iterable[str]]) -> bool:
+def _is_about(finding: Diagnostic, left: Mapping[LibraryKind, Mapping[str, LeftPart]]) -> bool:
     """Whether `verify` found the same as `seal`, which knows more about the reason."""
     for kind, names in left.items():
+        if any(finding.message == part.reason for part in names.values()):
+            return True
         ids = [name.partition(":") for name in names]
         parts = {(library, name) for library, _colon, name in ids}
         is_the_part = (

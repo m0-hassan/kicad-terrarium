@@ -767,6 +767,20 @@ def test_a_symbol_without_a_library_stops_nothing(workspace):
     assert problem.code == "invalid-symbol-id"
 
 
+def test_a_symbol_whose_library_nobody_can_have_does_not_stop_the_seal(workspace):
+    """An import from Altium writes * for a library that it doesn't know."""
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A")
+    workspace.table(("Foo", source, ""))
+    workspace.sheet("Foo:A", "*:B")
+    shown = " ".join(runner.invoke(app, ["seal", str(workspace.root)]).stdout.split())
+    reason = "no library can be called '*' on every computer"
+    assert shown.count(reason) == 1 and f"*:B U2 {reason}" in shown
+    text = workspace.root.read_text()
+    assert '(lib_id "Terrarium__Foo:A")' in text and '(lib_id "*:B")' in text
+    again = json.loads(runner.invoke(app, ["seal", str(workspace.root), "--json"]).stdout)
+    assert [left["symbol"] for left in again["left_symbols"]] == ["*:B"] and not again["changes"]
+
+
 def test_scan_says_what_it_leaves_out(workspace):
     """Its counts would be taken for the whole project's."""
     workspace.sheet("Parts:R")
