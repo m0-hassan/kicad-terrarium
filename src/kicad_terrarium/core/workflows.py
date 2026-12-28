@@ -132,6 +132,7 @@ class FitResult:
     plan: OperationPlan
     applied: list[tuple[str, str]]
     skipped: dict[str, list[PlacedSymbol]]
+    gone_sheets: tuple[str, ...]
 
 
 def _open_project(root: Path) -> tuple[ProjectRoot, OperationPlan]:
@@ -576,4 +577,4 @@ def plan_fit(root: Path, rules: Rules) -> FitResult:
         if changed:
             plan.write(sheet, output, f"apply fit profile {rules.name}")
             applied += changed
-    return FitResult(plan, applied, skipped)
+    return FitResult(plan, applied, skipped, tuple(tree.gone))

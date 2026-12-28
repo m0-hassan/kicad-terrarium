@@ -41,6 +41,7 @@ jobs:
             def text: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
             def name: text | gsub(":"; "%3A") | gsub(","; "%2C");
             (.error // empty | "::error::\(text)"),
+            (.gone_sheets[]? | "::warning::\(text)"),
             (.problems[]? |
               (if .path then " file=\($folder + "/" + .path | ltrimstr("./") | name)" else "" end) as $file |
               "::\(.level)\($file)::\(.message | text)")
@@ -54,6 +55,9 @@ jobs:
 - **Use the level you seal with.** If that is `kt seal --level sealed`, write
   `kt verify "$PROJECT" --level sealed` here too. Then KiCad's own parts have to be in the
   project as well.
+- **A top-level sheet that only the project's list has** is a warning. Most often somebody deleted it
+  on purpose. If you only forgot to add it to the repository, nothing else will tell you, because
+  on your computer the sheet is there.
 - **`lfs`** and **`submodules`** matter if your models or libraries are stored that way.
   Without the real files `verify` fails, just as KiCad would.
 - **`kt audit`** can run the same way. It looks for missing footprints and for pins and pads

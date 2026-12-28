@@ -78,6 +78,7 @@ def scan(
         page.bar(names[library], used.placements, bar, widest)
         if precise:
             page.text(", ".join(sorted(used.names)), "dim", 2)
+    show_gone_sheets(page, result.gone_sheets)
     page.show()
     emit(report.scan_data(result))
 

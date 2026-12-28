@@ -28,6 +28,7 @@ class ScanReport:
     sheets: list[Path]
     libraries: dict[str, UsedSymbols]
     problems: list[Diagnostic]
+    gone_sheets: list[str]
 
     @property
     def placements(self) -> int:
@@ -47,4 +48,4 @@ def scan_project(root: Path) -> ScanReport:
     if not tree.complete:
         raise ProjectError(tree.problems[-1].message)
     ordered = sorted(libraries.items(), key=lambda item: -item[1].placements)
-    return ScanReport(sheet, tree.sheets, dict(ordered), problems)
+    return ScanReport(sheet, tree.sheets, dict(ordered), problems, tree.gone)

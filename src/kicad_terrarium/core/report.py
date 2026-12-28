@@ -124,6 +124,7 @@ def scan_data(report: ScanReport) -> Data:
             {"name": name, "placements": used.placements, "symbols": sorted(used.names)}
             for name, used in report.libraries.items()
         ],
+        "gone_sheets": list(report.gone_sheets),
         "problems": diagnostics_data(report.problems, folder),
     }
 
@@ -324,5 +325,6 @@ def fit_data(root: Path, rules: Rules, result: FitResult, *, dry_run: bool) -> D
             for reason, parts in result.skipped.items()
             for part in parts
         ],
+        "gone_sheets": list(result.gone_sheets),
         **plan_data(result.plan, root.parent, dry_run=dry_run),
     }

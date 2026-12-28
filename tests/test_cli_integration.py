@@ -491,7 +491,7 @@ def test_verify_says_when_it_only_checked_part_of_a_project(workspace):
     assert "this is only part of the project" in result.stdout.replace("\n", " ")
 
 
-@pytest.mark.parametrize("command", ["verify", "audit", "seal", "circuit"])
+@pytest.mark.parametrize("command", ["verify", "audit", "seal", "circuit", "scan", "fit"])
 def test_a_listed_sheet_that_is_gone_is_only_mentioned(workspace, monkeypatch, command):
     """Only the project's list still has it."""
     monkeypatch.setenv("COLUMNS", "120")

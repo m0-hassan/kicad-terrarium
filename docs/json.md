@@ -44,7 +44,7 @@ project are relative to it.
   is null for an open pin. If a symbol has several pins with one number, the number is listed once for
   every net that it's on.
 - **`scan`**: `project`, `sheets`, `placements`, `libraries` with `name`, `placements`, and
-  `symbols`, `problems`.
+  `symbols`, `gone_sheets` as for `verify`, `problems`.
 - **`list`** without a target: `projects` with `name` and `path`, `left_out`,
   `missing_roots`. With a target: `source`, `libraries` with `name` and `symbols`,
   `problems`.
@@ -59,7 +59,7 @@ project are relative to it.
   those that come with KiCad, and `missing_models` those that lead to no file, or to one that
   KiCad can't read.
 - **`fit`**: `project`, `policy`, `assigned`, `left_unassigned` with `reference`, `value`, and
-  `reason`, `dry_run`, `changes`.
+  `reason`, `gone_sheets` as for `verify`, `dry_run`, `changes`.
 - **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that stay
   outside at the `portable` level, with `kind` and `name`), `missing_sheets` (a sentence for each
   sheet that is drawn on another one, but doesn't exist), `gone_sheets` as for `verify`,

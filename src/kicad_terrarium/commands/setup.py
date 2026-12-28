@@ -31,6 +31,7 @@ from kicad_terrarium.commands.common import (
     show_backups,
     show_plan,
 )
+from kicad_terrarium.commands.findings import show_gone_sheets
 from kicad_terrarium.commands.layout import Layout
 from kicad_terrarium.commands.overview import Explained
 from kicad_terrarium.core import report
@@ -211,6 +212,7 @@ def fit(
     if dry_run and result.applied:
         page.text("Nothing is written yet.", "dim")
     show_backups(page, () if dry_run else result.plan.changes)
+    show_gone_sheets(page, result.gone_sheets)
     page.show()
     emit(report.fit_data(project, rules, result, dry_run=dry_run))
 
