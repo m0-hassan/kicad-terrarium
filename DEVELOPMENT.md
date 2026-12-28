@@ -55,14 +55,15 @@ answers.
 
 | Job in `core/` | Modules |
 |---|---|
-| Read and edit KiCad's files | `sexpr`, `measures`, `formats`, `extract`, `definitions`, `discover`, `footprints`, `repoint` |
-| Find projects, sheets and libraries | `project`, `library`, `tables`, `kicad`, `resolve`, `portable`, `model_files`, `scan` |
+| Read and edit KiCad's files | `sexpr`, `measures`, `formats`, `grammar`, `extract`, `definitions`, `discover`, `footprints`, `repoint` |
+| Find projects, sheets and libraries | `project`, `models`, `library`, `tables`, `naming`, `kicad`, `resolve`, `portable`, `model_files`, `scan` |
 | Know KiCad's own parts | `stock`, `fingerprints`, `installed`, `known_parts` |
-| Check a project | `verify`, `audit`, `parts`, `matching`, `connections`, `data_lines`, `polarity`, `start_up`, `marks`, `pads`, `overlay`, `pin_names`, `datasheets`, `worklist` |
-| Show the circuit | `netlist`, `circuit`, `parity` |
-| Seal | `kinds`, `sources`, `managed`, `seal_symbols`, `seal_footprints`, `seal_models`, `recover`, `placement` |
+| Check a project | `verify`, `audit`, `parts`, `unplaced`, `matching`, `contacts`, `pads`, `overlay`, `pin_names`, `pin_orders`, `diodes`, `datasheets`, `worklist` |
+| Check its connections | `connections`, `net_names`, `part_values`, `data_lines`, `polarity`, `start_up`, `marks` |
+| Show the circuit and the results | `netlist`, `circuit`, `parity`, `report` |
+| Seal | `kinds`, `sources`, `managed`, `neighbours`, `seal_symbols`, `seal_footprints`, `seal_models`, `recover`, `downloads`, `placement` |
 | Copy single parts | `companions`, `browse` |
-| Change files | `io`, `workflows`, `config`, `sizing` |
+| Change files | `io`, `locks`, `workflows`, `config`, `sizing` |
 | Draw in the terminal | `page`, `strokes`, `pen`, `picture`, `fern`, `sketch` and the modules named after it |
 
 The first line of each module says what it is for.

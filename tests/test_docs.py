@@ -37,6 +37,13 @@ def _anchors(document):
     return {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in titles}
 
 
+def test_the_table_of_the_code_has_every_module_of_the_core():
+    [table] = re.findall(r"\| Job in `core/`.*?\n\n", _text(REPO / "DEVELOPMENT.md"), re.DOTALL)
+    modules = {file.stem for file in (REPO / "src/kicad_terrarium/core").glob("[!_]*.py")}
+    named = re.findall(r"`(\w+)`", table)
+    assert sorted(named) == sorted(name for name in modules if not name.startswith("sketch_"))
+
+
 @pytest.mark.parametrize("document", DOCUMENTS, ids=lambda document: document.name)
 def test_every_link_into_this_repository_leads_somewhere(document):
     """The source package comes without the pictures, so there only the text is checked."""
