@@ -32,6 +32,7 @@ from kicad_terrarium.commands.findings import (
     in_a_row,
     only_lacks_models,
     show_findings,
+    show_gone_sheets,
 )
 from kicad_terrarium.commands.garden import can_move, play, with_fern
 from kicad_terrarium.commands.inspect import show_counts
@@ -388,6 +389,7 @@ def seal(
         left = [item for item in found.diagnostics if item.level == "error"]
         left += _still_waiting(project, result, left)
         _show_outcome(page, project, result, found, left)
+    show_gone_sheets(page, result.gone_sheets)
     if result.setup.notes and any(item.copied_from for item in result.libraries):
         page.title("about KiCad on this computer", "warning")
         for note in result.setup.notes:

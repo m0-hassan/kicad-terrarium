@@ -93,7 +93,8 @@ class SealResult:
     under its name in the project, or among KiCad's own. ``left_symbols`` and ``left_footprints``
     are those that kt couldn't copy, by their names. ``named_footprints`` has the new name for each
     that didn't say which library it is from, and ``found_footprints`` the file of each that was in
-    no library, but in a folder of the project. ``missing_sheets`` says which sheets don't exist.
+    no library, but in a folder of the project. ``missing_sheets`` says which sheets don't exist,
+    and ``gone_sheets`` which ones only the list in the project file still has.
     """
 
     plan: OperationPlan
@@ -111,6 +112,7 @@ class SealResult:
     named_footprints: Mapping[str, str]
     found_footprints: Mapping[str, Path]
     missing_sheets: tuple[str, ...]
+    gone_sheets: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -463,7 +465,9 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> SealResult | _Lost:
     """A plan that leaves the lost parts alone, or these with others that are lost as well."""
     project, plan = _open_project(root)
     sheets, tree = _read_sheets(project, plan, may_lack_sheets=True)
-    neighbours = read_neighbours(project.project_file, plan, unknown=bool(tree.problems))
+    neighbours = read_neighbours(
+        project.project_file, plan, unknown=bool(tree.problems), listed=bool(tree.gone)
+    )
     used = used_symbols(sheets)
     setup = find_setup(project.sheet)
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
@@ -512,6 +516,7 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> SealResult | _Lost:
         {name: footprints.name_after(full) for name, full in footprints.named.items()},
         dict(sorted(footprints.found.items())),
         tuple(problem.message for problem in tree.problems),
+        tuple(tree.gone),
     )
 
 

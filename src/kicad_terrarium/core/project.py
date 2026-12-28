@@ -440,7 +440,8 @@ class SheetTree:
     what the project calls them. Since KiCad 10 a project can have several. ``soldered`` has the
     sheets whose parts get onto the board, each with those of its places where they do. A sheet can
     be set to stay off the board, and then so do the ones below it. ``outside`` are those that lie
-    beside the project folder in the same Git repository, as their paths are written.
+    beside the project folder in the same Git repository, as their paths are written. ``gone`` says
+    which top-level sheets the project file still lists, although they don't exist.
     """
 
     sheets: list[Path] = field(default_factory=list)
@@ -450,6 +451,7 @@ class SheetTree:
     roots: dict[Path, RootSheet] = field(default_factory=dict)
     soldered: dict[Path, list[str]] = field(default_factory=dict)
     outside: dict[str, Path] = field(default_factory=dict)
+    gone: list[str] = field(default_factory=list)
     complete: bool = True
 
 
@@ -510,11 +512,15 @@ def read_sheet_tree(
 
     def follow(sheet: str, by: Path, base: Path) -> Path | None:
         """The file of a sheet that another file names, also if only this computer finds it."""
-        kind = "sub-" if by.suffix == root.suffix else "top-level "
+        kind = "top-level " if by == project_file else "sub-"
         try:
             found = files.find(sheet, base)
         except PathError as error:
-            what = "is missing" if error.code == "missing-path" else "others can't open"
+            is_missing = error.code == "missing-path"
+            if is_missing and by == project_file:
+                tree.gone.append(f"{by.name} lists {sheet}, which doesn't exist")
+                return None
+            what = "is missing" if is_missing else "others can't open"
             problem(f"{by.name} has a {kind}sheet that {what}: {error}", by, error.code)
             found = (base / sheet).resolve()
             if not (found.is_file() and found.is_relative_to(folder)):

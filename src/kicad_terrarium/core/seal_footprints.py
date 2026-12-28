@@ -295,7 +295,7 @@ class FootprintSeal:
         Another project in the folder does, or a part may mean it that names no library, or a
         missing sheet may use it.
         """
-        if self.neighbours.unknown:
+        if self.neighbours.keeps_copies:
             return set(current)
         return self._unclear | self.neighbours.footprints.get(group.nickname, set())
 

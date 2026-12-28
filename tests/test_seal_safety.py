@@ -313,12 +313,14 @@ def test_a_missing_sheet_doesnt_stop_the_seal_and_keeps_its_copies(workspace, is
     second.rename(workspace.project / "renamed.kicad_sch")
     again, *_parts = seal()
     assert not again.plan.changes
-    [missing] = again.missing_sheets
-    assert "second.kicad_sch does not exist" in missing
+    [told] = again.gone_sheets if is_top_level else again.missing_sheets
+    assert "second.kicad_sch" in told and "exist" in told
+    assert len(again.gone_sheets + again.missing_sheets) == 1
 
     workspace.sheet("Foo:C", footprint="Pads:C", extra=link)
     assert seal()[1:] == ("ABC", "ABC")
-    assert [item.code for item in verify_project(workspace.root).diagnostics] == ["missing-path"]
+    codes = [item.code for item in verify_project(workspace.root).diagnostics]
+    assert codes == ([] if is_top_level else ["missing-path"])
     (workspace.project / "renamed.kicad_sch").rename(second)
     assert verify_project(workspace.root).ok
     assert seal()[1:] == ("BC", "BC")
@@ -347,6 +349,17 @@ def test_a_missing_sheet_may_need_the_part_that_the_project_has(workspace, symbo
     workspace.sheet(f"Foo:{symbol}", footprint=f"Parts:{footprint}", extra=link)
     name = symbol if symbol == "A" else footprint
     _refused(workspace, f"another version of {name}, and a sheet that is missing may need the old")
+
+
+def test_a_listed_sheet_that_is_gone_holds_no_newer_part_back(workspace):
+    """Only the project's list still has it, so probably nobody needs it."""
+    _lacks_a_sheet(workspace)
+    workspace.list_sheets("board.kicad_sch", "gone.kicad_sch")
+    workspace.sheet("Foo:A", footprint="Parts:Other")
+    result = plan_seal(workspace.root)
+    result.plan.apply()
+    assert [name for library in result.libraries for name in library.replaced] == ["A", "Other"]
+    assert not plan_seal(workspace.root).plan.changes
 
 
 def test_a_part_that_only_gets_its_3d_model_is_the_same_for_a_missing_sheet(workspace):

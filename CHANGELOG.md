@@ -62,7 +62,8 @@ What it no longer says:
 - A 3D model that is still in Git LFS doesn't stop it either. `seal` and `verify` say that
   `git lfs pull` downloads it.
 - Neither does a sheet that is missing. `seal` names it, and until it is there again it throws no copy
-  away that the sheet may need.
+  away that the sheet may need. A top-level sheet that only the project's list still has is no error
+  for any command. kt mentions it and leaves it out.
 - A footprint that no library and no board has is taken from the project's folder, where many
   downloads of single parts stay.
 - A footprint whose library isn't named gets the one that is meant. A library may have a dollar sign

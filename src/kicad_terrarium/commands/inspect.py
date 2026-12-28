@@ -24,6 +24,7 @@ from kicad_terrarium.commands.findings import (
     WITHOUT_MODELS,
     only_lacks_models,
     show_findings,
+    show_gone_sheets,
     show_questions,
     show_updates,
     title_of,
@@ -140,6 +141,7 @@ def audit(
         page.text(f"Most parts aren't on the board yet, and {need}.", "dim")
     if result.unconnected:
         page.text(f"Their connections weren't checked: {result.unconnected}.", "dim")
+    show_gone_sheets(page, result.gone_sheets)
     bare = result.without_footprint
     _show_steps(page, root, result.findings, "kt audit", DEFAULT_LEVEL, cut, bare)
     page.show()
@@ -171,6 +173,7 @@ def verify(
     if only_lacks_models(result.diagnostics):
         page.gap()
         page.text(WITHOUT_MODELS, "dim")
+    show_gone_sheets(page, result.gone_sheets)
     _show_steps(page, root, result.diagnostics, "kt verify", level, cut)
     page.show()
     emit(report.verify_data(project, result), ok=result.ok)

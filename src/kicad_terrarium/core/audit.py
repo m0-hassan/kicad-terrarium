@@ -124,7 +124,8 @@ class AuditReport:
     are parts that are right, but that the library would change if somebody updated them from it.
     ``without_footprint`` are the parts that still need a footprint while most parts aren't on the
     board.
-    ``unconnected`` says why the connections weren't checked, if so.
+    ``unconnected`` says why the connections weren't checked, if so. ``gone_sheets`` says which
+    top-level sheets the project file lists, although they don't exist.
     """
 
     findings: list[Diagnostic] = field(default_factory=list)
@@ -134,6 +135,7 @@ class AuditReport:
     datasheet_parts: int = 0
     without_footprint: list[str] = field(default_factory=list)
     unconnected: str = ""
+    gone_sheets: tuple[str, ...] = ()
 
 
 @dataclass
@@ -156,7 +158,7 @@ class _Auditor:
         self.root = root
         self.setup = find_setup(root)
         self.tree = read_sheet_tree(root)
-        self.report = AuditReport(findings=list(self.tree.problems))
+        self.report = AuditReport(list(self.tree.problems), gone_sheets=tuple(self.tree.gone))
         self.texts = read_sheets(self.tree)
         self.stock = stock_libraries(kicad_for_sheets(self.texts.values()))
         self.symbols = resolve_library_details(self.setup)

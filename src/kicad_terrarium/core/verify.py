@@ -84,6 +84,7 @@ class VerificationReport:
     """The complete, stable set of facts found by a verification pass.
 
     ``undrawn_models`` are the 3D models that KiCad's own parts name and KiCad doesn't have.
+    ``gone_sheets`` says which top-level sheets the project file lists, although they don't exist.
     """
 
     diagnostics: list[Diagnostic] = field(default_factory=list)
@@ -93,6 +94,7 @@ class VerificationReport:
     footprints: int = 0
     model_files: int = 0
     undrawn_models: tuple[str, ...] = ()
+    gone_sheets: tuple[str, ...] = ()
     level: Level = DEFAULT_LEVEL
     stock_libraries: int = 0
     stock_release: str | None = None
@@ -144,6 +146,7 @@ class _Verifier:
     def run(self) -> None:
         tree = read_sheet_tree(self.root)
         self.report.diagnostics += tree.problems
+        self.report.gone_sheets = tuple(tree.gone)
         self.places = tree.places
         sheets = [sheet for sheet in tree.sheets if self._is_readable_format(sheet)]
         texts = with_every_use(tree, {sheet: read_utf8(sheet) for sheet in sheets})

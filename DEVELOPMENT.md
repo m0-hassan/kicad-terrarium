@@ -187,9 +187,11 @@ another project.
 
 **Several top-level sheets.** Since KiCad 10 a project can open several, listed in its `.kicad_pro`
 with a name and an identifier each. `read_sheet_tree` always follows all of them, whichever one it
-gets. KiCad opens the sheet named after the project in place of one that is gone. Otherwise a listed
-sheet that is gone is an error, like a missing sub-sheet. `seal` goes on without either, but then it
-takes nothing out of the project, because it can't know which copies that sheet uses. `kicad-cli`
+gets. KiCad opens the sheet named after the project in place of one that is gone. Otherwise kt
+leaves a listed sheet that is gone out, and only mentions it (`SheetTree.gone`): most often its
+author has deleted it, and only the list still has it. A missing sub-sheet is an error, because
+KiCad shows its frame on the sheet above. `seal` goes on without either and throws no copy away that
+such a sheet may use. For a missing sub-sheet it also gives no copy another version. `kicad-cli`
 takes only one. So for the netlist kt writes one more sheet above them into its temporary copy, as
 KiCad has it in memory, and puts its identifier before the paths of all parts. The nets then have
 the same names as on the board, with the sheet's name from the project file.
@@ -520,16 +522,16 @@ fact in the files that gives it away, and don't leave out the one board.
 - A pin that is called a thermal pad is a question if the footprint has none. Many chips come in
   packages with and without one. If the tab of the package is the ground, as in TO-252, it is the
   thermal pad as well.
-- A part without a footprint is only an error if the board needs it (`core.unplaced`): most parts are
-  there, and one of its nets joins nothing but parts on the board. If a plug, a switch, a test point
-  or a bare pad is on every one of its nets, a wire can lead to it. Then it is a question, one for all
-  such parts, that says how to mark them in KiCad. The same goes without KiCad's netlist, and for a
-  part on a single net, because it connects nothing. A test point connects nothing either, but it is
-  only a pad on the board, so without a footprint it is an error. KiCad has the box "Exclude from
-  board" for one that is only drawn. While fewer
-  than half of the parts are on the board, `without_footprint` lists those that still need one. In 30
-  judged messages, 17 were harmless: parts beside the board, and boards that were barely begun or not
-  made from the schematic.
+- A part without a footprint is only an error if the board needs it (`core.unplaced`): most parts
+  are there, and one of its nets joins nothing but parts on the board. If a plug, a switch, a test
+  point or a bare pad is on every one of its nets, a wire can lead to it. Then it is a question, one
+  for all such parts, that says how to mark them in KiCad. The same goes without KiCad's netlist,
+  and for a part on a single net, because it connects nothing. A test point connects nothing either,
+  but it is only a pad on the board, so without a footprint it is an error. KiCad has the box
+  "Exclude from board" for one that is only drawn. While fewer than half of the parts are on the
+  board, `without_footprint` lists those that still need one. In 30 judged messages, 17 were
+  harmless: parts beside the board, and boards that were barely begun or not made from the
+  schematic.
 - A sheet can be left off the board as a whole, and so can one above it (`SheetTree.soldered`).
 - A part that is on the board already gets made as it is there. If it isn't, and its footprint can't be
   found either, nobody can compare it. `audit` says that in one line for all such parts, and `verify`

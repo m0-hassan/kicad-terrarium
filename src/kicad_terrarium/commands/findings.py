@@ -169,6 +169,14 @@ def _show_messages(page: Layout, messages: Sequence[str], *, precise: bool) -> b
     return cut
 
 
+def show_gone_sheets(page: Layout, sheets: Sequence[str]) -> None:
+    """The top-level sheets that are only in the project's list. Nothing needs them."""
+    if sheets:
+        page.gap()
+    for sheet in sheets:
+        page.text(f"{sheet}, so kt leaves it out.", "dim")
+
+
 def show_questions(page: Layout, questions: Iterable[Diagnostic], *, precise: bool = False) -> bool:
     """What a person has to look up, because kt can't decide it. True if something was left out."""
     messages = [question.message for question in questions]

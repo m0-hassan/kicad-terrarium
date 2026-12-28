@@ -23,17 +23,19 @@ project are relative to it.
 
 ## Fields by command
 
-- **`verify`**: `project`, `level`, `stock_release` (the KiCad release whose library list was
-  used, or null), `counts`, `undrawn_models` (3D models that KiCad's own parts name, although KiCad
-  doesn't have them, so they are missing for everybody), `problems`.
+- **`verify`**: `project`, `level`, `stock_release` (the KiCad release whose library list was used,
+  or null), `counts`, `undrawn_models` (3D models that KiCad's own parts name, although KiCad
+  doesn't have them, so they are missing for everybody), `gone_sheets` (a sentence for each
+  top-level sheet that the project file lists, although it doesn't exist; kt leaves it out),
+  `problems`.
 - **`audit`**: `project`, `placed_parts`, `datasheet_parts` (how many of them were compared with a
   [datasheet file](datasheets.md)), `problems`, `questions`, `updates`, `without_footprint` (parts
-  that still need one, while most parts aren't on the board), and `unchecked_connections`: why the
-  connections weren't checked, or null if they were. `questions` are what kt can't decide from the
-  files, because the design can have a reason. `updates` are parts that are right as they are, but
-  that an update from the library or from the schematic would change.
-  Both lists have the same fields as `problems`, with the `level` `question` or `note`, and don't
-  count as problems.
+  that still need one, while most parts aren't on the board), `gone_sheets` as for `verify`, and
+  `unchecked_connections`: why the connections weren't checked, or null if they were. `questions`
+  are what kt can't decide from the files, because the design can have a reason. `updates` are parts
+  that are right as they are, but that an update from the library or from the schematic would
+  change. Both lists have the same fields as `problems`, with the `level` `question` or `note`, and
+  don't count as problems.
 - **`circuit`**: `project`, `remarks` (sentences on why this may not be the whole circuit), `parts`,
   `board_differences` (a list of sentences, or null if no part is on a board yet), `rule_check` (what
   KiCad's ERC found, with `code`, `level`, `message` and `places`), and `texts` on the sheets. A part
@@ -58,21 +60,20 @@ project are relative to it.
   KiCad can't read.
 - **`fit`**: `project`, `policy`, `assigned`, `left_unassigned` with `reference`, `value`, and
   `reason`, `dry_run`, `changes`.
-- **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that
-  stay outside at the `portable` level, with `kind` and `name`), `missing_sheets` (a sentence for
-  each sheet that doesn't exist), `custom_models`,
-  `missing_models`, `undownloaded_models` (those of them that are still in Git LFS), `found_models`
-  (3D models whose `path` leads nowhere, with the `file` that is meant: one of the same name in the
-  project, or KiCad's own), `recovered` (parts that no library here has, taken from the project's
-  own sheets and board, with `kind`, `library` and `name`),
-  `found_footprints` (footprints that only had a `file` in the project's folder, in no library),
-  `named_footprints` (the new `name` of each `footprint` that didn't say which library it is from),
-  `left_symbols` and `left_footprints` (those that kt can't copy, with their `parts` and the
-  `reason`; they keep their names),
-  `different` (the same for parts that KiCad has with other pins, pads or holes than the design),
-  `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix.
-  In `libraries`, `edited` names the parts that somebody changed in KiCad's own library on
-  this computer, and `no_longer_registered` the libraries that leave the project's table.
+- **`seal`**: `project`, `level`, `kicad`, `libraries`, `left_out` (KiCad's own libraries that stay
+  outside at the `portable` level, with `kind` and `name`), `missing_sheets` (a sentence for each
+  sheet that is drawn on another one, but doesn't exist), `gone_sheets` as for `verify`,
+  `custom_models`, `missing_models`, `undownloaded_models` (those of them that are still in Git
+  LFS), `found_models` (3D models whose `path` leads nowhere, with the `file` that is meant: one of
+  the same name in the project, or KiCad's own), `recovered` (parts that no library here has, taken
+  from the project's own sheets and board, with `kind`, `library` and `name`), `found_footprints`
+  (footprints that only had a `file` in the project's folder, in no library), `named_footprints`
+  (the new `name` of each `footprint` that didn't say which library it is from), `left_symbols` and
+  `left_footprints` (those that kt can't copy, with their `parts` and the `reason`; they keep their
+  names), `different` (the same for parts that KiCad has with other pins, pads or holes than the
+  design), `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix. In
+  `libraries`, `edited` names the parts that somebody changed in KiCad's own library on this
+  computer, and `no_longer_registered` the libraries that leave the project's table.
 
 Each entry of `changes` has an `action` (`write`, `delete`, or `mkdir`), a `path`, and a
 `description`. With `--dry-run` it is what would happen, without it what happened.

@@ -73,6 +73,7 @@ def verify_data(root: Path, report: VerificationReport) -> Data:
             "custom_models": report.model_files,
         },
         "undrawn_models": list(report.undrawn_models),
+        "gone_sheets": list(report.gone_sheets),
         "problems": diagnostics_data(report.diagnostics, root.parent),
     }
 
@@ -84,6 +85,7 @@ def audit_data(root: Path, report: AuditReport) -> Data:
         "datasheet_parts": report.datasheet_parts,
         "without_footprint": sorted(set(report.without_footprint), key=number_order),
         "unchecked_connections": report.unconnected or None,
+        "gone_sheets": list(report.gone_sheets),
         "problems": diagnostics_data(report.findings, root.parent),
         "questions": diagnostics_data(report.questions, root.parent),
         "updates": diagnostics_data(report.updates, root.parent),
@@ -272,6 +274,7 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         ],
         "libraries": [_sealed_library(item) for item in result.libraries],
         "missing_sheets": list(result.missing_sheets),
+        "gone_sheets": list(result.gone_sheets),
         "custom_models": result.model_files,
         "missing_models": list(result.missing_models),
         "undownloaded_models": list(result.undownloaded_models),

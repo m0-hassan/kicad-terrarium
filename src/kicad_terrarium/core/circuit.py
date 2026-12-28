@@ -390,9 +390,13 @@ def _counted(count: int, thing: str) -> str:
     return f"{count} {thing}{'s' * (count != 1)}"
 
 
-def _remarks(netlist: Netlist, about_the_root: Iterable[Diagnostic]) -> Iterator[str]:
+def _remarks(
+    netlist: Netlist, about_the_root: Iterable[Diagnostic], gone: Iterable[str]
+) -> Iterator[str]:
     for remark in about_the_root:
         yield f"{remark.message[:1].upper()}{remark.message[1:]}."
+    for sheet in gone:
+        yield f"{sheet}."
     if doubled := _by_reference(name for name in netlist.doubled if netlist.parts[name].pins):
         yield (
             f"These references stand for several parts: {_some(doubled, _SHOWN)}. KiCad's netlist"
@@ -491,7 +495,7 @@ def describe_circuit(root: Path, wanted: Collection[str] = ()) -> CircuitReport:
     if unknown := [name for name, found in nets.items() if not found]:
         raise ValueError(f"{root.stem} has no part or net called {' or '.join(unknown)}")
     parts = len(netlist.parts) + sum(count - 1 for count in netlist.doubled.values())
-    remarks = tuple(_remarks(netlist, about_the_root))
+    remarks = tuple(_remarks(netlist, about_the_root, tree.gone))
     facts = (f"{_counted(parts, 'part')} on {_counted(len(sheets), 'sheet')}.", *remarks)
     shown = None
     if wanted:

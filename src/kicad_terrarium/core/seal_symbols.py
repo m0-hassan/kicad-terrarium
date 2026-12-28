@@ -250,7 +250,8 @@ class SymbolSeal:
         shared = needed.keys() & chosen.keys()
         changed = [name for name in shared if not same_part(chosen[name], needed[name])]
         self.neighbours.refuse_change(library, changed)
-        return {name: item for name, item in needed.items() if name not in chosen}
+        kept = current if self.neighbours.keeps_copies else needed
+        return {name: item for name, item in kept.items() if name not in chosen}
 
     def _choose(
         self, group: SealGroup, current: Definitions, pools: Mapping[str, Definitions]

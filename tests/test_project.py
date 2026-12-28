@@ -252,7 +252,8 @@ def test_the_sheet_named_after_the_project_only_replaces_a_missing_one_once(
     workspace.list_sheets(*names)
     tree = read_sheet_tree(workspace.root)
     assert workspace.root in tree.sheets
-    assert [problem.message.split(": ")[1].split(" ")[0] for problem in tree.problems] == missing
+    assert not tree.problems and tree.complete
+    assert tree.gone == [f"board.kicad_pro lists {name}, which doesn't exist" for name in missing]
 
 
 def test_what_macos_leaves_beside_a_file_is_no_project(workspace):

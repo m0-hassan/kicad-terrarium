@@ -12,6 +12,7 @@ from kicad_terrarium.cli import app
 from kicad_terrarium.commands.common import short_path
 from kicad_terrarium.core.config import Config, ConfigError, Theme
 from kicad_terrarium.core.io import OperationPlan
+from kicad_terrarium.core.netlist import Netlist
 from kicad_terrarium.core.verify import verify_project
 
 runner = CliRunner()
@@ -488,6 +489,24 @@ def test_verify_says_when_it_only_checked_part_of_a_project(workspace):
     result = runner.invoke(app, ["verify", str(child)])
     assert result.exit_code == 0
     assert "this is only part of the project" in result.stdout.replace("\n", " ")
+
+
+@pytest.mark.parametrize("command", ["verify", "audit", "seal", "circuit"])
+def test_a_listed_sheet_that_is_gone_is_only_mentioned(workspace, monkeypatch, command):
+    """Only the project's list still has it."""
+    monkeypatch.setenv("COLUMNS", "120")
+    empty = Netlist({}, {}, {}, None, {}, ())
+    monkeypatch.setattr("kicad_terrarium.core.circuit.read_netlist", lambda *_: empty)
+    workspace.sheet()
+    workspace.list_sheets("board.kicad_sch", "gone.kicad_sch")
+    shown = runner.invoke(app, [command, str(workspace.root)])
+    assert shown.exit_code == 0
+    assert "board.kicad_pro lists gone.kicad_sch, which doesn't exist" in shown.stdout
+    told = json.loads(runner.invoke(app, [command, str(workspace.root), "--json"]).stdout)
+    sheets = told["remarks" if command == "circuit" else "gone_sheets"]
+    assert [sheet.rstrip(".") for sheet in sheets] == [
+        "board.kicad_pro lists gone.kicad_sch, which doesn't exist"
+    ]
 
 
 def test_verify_checks_every_top_level_sheet(workspace):
