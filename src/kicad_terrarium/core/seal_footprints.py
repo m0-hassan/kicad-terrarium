@@ -460,8 +460,8 @@ class FootprintSeal:
         ``libraries`` are those that the project takes it from, and ``whereabouts`` says where
         kt looked for them. It goes into ``home`` if that is a library of the user. The second
         result has its IDs if it comes from the board. Without a copy that would do, the footprint
-        is lost. If the board has one that kt can't take, a download of the same name doesn't
-        replace it, because that may be another footprint.
+        is lost. If the board has one that kt can't take, no download replaces it, and a file in
+        the project only does if it has the same pads and holes.
         """
         footprints = [f"{library}:{name}" for library in libraries]
         reason = ""
@@ -473,14 +473,19 @@ class FootprintSeal:
             beside = home or self.tables.project_dir
             text = self._with_portable_models(text, beside, group, stays=home is not None)
             return text, footprints
+
+        def fits(text: str) -> bool:
+            return not reason or self.copies.agree_with(footprints, text)
+
         arriving = self._arriving(name) if name not in self._loose else {}
+        arriving = {text: place for text, place in arriving.items() if fits(text)}
         if len(arriving) == 1:
             [(text, place)] = arriving.items()
             self.found |= dict.fromkeys(footprints, place)
             return self._with_portable_models(text, place.parent, group), []
         file = self._loose_file(name, anywhere=not (reason or arriving))
         problem = self._problem_with(file) if file is not None else ""
-        if file is not None and not problem:
+        if file is not None and not problem and fits(self.plan.read_text(file)):
             self.found |= dict.fromkeys(footprints, file)
             return self._read(file, group), []
         if problem:

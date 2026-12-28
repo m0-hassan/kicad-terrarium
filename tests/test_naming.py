@@ -192,6 +192,30 @@ def test_a_footprint_that_comes_from_the_board_counts_as_a_file_at_once(
     assert verify_project(workspace.root).diagnostics == []
 
 
+@pytest.mark.parametrize("is_a_file", [True, False])
+@pytest.mark.parametrize(("place", "is_the_same"), [("0 0", True), ("3 0", False)])
+def test_a_file_only_replaces_what_the_board_shows_if_it_has_the_same_pads(
+    workspace, named, place, is_the_same, is_a_file
+):
+    """kt can't take a footprint with a dimension from the board, but it sees the pads there."""
+    parts = [("U1", "Gone:SOT"), ("U2", "Mine:SOT")]
+    named(*parts, board=parts)
+    odd = f'{PAD} (dimension (type aligned) (layer "F.Fab"))'
+    text = workspace.board.read_text().replace(PAD, odd, 1)
+    workspace.board.write_text(place.join(text.rsplit("0 0", 1)))
+    [folder] = _own_libraries(workspace, "Mine")
+    if is_a_file:
+        workspace.footprint(folder, "SOT", PAD.replace("0 0", place))
+    result = _seal(workspace)
+    if is_the_same:
+        assert result.found_footprints == {"Gone:SOT": folder / "SOT.kicad_mod"}
+        assert not result.left_footprints
+    else:
+        assert not result.found_footprints
+        [left] = result.left_footprints.values()
+        assert left.parts == ("U1",) and "it has a (dimension ...) form" in left.reason
+
+
 def test_two_different_ones_from_the_board_dont_say_which_is_meant(workspace, named):
     parts = [("U1", "Mine:SOT"), ("U2", "Yours:SOT")]
     named(("U3", "Gone:SOT"), *parts, board=parts)
