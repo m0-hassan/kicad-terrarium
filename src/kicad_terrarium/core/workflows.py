@@ -97,7 +97,8 @@ class SealResult:
 
     ``found_models`` has the new path for each of those that did, until the seal found the model
     under its name in the project, among KiCad's own, or in the user's downloads. Then
-    ``downloaded_models`` has that file. ``left_symbols`` and ``left_footprints`` are those that kt
+    ``downloaded_models`` has that file. ``closed_downloads`` says that a model is missing and kt
+    isn't allowed to look there. ``left_symbols`` and ``left_footprints`` are those that kt
     couldn't copy, by their names. ``named_footprints`` has the new name for each that didn't say
     which library it is from, and ``found_footprints`` the file of each that was in no library, but
     in a folder of the project or in the downloads. ``missing_sheets`` says which sheets don't
@@ -115,6 +116,7 @@ class SealResult:
     undownloaded_models: tuple[str, ...]
     found_models: Mapping[str, str]
     downloaded_models: Mapping[str, Path]
+    closed_downloads: bool
     left_symbols: Mapping[str, LeftPart]
     left_footprints: Mapping[str, LeftPart]
     named_footprints: Mapping[str, str]
@@ -526,6 +528,7 @@ def _plan_seal(
     footprints.write_table()
     changed_model_files = footprints.models.write()
     missing_models = footprints.missing_models()
+    undownloaded = missing_models & footprints.models.undownloaded
 
     for sheet, text in sheets.items():
         plan.write(sheet, text, "use the copied parts")
@@ -538,9 +541,10 @@ def _plan_seal(
         len(footprints.models.inside),
         changed_model_files,
         tuple(sorted(missing_models)),
-        tuple(sorted(missing_models & footprints.models.undownloaded)),
+        tuple(sorted(undownloaded)),
         dict(sorted(footprints.models.corrected.items())),
         dict(sorted(footprints.models.downloaded.items())),
+        missing_models != undownloaded and downloads.is_closed,
         _with_parts(symbols.left, parts_by_symbol(symbols.sheets, tree.places)),
         _with_parts(footprints.left, parts_by_field(footprints.sheets, "footprint", tree.places)),
         {name: footprints.name_after(full) for name, full in footprints.named.items()},

@@ -287,6 +287,7 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
             for written, path in result.found_models.items()
             for source in [result.downloaded_models.get(written)]
         ],
+        "closed_downloads": result.closed_downloads,
         "left_symbols": [
             {"symbol": symbol, "parts": list(left.parts), "reason": left.reason}
             for symbol, left in result.left_symbols.items()

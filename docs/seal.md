@@ -59,7 +59,8 @@ are different files of that name, `seal` takes none of them, and otherwise it sa
 was.
 
 kt only looks into Downloads if something is lost. On a Mac, the system asks you once whether your
-terminal may read that folder.
+terminal may read that folder. If you said no, `seal` tells you that it couldn't look there. You can
+change that in System Settings, under Privacy & Security > Files and Folders.
 
 Some symbols name a footprint without its library. KiCad then takes the first library that has one
 of that name, which can be another one on every computer. `seal` writes down which one is meant: the

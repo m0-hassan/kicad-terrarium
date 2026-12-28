@@ -299,8 +299,8 @@ A footprint or a model that is nowhere else is often still where the browser put
 (`core/downloads.py`). `seal` takes it only by its exact name, and only if all files of that name are
 the same, because that folder has the parts of other projects too. A library, the board and the files
 of the project come first. The folder is only read if something is lost, because macOS asks for
-permission when a program does that for the first time. `verify` doesn't look there: a download is on
-this computer alone.
+permission when a program does that for the first time. Without it, `seal` says so, because "nothing is
+there" would be wrong. `verify` doesn't look there: a download is on this computer alone.
 
 A model in Git LFS is a small text file until somebody downloads it. The digest in the name of a copy
 would be that of this text, so such a model stays out, and `seal` and `verify` name the command. A VRML

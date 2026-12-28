@@ -172,14 +172,23 @@ def test_links_are_not_followed(lost, home, tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs a folder without access")
-def test_without_the_users_permission_there_is_nothing(lost, home):
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_seal_says_that_it_may_not_look_there(lost, home, options):
+    """macOS lets people decide about it, and then "nothing is there" would be wrong."""
     lost.footprint(home / "Downloads", "LDO", PAD)
+    lost.board.write_text(f'(kicad_pcb (version 20241229) (footprint "R_1" {MODEL}))')
     (home / "Downloads").chmod(0)
     try:
-        [left] = plan_seal(lost.root).left_footprints.values()
+        result = plan_seal(lost.root)
+        shown = runner.invoke(app, ["seal", str(lost.root), *options]).stdout
     finally:
         (home / "Downloads").chmod(0o700)
-    assert left.reason.endswith("Downloads has none either")
+    [left] = result.left_footprints.values()
+    assert left.reason.endswith("no copy of it, and kt isn't allowed to read Downloads")
+    assert result.closed_downloads
+    assert "Downloads. kt isn't allowed to read Downloads at the moment." in " ".join(shown.split())
+    again = plan_seal(lost.root)
+    assert again.missing_models and not again.closed_downloads and not again.left_footprints
 
 
 @pytest.mark.parametrize(

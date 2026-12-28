@@ -56,6 +56,15 @@ class Downloads:
         self._models = ModelsByName(self.folder, lambda _folder: self._files)
 
     @cached_property
+    def is_closed(self) -> bool:
+        """Whether the folder is there, but kt isn't allowed to look into it."""
+        try:
+            os.scandir(self.folder).close()
+        except OSError as error:
+            return isinstance(error, PermissionError)
+        return False
+
+    @cached_property
     def _files(self) -> list[Path]:
         if has_everything(self.folder):
             return []
@@ -86,6 +95,8 @@ class Downloads:
 
     def why_not(self, footprint: str) -> str:
         """The reason why there is no file for a footprint."""
+        if self.is_closed:
+            return "kt isn't allowed to read Downloads"
         several = bool(self._versions(footprint))
         return "Downloads has several different ones" if several else "Downloads has none either"
 

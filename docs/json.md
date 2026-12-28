@@ -64,7 +64,8 @@ project are relative to it.
   outside at the `portable` level, with `kind` and `name`), `missing_sheets` (a sentence for each
   sheet that is drawn on another one, but doesn't exist), `gone_sheets` as for `verify`,
   `custom_models`, `missing_models`, `undownloaded_models` (those of them that are still in Git
-  LFS), `found_models` (3D models whose `path` leads nowhere, with the `file` that is meant: one of
+  LFS), `closed_downloads` (true if a model is lost and kt isn't allowed to look for it in the
+  Downloads folder), `found_models` (3D models whose `path` leads nowhere, with the `file` that is meant: one of
   the same name in the project, or KiCad's own; `copied_from` is the file in the Downloads folder if
   the model was only there), `recovered` (parts that no library here has, taken from the project's
   own sheets and board, with `kind`, `library` and `name`), `found_footprints` (footprints that only

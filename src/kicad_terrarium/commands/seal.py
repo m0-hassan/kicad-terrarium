@@ -227,6 +227,12 @@ def _is_about(finding: Diagnostic, left: Mapping[LibraryKind, Iterable[str]]) ->
     return finding.code == "invalid-footprint-id"
 
 
+def _once_there(result: SealResult) -> str:
+    """When the next seal links the lost 3D models, and what still keeps it from that."""
+    closed = " kt isn't allowed to read Downloads at the moment." if result.closed_downloads else ""
+    return f"{ONCE_THERE}.{closed}"
+
+
 def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
     """What would change, and where everything comes from."""
     changes, folder = result.plan.changes, project.parent
@@ -281,7 +287,7 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
         page.title("3D models that can't be found or read, so their paths stay", "warning")
         for model in lost:
             page.text(model, indent=INDENT)
-        page.text(f"kt seal links them {ONCE_THERE}.", "dim", INDENT)
+        page.text(f"kt seal links them {_once_there(result)}", "dim", INDENT)
 
 
 def _show_copied(page: Layout, result: SealResult, title: str = "") -> None:
@@ -339,9 +345,8 @@ def _show_outcome(
         page.gap()
         page.text(WITHOUT_MODELS if lacks else "kt seal can't fix this.", "dim")
         if any(finding.code == "missing-model" for finding in left):
-            page.text(
-                f"{'kt seal links them' if lacks else 'It links 3D models'} {ONCE_THERE}.", "dim"
-            )
+            links = "kt seal links them" if lacks else "It links 3D models"
+            page.text(f"{links} {_once_there(result)}", "dim")
     else:
         page.headline(project_name(project), "is complete" + ("" if changes else " already"), GOOD)
     if changes:
