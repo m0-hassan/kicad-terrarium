@@ -54,8 +54,9 @@ line of a turned part is a millionth of a millimetre off, which doesn't matter.
 
 If a footprint isn't on the board either, `seal` looks for its file, first in the project's folder
 and then in your Downloads folder. Parts from Ultra Librarian, SnapEDA and others often stay there,
-in no library table. The name has to be exactly the same. If there are different files of that name,
-`seal` takes none of them, and otherwise it says where the file was.
+in no library table. The name has to be exactly the same, and a zip file has to be unpacked. If there
+are different files of that name, `seal` takes none of them, and otherwise it says where the file
+was.
 
 kt only looks into Downloads if something is lost. On a Mac, the system asks you once whether your
 terminal may read that folder.

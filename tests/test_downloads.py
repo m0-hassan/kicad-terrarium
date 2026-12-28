@@ -149,6 +149,14 @@ def test_a_file_that_is_no_footprint_does_not_count(lost, home, content):
     assert left.reason.endswith("the board has no copy of it, and Downloads has none either")
 
 
+def test_a_file_that_goes_away_in_between_stops_nothing(home):
+    file = _add(home / "Downloads/LDO.kicad_mod", f'(footprint "LDO" {PAD})')
+    here = Downloads()
+    assert here.footprint("LDO") == file
+    file.unlink()
+    assert here.footprint("LDO") is None
+
+
 @pytest.mark.parametrize("place", ["ldo.kicad_mod", ".hidden/LDO.kicad_mod", "LDO.kicad_mod.txt"])
 def test_only_the_exact_name_counts_and_nothing_hidden(lost, home, place):
     _add(home / "Downloads/.hidden/LDO.step")

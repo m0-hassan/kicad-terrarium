@@ -73,8 +73,8 @@ class Downloads:
         for file in self._files:
             if file.name != f"{footprint}{_FOOTPRINT}":
                 continue
-            content = file.read_bytes()
-            with suppress(SExprError, ValueError):
+            with suppress(OSError, SExprError, ValueError):
+                content = file.read_bytes()
                 read_module(content.decode("utf-8"))
                 found.setdefault(content, file)
         return found
