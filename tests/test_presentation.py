@@ -56,11 +56,11 @@ def test_counts_read_naturally():
 
 
 def test_a_shell_that_says_0_columns_still_shows_everything(monkeypatch):
-    """An old console of Windows has one column less than it says."""
+    """On an old console of Windows, Rich leaves one or two columns free."""
     monkeypatch.setenv("COLUMNS", "0")
     monkeypatch.setenv("LINES", "0")
     console = make_console(ColorMode.NEVER)
-    assert console.width >= 79
+    assert console.width >= 78
     assert console.height > 0
     monkeypatch.setenv("COLUMNS", "120")
-    assert make_console(ColorMode.NEVER).width in {119, 120}
+    assert 118 <= make_console(ColorMode.NEVER).width <= 120
