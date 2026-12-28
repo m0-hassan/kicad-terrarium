@@ -148,9 +148,9 @@ agent has noted the datasheet, it knows. It also finds:
   LED the wrong way round, a USB-C socket without its resistors, an ESP32 that never starts. For
   these it asks KiCad itself, so KiCad has to be installed.
 
-Four out of five errors that kt reports are real mistakes: [51 of
-63](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong) on 482
-public projects. KiCad's own checks miss most of them. When kt isn't sure, it asks.
+Nearly nine out of ten errors that kt reports are real mistakes: [44 of
+50](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/commands.md#can-audit-be-wrong) on 474
+public projects. KiCad's own checks miss half of them. When kt isn't sure, it asks.
 
 ## Seal it
 

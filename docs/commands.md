@@ -104,29 +104,29 @@ an error is only what kt knows no harmless reason for. If it knows one, the mess
 the end, under "what kt can't tell". Every message says what differs and where, and the decision is
 yours.
 
-In December 2026 we tried it on 482 KiCad projects from GitHub that kt had never seen, all with fewer
+In December 2026 we tried it on 474 KiCad projects from GitHub that kt had never seen, all with fewer
 than ten stars. Boards that many people use have been corrected already, so there is little left to
 find in them. AI agents that didn't know kt's rules checked the messages with the files, the board
 and the datasheets. If a project had the same message several times, they checked one of them.
 
 | | checked | a real mistake | true, but it made no difference | false |
 |---|---|---|---|---|
-| Errors | 63 | 51 | 10 | 2 |
-| Warnings | 13 | 11 | 2 | 0 |
-| Questions | 24 | 14 | 10 | 0 |
+| Errors | 50 | 44 | 5 | 1 |
+| Warnings | 15 | 11 | 3 | 1 |
+| Questions | 30 | 19 | 9 | 1 |
 
-KiCad's own checks don't report 51 of the 76 real mistakes: a transistor whose pins are in another
-order than in its package, a sensor whose supply pin is on ground, an LED that is the wrong way
-round. For 388 of the projects `audit` had nothing to say, and for 17 it only said which parts it
-couldn't compare. That doesn't mean that they have no mistakes, only that kt found none. How many it
-misses, this doesn't tell.
+One question stayed open, because the files didn't say enough. KiCad's own checks don't report 42 of
+the 74 real mistakes: a transistor whose pins are in another order than in its package, a chip with
+supply and ground swapped, an LED that is the wrong way round. For 387 of the projects `audit` had
+nothing to say, and for 12 it only said which parts it couldn't compare. That doesn't mean that they
+have no mistakes, only that kt found none. How many it misses, this doesn't tell.
 
-Where a message made no difference, the design had a reason that kt didn't see. One board uses its
-LEDs as light sensors, so they are the wrong way round on purpose. On another, the schematic and the
-footprint have the same two pins swapped, so the board is right again. Two messages were false. One
-was about an Intel 4004, whose VSS belongs on the positive supply, and the other about a sheet that
-our copy of the project lacked. We have corrected what we could since then, and other projects will
-have other surprises. If you find one, please [open an
+Where a message made no difference, the design had a reason that kt didn't see. One board has a red
+LED that is the wrong way round on purpose: it lights up when somebody swaps the two wires of the
+supply. On another, somebody drew a single transistor with the symbol of a double one, so two of its
+pins have no pad. One error was false: a diode doesn't short the supply, as kt said, but protects the
+board when those wires are swapped. We have corrected what we could since then, and other projects
+will have other surprises. If you find one, please [open an
 issue](https://github.com/m0-hassan/kicad-terrarium/issues/new/choose).
 
 ## The levels portable and sealed
