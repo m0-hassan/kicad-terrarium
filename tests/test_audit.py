@@ -284,7 +284,7 @@ def test_a_part_that_the_board_needs_was_forgotten_there(laid_out, workspace):
 def test_a_part_that_the_board_can_do_without_may_have_no_footprint(
     laid_out, reference, symbol, nets
 ):
-    """People wire it by hand, or it connects nothing, such as a test point."""
+    """People wire it by hand, or it connects nothing, such as an antenna."""
     [(level, message)] = laid_out(reference, symbol, nets)
     assert level == "question"
     assert message == (
@@ -299,10 +299,33 @@ def test_a_logo_on_the_board_doesnt_hide_a_forgotten_part(laid_out):
     assert [level for level, _message in found] == ["error"]
 
 
-def test_a_test_point_isnt_beside_the_board(laid_out):
-    """It is in KiCad's library for plugs. One with two pins can be the only way between them."""
-    [(level, _message)] = laid_out("T1", "Connector:TestPoint_R", _between("T1"))
+@pytest.mark.parametrize(
+    ("reference", "symbol", "nets"),
+    [
+        ("TP1", "Parts:R", {"A": "R1.2 TP1.1 R2.1"}),
+        ("CLOCK1", "Connector:TestPoint", {"A": "R1.2 CLOCK1.1 J1.1"}),
+        ("CLOCK1", "Connector:TestPoint", None),
+        ("T1", "Connector:TestPoint_2Pole", _between("T1")),
+    ],
+)
+def test_a_test_point_is_nowhere_but_on_the_board(laid_out, reference, symbol, nets):
+    """Its symbol is in KiCad's library for plugs, but no wire leads to it."""
+    assert laid_out(reference, symbol, nets) == [
+        (
+            "error",
+            f"{reference} has no footprint. If it isn't meant to be a pad on the board, tick "
+            "'Exclude from board' in its properties",
+        )
+    ]
+
+
+def test_test_points_without_a_footprint_share_a_message(laid_out):
+    [(level, message)] = laid_out("TP10", "Parts:R", None, "TP2")
     assert level == "error"
+    assert message == (
+        "TP2 and TP10 have no footprint. If they aren't meant to be pads on the board, tick "
+        "'Exclude from board' in their properties"
+    )
 
 
 def test_parts_that_may_be_beside_the_board_share_a_question(laid_out):

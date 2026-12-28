@@ -4,7 +4,12 @@ import pytest
 
 from kicad_terrarium.core.footprints import placed_parts, read_board
 from kicad_terrarium.core.netlist import Netlist, NetPart, Pin
-from kicad_terrarium.core.unplaced import is_laid_out, is_missing, nets_for_wires
+from kicad_terrarium.core.unplaced import (
+    is_laid_out,
+    is_missing,
+    is_test_point,
+    nets_for_wires,
+)
 
 
 @pytest.mark.parametrize(
@@ -50,8 +55,26 @@ def _netlist(doubled=(), **nets):
     ],
 )
 def test_a_part_is_missing_if_no_wire_can_lead_to_it(netlist, for_wires, expected):
-    """And if it connects two nets. A test point can always be left out."""
+    """And if it connects two nets."""
     assert is_missing("R3", netlist, {"R1", "R2"}, for_wires) is expected
+
+
+@pytest.mark.parametrize(
+    ("reference", "symbol", "expected"),
+    [
+        ("TP1", "Parts:R", True),
+        ("tp12?", "Parts:R", True),
+        ("CLOCK1", "Connector:TestPoint", True),
+        ("CLOCK1", "Connector:TestPoint_2Pole", True),
+        ("CLOCK1", "Parts:TEST_POINT", True),
+        ("CLOCK1", "Parts:Testpad", True),
+        ("TPS1", "Power:TPS5430", False),
+        ("X1", "Parts:latest_part", False),
+        ("Q1", "TestParts:R", False),
+    ],
+)
+def test_a_test_point_is_known_by_its_reference_or_its_symbol(reference, symbol, expected):
+    assert is_test_point(reference, symbol) is expected
 
 
 def test_a_plug_or_a_pad_that_only_the_board_has_takes_wires():

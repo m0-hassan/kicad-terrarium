@@ -38,8 +38,8 @@ What it no longer says:
 - What an update from the library would change is no warning any more. It is in a quiet list at the
   end (`updates` in JSON), because the board is right as it is.
 - A part without a footprint is only a mistake if the board needs it: most parts are there, and one of
-  its nets leads only to parts on the board. If it may be beside the board, on wires, or if it is a
-  test point, it is a question. A sheet that is set to stay off the board stays out.
+  its nets leads only to parts on the board, or it is a test point. If it may be beside the board, on
+  wires, it is a question. A sheet that is set to stay off the board stays out.
 - A pin without a pad is only a mistake if a connection gets lost, or if the footprint is plainly for
   another part. If nothing on the board is connected to it, or if other pins of the part reach the
   same net, it is a question. The metal of a plug that has none needs no pad, nor does a part that is

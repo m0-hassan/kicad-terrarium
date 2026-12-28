@@ -101,13 +101,18 @@ from kicad_terrarium.core.recover import FootprintCopies, Outdated, SymbolCopies
 from kicad_terrarium.core.resolve import resolve_library_details
 from kicad_terrarium.core.sexpr import Node, SExprError
 from kicad_terrarium.core.stock import StockLibraries, stock_libraries
-from kicad_terrarium.core.unplaced import is_laid_out, is_missing, nets_for_wires
+from kicad_terrarium.core.unplaced import (
+    is_laid_out,
+    is_missing,
+    is_test_point,
+    nets_for_wires,
+)
 
 _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
 _WITHOUT_PADS = {"Simulation_SPICE", "pspice", "power"}
 _OFTEN_BESIDE_THE_BOARD = re.compile(r"(J|P|CN|CONN?|SW|M|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??")
 _ROW_OF_PINS = re.compile(r"Pin(Header|Socket)_\d+x\d+", re.IGNORECASE)
-_PLUG = re.compile(rf"({TERRARIUM_LIBRARY_PREFIX})?Connector\w*:(?!TestPoint)")
+_PLUG = re.compile(rf"({TERRARIUM_LIBRARY_PREFIX})?Connector\w*:")
 _MARK = re.compile(r"Fiducial", re.IGNORECASE)
 
 
@@ -979,30 +984,48 @@ class _Auditor:
         netlist = self.netlist.result() if bare else ""
         known = {item.reference for item in self.items}
         for_wires = nets_for_wires(self.board_text, self.placed, known) if bare else set()
-        asked = {}
+        probed, asked = {}, {}
         for reference, placement in bare.items():
             symbol, sheet = placement.item.symbol_id, placement.sheet
-            if (
-                not isinstance(netlist, str)
-                and not _PLUG.match(str(symbol))
-                and not _OFTEN_BESIDE_THE_BOARD.fullmatch(reference)
-                and is_missing(reference, netlist, self.there, for_wires)
+            if is_test_point(reference, str(symbol)):
+                probed[reference] = sheet
+            elif (
+                isinstance(netlist, str)
+                or _PLUG.match(str(symbol))
+                or _OFTEN_BESIDE_THE_BOARD.fullmatch(reference)
+                or not is_missing(reference, netlist, self.there, for_wires)
             ):
+                asked[reference] = sheet
+            else:
                 message = f"{reference} ({symbol}) has no footprint [{sheet.name}]"
                 self.note("unassigned-footprint", message, sheet, row=sheet.name, name=reference)
-            else:
-                asked[reference] = sheet
-        if not asked:
+        self._note_bare(
+            "error",
+            probed,
+            "If it isn't meant to be a pad on the board",
+            "If they aren't meant to be pads on the board",
+        )
+        self._note_bare(
+            "question",
+            asked,
+            "Does it belong on the board? If not",
+            "Do they belong on the board? If not",
+        )
+
+    def _note_bare(
+        self, level: DiagnosticLevel, parts: Mapping[str, Path], one: str, several: str
+    ) -> None:
+        """One message for parts without a footprint, and when to leave them off the board."""
+        if not parts:
             return
-        names = sorted(asked, key=number_order)
-        one = len(names) == 1
+        names = sorted(parts, key=number_order)
+        have, unless, their = ("has", one, "its") if len(names) == 1 else ("have", several, "their")
         self.note(
             "unassigned-footprint",
-            f"{shortened(names)} {'has' if one else 'have'} no footprint. "
-            f"{'Does it' if one else 'Do they'} belong on the board? If not, tick 'Exclude from "
-            f"board' in {'its' if one else 'their'} properties",
-            asked[names[0]],
-            "question",
+            f"{shortened(names)} {have} no footprint. {unless}, tick 'Exclude from board' in "
+            f"{their} properties",
+            parts[names[0]],
+            level,
         )
 
     def _report_undrawn(self) -> None:

@@ -524,7 +524,9 @@ fact in the files that gives it away, and don't leave out the one board.
   there, and one of its nets joins nothing but parts on the board. If a plug, a switch, a test point
   or a bare pad is on every one of its nets, a wire can lead to it. Then it is a question, one for all
   such parts, that says how to mark them in KiCad. The same goes without KiCad's netlist, and for a
-  part on a single net, such as a test point, because it connects nothing. While fewer
+  part on a single net, because it connects nothing. A test point connects nothing either, but it is
+  only a pad on the board, so without a footprint it is an error. KiCad has the box "Exclude from
+  board" for one that is only drawn. While fewer
   than half of the parts are on the board, `without_footprint` lists those that still need one. In 30
   judged messages, 17 were harmless: parts beside the board, and boards that were barely begun or not
   made from the schematic.

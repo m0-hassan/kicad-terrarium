@@ -152,7 +152,7 @@ Each entry of `problems` has a `level` (`error` or `warning`), a `code`, a `mess
 | `swapped-pins` | a pin has the name that the datasheet file gives another pin |
 | `symbol-changed` | in `updates`: the library has moved, renamed or closed pins of a symbol since the part was placed, so updating it can disconnect them |
 | `table-cycle` | library tables that include each other |
-| `unassigned-footprint` | a part without a footprint that isn't on the board, although parts there need it; a question if it may be beside the board, on wires |
+| `unassigned-footprint` | a test point without a footprint, or a part without one that isn't on the board, although parts there need it; a question if it may be beside the board, on wires |
 | `unchecked-footprints` | parts that aren't on the board and whose footprints aren't on this computer, so their pads weren't compared |
 | `unchecked-models` | kt has no list of this KiCad version's own 3D models |
 | `undownloaded-model` | a 3D model that is still in Git LFS; `git lfs pull` downloads it |
