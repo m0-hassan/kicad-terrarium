@@ -159,6 +159,19 @@ class RootSheet(NamedTuple):
     identifier: str = ""
 
 
+def listed_sheets(project_file: Path) -> list[tuple[str, dict[str, Any]]]:
+    """The file names in a project's list of root sheets, with everything that it says of each."""
+    schematic = project_settings(project_file).get("schematic")
+    entries = schematic.get("top_level_sheets") if isinstance(schematic, dict) else None
+    listed: list[tuple[str, dict[str, Any]]] = []
+    for entry in entries or []:
+        filename = entry.get("filename") if isinstance(entry, dict) else None
+        if not isinstance(filename, str) or not filename:
+            raise ProjectError(f"cannot read the sheet list in {project_file.name}")
+        listed.append((filename, entry))
+    return listed
+
+
 def top_level_sheets(project_file: Path) -> tuple[dict[Path, RootSheet], list[str]]:
     """Every root sheet KiCad opens for a project, and remarks about the list.
 
@@ -166,18 +179,10 @@ def top_level_sheets(project_file: Path) -> tuple[dict[Path, RootSheet], list[st
     place of a listed sheet that doesn't exist. If the list has that file as well, or if only
     another sheet is there, the missing one is in the result, because the project isn't complete.
     """
-    schematic = project_settings(project_file).get("schematic")
-    entries = schematic.get("top_level_sheets") if isinstance(schematic, dict) else None
-
     default = project_file.with_suffix(".kicad_sch")
     sheets: dict[Path, RootSheet] = {}
     notes: list[str] = []
-    listed: list[tuple[str, dict[str, Any]]] = []
-    for entry in entries or []:
-        filename = entry.get("filename") if isinstance(entry, dict) else None
-        if not isinstance(filename, str) or not filename:
-            raise ProjectError(f"cannot read the sheet list in {project_file.name}")
-        listed.append((filename, entry))
+    listed = listed_sheets(project_file)
     present = [path for name, _entry in listed if (path := project_file.parent / name).is_file()]
     is_free = default.is_file() and not any(_is_same(default, path) for path in present)
     for filename, entry in listed:
@@ -412,21 +417,22 @@ def find_projects(
 def projects_sharing_folder(project_file: Path) -> list[Path]:
     """Other projects in the same folder; KiCad gives them the same library tables.
 
-    A project file without a sheet or a board is no project. One that can't be read is, because it
-    may list sheets.
+    A project file without a sheet or a board is no project, unless it lists a sheet, which may come
+    back. One that can't be read is a project too, because it may list some.
     """
 
-    def has_files(other: Path) -> bool:
+    def is_project(other: Path) -> bool:
         try:
-            sheets = top_level_sheets(other)[0]
+            if listed_sheets(other):
+                return True
         except (OSError, ProjectError):
             return True
-        return any(file.is_file() for file in (*sheets, other.with_suffix(".kicad_pcb")))
+        return any(other.with_suffix(end).is_file() for end in (".kicad_sch", ".kicad_pcb"))
 
     return [
         other
         for other in project_files(project_file.parent)
-        if not (project_file.is_file() and other.samefile(project_file)) and has_files(other)
+        if not (project_file.is_file() and other.samefile(project_file)) and is_project(other)
     ]
 
 

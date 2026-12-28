@@ -13,6 +13,7 @@ from kicad_terrarium.core.models import by_library
 from kicad_terrarium.core.naming import name_alone
 from kicad_terrarium.core.project import (
     ProjectError,
+    listed_sheets,
     project_schematics,
     projects_sharing_folder,
     root_sheet_of,
@@ -80,6 +81,8 @@ def read_neighbours(
             if root.is_file():
                 tree = project_schematics(root, project_file=other)
                 sheets, listed = tree.sheets, listed or bool(tree.gone)
+            elif listed_sheets(other):
+                listed = True
             plan.protect(other, *sheets)
             for sheet in sheets:
                 text = plan.read_text(sheet)

@@ -373,16 +373,19 @@ def _two_libraries(workspace, *, where="project"):
     workspace.sheet("Foo:A", footprint="Pads:A")
 
 
-def test_a_listed_sheet_of_another_project_keeps_its_copies_too(workspace):
+@pytest.mark.parametrize("is_the_only_one", [True, False])
+def test_a_listed_sheet_of_another_project_keeps_its_copies_too(workspace, is_the_only_one):
     """The projects of one folder share their libraries, and that sheet may come back."""
     _two_libraries(workspace)
     workspace.list_sheets("board.kicad_sch")
-    other, extra = workspace.project / "two.kicad_sch", workspace.project / "extra.kicad_sch"
-    workspace.sheet("Foo:A", footprint="Pads:A", path=other)
+    extra = workspace.project / "extra.kicad_sch"
     workspace.sheet("Foo:B", footprint="Pads:B", path=extra)
-    sheets = [{"filename": name} for name in (other.name, extra.name)]
+    other = extra if is_the_only_one else workspace.project / "two.kicad_sch"
+    if not is_the_only_one:
+        workspace.sheet("Foo:A", footprint="Pads:A", path=other)
+    sheets = [{"filename": name} for name in dict.fromkeys([other.name, extra.name])]
     text = json.dumps({"schematic": {"top_level_sheets": sheets}})
-    other.with_suffix(".kicad_pro").write_text(text)
+    (workspace.project / "two.kicad_pro").write_text(text)
     for root in (workspace.root, other):
         plan_seal(root).plan.apply()
     extra.rename(workspace.machine / "away")
