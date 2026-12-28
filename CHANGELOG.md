@@ -96,6 +96,7 @@ The other commands:
 - `circuit` and `audit` give KiCad a copy of your settings. Before, KiCad wrote into the real ones each
   time, even while it was open.
 - `verify` mentions 3D models that KiCad's own parts name, although KiCad doesn't have them.
+- If a sheet is missing, the JSON of `verify` and `audit` says so once, not once for every use.
 - `circuit` and `scan` read projects in which a symbol names no library. `circuit` crashed there.
 - `seal` only changes the names of libraries in your design rules. It also renamed a net or a group
   that had the same name as a library.

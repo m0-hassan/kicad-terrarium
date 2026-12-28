@@ -504,7 +504,9 @@ def read_sheet_tree(
     left_out: set[str] = set()
 
     def problem(message: str, path: Path, code: str) -> None:
-        tree.problems.append(Diagnostic("error", message, path, code))
+        found = Diagnostic("error", message, path, code)
+        if found not in tree.problems:
+            tree.problems.append(found)
 
     def follow(sheet: str, by: Path, base: Path) -> Path | None:
         """The file of a sheet that another file names, also if only this computer finds it."""
