@@ -2,9 +2,10 @@
 
 `kt mcp` is a server for the Model Context Protocol, which agents such as Claude Code and Codex use
 to call tools. It gives them kt's checks, tells them which datasheets to read, and says what to do
-next. So an agent can find a wrong part, correct it, and check it again.
+next. So an agent can find a wrong part, correct it, and check it again. An agent that works in a
+terminal can also do that with [a skill](#give-it-the-skill) instead of the server.
 
-## Set it up
+## Set up the server
 
 The server needs Python 3.11 or newer and one more package:
 
