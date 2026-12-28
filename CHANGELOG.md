@@ -59,7 +59,7 @@ When kt copies the first part into a project, with `seal`, `pluck` or `browse`, 
 project's own libraries should be called in KiCad. Enter takes `Terrarium`, as until now. Scripts
 and agents answer with `--name`.
 
-It also finishes many more projects:
+`seal` finishes many more projects:
 
 - One symbol or footprint that kt can't copy no longer stops it, and neither does a symbol that names
   no library. Everything else is sealed, and `seal` says which parts are left and why.
