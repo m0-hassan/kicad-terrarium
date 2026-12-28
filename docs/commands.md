@@ -27,6 +27,9 @@ A part is a symbol [with its footprint and its 3D model](settings.md#what-a-part
   except `browse`, where Enter copies the part at once.
 - **`--level`** says how much has to be inside the project, for `seal` and `verify`. See
   [below](#the-levels-portable-and-sealed).
+- **`--name`** says what the copied libraries of a project begin with in KiCad, for `seal` and
+  `pluck`. It only counts for the first copy, and without it that is `Terrarium`. See
+  [New names for the copies](seal.md#new-names-for-the-copies).
 - **`--precise`** shows more: every symbol for `scan`, every part for `fit`, and the full message
   of every finding for `audit` and `verify`.
 - **`--json`** prints one JSON object instead of text. Every command except `init`, `browse`, and
