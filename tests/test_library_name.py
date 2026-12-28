@@ -147,8 +147,9 @@ def test_a_library_of_the_user_isnt_taken_for_a_copy_then(lamp, where):
 
 def test_a_3d_model_among_the_copies_says_the_name_too(lamp):
     lamp.board.with_suffix(".kicad_dru").unlink()
-    (lamp.machine / "One.step").write_text("solid")
-    pads = f'(pad "1" smd rect) (model "{lamp.machine}/One.step")'
+    model = lamp.machine / "One.step"
+    model.write_text("solid")
+    pads = f'(pad "1" smd rect) (model "{model.as_posix()}")'
     lamp.footprint(lamp.machine / "Pads.pretty", "One", pads)
     _ends_as_planned(lamp, _seal_until_cut_off(lamp))
 
