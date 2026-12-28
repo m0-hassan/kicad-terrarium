@@ -139,9 +139,47 @@ def test_a_pad_that_no_pin_uses_is_pointed_out_once_for_all_parts(opamps):
     assert question.path.name == "SOT6.kicad_mod"
 
 
-def test_nothing_is_asked_about_a_footprint_that_somebody_drew(board):
-    board.place("U1", symbol="X", pins=AMPLIFIER, footprint="SOT6", pads=body(SOT6))
-    assert board.codes() == []
+DRAWN = {
+    "six leads": body(SOT6),
+    "ten leads": body((str(n), -5 if n < 6 else 5, n) for n in range(1, 11)),
+    "a thermal pad": body(SOT5) + body([("6", 0, 0)], width=2, height=2),
+    "a tab": body(SOT5) + body([("6", 5, 0)], width=3, height=4),
+    "holes": body(SOT6).replace("smd rect", "thru_hole circle (drill 0.5)"),
+    "pads that hold it": body(SOT5) + body([("MP1", 0, 0), ("SH", 3, 3)]),
+}
+
+
+@pytest.mark.parametrize(
+    ("reference", "pins", "drawn", "pad"),
+    [
+        ("U1", 5, "six leads", "pad 6"),
+        ("IC1", 5, "six leads", "pad 6"),
+        ("Q1", 3, "six leads", "pads 4-6"),
+        ("Q1", 3, "a thermal pad", "pads 4 and 5"),
+        ("U1", 5, "ten leads", "pads 6-10"),
+        ("U1", 8, "ten leads", ""),
+        ("U1", 5, "a thermal pad", ""),
+        ("U1", 5, "a tab", ""),
+        ("U1", 5, "holes", ""),
+        ("U1", 5, "pads that hold it", ""),
+        ("D1", 5, "six leads", ""),
+        ("J1", 5, "six leads", ""),
+    ],
+)
+@pytest.mark.parametrize("library", [True, False])
+def test_a_footprint_that_somebody_drew_is_only_doubted_if_a_chip_has_a_lead_too_many(
+    board, reference, pins, drawn, pad, library
+):
+    names, pads = {str(number): f"P{number}" for number in range(1, pins + 1)}, DRAWN[drawn]
+    part = {"symbol": "X", "pins": names, "footprint": "F"}
+    board.place(reference, **part, pads=pads if library else None)
+    if not library:
+        board.make((reference, "F", []))
+        text = board.workspace.board.read_text()
+        board.workspace.board.write_text(text.replace(f'"{reference}")', f'"{reference}") {pads}'))
+    questions = [item.message for item in board.audit().questions]
+    asked = f"{reference}: X has no pin for {pad} of F. Does the datasheet say NC there, or is it "
+    assert questions == ([f"{asked}another package?"] if pad else [])
 
 
 def test_a_pad_for_cooling_only_matters_if_the_part_has_no_other_ground(board):

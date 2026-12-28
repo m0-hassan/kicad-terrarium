@@ -567,6 +567,10 @@ fact in the files that gives it away, and don't leave out the one board.
   SOT-23-5. It only looks at active parts, and at pin headers with more contacts than their symbol.
   Plugs, switches and coils have tabs that are often left open. A pad that only holds the part, or
   that somebody connected on the board, doesn't count.
+- Whoever draws a footprint knows which pads the part has, so on one that isn't KiCad's only the
+  surface-mounted leads of a chip or a transistor count, and never a thermal pad, a tab or a hole.
+  In 2,505 projects that was the case in ten. Four of them had a serious mistake, such as a MOSFET
+  with three pins on a package with eight leads, or a pinout that somebody had made up.
 - Which pin of a diode is the cathode, its drawing says (`core.diodes`): the triangle points at it.
   A side of the triangle can consist of several lines. Some symbols contradict the drawing with the
   names of their pins, but hide these names. Whoever wires the part sees the drawing, so it counts.

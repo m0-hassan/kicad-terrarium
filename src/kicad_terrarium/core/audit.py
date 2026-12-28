@@ -59,6 +59,7 @@ from kicad_terrarium.core.matching import (
     Matcher,
     Pair,
     is_active,
+    is_chip_or_transistor,
     listed,
     lost_wires,
     number_order,
@@ -635,7 +636,10 @@ class _Auditor:
         for copy in self.renamed.get(item.footprint, ()) if copies is None else ():
             unconnected |= lacking.intersection(pad_names(copy))
         is_measured = datasheet is not None and datasheet.package is not None
-        is_measured |= text is None and any(is_thermal_pad(pins[pin]) for pin in lacking)
+        if text is None:
+            is_measured |= any(is_thermal_pad(pins[pin]) for pin in lacking)
+            more = any(pad not in pins for pad in placed or ())
+            is_measured |= more and is_chip_or_transistor(item.reference)
         made = self.copies.as_library_parts(copies or ()) if is_measured else ()
         anode_first = pins.keys() == {"1", "2"} and self._cathode(placement) == "2"
         backwards = anode_first and self._suits_other_way(item, pins)

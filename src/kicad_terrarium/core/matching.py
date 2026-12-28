@@ -71,7 +71,8 @@ class Pair:
     ``unconnected`` are the pins that lead nowhere or are marked so, and may have no pad.
     ``made`` has each version of the pads that the part has on the board, as a library would have
     it. It is only there if the datasheet names a package to compare it with, or if nothing else
-    says how large the pads are and a thermal one is missing. ``anode_first`` says
+    says how large the pads are and it matters: a thermal one is missing, or a chip has more pads
+    than pins. ``anode_first`` says
     that pin 1 is the anode of a diode, and that pin 2 is the cathode. ``suits_other_way`` says
     that its connections make more sense the other way round, and ``redrawn`` that the part has
     another silkscreen on the board, where a diode has its mark. ``shipped``
@@ -112,6 +113,11 @@ class Pair:
 def is_active(reference: str) -> bool:
     """Whether a part is a chip, a transistor, a diode or a crystal, going by its reference."""
     return _ACTIVE_PART.match(reference) is not None
+
+
+def is_chip_or_transistor(reference: str) -> bool:
+    """Whether a part is a chip or a transistor, going by its reference."""
+    return _CHIP.match(reference) is not None
 
 
 def works_both_ways(name: str) -> bool:
@@ -159,6 +165,12 @@ def _beyond(last: int, leads: Collection[str]) -> list[str]:
     """
     more = [lead for lead in leads if int(lead) > last]
     return more if len(more) > _MOST_LEFT_OUT or len(leads) <= _FEW_LEADS else []
+
+
+def _drawn(pair: Pair) -> list[Pad]:
+    """The pads as the library has them or, if it isn't here, the board."""
+    text = pair.module if pair.module is not None else next(iter(pair.made), None)
+    return [] if text is None else read_pads(text)
 
 
 def _next(name: str) -> str | None:
@@ -323,7 +335,7 @@ class Matcher:
             yield from self._pins(pair, datasheet)
         if datasheet is not None and datasheet.package is not None:
             yield from self._package(pair, datasheet, datasheet.package)
-        elif module is not None and any(_CHIP.match(reference) for reference in references):
+        elif module is not None and any(map(is_chip_or_transistor, references)):
             yield from self._mirrored(pair, module)
 
     def _other_order(self, pair: Pair, wrong: str) -> Problem:
@@ -394,7 +406,7 @@ class Matcher:
                 f"{'it' if len(gone) == 1 else 'them'}",
             )
         if not (missing or pair.shipped) and _needs_every_pad(pair, references):
-            yield from self._unused_pads(pair, pads)
+            yield from self._unused_pads(pair, references, pads)
 
     def _joined_by_hand(
         self, pair: Pair, pads: Mapping[str, str], drawn: Collection[str]
@@ -552,38 +564,47 @@ class Matcher:
                 f"{pair.footprint.name} has none. Is it the right package?",
             )
 
-    def _unused_pads(self, pair: Pair, pads: Iterable[str]) -> Iterator[Problem]:
-        """The pads after the last pin of a footprint that KiCad ships.
+    def _unused_pads(
+        self, pair: Pair, references: Iterable[str], pads: Iterable[str]
+    ) -> Iterator[Problem]:
+        """The pads after the last pin.
 
         A pad between the others that has no pin is nearly always one that leads nowhere in the
         chip, and the symbol leaves it out. So is one for which KiCad's symbol of the same part has
         no pin either, unless the package has more leads than the part. A pad for cooling is only
         worth a look if KiCad's symbol has a pin for it, or if nothing else is a ground. Whoever
-        draws a footprint knows which pads the part has. What the datasheet file says about a pad
-        comes from ``_pins``.
+        draws a footprint knows which pads the part has, so there only the leads of a chip count.
+        What the datasheet file says about a pad comes from ``_pins``.
         """
-        if not self.knows(self.original(pair.footprint)):
-            return
         known = pair.datasheet.pins if pair.datasheet is not None else {}
         last = max((int(number) for number in pair.pins if number.isdecimal()), default=0)
-        drawn = [] if pair.module is None else read_pads(pair.module)
-        middle = thermal_pad(drawn)
-        cooling = {tab(drawn)} - {middle}
-        if any(map(is_ground, pair.pins.values())):
-            cooling.add(middle)
-        leads = {pad for pad in pads if pad.isdecimal()} - {middle, tab(drawn)}
+        drawn = _drawn(pair)
+        middle, large = thermal_pad(drawn), tab(drawn)
+        if self.knows(self.original(pair.footprint)):
+            cooling = {large} - {middle}
+            if any(map(is_ground, pair.pins.values())):
+                cooling.add(middle)
+            leads = {pad for pad in pads if pad.isdecimal()} - {middle, large}
+            unused = [
+                pad
+                for pad in pads
+                if (pad == middle or (pad.isdecimal() and int(pad) > last))
+                and (
+                    pad not in cooling
+                    if pair.kicads is None
+                    else pad in pair.kicads.connected or pad in _beyond(pair.kicads.last, leads)
+                )
+            ]
+        elif all(map(is_chip_or_transistor, references)):
+            flat = {pad.name for pad in drawn if pad.name.isdecimal() and not pad.hole}
+            more = _beyond(last, flat - {middle, large})
+            unused = [pad for pad in pads if pad in more]
+        else:
+            unused = []
         unused = [
             pad
-            for pad in pads
-            if pad not in pair.pins
-            and (pad == middle or (pad.isdecimal() and int(pad) > last))
-            and not is_mounting_pad(pad)
-            and pad not in known
-            and (
-                pad not in cooling
-                if pair.kicads is None
-                else pad in pair.kicads.connected or pad in _beyond(pair.kicads.last, leads)
-            )
+            for pad in unused
+            if pad not in pair.pins and pad not in known and not is_mounting_pad(pad)
         ]
         if not pair.pins or not unused:
             return
