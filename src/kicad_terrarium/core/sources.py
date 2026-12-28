@@ -379,10 +379,14 @@ class SourceTables:
             and (not path.exists() or path.is_dir() == self.kind.is_folder)
         )
 
+    @property
+    def way_out(self) -> str:
+        """What helps if a name is taken, as long as the copies have no other one yet."""
+        return "" if self.setup.own_prefix else "; --name gives the copies another one"
+
     def _taken(self, nickname: str, where: str) -> WorkflowError:
         """The refusal of a name that belongs to somebody else's library."""
-        way_out = "" if self.setup.own_prefix else "; --name gives the copies another one"
-        return WorkflowError(f"{nickname}: this reserved name is already {where}{way_out}")
+        return WorkflowError(f"{nickname}: this reserved name is already {where}{self.way_out}")
 
     def claim(self, nickname: str, default: Path) -> tuple[Path, LibraryEntry | None]:
         """Where the managed library ``nickname`` lives, once kt is sure it owns it.
@@ -516,7 +520,9 @@ def _add_to_group(
         )
         result.groups[nickname] = group
     elif group.destination != destination:
-        raise WorkflowError(f"{nickname}: its sources lead to different project destinations")
+        raise WorkflowError(
+            f"two different libraries would both be called {nickname} here{tables.way_out}"
+        )
     group.members.append(used)
     group.edited += result.edited.get(used.nickname, [])
     if not stays and (

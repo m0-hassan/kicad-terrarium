@@ -233,14 +233,15 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
   into it asks for that, if somebody is at the terminal, or takes `--name` (`commands/question.py`).
   The rows that kt has made in the library tables say what it is (`own_prefix` in
   `core/managed.py`), so there is no other file that could get lost. If the tables are lost, or a
-  seal was cut off before it wrote them, the files say it that name the copies. A part from another
-  project doesn't count there, because its library isn't in the folder of the copies. Everything
-  that asks whether a library is a copy goes through `KicadSetup.prefix`. A name can only have
-  letters, digits, `-` and `_`: an apostrophe would end it in a design rule, and KiCad then skips
-  all rules without a word. As long as a project has no name, a refusal that has a new name in it
-  also says which `--name` that needs. The folder is always `library/terrarium`, because `seal` has
-  to know its own files there even without a table. There is no way to rename the copies later. It
-  would change every sheet, the board, the rules and both tables again, for a word.
+  seal was cut off before it wrote them, the files say it that name the copies. The copies
+  themselves come first, because the sheets and the board can have parts of another project, with
+  its name. One only counts if its library is in the folder of the copies, and if it isn't the
+  user's. Everything that asks whether a library is a copy goes through `KicadSetup.prefix`. A name
+  can only have letters, digits, `-` and `_`: an apostrophe would end it in a design rule, and KiCad
+  then skips all rules without a word. As long as a project has no name, a refusal that has a new
+  name in it also says which `--name` that needs. The folder is always `library/terrarium`, because
+  `seal` has to know its own files there even without a table. There is no way to rename the copies
+  later. It would change every sheet, the board, the rules and both tables again, for a word.
 - Each library has one copy, with only the parts in use and the symbols that they extend, parents
   first.
 - Only the links to these parts change: `lib_id` and the symbols' copies in the sheets, the

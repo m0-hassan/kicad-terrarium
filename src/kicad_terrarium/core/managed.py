@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import suppress
 from pathlib import Path
 
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.models import LibraryEntry
 from kicad_terrarium.core.portable import existing_spelling
+from kicad_terrarium.core.project import own_entries
 from kicad_terrarium.core.tables import (
     MANAGED_DESCRIPTION,
     parse_library_entries,
@@ -59,31 +60,35 @@ def terrarium_library_nickname(prefix: str, source_nickname: str, *group: str) -
     return validate_library_nickname(prefix + _JOINT.join(components))
 
 
-def _names_in_tables(project_dir: Path) -> Iterator[str]:
-    """The name in front of each library that the project's tables have from kt."""
+def _rows(project_dir: Path) -> Iterator[LibraryEntry]:
+    """What the project's library tables have, as far as kt can read them."""
     for table_name in ("sym-lib-table", "fp-lib-table"):
         with suppress(OSError, ValueError):
-            for entry in parse_library_entries(read_utf8(project_dir / table_name), table_name):
-                name, joint, _source = entry.nickname.partition(_JOINT)
-                if joint and is_terrarium_managed(entry):
-                    yield name
+            yield from parse_library_entries(read_utf8(project_dir / table_name), table_name)
 
 
-def _names_in_files(project_dir: Path) -> Iterator[str]:
-    """The name in front of each library that lies in the folder of the copies, where a file has it.
+def _names_in_files(project_dir: Path, others: Collection[str]) -> Counter[str]:
+    """The names in front of the libraries that lie in the folder of the copies, where files say it.
 
-    A part from another project can have another name in front, but then its library isn't there.
+    ``others`` are libraries that aren't from kt. The copies name each other, and only if they
+    don't, the sheets and the board count: they can have parts of another project, with its name.
     """
     copies = existing_spelling(project_dir, project_dir / TERRARIUM_LIBRARY_DIRECTORY)
-    libraries = {file.stem for file in copies.rglob("*") if file.suffix in _LIBRARIES}
+    inside = list(copies.rglob("*"))
+    libraries = {file.stem for file in inside if file.suffix in _LIBRARIES}
     if not libraries:
-        return
+        return Counter()
     ends = "|".join(map(re.escape, sorted(libraries)))
-    named = re.compile(rf"""["'/]({_PLAIN_NAME}){_JOINT}(?:[^"'/:]+{_JOINT})?(?:{ends})["'/:]""")
-    files = [*project_dir.glob("*.kicad_*"), *copies.rglob("*.kicad_sym")]
-    for file in files:
-        with suppress(OSError, ValueError):
-            yield from named.findall(read_utf8(file))
+    named = re.compile(rf"""["'/](({_PLAIN_NAME}){_JOINT}(?:[^"'/:]+{_JOINT})?(?:{ends}))["'/:]""")
+
+    def names(files: Iterable[Path]) -> Iterator[str]:
+        for file in files:
+            if file.suffix.startswith(".kicad_"):
+                with suppress(OSError, ValueError):
+                    text = read_utf8(file)
+                    yield from (name for full, name in named.findall(text) if full not in others)
+
+    return Counter(names(inside)) or Counter(names(own_entries(project_dir)))
 
 
 def own_prefix(project_dir: Path) -> str:
@@ -93,7 +98,15 @@ def own_prefix(project_dir: Path) -> str:
     tables can be lost, and a seal that was cut off hasn't written them yet. Then the files say so
     that name the copies.
     """
-    found = Counter(_names_in_tables(project_dir)) or Counter(_names_in_files(project_dir))
+    ours: Counter[str] = Counter()
+    others: set[str] = set()
+    for entry in _rows(project_dir):
+        name, joint, _source = entry.nickname.partition(_JOINT)
+        if joint and is_terrarium_managed(entry):
+            ours[name] += 1
+        else:
+            others.add(entry.nickname)
+    found = ours or _names_in_files(project_dir, others)
     return max(found, key=found.__getitem__) + _JOINT if found else ""
 
 

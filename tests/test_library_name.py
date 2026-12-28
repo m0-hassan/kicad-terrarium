@@ -108,7 +108,7 @@ def test_a_part_from_another_project_doesnt_give_this_one_its_name(lamp):
     assert own_prefix(lamp.project) == "my_board__"
 
 
-def test_a_seal_goes_on_with_its_name_after_it_was_cut_off(lamp):
+def _seal_until_cut_off(lamp):
     """The libraries and the rules are written before the tables, and the sheets come last."""
     before = {path: path.read_bytes() for path in lamp.project.iterdir() if path.is_file()}
     _seal(lamp, "my_board")
@@ -117,10 +117,54 @@ def test_a_seal_goes_on_with_its_name_after_it_was_cut_off(lamp):
         path.unlink()
         if path in before:
             path.write_bytes(before[path])
+    return done
+
+
+def _ends_as_planned(lamp, done):
     assert own_prefix(lamp.project) == "my_board__"
     _seal(lamp)
     assert _texts(lamp.project) == done
     assert verify_project(lamp.root).ok
+
+
+def test_a_seal_goes_on_with_its_name_after_it_was_cut_off(lamp):
+    _ends_as_planned(lamp, _seal_until_cut_off(lamp))
+
+
+@pytest.mark.parametrize("where", ["project", "global"])
+def test_a_library_of_the_user_isnt_taken_for_a_copy_then(lamp, where):
+    """The project has more parts of My__Foo than of Foo, whose copy is called my_board__Foo."""
+    symbol = '(symbol "A" (property "Footprint" "Pads:One"))'
+    foo, mine = (
+        (name, lamp.library(lamp.machine / f"{name}.kicad_sym", symbol), "")
+        for name in ("Foo", "My__Foo")
+    )
+    lamp.table(foo, *([mine] if where == "project" else []))
+    lamp.table(*([mine] if where == "global" else []), where="global")
+    lamp.sheet("Foo:A", *["My__Foo:A"] * 5, footprint="Pads:One")
+    _ends_as_planned(lamp, _seal_until_cut_off(lamp))
+
+
+def test_a_3d_model_among_the_copies_says_the_name_too(lamp):
+    lamp.board.with_suffix(".kicad_dru").unlink()
+    (lamp.machine / "One.step").write_text("solid")
+    pads = f'(pad "1" smd rect) (model "{lamp.machine}/One.step")'
+    lamp.footprint(lamp.machine / "Pads.pretty", "One", pads)
+    _ends_as_planned(lamp, _seal_until_cut_off(lamp))
+
+
+def test_a_sheet_in_a_folder_of_its_own_says_the_name_too(lamp):
+    lamp.board.unlink()
+    lamp.board.with_suffix(".kicad_dru").unlink()
+    sheet = lamp.project / "sheets/sub.kicad_sch"
+    sheet.parent.mkdir()
+    lamp.sheet("Foo:A", footprint="Pads:One", path=sheet)
+    link = '(sheet (property "Sheetname" "S") (property "Sheetfile" "sheets/sub.kicad_sch"))'
+    lamp.sheet(extra=link)
+    _seal(lamp, "my_board")
+    for table in lamp.project.glob("*-lib-table"):
+        table.unlink()
+    assert own_prefix(lamp.project) == "my_board__"
 
 
 NAMES = ["a__b", "_a", "a_", "a:b", "a/b", " a", "a.", "", "it's", "${HOME}", "my board", "a--b"]
@@ -158,6 +202,14 @@ def test_a_name_that_is_taken_leaves_room_for_another_one(lamp):
     taken = lamp.library(lamp.machine / "Taken.kicad_sym", "C")
     lamp.table(("Terrarium__Foo", taken, ""), where="global")
     with pytest.raises(WorkflowError, match="in use outside .*; --name gives the copies another"):
+        plan_seal(lamp.root)
+    assert _seal(lamp, "lamp").libraries
+
+
+def test_a_pasted_part_can_have_the_name_of_the_first_copy(lamp):
+    """Its project calls its copies the same, and has a library Foo as well."""
+    lamp.sheet("Foo:A", "Terrarium__Foo:C", footprint="Pads:One")
+    with pytest.raises(WorkflowError, match="both be called Terrarium__Foo here; --name gives"):
         plan_seal(lamp.root)
     assert _seal(lamp, "lamp").libraries
 
@@ -307,8 +359,13 @@ def test_a_script_gets_no_question(lamp):
     assert {item["name"] for item in told["libraries"]} == {"Terrarium__Foo", "Terrarium__Pads"}
 
 
-def test_a_project_that_needs_no_copy_gets_no_question(asked, workspace):
-    workspace.sheet()
+@pytest.mark.parametrize("symbols", [[], ["Terrarium__Own:C"]])
+def test_a_project_that_needs_no_copy_gets_no_question(asked, workspace, symbols):
+    """The user can have a library in the project that is called like a copy."""
+    own = "lib/Terrarium__Own.kicad_sym"
+    workspace.library(workspace.project / own, "C")
+    workspace.table(("Terrarium__Own", f"${{KIPRJMOD}}/{own}", ""))
+    workspace.sheet(*symbols)
     workspace.board.unlink()
     shown = asked("")
     assert shown.exit_code == 0 and "What should" not in shown.stdout

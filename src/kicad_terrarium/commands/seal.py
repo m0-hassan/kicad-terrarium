@@ -60,7 +60,7 @@ _GROWS, _BESIDE = 1.4, 24
 
 def _copies(result: SealResult) -> list[str]:
     """The libraries that kt has made for the project, by their names in KiCad."""
-    names = (library.nickname for library in result.libraries)
+    names = (library.nickname for library in result.libraries if not library.stays)
     return sorted((name for name in names if name.startswith(result.setup.prefix)), key=by_name)
 
 
