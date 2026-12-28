@@ -179,13 +179,33 @@ def test_a_symbol_with_one_number_for_two_pins():
     """KiCad gives the pad only one of the two nets."""
     memory = a_part("U1", "13 IO3 D3", "15 IO5 D5", "15 IO7 D7", footprint="Package_DIP:DIP-24")
     second = a_part("U2", "13 IO3 D3", "15 IO5 D4", "15 IO7 D6", footprint="Package_DIP:DIP-24")
-    [(level, code, message)] = problems(memory, second)
+    other = a_part("U3", *(f"{number} IO{number} D{number}" for number in range(8)))
+    [(level, code, message)] = problems(memory, second, other)
     assert (level, code) == ("error", "doubled-pin")
     what = "the symbol has pin 15 twice, as IO5 and IO7, on different nets"
     assert message == f"U1 and U2: {what}. A pad has only one net"
     same = a_part("U1", "1 GND GND", "1 GNDA GND", "2 A A", footprint="Lib:F")
     assert codes(same) == []
-    assert codes(a_part("U1", "1 A A", "1 B B", "2 C C")) == []
+    assert codes(a_part("U1", "1 A D1", "1 B D2", "2 C D3"), other) == []
+    nameless = a_part("P1", "5 ~ D1", "5 VCC D2", footprint="Lib:F")
+    what = "the symbol has pin 5 twice on different nets. A pad has only one net"
+    assert problems(nameless, other) == [("error", "doubled-pin", f"P1: {what}")]
+
+
+def test_a_hidden_second_pin_may_lead_nowhere():
+    """The board can still be right, because KiCad gives the pad one of the two nets."""
+    plug = a_part("J1", "1 A A", "5 GND GND", "5 VBUS VBUS", footprint="Lib:F")
+    assert codes(plug) == []
+    [(level, code, message)] = problems(plug, a_part("R1", "1 ~ A", "2 ~ GND"))
+    assert (level, code) == ("question", "doubled-pin")
+    assert message == (
+        "J1: the symbol has pin 5 twice, as GND and VBUS, on different nets, and only one of them "
+        "leads anywhere. Is the pad on that one?"
+    )
+    both = a_part("U2", "1 IN VBUS", "2 GND GND")
+    assert [level for level, code, _said in problems(plug, both) if code == "doubled-pin"] == [
+        "error"
+    ]
 
 
 def _usb(first, second, *, name="USB_C_Receptacle", vbus="VBUS", reference="J1"):
@@ -214,6 +234,20 @@ def test_a_usb_c_socket_needs_a_resistor_on_each_of_two_pins():
     assert codes(_usb("-", "-", name="USB_C_Plug"), charger) == []
     assert codes(_usb("-", "-", reference="U1"), charger) == []
     assert codes(_usb("-", "-", vbus="-"), charger) == codes(_usb("-", "-")) == []
+
+
+def test_only_a_usb_c_socket_that_asks_for_power_needs_a_resistor_for_each_pin():
+    """The cable between two halves of a keyboard has both pins on a net without a resistor."""
+    pins = "1 IN VBUS", "2 GND GND", "3 LINK A"
+    other = a_part("J2", "1 VBUS VBUS", "2 LINK A")
+    assert codes(_usb("A", "A"), a_part("U2", *pins), other) == []
+    pull_up = a_resistor("R1", "A", "VBUS", "56k")
+    assert codes(_usb("A", "A"), a_part("U2", *pins), pull_up) == []
+    pull_down = a_resistor("R2", "A", "GND", "5.1k")
+    found = codes(_usb("A", "A"), a_part("U2", *pins), pull_up, pull_down)
+    assert found == ["usb-c-resistors"]
+    [(_level, _code, message)] = problems(_usb("A", "A"), a_part("U2", "1 IN VBUS", "2 GND GND"))
+    assert "CC1 and CC2 lead nowhere" in message
 
 
 @pytest.mark.parametrize(

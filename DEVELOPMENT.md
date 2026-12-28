@@ -492,9 +492,11 @@ fact in the files that gives it away, and don't leave out the one board.
   nothing, if it only leads to parts that aren't there although most others are, or if other pins of
   the part reach it. In the sixth sample, half of the errors that changed nothing were such pins.
 - That has three exceptions. KiCad's packages have every lead, so a chip on one that is too small is
-  on the wrong one, unless it is a module. A row of contacts that ends too early is too short if
+  on the wrong one, unless it is a module. Nor does it need a lead that nobody uses if its symbol is
+  named after another part (`_is_borrowed`). A row of contacts that ends too early is too short if
   something leads to the rest. And if symbol and footprint number their contacts in different ways
-  (`contacts.numbers_differ`), the other pins may be on the wrong pads, too.
+  (`contacts.numbers_differ`), the other pins may be on the wrong pads, too. The shield of a plug
+  doesn't count there, because many footprints number it in their own way.
 - While nothing at all is attached to a part, all of its pins count but the crossed ones, because
   somebody still has to wire it. A footprint with enough pads that has most of the numbers is good
   enough until then, and any other is a question.
@@ -516,7 +518,8 @@ fact in the files that gives it away, and don't leave out the one board.
   need every supply pin, and the two poles of a switch have the same names, too. A name without a
   letter, such as the `+` of an amplifier, says nothing.
 - A pin that is called a thermal pad is a question if the footprint has none. Many chips come in
-  packages with and without one.
+  packages with and without one. If the tab of the package is the ground, as in TO-252, it is the
+  thermal pad as well.
 - A part without a footprint is only an error if the board needs it (`core.unplaced`): most parts are
   there, and one of its nets joins nothing but parts on the board. If a plug, a switch, a test point
   or a bare pad is on every one of its nets, a wire can lead to it. Then it is a question, one for all
@@ -586,7 +589,10 @@ those that we know. In KiCad 10 that is BAV99, whose pin 1 is an anode.
   symbol with the name of a part whose value says something else, because somebody may have changed it
   into another part.
 - Somebody who counts from 0 and not from 1 has made no mistake. Nor has one who exchanged two whole
-  channels, such as two gates of a 7400, or called one ground after another.
+  channels, such as two gates of a 7400, or called one ground after another. RX and TX are no
+  channels, and neither are the two sides of an isolator or a level shifter: each has a supply of its
+  own.
+- If a pin has two names, such as `RFI_HF (GND)`, one of them has to be KiCad's.
 - A datasheet file has the last word.
 
 `data/pins-of-parts.json.gz` comes from the same tool: `tools/list_stock_libraries.py . pins 10.0.9`.
@@ -621,15 +627,15 @@ that nobody looked at the connections.
 | Rule | What it leaves out |
 |---|---|
 | `supply-mixed-up` | pins with several names, and nets such as `VBUS_DET` that only measure a supply. It is a question if nothing in the design has the name of a supply, if a plug only has one of the two on the wrong pin, or if a chip stands on a row of pins although its symbol asks for a chip's package. Then it stands for a module, which can have its pins in another order. Some datasheets want it that way: an op-amp or an ECL chip below ground, a sensor that lives off its data line DQ, and a charge pump that doubles a voltage. If no pin of a chip is called ground, a supply pin on ground can be it under a wrong name, as long as another one has the supply. That is a question, and so is a chip without a ground pin whose V- is on a net of its own, because it may work below ground |
-| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others. It is also a question if no pin at the other end has a fixed name for the line, because a processor can have it on any port, and then the label may be what is wrong. If the pins at both ends agree and only the net's name says the opposite, just the labels are exchanged, which changes nothing on the board. If the nets say nothing, the pins at both ends do, also through a resistor: D+ of one part that leads to D- of another. That only counts for parts with one net for each of the two lines, because a switch or a hub has several and can turn them round itself. A chip with two pins of one name for each line passes them on, as those do that protect a USB port. What else the pins of a processor can do, KiCad's symbols say (`Definition.functions`). Its program can move I²C and SPI to other pins or make them in software, so that is a question, but USB and SWD always have the same pins. For SPI, plugs and pins for four data lines are left out |
-| `doubled-pin` | parts without a footprint, such as a block that only stands for something |
-| `reversed-part` | diodes that work both ways, and two back to back that limit a signal. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints. The drawing says which end is the cathode. An LED with its cathode at the supply is only a question if chips are at its anode. It says nothing if a coil or another supply is there, which can light it, or a battery, because then the LED shows that somebody put it in the wrong way. A transistor only counts if it is of the N type and something pulls its other end up. A JFET works both ways, and a bipolar one is a question. If only the names of its legs are wrong, its wires say nothing |
+| `swapped-lines` | a single line with an odd name: both have to be swapped, and to lead to another part. Of SPI only the names MOSI and MISO count. SDI and SDO only do on a chip that another one selects: the one that selects others reads from MISO. Its pin for that is an input called CS, SS, CE, SYNC, SEL or LOAD, and not one of the many names of a processor's port. If the symbol doesn't say what kind of pin that is, it is a question, or nothing if the chip has a USB port: such a bridge selects others. It is also a question if no pin at the other end has a fixed name for the line, because a processor can have it on any port, and then the label may be what is wrong. If the pins at both ends agree and only the net's name says the opposite, just the labels are exchanged, which changes nothing on the board. If the nets say nothing, the pins at both ends do, also through a resistor: D+ of one part that leads to D- of another. That only counts for parts with one net for each of the two lines, because a switch or a hub has several and can turn them round itself. A chip with two pins of one name for each line passes them on, as those do that protect a USB port. What else the pins of a processor can do, KiCad's symbols say (`Definition.functions`). Its program can move I²C and SPI to other pins or make them in software, so that is a question, but USB and SWD always have the same pins. For SPI, plugs and pins for four data lines are left out. So are chips that protect the lines, because their channels are all alike. A resistor of 1 kΩ or more pulls a line up and passes nothing on |
+| `doubled-pin` | parts without a footprint, such as a block that only stands for something. If only one of the nets leads to another part, it is a question: the second pin is often hidden, and KiCad gives the pad one of the two nets |
+| `reversed-part` | diodes that work both ways, two back to back that limit a signal, those that lead to another supply, and Zener diodes, which can protect a gate. A net such as +IN or VIN can be one, but not +5V or VBUS; LEDs count by their symbol, because many diodes share their footprints. The drawing says which end is the cathode. An LED with its cathode at the supply is only a question if chips are at its anode, or if another LED between the same rails is the right way round: such a pair shows whether the supply is reversed. It says nothing if a coil or another supply is there, which can light it, or a battery, because then the LED shows that somebody put it in the wrong way. A transistor only counts if it is of the N type and something pulls its other end up. A JFET works both ways, and a bipolar one is a question. If only the names of its legs are wrong, its wires say nothing |
 | `crystal-capacitors` | oscillators, one large capacitor alone, and values without a unit. A nanofarad is a hundred times too much |
-| `start-pin` | development boards, modules that nobody has connected to a supply yet, and every pin that a plug, a chip or a switch with more than two contacts may move. A button and a capacitor hold no level. Espressif says that EN must not be left open, and that IO0 (IO9 on the newer ones) has to be high to start the program. An STM32 F0 to F4, L0 or L1 with BOOT0 on the supply never starts its flash |
+| `start-pin` | development boards, which often have a pin called 5V, VBUS or VIN, modules that nobody has connected to a supply yet, and every pin that a plug, a chip or a switch with more than two contacts may move. A button and a capacitor hold no level. Espressif says that EN must not be left open, and that IO0 (IO9 on the newer ones) has to be high to start the program. An STM32 F0 to F4, L0 or L1 with BOOT0 on the supply never starts its flash |
 | `bridged-part` | parts that aren't fitted, resistors of 0 Ω, and everything but small parts with two ends |
 | `plug-order` | modules with such a plug, which stand on a pin header themselves. If only the shape is the same, or only the name, it is a question |
 | `lost-ground` | fewer than three capacitors, and those of which one goes to ground or to the case |
-| `usb-c-resistors` | plugs, sockets without VBUS or with their ground on a supply, as on a tester for cables, and chips that have the resistors inside. A device needs 5.1k, and 20 % more or less is allowed. A resistor to a supply is for the other end of the cable, and a second one or a chip on the net can make up for an odd value |
+| `usb-c-resistors` | plugs, sockets without VBUS or with their ground on a supply, as on a tester for cables, and chips that have the resistors inside. Both pins may share a net if no resistor leads from there to ground, as in the cable between two halves of a keyboard. A device needs 5.1k, and 20 % more or less is allowed. A resistor to a supply is for the other end of the cable, and a second one or a chip on the net can make up for an odd value |
 | `split-supply` | a net that a connector, a switch, a regulator, a coil, a 0 Ω resistor or a diode can feed, also through a filter resistor |
 
 One mistake is said once. Parts with the same one share a message, which names all of them. If three

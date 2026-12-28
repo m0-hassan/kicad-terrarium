@@ -44,6 +44,7 @@ _LEADS_AT_ITS_ENDS = re.compile(r"TSOP(?!.?II)", re.IGNORECASE)
 _THROUGH_HOLE = re.compile(r"DIP|SIP|TO.?\d", re.IGNORECASE)
 _ONE_OF_SEVERAL_LINES = re.compile(r"(I/?O|CH|LINE)_?\d*", re.IGNORECASE)
 _MOST_PINS_OF_A_PROTECTION = 10
+_CHANNEL = re.compile(r"\d+|[A-D]")
 _NUMBERS_OF_ITS_OWN = re.compile(
     r"(LED|Display|RF_Module|MCU_Module|Transistor|Diode|Converter|Sensor|Audio_Module)"
 )
@@ -192,13 +193,16 @@ def _only_other_channels(pins: Mapping[str, str], swapped: tuple[NamedPin, ...])
     """Whether whole channels are exchanged, such as two gates of a 7400. They are all alike.
 
     A channel has several pins, and each of them has to be exchanged. Pins such as CFG1 and CFG2
-    also differ only in a number, but there is just one of each, and they do different things.
+    also differ only in a number, but there is just one of each, and they do different things. So do
+    RX and TX, and the two sides of a chip that has a supply for each.
     """
     channels: dict[str, str] = {}
     kinds = set()
     for _number, own, right in swapped:
         found = _odd_word(own, right)
-        if found is None or channels.setdefault(found[1], found[2]) != found[2]:
+        if found is None or not _CHANNEL.fullmatch(found[1]) or is_rail(own):
+            return False
+        if channels.setdefault(found[1], found[2]) != found[2]:
             return False
         kinds.add(found[0])
     of_these = {
@@ -232,17 +236,31 @@ def _says_nothing(name: str) -> bool:
     return is_blank(name) or is_unconnected(name)
 
 
+def _has_a_supply_for_each(part: KnownPart, own: str, right: str) -> bool:
+    """Whether two grounds belong to two supplies, as in a chip that keeps its sides apart."""
+    odd = _odd_word(own, right)
+    supplies = [name for name in part.pins.values() if is_rail(name) and not is_ground(name)]
+    pairs = (_odd_word(one, other) for one in supplies for other in supplies)
+    return odd is not None and any(pair is not None and pair[1:] == odd[1:] for pair in pairs)
+
+
+def _is_another_ground(pin: NamedPin, part: KnownPart) -> bool:
+    _number, own, right = pin
+    are_grounds = is_ground(own) and is_ground(right)
+    return are_grounds and not _has_a_supply_for_each(part, own, right)
+
+
 def _really_swapped(
     swapped: Iterable[NamedPin], pins: Mapping[str, str], part: KnownPart
 ) -> tuple[NamedPin, ...]:
     """The pins that are elsewhere, if at least one of them has a name here and there.
 
-    A ground that KiCad calls after another ground is none of them.
+    A ground that KiCad calls after another ground is none of them, if the two are one.
     """
     left = tuple(
         pin
         for pin in swapped
-        if not _is_tied(pin, pins, part) and not (is_ground(pin[1]) and is_ground(pin[2]))
+        if not _is_tied(pin, pins, part) and not _is_another_ground(pin, part)
     )
     named = any(not _says_nothing(own) and not _says_nothing(right) for _pin, own, right in left)
     return left if named else ()

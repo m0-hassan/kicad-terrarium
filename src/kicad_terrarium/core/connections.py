@@ -108,6 +108,10 @@ def _names_of(parts: list[NetPart]) -> str:
     return f"{names} ({value})" if value and not others else names
 
 
+def _leads_to_ground(part: NetPart) -> bool:
+    return any(is_ground_net(pin.net) for pin in part.pins)
+
+
 class _Connections:
     def __init__(
         self,
@@ -220,7 +224,8 @@ class _Connections:
     def _doubled(self, part: NetPart) -> Iterator[Problem]:
         """A number that two pins of a symbol share, although they lead to different nets.
 
-        The mistake is in the symbol, so the message names no net. Then its parts share one.
+        The mistake is in the symbol, so the message names no net. Then its parts share one. If a
+        hidden pin is the only one on its net, KiCad may have given the pad the other net.
         """
         nets: dict[str, dict[str, Pin]] = defaultdict(dict)
         for pin in part.pins if part.footprint else ():
@@ -229,14 +234,15 @@ class _Connections:
         for number, pins in nets.items():
             if len(pins) > 1:
                 often = "twice" if len(pins) == 2 else f"{len(pins)} times"
-                names = dict.fromkeys(pin.name for pin in pins.values())
+                names = dict.fromkeys(pin.name for pin in pins.values() if pin.name.strip("~"))
                 called = f", as {listed([*names])}," if len(names) > 1 else ""
-                yield (
-                    "error",
-                    "doubled-pin",
-                    f"the symbol has pin {number} {often}{called} on different nets. A pad has "
-                    "only one net",
-                )
+                what = f"the symbol has pin {number} {often}{called} on different nets"
+                used = [net for net in pins if self.netlist.others(net, part)]
+                if len(used) == 1:
+                    what += ", and only one of them leads anywhere. Is the pad on that one?"
+                    yield "question", "doubled-pin", what
+                elif used:
+                    yield "error", "doubled-pin", f"{what}. A pad has only one net"
 
     def _usb_c(self, part: NetPart) -> Iterator[Problem]:
         """A socket that takes power. Its two resistors tell the charger to switch on.
@@ -260,12 +266,14 @@ class _Connections:
             for name, net in (("CC1", first), ("CC2", second))
             if not net or not self.netlist.others(net, part)
         ]
-        if first and first == second:
-            what = "CC1 and CC2 are on one net, so some cables give no power. "
-            what += "Each needs 5.1k of its own to ground"
-        elif len(idle) == 2:
+        if len(idle) == 2:
             what = "CC1 and CC2 lead nowhere, so a USB-C charger gives no power. "
             what += "A device needs 5.1k to ground on each"
+        elif first == second:
+            if not any(map(_leads_to_ground, self._resistors_on(first, part))):
+                return
+            what = "CC1 and CC2 are on one net, so some cables give no power. "
+            what += "Each needs 5.1k of its own to ground"
         elif idle:
             what = f"{idle[0]} leads nowhere, so a USB-C charger gives no power with the plug one "
             what += "way round. A device needs 5.1k to ground on CC1 and on CC2"
@@ -286,15 +294,17 @@ class _Connections:
 
         A second resistor or a chip on the net can make up for it.
         """
-        others = [self.netlist.parts[name] for name in self.netlist.others(net, socket)]
-        resistors = [part for part in others if part.is_resistor]
-        if len(resistors) != 1 or any(_CONTROLS.match(part.reference) for part in others):
+        resistors = self._resistors_on(net, socket)
+        if len(resistors) != 1 or any(map(_CONTROLS.match, self.netlist.others(net, socket))):
             return ""
         [resistor] = resistors
         value = ohms(resistor.value) if resistor in self.parts else None
         is_odd = value and abs(value - _OF_A_USB_DEVICE) > _AT_MOST_OFF * _OF_A_USB_DEVICE
-        leads_to_ground = any(is_ground_net(pin.net) for pin in resistor.pins)
-        return resistor.value.strip() if is_odd and leads_to_ground else ""
+        return resistor.value.strip() if is_odd and _leads_to_ground(resistor) else ""
+
+    def _resistors_on(self, net: str, part: NetPart) -> list[NetPart]:
+        others = (self.netlist.parts[name] for name in self.netlist.others(net, part))
+        return [other for other in others if other.is_resistor]
 
     def _bridged(self, part: NetPart) -> Iterator[Problem]:
         """A part that does nothing. A resistor of 0 ohms has the same net on both ends often."""

@@ -133,9 +133,9 @@ class Netlist:
         return self.parts_on(net) - {part.reference}
 
     def behind(self, net: str, part: NetPart) -> Iterator[str]:
-        """A net, and what the resistors on it lead to."""
+        """A net, and what the resistors on it lead to, always in the same order."""
         yield net
-        for reference in self.others(net, part):
+        for reference in sorted(self.others(net, part)):
             other = self.parts[reference]
             if other.is_resistor:
                 yield from (pin.net for pin in other.pins if pin.net not in {"", net})

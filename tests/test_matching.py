@@ -267,7 +267,8 @@ def test_a_chip_may_have_several_pins_for_one_contact_or_no_thermal_pad(board):
     assert [item.message for item in report.questions] == [
         "U1: pin 2 of Pico has no pad on Parts:Module, but another pin with the same name has "
         "one. Does the part need them all?",
-        "U1: pin 9 of Pico is a thermal pad, but Module has none. Is it the right package?",
+        "U1: pin 9 of Pico is a thermal pad, but the footprint Module has none. "
+        "Is it the right package?",
     ]
     board.symbols["Pico"] = board.symbols["Pico"].replace('"EP"', '"IN"')
     [finding] = board.audit().findings

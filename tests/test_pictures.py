@@ -182,6 +182,7 @@ def test_a_picture_comes_back_with_the_browser_after_ctrl_z(browse, busy):
     kt.wait_for(DONE)
     if busy:
         kt.type(b"k")
+        select.select([kt._screen], [], [], 30)
         time.sleep(0.5)
     kt.type(b"\x1a")
     kt.wait_for(b"stopped")

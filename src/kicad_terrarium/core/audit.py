@@ -88,7 +88,7 @@ from kicad_terrarium.core.pads import (
     pad_nets,
 )
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
-from kicad_terrarium.core.pin_names import NamedPin
+from kicad_terrarium.core.pin_names import NamedPin, is_thermal_pad
 from kicad_terrarium.core.pin_orders import is_wired_to_fit
 from kicad_terrarium.core.polarity import suits_other_way
 from kicad_terrarium.core.project import (
@@ -628,8 +628,9 @@ class _Auditor:
             unconnected |= lacking & (self._open_pins(placement) | self._joined(placement, reached))
         for copy in self.renamed.get(item.footprint, ()) if copies is None else ():
             unconnected |= lacking.intersection(pad_names(copy))
-        has_package = datasheet is not None and datasheet.package is not None
-        made = self.copies.as_library_parts(copies) if copies is not None and has_package else ()
+        is_measured = datasheet is not None and datasheet.package is not None
+        is_measured |= text is None and any(is_thermal_pad(pins[pin]) for pin in lacking)
+        made = self.copies.as_library_parts(copies or ()) if is_measured else ()
         anode_first = pins.keys() == {"1", "2"} and self._cathode(placement) == "2"
         backwards = anode_first and self._suits_other_way(item, pins)
         redrawn = anode_first and self._has_other_mark(
@@ -642,7 +643,7 @@ class _Auditor:
             kicads = pins_of_known_part(self._part_numbers(item), footprint)
         pads = placed if placed is not None else frozenset(known[0]) if known else frozenset()
         is_misnamed = self._is_wired_to_fit(item, pins, footprint)
-        of_symbol = both_ways, kicads, is_misnamed
+        of_symbol = both_ways, kicads, is_misnamed, self._is_borrowed(item)
         lost, in_library = lacking - unconnected, pad_names(library[0]) if library else None
         about = self._about_lost(item.reference, pins, lost, pads, in_library, copies or [])
         diode = anode_first, backwards, redrawn
@@ -803,6 +804,12 @@ class _Auditor:
         if not others or any(symbol.startswith(name) or symbol in name for name in others):
             others.append(symbol)
         return others
+
+    def _is_borrowed(self, item: PlacedSymbol) -> bool:
+        """Whether somebody took a symbol for another part than the one it is named after."""
+        names = self._part_numbers(item)
+        is_named = item.symbol_id.name.casefold() in names
+        return not is_named or bool(self._another_part(item, names))
 
     def _another_part(self, item: PlacedSymbol, names: list[str]) -> str:
         """The value, if only the symbol says which part it is, and the value something else.

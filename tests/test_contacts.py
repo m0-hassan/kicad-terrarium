@@ -1,5 +1,7 @@
 """Pins without a pad and pads without a pin."""
 
+from dataclasses import replace
+
 import pytest
 
 from kicad_terrarium.core.audit import audit_project
@@ -66,7 +68,7 @@ def say(workspace):
         on_board = frozenset(placed.split()) if placed is not None else None
         sets = {"reached", "unused"}.intersection(facts)
         facts |= {name: frozenset(facts[name].split()) for name in sets}
-        module = f'(footprint "F" {drawn})'
+        module = facts.pop("module", f'(footprint "F" {drawn})')
         where = FootprintId.parse(footprint)
         pair = Pair(symbol, named, where, module, placed=on_board, **facts)
         return [(level, message) for level, _code, message in matcher.check(pair, [reference])]
@@ -108,6 +110,34 @@ def test_a_package_can_have_too_many_leads_for_kicads_own_part(say, last, packag
 def test_a_ground_tab_that_other_pins_reach_can_be_missing(say):
     assert say("1 2 G", "1 2", reached="G") == []
     assert [level for level, _message in say("1 2 G", "1 2")] == ["error"]
+
+
+@pytest.mark.parametrize(
+    ("ground", "tab", "reached", "levels"),
+    [
+        ("GND", "3 3", "6", []),
+        ("GND", "1 1", "6", ["question"]),
+        ("OUT", "3 3", "6", ["question"]),
+        ("GND", "3 3", "", ["question"]),
+    ],
+)
+def test_the_tab_of_a_regulator_is_its_thermal_pad(say, ground, tab, reached, levels):
+    """The symbol is often one for a smaller package, where the pad below has its own number."""
+    drawn = " ".join(
+        f'(pad "{name}" smd rect (at 0 0) (size {size}))'
+        for name, size in (("1", "1 1"), ("2", "1 1"), ("3", tab))
+    )
+    pins, module = f"1=IN 2=EN 3={ground} 6=PAD", f'(footprint "F" {drawn})'
+    found = say(pins, "1 2 3", "U1", module=module, reached=reached)
+    assert [level for level, _message in found] == levels
+
+
+def test_the_shield_of_a_plug_may_stay_open(say):
+    """Its footprint often numbers the same metal otherwise, and nothing gets lost."""
+    [(level, message)] = say("1 2 3=SHIELD", "1 2 4 5", unused="3")
+    assert level == "question" and "nothing on the board is connected to it" in message
+    for pins, unused in (("1 2 3=SHIELD", ""), ("1 2 3=OUT", "3")):
+        assert [level for level, _message in say(pins, "1 2 4 5", unused=unused)] == ["error"]
 
 
 def test_a_pin_whose_net_somebody_gave_to_another_pad_is_a_note(say):
@@ -219,6 +249,9 @@ def test_only_kicads_packages_have_every_lead_of_a_chip(
     pins, module = {"1": "A", "2": "B", "3": "C"}, '(footprint "SOIC" (pad "1" smd) (pad "2" smd))'
     pair = Pair("S", pins, FootprintId(library, "SOIC"), module, **{why: frozenset("3")})
     assert [level for level, _code, _message in kt.check(pair, ["U1"])] == [level]
+    borrowed = replace(pair, borrowed=True)
+    expected = level if why == "reached" else "question"
+    assert [level for level, _code, _message in kt.check(borrowed, ["U1"])] == [expected]
 
 
 def test_symbols_that_the_sheets_lost_are_one_warning_for_all_their_parts(workspace):

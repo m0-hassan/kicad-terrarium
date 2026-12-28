@@ -58,7 +58,7 @@ def test_a_label_can_be_what_is_wrong(lines, far, level):
     [(found, code, message)] = problems(chip, host)
     assert (found, code) == (level, "swapped-lines")
     assert message.endswith("Are the pins swapped, or only the labels?") is (level == "question")
-    behind = [a_resistor("R1", one, "X1"), a_resistor("R2", two, "X2")]
+    behind = [a_resistor("R1", one, "X1", "330"), a_resistor("R2", two, "X2", "33R")]
     far_away = a_part("U2", f"1 {first} X1", f"2 {second} X2", "3 PA2 X")
     assert problems(chip, *behind, far_away)[0][0] == level
 
@@ -328,3 +328,46 @@ def test_the_order_of_a_plug_for_qwiic_cables(nets, value, footprint, levels):
     assert [(level, code) for level, code, _message in found] == [
         (level, "plug-order") for level in levels
     ]
+
+
+@pytest.mark.parametrize("supply", ["VIO", "Net-(JP1-A)", "+3V3"])
+def test_pull_ups_dont_join_two_lines(supply):
+    """Both lines meet at the supply, and kt doesn't know every name of one."""
+    pull_ups = [a_resistor(f"R{number}", net, supply, "4k7") for number, net in enumerate("AB", 1)]
+    host = a_part("U1", "1 SDA A", "2 SCL B", "3 X X")
+    turned = a_part("U2", "1 SDA B", "2 SCL A", "3 X Y")
+    assert codes(host, turned, *pull_ups) == ["swapped-lines"]
+    pull_ups = [a_resistor("R1", "I2C_SDA", supply, "4k7"), a_resistor("R2", "I2C_SCL", supply)]
+    both = [a_part(name, "1 SDA I2C_SCL", "2 SCL I2C_SDA", "3 X X") for name in ("U1", "U2")]
+    assert codes(*both, *pull_ups) == []
+
+
+def test_a_part_that_protects_two_lines_can_have_them_in_any_order():
+    socket = a_part("J1", "1 D+ A", "2 D- B", "3 GND GND")
+    pins = "1 D+ B", "2 D- A", "3 GND GND"
+    assert codes(socket, a_part("U2", *pins, symbol="Power_Protection:TPD2EUSB30")) == []
+    assert codes(socket, a_part("U2", *pins, symbol="Mine:ESD321")) == []
+    assert codes(socket, a_part("U2", *pins, symbol="Interface_USB:CH330N")) == ["swapped-lines"]
+    named = "1 D+ USB_D-", "2 D- USB_D+", "3 GND GND"
+    host = a_part("U1", "1 PA12 USB_D+", "2 PA11 USB_D-", "3 X X")
+    assert codes(host, a_part("U2", *named, symbol="Power_Protection:TPD2EUSB30")) == []
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "level"),
+    [
+        ("GPIO21/SDA", "GPIO22/SCL", "question"),
+        ("GPIO6_D4_SDA", "GPIO7_D5_SCL", "question"),
+        ("SDA", "SCL", "error"),
+    ],
+)
+def test_a_pin_of_a_processor_has_its_port_in_its_name(first, second, level):
+    host = a_part("U1", f"5 {first} A", f"6 {second} B", "7 X X")
+    sensor = a_part("U2", "1 SDA B", "2 SCL A", "3 X Y")
+    [(found, code, _message)] = problems(host, sensor)
+    assert (found, code) == (level, "swapped-lines")
+
+
+def test_a_plug_with_only_two_pins_is_looked_at_from_the_other_end():
+    plug, chip = a_part("J1", "1 CANH A", "2 CANL B"), a_part("U1", "6 CANL A", "7 CANH B", "1 D X")
+    assert codes(plug, chip) == codes(chip, plug) == ["swapped-lines"]

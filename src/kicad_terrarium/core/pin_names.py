@@ -157,6 +157,11 @@ def _spellings(name: str) -> set[str]:
     return found
 
 
+def _lists(name: str, other: str) -> bool:
+    """Whether one of the names that a pin has is the other name, as in RFI (GND) for RFI."""
+    return not is_blank(other) and _plain(other) in _BETWEEN_NAMES.split(_plain(name))
+
+
 def _named(pins: Mapping[str, str]) -> dict[str, set[str]]:
     """The spellings of every pin of a part.
 
@@ -284,7 +289,11 @@ def compare_pins(symbol: Mapping[str, str], datasheet: Mapping[str, str]) -> Pin
     drawn, listed = _named(symbol), _named(datasheet)
     paired = _with_an_inverse(drawn) | _with_an_inverse(listed)
     mine, theirs = _without_bars(drawn, paired), _without_bars(listed, paired)
-    verdicts = {number: _verdict(number, mine, theirs) for number in symbol if number in theirs}
+    verdicts: dict[str, Verdict] = {
+        number: "fits" if _lists(name, datasheet[number]) else _verdict(number, mine, theirs)
+        for number, name in symbol.items()
+        if number in theirs
+    }
 
     def named(verdict: Verdict) -> tuple[NamedPin, ...]:
         return tuple(

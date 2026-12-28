@@ -158,3 +158,36 @@ def test_the_pin_that_starts_the_loader_of_an_stm32(name, others, is_wrong):
         assert found[0][2] == (
             "U1: BOOT0 leads to the supply, so the chip never starts the program in its flash"
         )
+
+
+@pytest.mark.parametrize(
+    ("symbol", "value", "more", "is_board"),
+    [
+        ("ESP32-DEVKITC-32D", "ESP32-WROOM-32D", [], True),
+        ("ESP32-WROOM-32", "ESP32 DevKit", [], True),
+        ("ESP32-S2-MINI", "~", ["9 VBUS +5V"], True),
+        ("ESP32-WROOM-32", "~", ["9 +5V USB"], True),
+        ("ESP32-WROOM-32", "~", [], False),
+    ],
+)
+def test_a_development_board_has_what_its_module_needs(symbol, value, more, is_board):
+    """It can be called like the module, but then it has a pin for the power from USB."""
+    pins = "1 GND GND", "2 3V3 +3V3", "3 EN -", "4 IO0 -", *more
+    board = a_part("U1", *pins, symbol=f"Mine:{symbol}", value=value)
+    assert codes(board, REGULATOR) == ([] if is_board else ["start-pin"])
+
+
+def test_a_module_whose_supply_kt_doesnt_know_by_name():
+    module = _module("VCELL", "-", supply="VCELL")
+    cell = a_part("BT1", "1 + VCELL", "2 - GND")
+    assert codes(module, cell) == []
+    assert codes(_module("-", "-", supply="VCELL"), cell) == ["start-pin"]
+
+
+def test_a_module_that_only_runs_while_somebody_presses_a_button():
+    down = a_resistor("R1", "ENABLE", "GND")
+    module = _module("ENABLE", "-")
+    assert codes(module, REGULATOR, down) == ["start-pin"]
+    assert codes(module, REGULATOR, down, _button("ENABLE", "+3V3")) == []
+    [(_level, _code, message)] = problems(module, REGULATOR, _button("ENABLE", "+3V3"))
+    assert "nothing pulls EN up" in message

@@ -122,6 +122,33 @@ def test_the_channels_of_a_chip_are_all_alike():
         assert exchanged(*some) is not None
 
 
+@pytest.mark.parametrize(
+    ("name", "turned"),
+    [
+        ("TXB0104D", {f"A{line}": f"B{line}" for line in range(1, 5)} | {"VCCA": "VCCB"}),
+        ("TXB0104D", {f"A{line}": f"B{line}" for line in range(1, 5)}),
+        ("IR2101", {"HIN": "LIN", "HO": "LO"}),
+        ("ADuM1201AR", {"VIA": "VOA", "VIB": "VOB"}),
+        ("ADuM1201AR", {"VDD1": "VDD2", "GND1": "GND2"}),
+        ("ISO1540", {"GND1": "GND2"}),
+        ("ISO1540", {"VCC1": "VCC2", "GND1": "GND2", "SDA1": "SDA2", "SCL1": "SCL2"}),
+    ],
+)
+def test_the_two_sides_of_a_chip_arent_alike(name, turned):
+    """A level shifter has its lower voltage on side A, and an isolator a ground for each side."""
+    [part] = _known_parts().find(name)
+    turned = turned | {there: here for here, there in turned.items()}
+    footprint = FootprintId("Package_SO", part.packages[-1])
+
+    def compared(change):
+        pins = {number: change(own) for number, own in part.pins.items()}
+        return pins_elsewhere([name], pins, footprint, is_kicads=True)
+
+    assert compared(str) is None
+    found = compared(lambda own: turned.get(own, own))
+    assert found is not None and {own for _number, own, _right in found[1]} == set(turned)
+
+
 def test_two_settings_that_only_differ_in_a_number_arent_alike():
     [part] = _known_parts().find("TPS63900")
     turned = {"CFG1": "CFG2", "CFG2": "CFG1"}

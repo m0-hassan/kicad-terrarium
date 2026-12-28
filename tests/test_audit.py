@@ -492,6 +492,63 @@ def test_a_pin_only_needs_a_pad_if_something_waits_for_it(
     assert (found.code, found.level) == ("pin-pad-mismatch", level)
 
 
+@pytest.mark.parametrize("size", ["6 6", "1 1"])
+def test_a_tab_that_only_the_board_has_is_a_thermal_pad_as_well(workspace, monkeypatch, size):
+    """The library of the footprint may be lost. Then the board says how large its pads are."""
+    text = """(kicad_sch (version 20250114)
+        (lib_symbols (symbol "Parts:LDO" (symbol "LDO_1_1"
+            (pin power_in line (name "IN") (number "1"))
+            (pin power_in line (name "GND") (number "2"))
+            (pin power_in line (name "PAD") (number "3")))))
+        (symbol (lib_id "Parts:LDO") (property "Reference" "U1")
+            (property "Footprint" "Gone:TO-252")))"""
+    workspace.root.write_text(text)
+    workspace.board.write_text(
+        """(kicad_pcb (version 20241229) (footprint "Gone:TO-252" (layer "F.Cu") (at 9 9)
+            (property "Reference" "U1")
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))
+            (pad "2" smd rect (at 0 5) (size SIZE) (layers "F.Cu"))))""".replace("SIZE", size)
+    )
+    netlist = _circuit({"/VIN": "U1.1 J1.1", "/GND": "U1.2 U1.3 J1.2"})
+    monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
+    report = audit_project(workspace.root)
+    found = [item for item in report.questions if item.code == "pin-pad-mismatch"]
+    assert [item.level for item in found] == ["question"] * (size == "1 1")
+
+
+@pytest.mark.parametrize(
+    ("value", "level"),
+    [
+        ("LM358", "error"),
+        ("LM358DR", "error"),
+        ("", "error"),
+        ("LM2904", "question"),
+        ("my amplifier", "question"),
+    ],
+)
+def test_a_symbol_taken_for_another_part_can_have_too_many_pins(
+    workspace, monkeypatch, value, level
+):
+    """Nobody has connected the last one here. With its own part, a chip misses a lead."""
+    _part(
+        workspace,
+        cache={"Parts:LM358": "123"},
+        placed="Parts:LM358",
+        extra=f'(property "Value" "{value}")',
+    )
+    text = workspace.root.read_text().replace('"R1"', '"U1"')
+    workspace.root.write_text(text.replace('"Parts:Pad"', '"Package_SO:SOIC"'))
+    kicads = workspace.machine / "footprints"
+    monkeypatch.setenv("KICAD10_FOOTPRINT_DIR", str(kicads))
+    workspace.footprint(kicads / "Package_SO.pretty", "SOIC", '(pad "1" smd) (pad "2" smd)')
+    workspace.table(("Package_SO", "${KICAD10_FOOTPRINT_DIR}/Package_SO.pretty", ""), kind="fp")
+    netlist = _circuit({"/A": "U1.1 J1.1", "/B": "U1.2 J1.2", "/C": "U1.3"})
+    monkeypatch.setattr("kicad_terrarium.core.audit.read_netlist", lambda *_a, **_k: netlist)
+    report = audit_project(workspace.root)
+    [found] = [*report.findings, *report.questions]
+    assert (found.code, found.level) == ("pin-pad-mismatch", level)
+
+
 def test_a_lost_library_only_matters_for_a_part_with_pins(workspace):
     """The marks for a tool, such as the tabs of a panel, are drawn as parts, too."""
     for pins, codes in (("12", ["unchecked-footprints"]), ("", [])):

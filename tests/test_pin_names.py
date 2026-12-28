@@ -108,6 +108,17 @@ def test_a_name_that_belongs_to_another_pin_is_a_mistake():
     assert found == PinDifferences(swapped=(("2", "+", "V-"), ("3", "V-", "+IN")))
 
 
+def test_a_pin_with_two_names_fits_if_one_of_them_is_right():
+    """Somebody wrote behind this one that it has to be on ground."""
+    radio = {"15": "GND", "21": "RFI_HF", "22": "RFO_HF"}
+    drawn = {**radio, "21": "RFI_HF_(GND)"}
+    assert compare_pins(drawn, radio) == PinDifferences()
+    turned = {**drawn, "21": "RFO_HF (GND)", "22": "RFI_HF"}
+    assert [number for number, *_names in compare_pins(turned, radio).swapped] == ["21", "22"]
+    for blank in ("~", ""):
+        assert compare_pins({"1": blank}, {"1": blank}) == PinDifferences(unnamed=("1",))
+
+
 @pytest.mark.parametrize("pad", ["EP", "PAD", "Thermal Pad", "DAP"])
 def test_a_pin_exchanged_with_the_thermal_pad_is_a_mistake(pad):
     chip = {"1": "VIN", "2": "GND", "3": "NC", "4": "OUT", "5": pad}

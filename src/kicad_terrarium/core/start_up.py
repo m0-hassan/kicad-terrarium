@@ -17,9 +17,9 @@ from kicad_terrarium.core.part_values import farads
 _CRYSTAL = re.compile(r"CRYSTAL|XTAL|RESONATOR", re.IGNORECASE)
 _NO_CRYSTAL = re.compile(r"OSC|SPEAKER|BUZZER", re.IGNORECASE)
 _FAR_TOO_MUCH = 1e-9
-_ESP32 = re.compile(
-    r"ESP32(-[A-Z]\d+)?-(WROOM|WROVER|MINI|SOLO|PICO)(?!.*(DEV|KIT|BOARD))", re.IGNORECASE
-)
+_ESP32 = re.compile(r"ESP32(-[A-Z]\d+)?-(WROOM|WROVER|MINI|SOLO|PICO)", re.IGNORECASE)
+_BOARD = re.compile(r"DEV|KIT|BOARD", re.IGNORECASE)
+_PINS_OF_A_BOARD = frozenset({"5V", "VBUS", "VUSB", "VIN"})
 _LOADS_IF_LOW = {
     **dict.fromkeys(("", "-S2", "-S3"), "0"),
     **dict.fromkeys(("-C2", "-C3", "-C6", "-H2"), "9"),
@@ -44,7 +44,8 @@ class StartUp:
         pins = {
             word: pin for pin in part.pins for word in re.split(r"[^A-Z0-9_]+", pin.name.upper())
         }
-        if (module := _ESP32.search(name)) and self._has_power(part):
+        is_board = _BOARD.search(name) is not None or not _PINS_OF_A_BOARD.isdisjoint(pins)
+        if (module := _ESP32.search(name)) and not is_board and self._has_power(part):
             number = _LOADS_IF_LOW.get((module[1] or "").upper())
             yield from self._enable(part, pins.get("EN") or pins.get("CHIP_PU"))
             yield from self._load(part, pins.get(f"IO{number}") or pins.get(f"GPIO{number}"))
@@ -83,18 +84,28 @@ class StartUp:
 
     def _has_power(self, part: NetPart) -> bool:
         """Whether somebody has begun to connect a module. Nobody misses a pin before that."""
-        supplies = {pin.net for pin in part.pins if _SUPPLY.fullmatch(pin.only_name)} - {""}
-        return any(self.netlist.others(net, part) and not is_ground_net(net) for net in supplies)
+        nets = _supplies(part)
+        return any(self.netlist.others(net, part) and not is_ground_net(net) for net in nets)
 
     def _enable(self, part: NetPart, pin: Pin | None) -> Iterator[Problem]:
         """The pin that switches the module on. Espressif says that it mustn't be left open."""
-        if pin is None or not self._leads_only_to(part, pin, is_ground_net):
+        if pin is None or pin.net in _supplies(part):
             return
-        if self._is_held(part, pin, is_ground_net):
-            yield "error", "start-pin", f"{pin.name} leads to ground, so the module stays off"
-        else:
+        if not self._leads_only_to(part, pin, is_ground_net):
+            return
+        if not self._is_held(part, pin, is_ground_net):
             what = f"nothing pulls {pin.name} up, so it's left to chance whether the module "
             yield "error", "start-pin", f"{what}starts. It needs about 10k to 3.3V"
+        elif not self._is_pressed_up(part, pin):
+            yield "error", "start-pin", f"{pin.name} leads to ground, so the module stays off"
+
+    def _is_pressed_up(self, part: NetPart, pin: Pin) -> bool:
+        """Whether a button leads a pin to a supply, so that a module runs while it is pressed."""
+        near = () if is_ground_net(pin.net) else self.netlist.others(pin.net, part)
+        buttons = [
+            other for other in map(self.netlist.parts.__getitem__, near) if _is_button(other)
+        ]
+        return any(is_supply_net(end.net) for button in buttons for end in button.pins)
 
     def _load(self, part: NetPart, pin: Pin | None) -> Iterator[Problem]:
         """The pin that asks for a new program when it's low at the start."""
@@ -127,15 +138,23 @@ class StartUp:
             return False
         for name in self.netlist.others(pin.net, part) if pin.net else ():
             other = self.netlist.parts[name]
-            is_button = len(other.pins) == 2 and _BUTTON.search(other.symbol) is not None
             is_idle = other.is_capacitor or _TEST_POINT.match(name) is not None
-            if is_idle or is_button or not other.fitted:
+            if is_idle or _is_button(other) or not other.fitted:
                 continue
             if _PLUG.match(name) or other.symbol.startswith("Connector"):
                 return False
             if not all(end.net in {"", pin.net} or is_there(end.net) for end in other.pins):
                 return False
         return True
+
+
+def _supplies(part: NetPart) -> set[str]:
+    """The nets that a module gets its power from, whatever they are called."""
+    return {pin.net for pin in part.pins if _SUPPLY.fullmatch(pin.only_name)} - {""}
+
+
+def _is_button(part: NetPart) -> bool:
+    return len(part.pins) == 2 and _BUTTON.search(part.symbol) is not None
 
 
 def _order(part: NetPart) -> tuple[object, ...]:

@@ -71,7 +71,8 @@ class Pair:
     without a pin that somebody has connected on the board aren't among them.
     ``unconnected`` are the pins that lead nowhere or are marked so, and may have no pad.
     ``made`` has each version of the pads that the part has on the board, as a library would have
-    it. It is only there if the datasheet names a package to compare it with. ``anode_first`` says
+    it. It is only there if the datasheet names a package to compare it with, or if nothing else
+    says how large the pads are and a thermal one is missing. ``anode_first`` says
     that pin 1 is the anode of a diode, and that pin 2 is the cathode. ``suits_other_way`` says
     that its connections make more sense the other way round, and ``redrawn`` that the part has
     another silkscreen on the board, where a diode has its mark. ``shipped``
@@ -79,6 +80,7 @@ class Pair:
     right way round, going by the name of the part. ``kicads`` are the pins of KiCad's symbol for
     this part and package, or None if it has no such symbol. ``wired_to_fit`` says that a
     transistor has its legs in another order than its package, but is wired as if it hadn't.
+    ``borrowed`` says that the part is another one than the symbol is named after.
 
     The last four are about pins without a pad. ``reached`` are those whose net another pin leads
     to that has one. ``by_hand`` has those whose net somebody gave to a pad that no pin is numbered
@@ -101,6 +103,7 @@ class Pair:
     both_ways: bool = False
     kicads: KicadsPins | None = None
     wired_to_fit: bool = False
+    borrowed: bool = False
     reached: frozenset[str] = frozenset()
     by_hand: tuple[tuple[str, str], ...] = ()
     unused: frozenset[str] = frozenset()
@@ -426,10 +429,14 @@ class Matcher:
 
         While nobody has connected a part, a footprint with enough pads that has most of the
         numbers is good enough. A footprint without any pad left over has none for the metal of a
-        plug, because the plug has none, or somebody has taken it away on purpose.
+        plug, because the plug has none, or somebody has taken it away on purpose. A tab for the
+        ground is the thermal pad as well.
         """
         if pair.idle and len(missing) < len(pair.pins) <= len(pads):
             return []
+        if self._has_a_tab_for_ground(pair):
+            met = {pin for pin in pair.reached if is_thermal_pad(pair.pins[pin])}
+            missing = [pin for pin in missing if pin not in met]
         if pads_left_over(pair.pins, pads):
             return missing
         lugs = {_GROUND_LUG} & pair.reached
@@ -439,6 +446,11 @@ class Matcher:
             if pin in drawn or not (pin in lugs or is_shell(pin, pair.pins[pin]))
         ]
 
+    def _has_a_tab_for_ground(self, pair: Pair) -> bool:
+        drawn = pair.made if pair.module is None else (pair.module,)
+        tabs = {tab(read_pads(text)) for text in drawn}
+        return any(name is not None and is_ground(pair.pins.get(name, "")) for name in tabs)
+
     def _left_out(
         self, pair: Pair, references: Sequence[str], pads: Collection[str], missing: Sequence[str]
     ) -> Iterator[Problem]:
@@ -447,16 +459,19 @@ class Matcher:
         Nothing there is connected to them, or every net of theirs still reaches the part. The
         other contact can also be a part of its own, as on a key that is one spring on one pad. A
         row of contacts that is too short is too small, and a pad that is left over says that the
-        numbers differ. A pin that is used can be meant for any such pad.
+        numbers differ. A pin that is used can be meant for any such pad. The metal of a plug may
+        stay open. And who takes a chip's symbol for another part doesn't need all of its pins.
         """
         used = [pin for pin in missing if pin not in pair.unused]
-        if _left_for(pair, pads, used) if used else numbers_differ(pair.pins, pads, missing):
+        contacts = [pin for pin in missing if not is_shell(pin, pair.pins[pin])]
+        if _left_for(pair, pads, used) if used else numbers_differ(pair.pins, pads, contacts):
             return
         what = f"{_of_symbol(missing, pair)} no pad on {pair.footprint}"
         is_chip = any(map(is_active, references))
         if pair.reached.issuperset(used):
             if is_chip:
-                may_be = not self._has_every_lead(pair.footprint)
+                is_borrowed = pair.borrowed and not used
+                may_be = is_borrowed or not self._has_every_lead(pair.footprint)
             else:
                 is_row = _ROW_OF_CONTACTS.search(pair.symbol) is not None
                 may_be = not is_row or all(is_left_out(pin, pads) for pin in used)
@@ -533,7 +548,7 @@ class Matcher:
             yield (
                 "question",
                 "pin-pad-mismatch",
-                f"{numbered('pin', thermal)} of {pair.symbol} is a thermal pad, but "
+                f"{numbered('pin', thermal)} of {pair.symbol} is a thermal pad, but the footprint "
                 f"{pair.footprint.name} has none. Is it the right package?",
             )
 

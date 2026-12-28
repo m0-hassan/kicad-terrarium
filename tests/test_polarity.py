@@ -203,3 +203,104 @@ def test_an_electrolytic_the_wrong_way_round():
     assert codes(capacitor("GND", "+9V")) == ["reversed-part"]
     assert codes(capacitor("+9V", "GND")) == []
     assert codes(capacitor("GND", "+9V", "Device:C")) == []
+
+
+@pytest.mark.parametrize(
+    ("diode", "transistor", "more", "is_wrong"),
+    [
+        (("VBUS", "X"), ("X", "GND"), [], True),
+        (("VBUS", "X"), ("X", "SHUNT"), [a_resistor("R1", "SHUNT", "GND", "0R1")], True),
+        (("VBUS", "X"), ("X", "OUT"), [a_resistor("R1", "OUT", "GND", "10k")], False),
+        (("VBUS", "X"), ("X", "OUT"), [a_resistor("R1", "OUT", "GND", "R")], False),
+        (("VBUS", "+5V"), ("+5V", "GND"), [], False),
+    ],
+)
+def test_only_a_transistor_without_a_resistor_can_short_a_supply(diode, transistor, more, is_wrong):
+    """A follower, a sensor for light and a diode between two supplies are no short."""
+    upper, lower = transistor
+    follower = a_part("Q1", "1 B IN", f"2 C {upper}", f"3 E {lower}")
+    assert codes(_diode(*diode, "SS14"), follower, *more) == ["reversed-part"] * is_wrong
+
+
+def test_a_zener_diode_can_protect_the_gate_of_a_transistor():
+    """The output is off while the other transistor holds the gate low."""
+    switch = a_part("Q2", "1 G ON", "2 D GATE", "3 S GND")
+    assert codes(_diode("+24V", "GATE", "BZX84C12", "Device:D_Zener"), switch) == []
+    known = a_part("D1", "1 K GATE", "2 A +24V", value="BZX84", description="5W Zener diode")
+    assert codes(known, switch) == []
+    assert codes(_diode("+24V", "GATE", "1N4148"), switch) == ["reversed-part"]
+
+
+def test_several_diodes_in_both_directions_only_limit_a_signal():
+    """Two of each kind, as in a guitar pedal. Every order gives the same answer."""
+    ends = ("+IN", "GND"), ("+IN", "GND"), ("GND", "+IN"), ("GND", "+IN")
+    diodes = [
+        a_part(f"D{number}", f"1 K {cathode}", f"2 A {anode}", value="1N4148", symbol="Device:D")
+        for number, (anode, cathode) in enumerate(ends, 1)
+    ]
+    assert codes(*diodes) == codes(*reversed(diodes)) == []
+    assert codes(*diodes[:2]) == ["reversed-part"]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "is_led"),
+    [
+        ("Mine:LED_Red", True),
+        ("LED:CQY99", True),
+        ("Terrarium__LED:CQY99", True),
+        ("my-leds:Red", True),
+        ("led-strip:D_Fast", False),
+        ("led_driver:barrel_jack", False),
+        ("Lib:FILLED", False),
+    ],
+)
+def test_the_library_of_an_led_can_say_what_it_is(symbol, is_led):
+    """A library for an LED strip has other parts, too. Those can be anything."""
+    assert codes(_diode("GND", "+5V", symbol=symbol)) == ["reversed-part"] * is_led
+
+
+def test_a_light_for_a_reversed_supply_has_one_for_a_good_supply_beside_it():
+    rail = [a_resistor("R1", "+12V", "GOOD"), a_resistor("R2", "+12V", "BAD")]
+    bad = a_part("D5", "1 K BAD", "2 A GND", value="red", symbol="Device:LED")
+    good = a_part("D4", "1 K GND", "2 A GOOD", value="green", symbol="Device:LED")
+    [(level, code, message)] = problems(bad, good, *rail)
+    assert (level, code) == ("question", "reversed-part")
+    assert message.endswith("Is it a light for a reversed supply?")
+    elsewhere = a_part("D4", "1 K GND", "2 A +5V", value="green", symbol="Device:LED")
+    for others in ((), (elsewhere,), (a_part("D6", "1 K X", "2 A GOOD", symbol="Device:LED"),)):
+        assert [level for level, *_ in problems(bad, *rail, *others)] == ["error"]
+
+
+def test_a_light_beside_a_fuse_shows_that_it_has_blown():
+    light = a_part("D1", "1 K +12V", "2 A X", symbol="Device:LED")
+    resistor = a_resistor("R1", "RAW", "X")
+    assert codes(light, resistor, a_part("F1", "1 ~ RAW", "2 ~ +12V")) == []
+    chip = a_part("U1", "1 OUT RAW", "2 GND GND", "3 VCC +12V")
+    assert codes(light, resistor, chip) == ["reversed-part"]
+
+
+def test_an_led_at_two_supplies_always_gives_the_same_message():
+    pulled = [a_resistor("R1", "X", "+5V"), a_resistor("R2", "X", "+3V3")]
+    chip = a_part("U1", "1 OUT Y", "2 GND GND", "3 VCC +5V")
+    [(_level, _code, message)] = problems(_diode("Y", "X", "", "Device:LED"), *pulled, chip)
+    assert "the cathode leads to +5V" in message
+
+
+@pytest.mark.parametrize("net", ["BAT-", "SYS_GND", "-12V", "V_NEG"])
+def test_a_transistor_in_the_way_back_to_a_battery_is_no_mistake(net):
+    """TI shows it like this for a load that somebody can switch off."""
+    switch = a_part("Q1", "1 G ON", f"2 S {net}", "3 D GND", symbol="Transistor_FET:NMOS")
+    clamp = a_part("D1", "1 K +BATT", f"2 A {net}", value="SMBJ15A", symbol="Device:D_TVS")
+    pulled = a_resistor("R1", net, "+BATT")
+    assert codes(switch, clamp, pulled) == []
+    turned = a_part("Q1", "1 G ON", "2 S OUT", "3 D GND", symbol="Transistor_FET:NMOS")
+    assert codes(turned, a_resistor("R1", "OUT", "+BATT")) == ["reversed-part"]
+
+
+def test_a_pnp_transistor_whose_description_names_its_partner():
+    pins = "1 B IN", "2 E OUT", "3 C GND"
+    pulled = a_resistor("R1", "OUT", "+5V")
+    said = "PNP transistor, the partner of the NPN BC847"
+    assert codes(a_part("Q1", *pins, value="BC857", description=said), pulled) == []
+    said = "NPN transistor"
+    assert codes(a_part("Q1", *pins, description=said), pulled) == ["reversed-part"]

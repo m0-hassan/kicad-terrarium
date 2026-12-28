@@ -21,6 +21,7 @@ from kicad_terrarium.core.net_names import (
     short_name,
 )
 from kicad_terrarium.core.netlist import Netlist, NetPart, Pin
+from kicad_terrarium.core.part_values import ohms
 from kicad_terrarium.core.pin_names import is_unconnected
 
 Functions = Mapping[str, Mapping[str, Sequence[str]]]
@@ -66,6 +67,8 @@ _ONLY_A_PLUG = re.compile(
     rf"({_QWIIC.pattern})([ _-]?(CONN|PLUG|SOCKET|SMD|RA)\w*)*", re.IGNORECASE
 )
 _PLUG = re.compile(r"(J|P|X|CN|CON|USB)\d", re.IGNORECASE)
+_PROTECTS = re.compile(r"PROTECTION|ESD|TVS", re.IGNORECASE)
+_OHMS_OF_A_PULL_UP = 1_000
 _MOST_CONTACTS = 6
 _MOST_PINS_ON_THE_WAY = 10
 _LONGEST_WAY = 3
@@ -115,10 +118,13 @@ def _has_a_port(pin: Pin) -> bool:
 def _joined(part: NetPart, net: str) -> Iterator[str]:
     """The nets that a part joins to one of its nets, with that one.
 
-    A resistor does, and so does a chip that has two pins with the same name for each line.
+    A small resistor does, and so does a chip that has two pins with the same name for each line.
+    A large resistor pulls a line up. If several do, the lines meet at the supply, whatever that is
+    called.
     """
     if part.is_resistor:
-        yield from (pin.net for pin in part.pins)
+        if (ohms(part.value) or 0) < _OHMS_OF_A_PULL_UP:
+            yield from (pin.net for pin in part.pins)
     elif len(part.pins) <= _MOST_PINS_ON_THE_WAY:
         often = Counter(pin.name for pin in part.pins)
         names = {pin.name for pin in part.pins if pin.net == net and often[pin.name] == 2}
@@ -145,7 +151,12 @@ class DataLines:
         self._ways: dict[tuple[str, str], frozenset[str]] = {}
 
     def check(self, part: NetPart) -> Iterator[Problem]:
-        """What is wrong with the data lines of a part."""
+        """What is wrong with the data lines of a part.
+
+        One that protects them may have them in any order.
+        """
+        if _PROTECTS.search(part.symbol):
+            return
         for rule in (self._crossed, self._named, self._spi, self._qwiic):
             yield from rule(part)
 
@@ -244,8 +255,11 @@ class DataLines:
                 far = self._far_ends(other, pair)
                 if far is None or not far.is_named or name in self.netlist.doubled:
                     continue
+                if _PROTECTS.search(other.symbol):
+                    continue
                 back = self._ends(other, pair), self._far_ends(part, pair)
-                is_twice = all(ends is not None and ends.is_named for ends in back)
+                is_looked_at = len(other.pins) != 2
+                is_twice = is_looked_at and all(ends and ends.is_named for ends in back)
                 if is_twice and number_order(name) < number_order(part.reference):
                     continue
                 if led := self._led_astray(part, own, far):
@@ -290,7 +304,7 @@ class DataLines:
             pins = [pin for pin in part.pins if pin.net and own.search(pin.name)]
             if len({pin.net for pin in pins}) > 1:
                 return None
-            is_named = is_named and any(pin.only_name for pin in pins)
+            is_named = is_named and any(pin.only_name and not _has_a_port(pin) for pin in pins)
             if any(not is_unnamed(pin.net) and other.search(short_name(pin.net)) for pin in pins):
                 return None
             names = [(pin, self._names(part, pin)) for pin in pins or part.pins if pin.net]
