@@ -21,8 +21,8 @@ What `audit` finds now:
 - **Pins in another order than in the package**, such as a transistor with base and emitter swapped, a
   crystal with four pads, or a Qwiic plug the wrong way round. For a transistor it names KiCad's
   symbol that fits. Capacitors that have lost their ground, too.
-- A mirrored footprint, if some of its pads are larger than the others. Small AI models often draw
-  them that way, and KiCad's checks don't notice it.
+- A mirrored footprint, if some of its pads are larger than the others. AI models sometimes draw them
+  that way, and KiCad's checks don't notice it.
 - A pin whose pad only has solder paste, or is a hole without plating. It needs copper.
 
 What it no longer says:

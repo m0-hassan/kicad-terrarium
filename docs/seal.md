@@ -170,26 +170,16 @@ There are simpler ways, and each has a price:
 KiCad 10 can collect a project's parts too, with four commands:
 
 1. **Tools > Collect And Embed 3D Models** in the board editor puts the 3D models into the board file.
-2. **File > Export > Footprints** writes every used footprint into one library, and the board uses it
-   from then on.
-3. **Tools > Update Schematic from PCB** takes the new footprint names into the schematic.
-4. **File > Export > Symbols** in the schematic editor does the same with the symbols.
+   That is one step.
+2. **File > Export > Footprints** writes every used footprint into one library. You make the library,
+   tick the box that links the board to it, and save the board: 7 steps.
+3. **Tools > Update Schematic from PCB** takes the new footprint names into the schematic. Seven of its
+   eight boxes have to be off for that: 10 steps.
+4. **File > Export > Symbols** in the schematic editor does the same with the symbols. In most projects
+   you have to close the project and open it again on the way: 16 steps.
 
-We compared both ways on 50 public projects. A script clicked through KiCad's own windows without a
-wrong click, and then KiCad looked at each result with the settings of another computer:
-
-| | KiCad's own way | `kt seal` |
-|---|---|---|
-| Nothing is missing afterwards | 32 of 50 | 35 of 50 |
-| Same parts, values and nets as before | 49 of 50 | 50 of 50 |
-| Steps: a menu command, a box, a button or a name | about 34 | 1 |
-| Time | 19 seconds for the script | half a second |
-
-So KiCad gets nearly as far. What is still missing in the other projects is mostly 3D models that
-their repositories don't contain. `seal` had 33 at first. The comparison showed three projects in
-which it stopped although it could have done most of the work, and we corrected that.
-
-The difference is the way there, and KiCad's way has traps:
+A step is a menu command, a box, a button or a name, so together that is 34. KiCad gets most of the
+way like this, but there are traps:
 
 - **The symbol export can save nothing.** KiCad doesn't select the library that you made with **New
   Library...**, and without a selection, OK exports nothing and doesn't say so. If the project has no
@@ -260,24 +250,19 @@ don't match, and connections that can't be right. Only errors make `audit` fail;
 
 ## Does a seal change the board?
 
-No. It gives parts another library, and nothing else about them. On 27 December 2026 we tried that on
-copies of 400 public projects from GitHub, most of them with one or two stars:
+No. It gives parts another library, and nothing else about them. The copper, the holes, the parts
+and the nets stay as they are, so KiCad makes the same files for the manufacturer as before. You can
+check that on your own board with the program that comes with KiCad:
 
-| | Projects |
-|---|---|
-| everything was there already, so nothing changed | 128 |
-| sealed, and nothing is missing any more | 123 |
-| something is left that exists nowhere, mostly a 3D model on its designer's computer | 143 |
-| refused, and nothing changed | 6 |
+```bash
+kicad-cli pcb export gerbers board.kicad_pcb -o before
+kt seal
+kicad-cli pcb export gerbers board.kicad_pcb -o after
+diff -r -I CreationDate -I 'Created by' before after
+```
 
-`seal` changed 257 of these projects. KiCad 10 made their Gerber, drill and placement files before
-and after it, 6,952 in all, and they are the same. In four files of one project some lines are in
-another order, but KiCad also changes that order between two runs on the untouched board. The
-netlists are the same too, and what KiCad's rule checks say about copper, holes and connections.
-
-Five of the six refused projects have a file that KiCad can't read either. In the sixth, two symbols
-from different versions of KiCad don't fit into one library, and `seal` names the command that
-settles it.
+If the last command prints nothing, the files only differ in the time when they were made. On a Mac,
+`kicad-cli` is in `/Applications/KiCad/KiCad.app/Contents/MacOS/`.
 
 ## How many projects have this problem?
 
