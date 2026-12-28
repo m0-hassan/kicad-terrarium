@@ -1,10 +1,10 @@
 """Keep the tests away from the developer's own KiCad and Terrarium settings.
 
 kt works out where its own config is when it is imported, so this has to run before
-any test module does. ``kicad-cli`` ignores ``HOME`` on macOS. It re-saves its settings
-when it starts and makes folders in the user's documents, which is why it needs two
-variables of its own. KiCad's libraries are left out, so results don't depend on what is
-installed.
+any test module does. Windows has other variables than ``HOME`` for the user's folders.
+``kicad-cli`` ignores ``HOME`` on macOS. It re-saves its settings when it starts and makes
+folders in the user's documents, which is why it needs two variables of its own. KiCad's
+libraries are left out, so results don't depend on what is installed.
 """
 
 import atexit
@@ -26,7 +26,8 @@ _SCRATCH = Path(tempfile.mkdtemp(prefix="kt-tests-"))
 atexit.register(shutil.rmtree, _SCRATCH, ignore_errors=True)
 
 (_SCRATCH / "kicad-config").mkdir()
-os.environ["HOME"] = str(_SCRATCH)
+os.environ["HOME"] = os.environ["USERPROFILE"] = str(_SCRATCH)
+os.environ["APPDATA"] = str(_SCRATCH / "AppData/Roaming")
 os.environ["KICAD_CONFIG_HOME"] = str(_SCRATCH / "kicad-config")
 os.environ["KICAD_TERRARIUM_SHARE"] = str(_SCRATCH / "share")
 os.environ["KICAD_DOCUMENTS_HOME"] = str(_SCRATCH / "documents")
