@@ -725,7 +725,9 @@ Run `tests/test_kicad_footprints.py` before and after you change one of these li
   identifier for the root sheet than the sheet has itself. KiCad 10.0.3 then loses every net without a
   name, so the sheet gets the listed one in the copy.
 - If KiCad's netlist doesn't mention a pin at all, not even as an open one, `circuit` says so. In
-  tests with public projects that only happened where `kicad-cli` had lost nets.
+  tests with public projects that only happened where `kicad-cli` had lost nets. The pins of a unit
+  that nobody placed aren't there either, which is right. A unit counts as placed if one of the pins
+  that only it has is on a net, because units often share their supply pins.
 - KiCad's netlist lists the pins of a symbol once, also if two sheets have different versions of it.
   So a pin's name and type come from the net that it's on.
 - A symbol can have several pins with the same number, on different nets. KiCad's netlist also has

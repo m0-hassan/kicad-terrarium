@@ -350,12 +350,15 @@ def _merged(pins: Iterable[Pin]) -> tuple[Pin, ...]:
 def _lost(part: ElementTree.Element, connected: Iterable[Pin]) -> Iterator[str]:
     """The pins of a part that are on no net, not even on one for an open pin.
 
-    A unit without any pin on a net isn't placed, unless the part has no other one.
+    A unit without any pin on a net isn't placed, unless the part has no other one. A pin that it
+    shares with another unit says nothing about that.
     """
     listed = {pin.number for pin in connected}
     units = [[pin.get("num", "") for pin in unit.iter("pin")] for unit in part.iter("unit")]
+    uses = Counter(number for numbers in units for number in {*numbers})
     for numbers in units:
-        if len(units) == 1 or listed.intersection(numbers):
+        own = [number for number in numbers if uses[number] == 1]
+        if len(units) == 1 or listed.intersection(own or numbers):
             yield from (f"{part.get('ref')}.{name}" for name in numbers if name not in listed)
 
 
@@ -418,7 +421,7 @@ def parse_netlist(
         _labels(names),
         tuple(_findings(rules)) if rules else None,
         {reference: count for reference, count in doubled.items() if reference in parts},
-        tuple(lost),
+        tuple(dict.fromkeys(lost)),
     )
 
 

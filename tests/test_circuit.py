@@ -570,7 +570,7 @@ def test_parts_with_the_same_reference_are_left_out_and_named(show):
 
 
 def test_pins_that_kicads_netlist_leaves_out_are_named(show):
-    """Then it lost a net, or a unit of the part isn't placed."""
+    """Then it lost a net, or a unit of the part isn't placed, even if a placed one shares a pin."""
 
     def lost(*units):
         pins = ("".join(f'<pin num="{number}"/>' for number in unit) for unit in units)
@@ -578,9 +578,10 @@ def test_pins_that_kicads_netlist_leaves_out_are_named(show):
         component, *others = _chip({"1": "A", "2": "GND"})
         return component.replace("</comp>", f"<units>{listed}</units></comp>"), *others
 
-    for units in (["12"], ["1", "2"], ["12", "34"]):
+    for units in (["12"], ["1", "2"], ["12", "34"], ["12", "234"]):
         assert parse_netlist(_netlist(lost(*units))).lost == ()
-    assert parse_netlist(_netlist(lost("13", "2", "45"))).lost == ("U1.3",)
+    for units in (["13", "2", "45"], ["123", "24"], ["13", "13"]):
+        assert parse_netlist(_netlist(lost(*units))).lost == ("U1.3",)
     assert parse_netlist(_netlist(lost("34"))).lost == ("U1.3", "U1.4")
     assert show(lost("1234")).facts[1] == (
         "KiCad's netlist doesn't mention 2 pins, so what is open here may be connected: U1.3, U1.4."

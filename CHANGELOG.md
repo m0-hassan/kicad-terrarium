@@ -89,7 +89,7 @@ The other commands:
   repository. `verify` warns that the folder alone isn't enough, and `audit` and `circuit` read such
   sheets.
 - `circuit` says once what many parts have in common, such as another footprint on the board than in
-  the schematic.
+  the schematic. It no longer warns about the pins of a unit that is on no sheet.
 - `kt browse` draws symbols with lines and fine dots instead of letters. In a terminal that can show
   pictures, such as Ghostty or Kitty, you see a sharp drawing. Circles are round, also where
   characters are higher than usual.
