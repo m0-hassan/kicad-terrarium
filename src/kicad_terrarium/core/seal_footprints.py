@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from contextlib import suppress
 from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words
@@ -175,6 +176,22 @@ class FootprintSeal:
         if not here and anywhere:
             return self.downloads.footprint(name)
         return here[0] if len(here) == 1 else None
+
+    def _arriving(self, name: str) -> dict[str, Path]:
+        """What the board gives the user's own libraries under this name, and where that will be.
+
+        The next seal would find it there as a file, so it counts in this one already.
+        """
+        arriving: dict[str, Path] = {}
+        for used in self.sources.owned:
+            if used.path is None or name not in self.wanted[used.nickname]:
+                continue
+            if _file_of(used.path, name) is None:
+                with suppress(RecoveryError):
+                    text = self.copies.library_part(name, [f"{used.nickname}:{name}"])
+                    if text is not None:
+                        arriving.setdefault(text, used.path / f"{name}.kicad_mod")
+        return arriving
 
     def _problem_with(self, file: Path) -> str:
         """Why a loose file can't go into a library of the project, or nothing if it can."""
@@ -456,7 +473,12 @@ class FootprintSeal:
             beside = home or self.tables.project_dir
             text = self._with_portable_models(text, beside, group, stays=home is not None)
             return text, footprints
-        file = self._loose_file(name, anywhere=not reason)
+        arriving = self._arriving(name) if name not in self._loose else {}
+        if len(arriving) == 1:
+            [(text, place)] = arriving.items()
+            self.found |= dict.fromkeys(footprints, place)
+            return self._with_portable_models(text, place.parent, group), []
+        file = self._loose_file(name, anywhere=not (reason or arriving))
         problem = self._problem_with(file) if file is not None else ""
         if file is not None and not problem:
             self.found |= dict.fromkeys(footprints, file)
@@ -465,7 +487,7 @@ class FootprintSeal:
             reason = f"no library here has it, and {problem}"
         elif not reason:
             nowhere = self.downloads.why_not(name)
-            if name in self._loose:
+            if name in self._loose or arriving:
                 nowhere = "the project's folder has several different ones; keep only the right one"
                 nowhere += ", and seal again"
             reason = f"{whereabouts}; the board has no copy of it, and {nowhere}"

@@ -169,6 +169,39 @@ def test_a_file_in_the_projects_folder_is_the_last_one_that_kt_takes(workspace, 
     assert verify_project(workspace.root).diagnostics == []
 
 
+def _own_libraries(workspace, *names):
+    """Libraries that the user keeps in the project, without the footprint that is asked for."""
+    folders = [workspace.project / f"library/{name}.pretty" for name in names]
+    for folder in folders:
+        workspace.footprint(folder, "QFN", PAD)
+    rows = [(name, f"${{KIPRJMOD}}/library/{name}.pretty", "") for name in names]
+    workspace.table(*rows, kind="fp")
+    return folders
+
+
+@pytest.mark.parametrize("libraries", [["Mine"], ["Mine", "Gone"], ["Gone", "Mine"]])
+def test_a_footprint_that_comes_from_the_board_counts_as_a_file_at_once(
+    workspace, named, libraries
+):
+    """The next seal would find its file, so without that it would still have something to do."""
+    named(("U1", "Gone:SOT"), ("U2", "Mine:SOT"), board=[("U2", "Mine:SOT")])
+    folders = dict(zip(libraries, _own_libraries(workspace, *libraries), strict=True))
+    result = _seal(workspace)
+    assert result.found_footprints == {"Gone:SOT": folders["Mine"] / "SOT.kicad_mod"}
+    assert not result.left_footprints
+    assert verify_project(workspace.root).diagnostics == []
+
+
+def test_two_different_ones_from_the_board_dont_say_which_is_meant(workspace, named):
+    parts = [("U1", "Mine:SOT"), ("U2", "Yours:SOT")]
+    named(("U3", "Gone:SOT"), *parts, board=parts)
+    text = workspace.board.read_text()
+    workspace.board.write_text("oval".join(text.rsplit("rect", 1)))
+    _own_libraries(workspace, "Mine", "Yours")
+    [left] = _seal(workspace).left_footprints.values()
+    assert left.parts == ("U3",) and "several different ones" in left.reason
+
+
 @pytest.mark.parametrize("bodies", [(PAD, PAD), (PAD, PAD.replace("rect", "oval"))])
 def test_two_files_of_one_name_have_to_be_the_same(workspace, named, bodies):
     named(("U1", "SOT"))

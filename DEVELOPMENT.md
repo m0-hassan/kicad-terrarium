@@ -305,10 +305,12 @@ A footprint or a model that is nowhere else is often still where the browser put
 (`core/downloads.py`). `seal` takes it only by its name, and only if all files of that name are the
 same, because that folder has the parts of other projects too. A library, the board and the files of
 the project come first. If one of them has a part of that name that kt can't take, or several, the
-downloads don't count: they could only have another one, and nobody would notice. The folder is only
-read if something is lost, because macOS asks for permission when a program does that for the first
-time. Without it, `seal` says so, because "nothing is there" would be wrong. `verify` doesn't look
-there: a download is on this computer alone.
+downloads don't count: they could only have another one, and nobody would notice. If the same seal
+adds such a footprint from the board to a library that the user keeps in the project, that counts as
+a file of the project at once. Otherwise the next seal would find it and still have something to do.
+The folder is only read if something is lost, because macOS asks for permission when a program does
+that for the first time. Without it, `seal` says so, because "nothing is there" would be wrong.
+`verify` doesn't look there: a download is on this computer alone.
 
 A model in Git LFS is a small text file until somebody downloads it. The digest in the name of a copy
 would be that of this text, so such a model stays out, and `seal` and `verify` name the command. A VRML
