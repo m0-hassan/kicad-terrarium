@@ -53,7 +53,6 @@ from kicad_terrarium.core.known_parts import (
     pins_of_known_part,
 )
 from kicad_terrarium.core.library import registered_library, source_definitions
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.marks import PinEnds, pin_ends, pins_along_a_wire
 from kicad_terrarium.core.matching import (
     NO_FOOTPRINT,
@@ -112,7 +111,7 @@ _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
 _WITHOUT_PADS = {"Simulation_SPICE", "pspice", "power"}
 _OFTEN_BESIDE_THE_BOARD = re.compile(r"(J|P|CN|CONN?|SW|M|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??")
 _ROW_OF_PINS = re.compile(r"Pin(Header|Socket)_\d+x\d+", re.IGNORECASE)
-_PLUG = re.compile(rf"({TERRARIUM_LIBRARY_PREFIX})?Connector\w*:")
+_PLUG = re.compile(r"Connector\w*")
 _MARK = re.compile(r"Fiducial", re.IGNORECASE)
 
 
@@ -552,7 +551,7 @@ class _Auditor:
     def _is_part(self, placement: Part) -> bool:
         """Whether a symbol stands for something with pads, and not for a drawing or a supply."""
         definition = placement.definition
-        library = placement.item.symbol_id.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+        library = self.setup.original(placement.item.symbol_id.library)
         if library in _WITHOUT_PADS:
             return False
         return definition is None or (bool(definition.pins) and not definition.is_power)
@@ -993,7 +992,7 @@ class _Auditor:
                 probed[reference] = sheet
             elif (
                 isinstance(netlist, str)
-                or _PLUG.match(str(symbol))
+                or _PLUG.fullmatch(self.setup.original(symbol.library))
                 or _OFTEN_BESIDE_THE_BOARD.fullmatch(reference)
                 or not is_missing(reference, netlist, self.there, for_wires)
             ):

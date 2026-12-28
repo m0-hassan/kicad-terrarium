@@ -29,7 +29,6 @@ from kicad_terrarium.core.formats import kicad_for_sheets
 from kicad_terrarium.core.installed import kicads_own
 from kicad_terrarium.core.kicad import find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.matching import number_order
 from kicad_terrarium.core.models import Diagnostic, PlacedSymbol, SymbolId
 from kicad_terrarium.core.parts import Part, soldered_units, whole_parts
@@ -107,7 +106,7 @@ class _KicadsOwn:
     def _original(self, kind: LibraryKind, part: str) -> str | None:
         """The library of KiCad's own that a part would be in."""
         nickname = part.partition(":")[0]
-        library: str | None = nickname.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+        library: str | None = self.setup.original(nickname)
         if library == nickname:
             row = self.rows[kind.table_name].get(nickname)
             library = kicads_own(self.setup, kind, nickname, row)

@@ -25,7 +25,6 @@ from kicad_terrarium.core.footprints import pad_names, read_footprint
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup
 from kicad_terrarium.core.known_parts import KicadsPins
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.models import DiagnosticLevel, FootprintId
 from kicad_terrarium.core.overlay import PadDifferences, compare_pads
 from kicad_terrarium.core.pads import (
@@ -278,6 +277,7 @@ class Matcher:
     """The checks for one project, with KiCad's own footprints to compare against."""
 
     def __init__(self, setup: KicadSetup) -> None:
+        self.setup = setup
         major = setup.version.major
         self._stock = stock_libraries(major) or stock_libraries(OLDEST_SUPPORTED)
         folder = setup.lookup(f"KICAD{major}_FOOTPRINT_DIR")
@@ -763,5 +763,4 @@ class Matcher:
 
     def original(self, footprint: FootprintId) -> FootprintId:
         """The footprint of KiCad's that kt has copied, or else the footprint itself."""
-        library = footprint.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
-        return FootprintId(library, footprint.name)
+        return FootprintId(self.setup.original(footprint.library), footprint.name)

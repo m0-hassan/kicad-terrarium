@@ -26,8 +26,9 @@ with the same name, kt doesn't guess, and you choose:
 kt pluck SharedPart --from-library sensors/environmental
 ```
 
-A part from `sensors/environmental` always arrives in the project's library
-`Terrarium__sensors__environmental`, so it can't hide a library of yours or KiCad's.
+A part from `sensors/environmental` arrives in the project's library
+`Terrarium__sensors__environmental`, so it can't hide a library of yours or KiCad's. If you gave the
+project [another name](seal.md#new-names-for-the-copies), that stands in front.
 
 To put a part into a library inside the vault:
 

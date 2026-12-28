@@ -81,13 +81,14 @@ def _vault_items(
 def _project_items(
     symbols: list[SymbolSource], root: Path | None, vault: Path | None
 ) -> list[Item]:
-    """A row for each symbol of another project, with the places it can go to."""
+    """A row for each symbol of a library in another project, with the places it can go to."""
+    here = symbols[0].library.nickname_in(root.parent) if root is not None and symbols else ""
     items: list[Item] = []
     for item in symbols:
         library = item.library
         choices = []
         if root is not None:
-            choices.append(_pluck(item, root, root.parent.name, library.project_nickname))
+            choices.append(_pluck(item, root, root.parent.name, here))
         if vault is not None:
             choices.append(
                 Item(

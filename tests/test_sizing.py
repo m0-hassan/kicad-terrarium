@@ -121,7 +121,6 @@ def test_equal_capacitances_get_the_same_footprint_at_the_boundary(value, footpr
 
 def test_parts_are_chosen_by_symbol_library_and_value():
     assert _fit("Device:R_US", "100k") == "Resistor_SMD:R_0603_1608Metric"
-    assert _fit("Terrarium__Device:R", "100k") == "Resistor_SMD:R_0603_1608Metric"
     assert _fit("Device:C_Small", "100nF") == SMALL
 
 

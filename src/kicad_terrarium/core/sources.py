@@ -17,7 +17,6 @@ from kicad_terrarium.core.io import OperationPlan, refuse_link
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import LibraryKind
 from kicad_terrarium.core.managed import (
-    TERRARIUM_LIBRARY_PREFIX,
     is_terrarium_managed,
     managed_description,
     terrarium_library_nickname,
@@ -322,7 +321,7 @@ class SourceTables:
         if not seen.path.resolve().is_relative_to(self.project_dir):
             direct = row is not None and row.entry.library_type == KICAD_TYPE
             case = SourceCase.PROJECT_ROW if direct else SourceCase.SHARED
-        elif nickname.startswith(TERRARIUM_LIBRARY_PREFIX) and is_terrarium_managed(entry):
+        elif nickname.startswith(self.setup.prefix) and is_terrarium_managed(entry):
             case = SourceCase.SEALED
         else:
             case = SourceCase.OWNED
@@ -337,7 +336,7 @@ class SourceTables:
 
     def _unregistered(self, nickname: str) -> Path | None:
         """The project's only library with this name, which no table mentions."""
-        if nickname.startswith(TERRARIUM_LIBRARY_PREFIX):
+        if nickname.startswith(self.setup.prefix):
             return None
         found = self.kind.named(nickname, self.project_dir)
         if len(found) > 1:
@@ -441,11 +440,12 @@ class SourceTables:
                 )
             refuse_link(used.path, self.project_dir)
             return used.nickname, used.path, used.entry
-        named = used.nickname.startswith(TERRARIUM_LIBRARY_PREFIX) and used.case in {
+        prefix = self.setup.prefix
+        named = used.nickname.startswith(prefix) and used.case in {
             SourceCase.SEALED,
             SourceCase.MISSING,
         }
-        nickname = used.nickname if named else terrarium_library_nickname(used.nickname)
+        nickname = used.nickname if named else terrarium_library_nickname(prefix, used.nickname)
         file = named_after(used.nickname) + self.kind.suffix
         default = self.project_dir / self.kind.sealed_folder / file
         destination, entry = self.claim(nickname, default)

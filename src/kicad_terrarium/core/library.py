@@ -13,7 +13,11 @@ from kicad_terrarium.core.extract import (
 )
 from kicad_terrarium.core.io import read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, KicadSetup, KicadVersion, find_setup
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, terrarium_library_nickname
+from kicad_terrarium.core.managed import (
+    TERRARIUM_LIBRARY_DIRECTORY,
+    prefix_in,
+    terrarium_library_nickname,
+)
 from kicad_terrarium.core.models import Diagnostic, SymbolId
 from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import (
@@ -61,10 +65,9 @@ class LibrarySource:
         sealed = self.group[:1] == (TERRARIUM_LIBRARY_DIRECTORY.name,)
         return self.group[1:] if sealed else self.group
 
-    @property
-    def project_nickname(self) -> str:
+    def nickname_in(self, project_dir: Path) -> str:
         """What the library is called in a project that takes a part from it."""
-        return terrarium_library_nickname(self.nickname, self.folders)
+        return terrarium_library_nickname(prefix_in(project_dir), self.nickname, *self.folders)
 
 
 @dataclass(frozen=True)

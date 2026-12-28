@@ -123,6 +123,11 @@ Sensors:SHT41                 your library with all its parts, on your computer
 Terrarium__Sensors:SHT41      the project's copy with the parts it uses
 ```
 
+`Terrarium` is only the usual name. At the first seal of a project, kt asks what you want to have
+there, and Enter keeps it. Scripts and agents get no question. For them, `kt seal --name my_board`
+makes it `my_board__Sensors`. The project keeps that name: `pluck` and later seals take it as well,
+and kt can't change it afterwards. The files are in `library/terrarium/` with every name.
+
 The new name goes into the schematics, onto the board, and into custom design rules that name the
 library. The copied symbols ask for the copied footprints, so a part that somebody places again
 still has its footprint. Symbols from the web often ask for a library that nobody has, and `seal`

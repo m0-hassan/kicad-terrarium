@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from kicad_terrarium.core.companions import Companion, Companions, FootprintFinder
@@ -37,9 +37,14 @@ from kicad_terrarium.core.library import (
     discover_libraries,
     source_definitions,
 )
-from kicad_terrarium.core.managed import managed_description
+from kicad_terrarium.core.managed import (
+    USUAL_PREFIX,
+    managed_description,
+    prefix_for,
+    prefix_in,
+)
 from kicad_terrarium.core.matching import number_order
-from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol
+from kicad_terrarium.core.models import DEFAULT_LEVEL, Level, PlacedSymbol, SymbolId
 from kicad_terrarium.core.neighbours import read_neighbours
 from kicad_terrarium.core.portable import are_twins, existing_spelling
 from kicad_terrarium.core.project import (
@@ -201,7 +206,7 @@ class _Workbench:
         self.library = library
         self.plan = plan
         self.project_dir = setup.project_dir
-        self.nickname = library.project_nickname
+        self.nickname = library.nickname_in(setup.project_dir)
         self.place = _place_in_project(kind, library, setup.project_dir)
         self.tables = SourceTables(kind, setup, plan)
         claimed, self.entry = self.tables.claim(self.nickname, self.place)
@@ -268,6 +273,7 @@ def plan_pluck(source: SymbolSource, root: Path) -> TransferResult:
         kicad=kicad,
         at_home=at_home,
         is_kicads=is_kicads,
+        is_copy=lambda library: library.startswith(setup.prefix),
         newer_first="save the project with KiCad {kicad} first",
     )
 
@@ -432,7 +438,7 @@ class _Lost:
         )
 
 
-def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
+def plan_seal(root: Path, level: Level = DEFAULT_LEVEL, name: str = "") -> SealResult:
     """Copy the parts that others don't have into the project, under names of its own.
 
     ``PORTABLE`` leaves out what KiCad itself ships, as ``verify_project`` accepts it.
@@ -445,7 +451,7 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL) -> SealResult:
     """
     lost = _Lost()
     while True:
-        outcome = _plan_seal(root, level, lost)
+        outcome = _plan_seal(root, level, name, lost)
         if isinstance(outcome, SealResult):
             return outcome
         lost = outcome
@@ -461,7 +467,25 @@ def _with_parts(
     }
 
 
-def _plan_seal(root: Path, level: Level, lost: _Lost) -> SealResult | _Lost:
+def _named(setup: KicadSetup, name: str, sheets: Iterable[str]) -> KicadSetup:
+    """The same setup for copies with this name. Those that the project has already keep theirs.
+
+    The sheets still name them if the library tables are lost.
+    """
+    if not setup.own_prefix and any(f'"{USUAL_PREFIX}' in text for text in sheets):
+        setup = replace(setup, own_prefix=USUAL_PREFIX)
+    if not name:
+        return setup
+    prefix = prefix_for(name)
+    if setup.own_prefix not in ("", prefix):
+        raise WorkflowError(
+            f"the copies in this project are called {setup.own_prefix.rstrip('_')} already, and kt "
+            "can't rename them; leave --name out"
+        )
+    return replace(setup, own_prefix=prefix)
+
+
+def _plan_seal(root: Path, level: Level, name: str, lost: _Lost) -> SealResult | _Lost:
     """A plan that leaves the lost parts alone, or these with others that are lost as well."""
     project, plan = _open_project(root)
     sheets, tree = _read_sheets(project, plan, may_lack_sheets=True)
@@ -469,7 +493,7 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> SealResult | _Lost:
         project.project_file, plan, unknown=bool(tree.problems), listed=bool(tree.gone)
     )
     used = used_symbols(sheets)
-    setup = find_setup(project.sheet)
+    setup = _named(find_setup(project.sheet), name, sheets.values())
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
 
     footprints = FootprintSeal(
@@ -522,13 +546,15 @@ def _plan_seal(root: Path, level: Level, lost: _Lost) -> SealResult | _Lost:
 
 def plan_fit(root: Path, rules: Rules) -> FitResult:
     project, plan = _open_project(root)
+    prefix = prefix_in(project.sheet.parent)
     applied: list[tuple[str, str]] = []
     skipped: dict[str, list[PlacedSymbol]] = {}
 
     def decide(item: PlacedSymbol) -> str | None:
         if item.footprint or not item.on_board or item.dnp:
             return None
-        choice = choose_footprint(item.symbol_id, item.value, rules)
+        library = item.symbol_id.library.removeprefix(prefix)
+        choice = choose_footprint(SymbolId(library, item.symbol_id.name), item.value, rules)
         if choice.reason is not None:
             skipped.setdefault(choice.reason, []).append(item)
         return choice.footprint

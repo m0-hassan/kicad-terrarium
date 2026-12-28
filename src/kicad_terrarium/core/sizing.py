@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.models import SymbolId
 from kicad_terrarium.core.tables import validate_library_nickname
 
@@ -233,9 +232,8 @@ def choose_footprint(symbol: SymbolId, value: str, rules: Rules) -> Choice:
         )
     if name not in RESISTOR_SYMBOLS | CAPACITOR_SYMBOLS:
         return Choice()
-    library = symbol.library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
-    if library not in rules.libraries:
-        return Choice(reason=f"the policy doesn't cover symbols from {library}")
+    if symbol.library not in rules.libraries:
+        return Choice(reason=f"the policy doesn't cover symbols from {symbol.library}")
     if name in RESISTOR_SYMBOLS:
         ohms = parse_resistance(value)
         if ohms is None or ohms < 0:

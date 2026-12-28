@@ -227,6 +227,13 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
 - A library `Sensors` from outside becomes `Terrarium__Sensors`, in
   `library/terrarium/Sensors.kicad_sym` and `library/terrarium/footprints/Sensors.pretty`. The name
   `Sensors` stays free, so people can still place other parts from the original.
+- What stands before the two underscores is up to the project. `seal` asks for it once, if somebody
+  is at the terminal, or takes `--name`. The rows that kt has made in the library tables say what it
+  is (`own_prefix` in `core/managed.py`), so there is no other file that could get lost, and
+  everything that asks whether a library is a copy goes through `KicadSetup.prefix`. The folder is
+  always `library/terrarium`, because `seal` has to know its own files there even without a table.
+  There is no way to rename the copies later. It would change every sheet, the board, the rules and
+  both tables again, for a word.
 - Each library has one copy, with only the parts in use and the symbols that they extend, parents
   first.
 - Only the links to these parts change: `lib_id` and the symbols' copies in the sheets, the

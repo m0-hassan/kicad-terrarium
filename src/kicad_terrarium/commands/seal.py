@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -43,7 +44,7 @@ from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.footprints import is_stock_model_path
 from kicad_terrarium.core.io import PlannedChange
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS, LibraryKind
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, USUAL_NAME, prefix_for
 from kicad_terrarium.core.matching import listed
 from kicad_terrarium.core.model_files import MODELS, model_name
 from kicad_terrarium.core.models import DEFAULT_LEVEL, Diagnostic, Level
@@ -55,11 +56,6 @@ from kicad_terrarium.presentation import ATTENTION, GOOD, counted, detect_theme
 
 _COPIES = TERRARIUM_LIBRARY_DIRECTORY.as_posix()
 _GROWS, _BESIDE = 1.4, 24
-
-
-def _plain(nickname: str) -> str:
-    """The library's name without what kt puts in front of its own copies."""
-    return nickname.removeprefix(TERRARIUM_LIBRARY_PREFIX)
 
 
 def _joined(
@@ -91,7 +87,7 @@ def _show_details(page: Layout, folder: Path, result: SealResult) -> None:
         return library.kind.stock
 
     def name(library: SealedLibrary) -> str:
-        return _plain(library.nickname)
+        return result.setup.original(library.nickname)
 
     def replaced(library: SealedLibrary) -> list[str]:
         different = {part.partition(":")[2] for part in library.different}
@@ -107,7 +103,7 @@ def _show_details(page: Layout, folder: Path, result: SealResult) -> None:
     for full in result.named_footprints.values():
         library, _colon, footprint = full.partition(":")
         if full.partition(":")[2] not in found:
-            named.setdefault(_plain(library), []).append(footprint)
+            named.setdefault(result.setup.original(library), []).append(footprint)
     for words, rows in (
         (
             "footprints that didn't say which library they are from",
@@ -242,13 +238,16 @@ def _show_preview(page: Layout, project: Path, result: SealResult) -> None:
                 in_a_row((path_from(folder, change.path) for change in old), None), indent=INDENT
             )
     origins = {
-        _plain(item.nickname): ", ".join(short_path(path.parent) for path in item.copied_from)
-        for item in sorted(result.libraries, key=lambda item: by_name(_plain(item.nickname)))
+        result.setup.original(item.nickname): ", ".join(
+            short_path(path.parent) for path in item.copied_from
+        )
+        for item in result.libraries
         if item.copied_from
     }
     if origins:
         page.title("copied from")
-        page.rows(origins, value="dim", indent=INDENT)
+        rows = {name: origins[name] for name in sorted(origins, key=by_name)}
+        page.rows(rows, value="dim", indent=INDENT)
         settings, version = result.setup.settings, result.setup.version
         if settings is not None:
             where = short_path(settings)
@@ -281,7 +280,8 @@ def _show_copied(page: Layout, result: SealResult, title: str = "") -> None:
     for library in result.libraries:
         if library.copied:
             counts[library.kind.stock] += library.copied
-            sources.setdefault(library.kind.stock, []).extend(map(_plain, library.sources))
+            names = map(result.setup.original, library.sources)
+            sources.setdefault(library.kind.stock, []).extend(names)
     rows = {kind: f"{counts[kind]:<4}from {in_a_row(names)}" for kind, names in sources.items()}
     if result.changed_model_files:
         rows[MODELS] = str(result.changed_model_files)
@@ -342,7 +342,7 @@ def _show_outcome(
     page.gap()
     if any(change.path.is_relative_to(project.parent / _COPIES) for change in changes):
         page.text(f"The copies are in {_COPIES}.", "dim")
-        page.text(f"In KiCad, their libraries begin with {TERRARIUM_LIBRARY_PREFIX}.", "dim")
+        page.text(f"In KiCad, their libraries begin with {result.setup.prefix}.", "dim")
     show_backups(page, changes)
     names = {name for found in result.left_out.values() for name in found}
     if names and changes:
@@ -365,6 +365,41 @@ def _celebrate(page: Layout) -> None:
         play(console, picture, _GROWS)
 
 
+def _is_first(result: SealResult) -> bool:
+    """Whether the project gets its first copies, so that somebody has to give them a name."""
+    copies = (item.nickname.startswith(result.setup.prefix) for item in result.libraries)
+    return not result.setup.own_prefix and any(copies)
+
+
+def _can_ask() -> bool:
+    """Whether a person is at the other end, and not a script, a pipe or an agent."""
+    return runtime.json_command is None and sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _checked_name(name: str) -> str:
+    """What somebody typed, or the reason why it can't be a name, and then kt asks again."""
+    try:
+        prefix_for(name)
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from error
+    return name
+
+
+def _ask_for_name(result: SealResult) -> str:
+    """What the project's own libraries should be called. Enter takes the usual name."""
+    copies = [item for item in result.libraries if item.nickname.startswith(result.setup.prefix)]
+    first = min((item.nickname for item in copies), key=by_name)
+    page = Layout(console())
+    page.headline("What should the project's own libraries be called in KiCad?", "")
+    page.text(
+        f"With {USUAL_NAME}, the copy of {result.setup.original(first)} is called {first}. You "
+        "choose this once for each project.",
+        "dim",
+    )
+    page.show()
+    return str(typer.prompt("  Name", USUAL_NAME, value_proc=_checked_name))
+
+
 def seal(
     root: Path | None = PROJECT_ARGUMENT,
     level: Level = typer.Option(
@@ -372,13 +407,23 @@ def seal(
         "--level",
         help="portable: copy what KiCad itself doesn't ship. sealed: copy every used part.",
     ),
+    name: str | None = typer.Option(
+        None,
+        "--name",
+        help="What the copied libraries begin with in KiCad: NAME__Sensors. The first seal of a "
+        f"project decides that.  [default: {USUAL_NAME}]",
+        show_default=False,
+    ),
     dry_run: bool = DRY_RUN_OPTION,
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Copy used symbols, footprints, and 3D models that others don't have into the project."""
     project = resolve_root(root)
     with fail_on_error():
-        result = plan_seal(project, level)
+        result = plan_seal(project, level, name or "")
+        if name is None and not dry_run and _is_first(result) and _can_ask():
+            chosen = _ask_for_name(result)
+            result = plan_seal(project, level, chosen) if chosen != USUAL_NAME else result
     page, left = Layout(console()), []
     if dry_run:
         _show_preview(page, project, result)

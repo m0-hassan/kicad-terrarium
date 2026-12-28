@@ -19,7 +19,7 @@ from kicad_terrarium.core.formats import kicad_for_sheets, read_module
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import FOOTPRINTS
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX, first_name
+from kicad_terrarium.core.managed import first_name
 from kicad_terrarium.core.model_files import model_name
 from kicad_terrarium.core.models import by_library
 from kicad_terrarium.core.naming import (
@@ -130,7 +130,9 @@ class FootprintSeal:
         folders = {name: library.path for name, library in self.tables.visible.libraries.items()}
         try:
             own = free_name(OF_THE_BOARD, {*folders, *self.tables.visible.problems})
-            self.named = full_names(sheets, self.board, folders, self._loose, self.lost, own)
+            self.named = full_names(
+                sheets, self.board, folders, setup.original, self._loose, self.lost, own
+            )
             self._unnamed = {full for full in self.named.values() if full.startswith(f"{own}:")}
             if self.board is not None:
                 self.board = name_on_board(self.board, self.named, own)
@@ -441,15 +443,15 @@ class FootprintSeal:
             meant = {self.name_after(f"{place}:{name}") for place in used}
             if len(meant) == 1:
                 return meant.pop()
-        source = library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
+        source = self.tables.setup.original(library)
         moved = self.sources.renamed.get(library)
-        for place in (moved,) if moved else (library, TERRARIUM_LIBRARY_PREFIX + source):
+        for place in (moved,) if moved else (library, self.tables.setup.prefix + source):
             if self._will_have(place, name):
                 return f"{place}:{name}"
         if source == library:
             return footprint
         row = self.tables.row(library)
-        return f"{first_name(library, row.entry if row is not None else None)}:{name}"
+        return f"{first_name(source, row.entry if row is not None else None)}:{name}"
 
     def is_nowhere(self, footprint: str) -> bool:
         """Whether a footprint names no library, or one that neither this computer nor KiCad has.
@@ -462,7 +464,7 @@ class FootprintSeal:
         library = footprint.partition(":")[0]
         visible = self.tables.visible
         known = {*self.wanted, *visible.libraries, *visible.problems, *self.neighbours.footprints}
-        known |= {name.removeprefix(TERRARIUM_LIBRARY_PREFIX) for name in known}
+        known |= set(map(self.tables.setup.original, known))
         ships = self._stock is not None and self._stock.has_library(FOOTPRINTS.stock, library)
         return library not in known and not ships
 
@@ -552,7 +554,7 @@ class FootprintSeal:
         earlier = {
             old: name
             for name in self.wanted
-            if (old := name.removeprefix(TERRARIUM_LIBRARY_PREFIX)) != name
+            if (old := self.tables.setup.original(name)) != name
             and old not in owned
             and not is_made_up(old)
         }

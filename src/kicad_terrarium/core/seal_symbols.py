@@ -28,7 +28,6 @@ from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import SYMBOLS
 from kicad_terrarium.core.library import registered_library, source_definitions
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.matching import shortened
 from kicad_terrarium.core.models import SymbolId, by_library
 from kicad_terrarium.core.neighbours import Neighbours
@@ -391,7 +390,7 @@ class SymbolSeal:
             library, _colon, name = kept.partition(":")
             is_shared = name in self.neighbours.footprints.get(library, ())
             is_here = is_shared or self.name_after(kept) == kept
-            is_ours = library.startswith(TERRARIUM_LIBRARY_PREFIX)
+            is_ours = library.startswith(self.tables.setup.prefix)
             if is_here and (is_ours or self.is_nowhere(asked)):
                 return held
         return asking_for(found, self.name_after(asked)) if asked else found

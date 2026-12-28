@@ -37,7 +37,6 @@ from kicad_terrarium.core.io import OperationPlan, read_utf8
 from kicad_terrarium.core.kicad import OLDEST_SUPPORTED, find_setup
 from kicad_terrarium.core.kinds import FOOTPRINTS, SYMBOLS
 from kicad_terrarium.core.library import LibrarySource
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_PREFIX
 from kicad_terrarium.core.model_files import StockModel
 from kicad_terrarium.core.portable import are_twins, existing_spelling
 from kicad_terrarium.core.project import project_files, read_sheet_tree, root_sheet_of
@@ -99,11 +98,6 @@ def _named(asked: str) -> tuple[str, str] | None:
         return (validate_library_nickname(library) if colon else ""), name
     except ValueError:
         return None
-
-
-def _first_name(library: str) -> str:
-    """What a library was called before kt sealed it."""
-    return library.removeprefix(TERRARIUM_LIBRARY_PREFIX)
 
 
 def _project_around(folder: Path) -> Path | None:
@@ -179,13 +173,21 @@ class FootprintFinder:
         itself comes first, unless KiCad has that one or it isn't here.
         """
         used, named = _named(self.in_design(symbol)), _named(asked)
-        if used is None or self.comes_with_kicad(_first_name(used[0]), used[1]):
+        if used is None or self.comes_with_kicad(self.first_name(used[0]), used[1]):
             return ""
         if named is not None:
             has_its_own = not self.comes_with_kicad(*named) and self.find(*named) is not None
             if has_its_own or self.find(*used) is None:
                 return ""
         return ":".join(used)
+
+    def first_name(self, library: str) -> str:
+        """What a library was called before kt sealed it."""
+        return self.origin.setup.original(library)
+
+    def is_copy(self, library: str) -> bool:
+        """Whether a library's name is one that kt gives a copy."""
+        return self.first_name(library) != library
 
     def comes_with_kicad(self, library: str, name: str) -> bool:
         """Whether everybody who has KiCad has this footprint already, and has the same one."""
@@ -222,7 +224,7 @@ class FootprintFinder:
         project's own.
         """
         known = self.tables.libraries if library else {}
-        copy = known.get(TERRARIUM_LIBRARY_PREFIX + library) if self.names else None
+        copy = known.get(self.origin.setup.prefix + library) if self.names else None
         registered = known.get(library)
         if registered and registered.entry.scope == "project" and self.names:
             yield registered.path
@@ -309,7 +311,8 @@ class Companions:
 
     ``nickname`` is what this library is called there, ``folder`` is its ``.pretty`` folder, and
     ``kicad`` the version that has to read it. ``at_home`` finds the footprints that the symbols
-    there ask for already, and ``is_kicads`` whether a library name means KiCad's own there.
+    there ask for already, ``is_kicads`` says whether a library name means KiCad's own there, and
+    ``is_copy`` whether it is one that kt gives a copy there.
     ``way_out`` says what helps if another footprint has the name, and
     ``newer_first`` what helps if a part needs a newer version. ``found`` says for each symbol
     what became of its footprint.
@@ -326,6 +329,7 @@ class Companions:
         kicad: int,
         at_home: FindFootprint,
         is_kicads: Callable[[str], bool] = lambda _library: True,
+        is_copy: Callable[[str], bool] | None = None,
         way_out: str = "rename one of the two, or delete the one that nothing needs",
         newer_first: str = "",
     ) -> None:
@@ -337,6 +341,7 @@ class Companions:
         self.kicad = kicad
         self.at_home = at_home
         self.is_kicads = is_kicads
+        self.is_copy = is_copy or finder.is_copy
         self.way_out = way_out
         self.newer_first = newer_first
         self.found: list[Companion] = []
@@ -411,7 +416,7 @@ class Companions:
             asked = _named(item.asked) or ("", "")
             if used and item.symbol == symbol and used != ":".join(asked):
                 library, _colon, name = used.partition(":")
-                if (_first_name(library), name) != asked:
+                if (self.finder.first_name(library), name) != asked:
                     self.found[number] = replace(item, in_design=used)
 
     def came_without(self, held: SymbolDefinition, original: SymbolDefinition) -> bool:
@@ -425,7 +430,7 @@ class Companions:
         named = _named(own_footprint(held))
         return (
             named is not None
-            and named[0].startswith(TERRARIUM_LIBRARY_PREFIX)
+            and self.is_copy(named[0])
             and same_part(held, original)
             and self.at_home(*named) is None
         )

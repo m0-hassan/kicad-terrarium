@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from itertools import chain, count
 from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words, parts_by_field
 from kicad_terrarium.core.footprints import board_footprints, placed_parts, read_board
-from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY, TERRARIUM_LIBRARY_PREFIX
+from kicad_terrarium.core.managed import TERRARIUM_LIBRARY_DIRECTORY
 from kicad_terrarium.core.models import FootprintId
 from kicad_terrarium.core.portable import existing_spelling
 from kicad_terrarium.core.project import own_entries
@@ -66,6 +66,7 @@ def full_names(
     sheets: Mapping[Path, str],
     board: str | None,
     libraries: Mapping[str, Path],
+    original: Callable[[str], str],
     loose: Collection[str] = (),
     keep: Collection[str] = (),
     of_the_board: str = OF_THE_BOARD,
@@ -75,10 +76,11 @@ def full_names(
     KiCad takes such a footprint from the first library that has one of that name, which can be
     another one on every computer. The board often still knows where its copy is from. If the part
     isn't there, the only footprint of that name is meant, whether another part has it or one of
-    the ``libraries``. A library and the project's own copy of it count as one. If none has it,
-    one of the ``loose`` files in the project's folder is. That and a copy on the board that has no
-    library either belong to libraries of kt's own, ``IN_THE_FOLDER`` and ``of_the_board``. Names
-    that stay unclear are left out, and so are those that would become one of ``keep``.
+    the ``libraries``. A library and the project's own copy of it count as one, and ``original``
+    has the name of the first. If none has it, one of the ``loose`` files in the project's folder
+    is. That and a copy on the board that has no library either belong to libraries of kt's own,
+    ``IN_THE_FOLDER`` and ``of_the_board``. Names that stay unclear are left out, and so are those
+    that would become one of ``keep``.
     """
     written = parts_by_field(sheets, "footprint")
     bare = {name: parts for name, parts in written.items() if name_alone(name) is not None}
@@ -99,8 +101,7 @@ def full_names(
                 for library, folder in libraries.items()
                 if (folder / f"{name}.kicad_mod").is_file()
             }
-            copied = (other for other in meant if other.startswith(TERRARIUM_LIBRARY_PREFIX))
-            meant -= {other.removeprefix(TERRARIUM_LIBRARY_PREFIX) for other in copied}
+            meant -= {first for other in meant if (first := original(other)) != other}
             if not meant and name in loose:
                 meant = {f"{IN_THE_FOLDER}:{name}"}
         if len(meant) != 1:

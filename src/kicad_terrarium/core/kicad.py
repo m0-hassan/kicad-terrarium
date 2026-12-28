@@ -21,6 +21,7 @@ from typing import NamedTuple
 
 from kicad_terrarium.core.discover import read_schematic
 from kicad_terrarium.core.io import content_digest, home_path, read_utf8
+from kicad_terrarium.core.managed import USUAL_PREFIX, own_prefix
 from kicad_terrarium.core.portable import fill_in
 from kicad_terrarium.core.project import project_file_of, text_variables
 
@@ -99,7 +100,8 @@ class KicadSetup:
     """One KiCad version on this computer, as one project sees it.
 
     ``settings`` is None when no KiCad settings were found. ``notes`` are things
-    the user should know before libraries are copied from this setup.
+    the user should know before libraries are copied from this setup. ``own_prefix`` is what the
+    libraries of the copies begin with that the project has already, or nothing.
     """
 
     project_dir: Path
@@ -110,6 +112,16 @@ class KicadSetup:
     text_variables: Mapping[str, str] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
     inputs: Mapping[Path, str | None] = field(default_factory=dict)
+    own_prefix: str = ""
+
+    @property
+    def prefix(self) -> str:
+        """What a library begins with that kt copies into the project."""
+        return self.own_prefix or USUAL_PREFIX
+
+    def original(self, nickname: str) -> str:
+        """What a library was called before kt copied it, apart from the folders of a vault."""
+        return nickname.removeprefix(self.prefix)
 
     def global_table(self, table_name: str) -> Path | None:
         """The user's own library table, if KiCad has made one."""
@@ -415,4 +427,5 @@ def find_setup(root: Path) -> KicadSetup:
     if settings is not None:
         variables.update(_saved_variables(settings, inputs))
     own = text_variables(project_file_of(root))
-    return KicadSetup(root.parent, version, settings, share, variables, own, notes, inputs)
+    prefix = own_prefix(root.parent)
+    return KicadSetup(root.parent, version, settings, share, variables, own, notes, inputs, prefix)

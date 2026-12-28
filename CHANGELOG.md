@@ -55,7 +55,10 @@ What it no longer says:
   one that it means. It also knows a footprint on the board that doesn't say which library it is from,
   and an edited unit of a chip that has its own copy of the symbol.
 
-`seal` finishes many more projects:
+`seal` asks at the first seal of a project what its own libraries should be called in KiCad. Enter
+takes `Terrarium`, as until now. Scripts and agents answer with `--name`.
+
+It also finishes many more projects:
 
 - One symbol or footprint that kt can't copy no longer stops it, and neither does a symbol that names
   no library. Everything else is sealed, and `seal` says which parts are left and why.
