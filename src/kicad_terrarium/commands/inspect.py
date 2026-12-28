@@ -194,7 +194,8 @@ def show_counts(page: Layout, result: VerificationReport) -> None:
         page.text("Every library is in the project.", "dim")
     elif result.stock_release is not None:
         stock = f"{result.stock_libraries} of the {counted(libraries, 'library')}"
-        page.text(f"{stock} come with KiCad {result.stock_release.partition('.')[0]}.", "dim")
+        come = "comes" if result.stock_libraries == 1 else "come"
+        page.text(f"{stock} {come} with KiCad {result.stock_release.partition('.')[0]}.", "dim")
     if undrawn := result.undrawn_models:
         models = "3D model" if len(undrawn) == 1 else "3D models"
         page.text(f"KiCad itself lacks the {models} {shortened(undrawn)}.", "dim")

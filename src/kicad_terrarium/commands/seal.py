@@ -369,7 +369,8 @@ def _show_outcome(
     show_backups(page, changes)
     names = {name for found in result.left_out.values() for name in found}
     if names and changes:
-        page.text(f"{counted(len(names), 'more library')} come with KiCad.", "dim")
+        come = "comes" if len(names) == 1 else "come"
+        page.text(f"{counted(len(names), 'more library')} {come} with KiCad.", "dim")
 
 
 def _celebrate(page: Layout) -> None:

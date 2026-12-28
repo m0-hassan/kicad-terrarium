@@ -424,3 +424,10 @@ def test_the_command_says_what_it_left_out(kicad):
     again = runner.invoke(app, command)
     assert "is complete already" in again.stdout
     assert "2 of the 3 libraries come with KiCad 10" in again.stdout
+
+
+def test_one_library_comes_with_kicad(kicad):
+    kicad.sheet("Device:R", "Mine:Sensor")
+    command = ["seal", str(kicad.root)]
+    assert "1 more library comes with KiCad." in CliRunner().invoke(app, command).stdout
+    assert "1 of the 2 libraries comes with KiCad 10" in CliRunner().invoke(app, command).stdout
