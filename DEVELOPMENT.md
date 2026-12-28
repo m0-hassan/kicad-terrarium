@@ -191,11 +191,12 @@ with a name and an identifier each. `read_sheet_tree` always follows all of them
 gets. KiCad opens the sheet named after the project in place of one that is gone. Otherwise kt
 leaves a listed sheet that is gone out, and only mentions it (`SheetTree.gone`): most often its
 author has deleted it, and only the list still has it. A missing sub-sheet is an error, because
-KiCad shows its frame on the sheet above. `seal` goes on without either and throws no copy away that
-such a sheet may use. For a missing sub-sheet it also gives no copy another version. `kicad-cli`
-takes only one. So for the netlist kt writes one more sheet above them into its temporary copy, as
-KiCad has it in memory, and puts its identifier before the paths of all parts. The nets then have
-the same names as on the board, with the sheet's name from the project file.
+KiCad shows its frame on the sheet above. `seal` goes on without either. It throws no copy away that
+such a sheet may use, and no row of a library, also if it is a sheet of another project in the
+folder. For a missing sub-sheet it also gives no copy another version. `kicad-cli` takes only one.
+So for the netlist kt writes one more sheet above them into its temporary copy, as KiCad has it in
+memory, and puts its identifier before the paths of all parts. The nets then have the same names as
+on the board, with the sheet's name from the project file.
 
 **Projects that share a folder** share the library tables and kt's copies, so `seal` reads what the
 others use (`core.neighbours`). A library also stays in the table while one of them names one of its
@@ -296,11 +297,13 @@ comes with nothing else. Its 3D view replaces the name of a missing VRML file, b
 leaves the model out.
 
 A footprint or a model that is nowhere else is often still where the browser put it
-(`core/downloads.py`). `seal` takes it only by its exact name, and only if all files of that name are
-the same, because that folder has the parts of other projects too. A library, the board and the files
-of the project come first. The folder is only read if something is lost, because macOS asks for
-permission when a program does that for the first time. Without it, `seal` says so, because "nothing is
-there" would be wrong. `verify` doesn't look there: a download is on this computer alone.
+(`core/downloads.py`). `seal` takes it only by its name, and only if all files of that name are the
+same, because that folder has the parts of other projects too. A library, the board and the files of
+the project come first. If one of them has a part of that name that kt can't take, or several, the
+downloads don't count: they could only have another one, and nobody would notice. The folder is only
+read if something is lost, because macOS asks for permission when a program does that for the first
+time. Without it, `seal` says so, because "nothing is there" would be wrong. `verify` doesn't look
+there: a download is on this computer alone.
 
 A model in Git LFS is a small text file until somebody downloads it. The digest in the name of a copy
 would be that of this text, so such a model stays out, and `seal` and `verify` name the command. A VRML

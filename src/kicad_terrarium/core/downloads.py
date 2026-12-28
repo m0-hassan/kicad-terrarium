@@ -97,8 +97,12 @@ class Downloads:
         """The reason why there is no file for a footprint."""
         if self.is_closed:
             return "kt isn't allowed to read Downloads"
-        several = bool(self._versions(footprint))
-        return "Downloads has several different ones" if several else "Downloads has none either"
+        if self._versions(footprint):
+            return (
+                "Downloads has several different ones; copy the right one into the project's "
+                "folder, and seal again"
+            )
+        return "Downloads has none either"
 
     def model(self, path: str) -> Path | None:
         """The file that the lost path of a 3D model means."""

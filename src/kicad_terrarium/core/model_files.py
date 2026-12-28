@@ -105,6 +105,10 @@ class ModelsByName:
         files = (entry for entry in entries if entry.is_file() and not entry.is_symlink())
         return [file for file in files if content_problem(file) == problem]
 
+    def has(self, path: str) -> bool:
+        """Whether something here has the name of this model, even if kt can't take it."""
+        return self._key(path) in self._entries
+
     def is_undownloaded(self, path: str) -> bool:
         """Whether Git LFS has yet to download a file with the name of this model."""
         return bool(self._files(path, PLACEHOLDER))

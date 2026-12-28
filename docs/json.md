@@ -65,17 +65,17 @@ project are relative to it.
   sheet that is drawn on another one, but doesn't exist), `gone_sheets` as for `verify`,
   `custom_models`, `missing_models`, `undownloaded_models` (those of them that are still in Git
   LFS), `closed_downloads` (true if a model is lost and kt isn't allowed to look for it in the
-  Downloads folder), `found_models` (3D models whose `path` leads nowhere, with the `file` that is meant: one of
-  the same name in the project, or KiCad's own; `copied_from` is the file in the Downloads folder if
-  the model was only there), `recovered` (parts that no library here has, taken from the project's
-  own sheets and board, with `kind`, `library` and `name`), `found_footprints` (footprints that only
-  had a `file` in the project's or the Downloads folder, in no library), `named_footprints` (the new
-  `name` of each `footprint` that didn't say which library it is from), `left_symbols` and
-  `left_footprints` (those that kt can't copy, with their `parts` and the `reason`; they keep their
-  names), `different` (the same for parts that KiCad has with other pins, pads or holes than the
-  design), `dry_run`, `changes`, and `problems`, which lists what `seal` couldn't fix. In
-  `libraries`, `edited` names the parts that somebody changed in KiCad's own library on this
-  computer, and `no_longer_registered` the libraries that leave the project's table.
+  Downloads folder), `found_models` (3D models whose `path` leads nowhere, with the `file` that is
+  meant: one of the same name in the project, or KiCad's own; `copied_from` is the file in the
+  Downloads folder if the model was only there), `recovered` (parts that no library here has, taken
+  from the project's own sheets and board, with `kind`, `library` and `name`), `found_footprints`
+  (footprints that only had a `file` in the project's or the Downloads folder, in no library),
+  `named_footprints` (the new `name` of each `footprint` that didn't say which library it is from),
+  `left_symbols` and `left_footprints` (those that kt can't copy, with their `parts` and the
+  `reason`; they keep their names), `different` (the same for parts that KiCad has with other pins,
+  pads or holes than the design), `dry_run`, `changes`, and `problems`, which lists what `seal`
+  couldn't fix. In `libraries`, `edited` names the parts that somebody changed in KiCad's own
+  library on this computer, and `no_longer_registered` the libraries that leave the project's table.
 
 Each entry of `changes` has an `action` (`write`, `delete`, or `mkdir`), a `path`, and a
 `description`. With `--dry-run` it is what would happen, without it what happened.

@@ -291,8 +291,9 @@ class ModelCopies(ABC):
 class SealedModels(ModelCopies):
     """The 3D models of a project. What is in one is in its name, so a copy never changes.
 
-    In a seal they come from there as well, and a lost one is looked for there by its name, and
-    then in the ``downloads``. ``downloaded`` has the file for each path that was found there.
+    In a seal they come from there as well, and a lost one is looked for there by its name. If the
+    project has none of that name, the ``downloads`` come next, and ``downloaded`` has the file for
+    each path that was found there.
     """
 
     def __init__(
@@ -331,7 +332,10 @@ class SealedModels(ModelCopies):
         return self._named.find(written) if self._named is not None else None
 
     def _from_downloads(self, written: str) -> Path | None:
-        model = self._downloads.model(written) if self._downloads is not None else None
+        is_here = self._named is not None and self._named.has(written)
+        if self._downloads is None or is_here:
+            return None
+        model = self._downloads.model(written)
         if model is not None:
             self.downloaded[written] = model
         return model

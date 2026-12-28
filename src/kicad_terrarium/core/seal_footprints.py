@@ -16,7 +16,12 @@ from kicad_terrarium.core.footprints import (
     rewrite_model_paths,
     same_footprint,
 )
-from kicad_terrarium.core.formats import kicad_for_sheets, read_module
+from kicad_terrarium.core.formats import (
+    BOARD_VERSIONS,
+    kicad_for_sheets,
+    kicad_needed,
+    read_module,
+)
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup
 from kicad_terrarium.core.kinds import FOOTPRINTS
@@ -152,17 +157,37 @@ class FootprintSeal:
         boards = [self.board] if self.board is not None else []
         drifted = self.tables.installed.drifted(self.wanted, self.copies) if stock else {}
         needed = {*neighbours.footprints, *self._maybe_meant(folders), *by_library(self.left)}
-        needed |= self.wanted.keys() if neighbours.unknown else set()
+        needed |= self.wanted.keys() if neighbours.may_need_more else set()
         self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted, needed)
-        kicad = kicad_for_sheets(sheets.values())
-        self._stock = stock_libraries(kicad)
-        self.models = SealedModels(Origin(setup), plan, kicad, downloads=downloads)
+        self._kicad = kicad_for_sheets(sheets.values())
+        self._stock = stock_libraries(self._kicad)
+        self.models = SealedModels(Origin(setup), plan, self._kicad, downloads=downloads)
         self._texts: dict[str, str] = {}
         self._models_on_board: set[str] = set()
 
-    def _loose_file(self, name: str) -> Path | None:
-        """The file of a footprint that is in no library."""
-        return self._loose.get(name) or self.downloads.footprint(name)
+    def _loose_file(self, name: str, *, anywhere: bool = True) -> Path | None:
+        """The file of a footprint that is in no library, if there is no doubt which one is meant.
+
+        What the project's folder has comes first. ``anywhere`` allows the downloads after that, but
+        if there are several different ones in the project, none of theirs would be the right one.
+        """
+        here = self._loose.get(name, [])
+        if not here and anywhere:
+            return self.downloads.footprint(name)
+        return here[0] if len(here) == 1 else None
+
+    def _problem_with(self, file: Path) -> str:
+        """Why a loose file can't go into a library of the project, or nothing if it can."""
+        try:
+            needed = kicad_needed(read_module(self.plan.read_text(file))[1], BOARD_VERSIONS)
+        except (SExprError, UnicodeError) as error:
+            return f"{file} can't be read: {error}"
+        if needed <= self._kicad:
+            return ""
+        return (
+            f"{file} needs KiCad {needed}, and KiCad {self._kicad} couldn't open the project's "
+            "library any more with it"
+        )
 
     def _maybe_meant(self, folders: Mapping[str, Path]) -> set[str]:
         """The libraries that have a footprint which a part names without saying from where.
@@ -304,7 +329,7 @@ class FootprintSeal:
         Another project in the folder does, or a part may mean it that names no library, or a
         missing sheet may use it.
         """
-        if self.neighbours.keeps_copies:
+        if self.neighbours.may_need_more:
             return set(current)
         return self._unclear | self.neighbours.footprints.get(group.nickname, set())
 
@@ -418,7 +443,8 @@ class FootprintSeal:
         ``libraries`` are those that the project takes it from, and ``whereabouts`` says where
         kt looked for them. It goes into ``home`` if that is a library of the user. The second
         result has its IDs if it comes from the board. Without a copy that would do, the footprint
-        is lost.
+        is lost. If the board has one that kt can't take, a download of the same name doesn't
+        replace it, because that may be another footprint.
         """
         footprints = [f"{library}:{name}" for library in libraries]
         reason = ""
@@ -430,13 +456,19 @@ class FootprintSeal:
             beside = home or self.tables.project_dir
             text = self._with_portable_models(text, beside, group, stays=home is not None)
             return text, footprints
-        file = self._loose_file(name)
-        if file is not None:
+        file = self._loose_file(name, anywhere=not reason)
+        problem = self._problem_with(file) if file is not None else ""
+        if file is not None and not problem:
             self.found |= dict.fromkeys(footprints, file)
             return self._read(file, group), []
-        reason = reason or (
-            f"{whereabouts}; the board has no copy of it, and {self.downloads.why_not(name)}"
-        )
+        if problem:
+            reason = f"no library here has it, and {problem}"
+        elif not reason:
+            nowhere = self.downloads.why_not(name)
+            if name in self._loose:
+                nowhere = "the project's folder has several different ones; keep only the right one"
+                nowhere += ", and seal again"
+            reason = f"{whereabouts}; the board has no copy of it, and {nowhere}"
         self.lost |= dict.fromkeys(footprints, reason)
         return None
 

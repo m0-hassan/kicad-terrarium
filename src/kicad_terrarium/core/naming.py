@@ -47,11 +47,11 @@ def is_made_up(library: str) -> bool:
     return re.sub(r"_\d+$", "", library) in (OF_THE_BOARD, IN_THE_FOLDER)
 
 
-def loose_footprints(project_dir: Path) -> dict[str, Path]:
+def loose_footprints(project_dir: Path) -> dict[str, list[Path]]:
     """The footprint files anywhere in a project's folder, by their names, without kt's own copies.
 
     A download of one part often stays in the project like this, with a symbol that names its
-    footprint and no library. A name with several files counts if they are all the same.
+    footprint and no library. Files that are the same count as one.
     """
     managed = existing_spelling(project_dir, project_dir / TERRARIUM_LIBRARY_DIRECTORY)
     found: dict[str, dict[bytes, Path]] = {}
@@ -59,7 +59,7 @@ def loose_footprints(project_dir: Path) -> dict[str, Path]:
         if file.suffix == ".kicad_mod" and not file.is_relative_to(managed) and file.is_file():
             if file.resolve().is_relative_to(project_dir):
                 found.setdefault(file.stem, {}).setdefault(file.read_bytes(), file)
-    return {name: next(iter(files.values())) for name, files in found.items() if len(files) == 1}
+    return {name: list(files.values()) for name, files in found.items()}
 
 
 def full_names(

@@ -122,7 +122,7 @@ class SymbolSeal:
         self.neighbours = neighbours
         self.tables = SourceTables(SYMBOLS, setup, plan)
         needed = {*neighbours.symbols, *by_library(self.left)}
-        needed |= self.wanted.keys() if neighbours.unknown else set()
+        needed |= self.wanted.keys() if neighbours.may_need_more else set()
         self.sources = plan_sources(self.tables, self.wanted, stock, sheets.values(), (), needed)
         self.copies = SymbolCopies(sheets)
         self.asked: dict[str, str] = {}
@@ -249,7 +249,7 @@ class SymbolSeal:
         shared = needed.keys() & chosen.keys()
         changed = [name for name in shared if not same_part(chosen[name], needed[name])]
         self.neighbours.refuse_change(library, changed)
-        kept = current if self.neighbours.keeps_copies else needed
+        kept = current if self.neighbours.may_need_more else needed
         return {name: item for name, item in kept.items() if name not in chosen}
 
     def _choose(

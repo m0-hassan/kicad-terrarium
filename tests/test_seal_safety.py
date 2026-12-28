@@ -362,6 +362,52 @@ def test_a_listed_sheet_that_is_gone_holds_no_newer_part_back(workspace):
     assert not plan_seal(workspace.root).plan.changes
 
 
+def _two_libraries(workspace, *, where="project"):
+    """A symbol and a footprint library outside the project, with two parts each."""
+    pads = workspace.machine / "Pads.pretty"
+    for name in "AB":
+        workspace.footprint(pads, name)
+    source = workspace.library(workspace.machine / "Foo.kicad_sym", "A", "B")
+    workspace.table(("Foo", source, ""), where=where)
+    workspace.table(("Pads", pads, ""), kind="fp", where=where)
+    workspace.sheet("Foo:A", footprint="Pads:A")
+
+
+def test_a_listed_sheet_of_another_project_keeps_its_copies_too(workspace):
+    """The projects of one folder share their libraries, and that sheet may come back."""
+    _two_libraries(workspace)
+    workspace.list_sheets("board.kicad_sch")
+    other, extra = workspace.project / "two.kicad_sch", workspace.project / "extra.kicad_sch"
+    workspace.sheet("Foo:A", footprint="Pads:A", path=other)
+    workspace.sheet("Foo:B", footprint="Pads:B", path=extra)
+    sheets = [{"filename": name} for name in (other.name, extra.name)]
+    text = json.dumps({"schematic": {"top_level_sheets": sheets}})
+    other.with_suffix(".kicad_pro").write_text(text)
+    for root in (workspace.root, other):
+        plan_seal(root).plan.apply()
+    extra.rename(workspace.machine / "away")
+    assert not plan_seal(workspace.root).plan.changes
+    (workspace.machine / "away").rename(extra)
+    assert verify_project(other).ok
+
+
+@pytest.mark.parametrize("is_away", [True, False])
+def test_a_library_stays_in_the_table_for_a_listed_sheet_that_is_away(workspace, is_away):
+    """Without its row, the parts that only that sheet uses would be lost when it is back."""
+    _two_libraries(workspace)
+    workspace.list_sheets("board.kicad_sch", *(["extra.kicad_sch"] if is_away else []))
+    plan_seal(workspace.root).plan.apply()
+    tables = [workspace.project / name for name in ("sym-lib-table", "fp-lib-table")]
+    rows = "".join(table.read_text() for table in tables)
+    assert ('(name "Foo")' in rows, '(name "Pads")' in rows) == (is_away, is_away)
+    assert verify_project(workspace.root).ok and not plan_seal(workspace.root).plan.changes
+    extra = workspace.project / "extra.kicad_sch"
+    workspace.sheet("Foo:B", footprint="Pads:B", path=extra)
+    if is_away:
+        plan_seal(workspace.root).plan.apply()
+        assert verify_project(workspace.root).ok
+
+
 def test_a_part_that_only_gets_its_3d_model_is_the_same_for_a_missing_sheet(workspace):
     workspace.sheet("Foo:B", footprint="Parts:Same", extra=_lacks_a_sheet(workspace))
     plan_seal(workspace.root).plan.apply()

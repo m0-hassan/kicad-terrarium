@@ -137,7 +137,61 @@ def test_of_several_different_files_none_is_taken(lost, home):
     assert plan_seal(lost.root).found_footprints
     second.write_text(second.read_text().replace("rect", "oval"))
     [left] = plan_seal(lost.root).left_footprints.values()
-    assert left.reason.endswith("no copy of it, and Downloads has several different ones")
+    assert "Downloads has several different ones; copy the right one into" in left.reason
+
+
+@pytest.mark.parametrize("written", ["Vendor:LDO", "LDO"])
+def test_a_third_one_from_there_doesnt_settle_which_of_two_in_the_project_is_meant(
+    lost, home, written
+):
+    lost.sheet("Vendor:LDO", footprint=written)
+    lost.footprint(lost.project / "a", "LDO", PAD)
+    lost.footprint(lost.project / "b", "LDO", PAD.replace("rect", "oval"))
+    lost.footprint(home / "Downloads", "LDO", PAD.replace("rect", "circle"))
+    result = plan_seal(lost.root)
+    assert list(result.left_footprints) == [written] and not result.found_footprints
+    if written != "LDO":
+        [left] = result.left_footprints.values()
+        assert "the project's folder has several different ones; keep only" in left.reason
+
+
+def test_a_third_model_from_there_doesnt_settle_it_either(lost, home):
+    lost.sheet()
+    lost.board.write_text(f'(kicad_pcb (version 20241229) (footprint "R_1" {MODEL}))')
+    for number, folder in enumerate((lost.project / "a", lost.project / "b", home / "Downloads")):
+        _add(folder / "LDO.step", f"solid {number}")
+    result = plan_seal(lost.root)
+    assert result.missing_models == ("C:/Users/somebody/LDO.step",) and not result.found_models
+
+
+OLD = "(kicad_pcb (version 20171130) (module Vendor:LDO (layer F.Cu) (fp_text reference U1)))"
+MEASURED = f"""(kicad_pcb (version 20241229) (footprint "Vendor:LDO" (layer "F.Cu")
+    (property "Reference" "U1") {PAD} (dimension (type aligned))))"""
+
+
+@pytest.mark.parametrize("board", [OLD, MEASURED])
+def test_a_download_is_not_taken_for_the_footprint_on_the_board(lost, home, board):
+    """kt can't take that one, but it is the right one, and the download can be another."""
+    lost.board.write_text(board)
+    lost.footprint(home / "Downloads", "LDO", PAD.replace("rect", "oval"))
+    result = plan_seal(lost.root)
+    [left] = result.left_footprints.values()
+    assert left.reason.endswith("seal again") and not result.found_footprints
+
+
+@pytest.mark.parametrize("place", ["Downloads", "project"])
+def test_a_footprint_for_a_newer_kicad_stays_out_of_the_library(lost, home, place):
+    """KiCad 10 couldn't open the whole library any more, so the others would be lost with it."""
+    lost.sheet("Vendor:LDO", footprint="Vendor:LDO", path=lost.project / "one.kicad_sch")
+    other = '(footprint "Vendor:OK" (property "Reference" "U9") ' + PAD + ")"
+    lost.board.write_text(f"(kicad_pcb (version 20241229) {other})")
+    folder = home / "Downloads" if place == "Downloads" else lost.project / "parts"
+    file = lost.footprint(folder, "LDO", f"(version 20261031) {PAD}")
+    result = _seal(lost)
+    [left] = result.left_footprints.values()
+    assert f"{file} needs KiCad 11, and KiCad 10 couldn't open" in left.reason
+    copies = lost.project.glob("library/terrarium/footprints/*/*.kicad_mod")
+    assert [copy.name for copy in copies] == ["OK.kicad_mod"]
 
 
 @pytest.mark.parametrize("content", ["<html>404</html>", "", '(footprint "LDO" (pad'])

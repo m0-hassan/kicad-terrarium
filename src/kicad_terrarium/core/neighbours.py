@@ -29,8 +29,8 @@ class Neighbours:
 
     ``without_library`` are the footprints that they name without saying from where. If this project
     lacks a sheet, what that uses is ``unknown``, so a seal takes nothing out of the project and
-    gives no part in it another version. A top-level sheet that is only ``listed`` may come back, so
-    the copies stay for it, but they may change.
+    gives no part in it another version. A top-level sheet that one of the projects only has
+    ``listed`` may come back, so everything stays for it as well, but copies may change.
     """
 
     names: tuple[str, ...] = ()
@@ -41,8 +41,11 @@ class Neighbours:
     listed: bool = False
 
     @property
-    def keeps_copies(self) -> bool:
-        """Whether a copy stays in the project, although no sheet here uses it."""
+    def may_need_more(self) -> bool:
+        """Whether a sheet that isn't here may use what no other does.
+
+        Then the copies stay in the project, and the rows of their libraries in the table.
+        """
         return self.unknown or self.listed
 
     def refuse_change(self, library: str, parts: list[str]) -> None:
@@ -73,8 +76,10 @@ def read_neighbours(
         board = other.with_suffix(".kicad_pcb")
         try:
             top_level_sheets(other)
-            root = root_sheet_of(other)
-            sheets = project_schematics(root, project_file=other).sheets if root.is_file() else []
+            root, sheets = root_sheet_of(other), []
+            if root.is_file():
+                tree = project_schematics(root, project_file=other)
+                sheets, listed = tree.sheets, listed or bool(tree.gone)
             plan.protect(other, *sheets)
             for sheet in sheets:
                 text = plan.read_text(sheet)
