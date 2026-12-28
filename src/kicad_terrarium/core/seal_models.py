@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kicad_terrarium.core.downloads import Downloads
 from kicad_terrarium.core.footprints import is_embedded_model_path, is_stock_model_path
 from kicad_terrarium.core.io import OperationPlan
 from kicad_terrarium.core.kicad import KicadSetup, unresolved_variables
@@ -118,15 +119,17 @@ class ModelCopies(ABC):
         found = self._find(written, beside)
         model = self._instead_of(found, written) or found
         waiting = self._until_downloaded(written, beside, model)
+        if model is None and waiting is None:
+            model = self._from_downloads(written)
         if model is None or waiting is not None:
             path = waiting or written
             self.missing.add(path)
             self.undownloaded |= {path} if waiting else set()
             return path
-        if found is None:
-            self.corrected[written] = self._written(model)
         if not self._stays(model):
             model = self._copy(model, group)
+        if found is None:
+            self.corrected[written] = self._written(model)
         self.inside.add(model.resolve())
         return self._written(model)
 
@@ -245,6 +248,10 @@ class ModelCopies(ABC):
         """The file to take for a path that leads nowhere, or to one that can't be copied yet."""
         return self._find_by_name(written) if model is None else None
 
+    def _from_downloads(self, written: str) -> Path | None:
+        """The file for a path that means nothing in the project either."""
+        return None
+
     def _copy(self, model: Path, group: str) -> Path:
         """Where the copy of a model goes. A name with a digest says what is in the file."""
         written = model_format(model.name)
@@ -284,15 +291,23 @@ class ModelCopies(ABC):
 class SealedModels(ModelCopies):
     """The 3D models of a project. What is in one is in its name, so a copy never changes.
 
-    In a seal they come from there as well, and a lost one is looked for there by its name.
+    In a seal they come from there as well, and a lost one is looked for there by its name, and
+    then in the ``downloads``. ``downloaded`` has the file for each path that was found there.
     """
 
     def __init__(
-        self, origin: Origin, plan: OperationPlan, kicad: int, home: Origin | None = None
+        self,
+        origin: Origin,
+        plan: OperationPlan,
+        kicad: int,
+        home: Origin | None = None,
+        downloads: Downloads | None = None,
     ) -> None:
         super().__init__(origin, plan, kicad, home)
         self.project_dir = self.home.setup.project_dir
         self.files = ProjectFiles(self.project_dir, self.home.setup.text_variables)
+        self.downloaded: dict[str, Path] = {}
+        self._downloads = downloads
         self._named = ModelsByName(self.project_dir) if home is None else None
 
     def kept_path(self, written: str, *, beside: Path, group: str) -> str:
@@ -314,6 +329,12 @@ class SealedModels(ModelCopies):
 
     def _find_by_name(self, written: str) -> Path | None:
         return self._named.find(written) if self._named is not None else None
+
+    def _from_downloads(self, written: str) -> Path | None:
+        model = self._downloads.model(written) if self._downloads is not None else None
+        if model is not None:
+            self.downloaded[written] = model
+        return model
 
     def _stays(self, model: Path) -> bool:
         return model.is_relative_to(self.project_dir)

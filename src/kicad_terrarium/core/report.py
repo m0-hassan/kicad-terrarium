@@ -279,8 +279,13 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         "missing_models": list(result.missing_models),
         "undownloaded_models": list(result.undownloaded_models),
         "found_models": [
-            {"path": written, "file": path.removeprefix(PROJECT_PREFIX)}
+            {
+                "path": written,
+                "file": path.removeprefix(PROJECT_PREFIX),
+                "copied_from": str(source) if source is not None else None,
+            }
             for written, path in result.found_models.items()
+            for source in [result.downloaded_models.get(written)]
         ],
         "left_symbols": [
             {"symbol": symbol, "parts": list(left.parts), "reason": left.reason}
@@ -295,7 +300,7 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
             for footprint, name in result.named_footprints.items()
         ],
         "found_footprints": [
-            {"footprint": footprint, "file": file.relative_to(root.parent).as_posix()}
+            {"footprint": footprint, "file": shown_path(file, root.parent)}
             for footprint, file in result.found_footprints.items()
         ],
         "recovered": _taken(result, lambda item: item.recovered),

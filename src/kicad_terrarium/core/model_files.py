@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from enum import Enum
 from functools import cached_property
 from itertools import islice
@@ -40,7 +40,7 @@ _KICAD_ELSEWHERE = re.compile(
     r"(?:[A-Za-z]:)?/.*/(?:3dmodels|packages3d)/([^/]+\.3dshapes/[^/]+)", re.DOTALL
 )
 _NOT_FOR_OTHERS = {"external-model", "missing-model", "nonportable-model"}
-_MOST_ENTRIES = 100_000
+MOST_ENTRIES = 100_000
 
 
 def model_format(path: str) -> str:
@@ -73,14 +73,18 @@ def model_name(path: str) -> str:
 
 
 class ModelsByName:
-    """The files of a project by their names, for the 3D models whose path leads nowhere.
+    """The files of a folder by their names, for the 3D models whose path leads nowhere.
 
     A footprint often has the path of the computer that it was made on, while the file itself is
-    in the project. The search ends after a second or so, however large the folder is.
+    in the project. The search ends after a second or so, however large the folder is. ``entries``
+    says what is in it, for a folder that is no project.
     """
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(
+        self, folder: Path, entries: Callable[[Path], Iterable[Path]] = own_entries
+    ) -> None:
         self.folder = folder
+        self._below = entries
 
     @staticmethod
     def _key(path: str) -> tuple[str, str]:
@@ -90,7 +94,7 @@ class ModelsByName:
     def _entries(self) -> dict[tuple[str, str], list[Path]]:
         found: dict[tuple[str, str], list[Path]] = defaultdict(list)
         if not has_everything(self.folder):
-            for path in islice(own_entries(self.folder), _MOST_ENTRIES):
+            for path in islice(self._below(self.folder), MOST_ENTRIES):
                 if model_format(path.name):
                     found[self._key(path.name)].append(path)
         return found

@@ -15,7 +15,7 @@ HERE = "${KIPRJMOD}/3D Models/Part.step"
 FOUND = f'(model "{HERE}")'
 KICADS = "Resistor_SMD.3dshapes/R_0603_1608Metric"
 LFS = "version https://git-lfs.github.com/spec/v1\noid sha256:1\nsize 1\n"
-ADVICE = "links 3D models once their files are in the project's folder"
+ADVICE = "links 3D models once their files are in the project's folder or in Downloads"
 
 runner = CliRunner()
 
@@ -337,7 +337,8 @@ def test_every_command_says_what_helps(lost, monkeypatch):
     )
     assert "kt seal        links what is there\n" in shown
     data = json.loads(_run(lost, "seal", "--dry-run", "--json", code=0))
-    assert data["found_models"] == [{"path": LOST, "file": "3D Models/Part.step"}]
+    [found] = data["found_models"]
+    assert found == {"path": LOST, "file": "3D Models/Part.step", "copied_from": None}
     shown = _run(lost, "seal", code=0)
     assert "board is complete\n" in shown
     assert "because their paths lead nowhere\n    3D Models/   Part\n" in shown

@@ -12,7 +12,7 @@ from kicad_terrarium.core.models import Diagnostic
 
 MOST_LINES, MOST_NAMES = 8, 12
 ELSEWHERE, NOWHERE = "missing on other computers", "missing on this computer too"
-ONCE_THERE = "once their files are in the project's folder"
+ONCE_THERE = "once their files are in the project's folder or in Downloads"
 _KINDS = (SYMBOLS.stock, FOOTPRINTS.stock, MODELS)
 _NOWHERE = {"missing-library", "missing-model"}
 _NOT_MISSING = {

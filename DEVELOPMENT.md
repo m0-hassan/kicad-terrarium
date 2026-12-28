@@ -294,6 +294,13 @@ file comes first (`meant_by`, `kicads_own`). The new path always names a STEP fi
 comes with nothing else. Its 3D view replaces the name of a missing VRML file, but its STEP export
 leaves the model out.
 
+A footprint or a model that is nowhere else is often still where the browser put it
+(`core/downloads.py`). `seal` takes it only by its exact name, and only if all files of that name are
+the same, because that folder has the parts of other projects too. A library, the board and the files
+of the project come first. The folder is only read if something is lost, because macOS asks for
+permission when a program does that for the first time. `verify` doesn't look there: a download is on
+this computer alone.
+
 A model in Git LFS is a small text file until somebody downloads it. The digest in the name of a copy
 would be that of this text, so such a model stays out, and `seal` and `verify` name the command. A VRML
 model waits for the STEP file beside it, because no later seal would bring that along. If the project

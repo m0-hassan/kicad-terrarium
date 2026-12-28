@@ -68,7 +68,9 @@ It also finishes many more projects:
   away that the sheet may need. A top-level sheet that only the project's list still has is no error
   for any command. kt mentions it and leaves it out.
 - A footprint that no library and no board has is taken from the project's folder, where many
-  downloads of single parts stay.
+  downloads of single parts stay, or from your Downloads folder. A lost 3D model can come from there
+  too. `seal` only looks into Downloads if something is missing, and the file has to have exactly the
+  right name.
 - A footprint whose library isn't named gets the one that is meant. A library may have a dollar sign
   in its name, and its row in the library table may be there twice.
 - Two versions of a footprint that only differ in their 3D models no longer stop it. It takes the one

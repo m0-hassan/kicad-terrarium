@@ -13,6 +13,7 @@ from kicad_terrarium.core.discover import (
     parts_by_symbol,
     reassign_footprints,
 )
+from kicad_terrarium.core.downloads import Downloads
 from kicad_terrarium.core.extract import (
     SymbolDefinition,
     held_definitions,
@@ -95,11 +96,12 @@ class SealResult:
     download those of them that are in ``undownloaded_models``.
 
     ``found_models`` has the new path for each of those that did, until the seal found the model
-    under its name in the project, or among KiCad's own. ``left_symbols`` and ``left_footprints``
-    are those that kt couldn't copy, by their names. ``named_footprints`` has the new name for each
-    that didn't say which library it is from, and ``found_footprints`` the file of each that was in
-    no library, but in a folder of the project. ``missing_sheets`` says which sheets don't exist,
-    and ``gone_sheets`` which ones only the list in the project file still has.
+    under its name in the project, among KiCad's own, or in the user's downloads. Then
+    ``downloaded_models`` has that file. ``left_symbols`` and ``left_footprints`` are those that kt
+    couldn't copy, by their names. ``named_footprints`` has the new name for each that didn't say
+    which library it is from, and ``found_footprints`` the file of each that was in no library, but
+    in a folder of the project or in the downloads. ``missing_sheets`` says which sheets don't
+    exist, and ``gone_sheets`` which ones only the list in the project file still has.
     """
 
     plan: OperationPlan
@@ -112,6 +114,7 @@ class SealResult:
     missing_models: tuple[str, ...]
     undownloaded_models: tuple[str, ...]
     found_models: Mapping[str, str]
+    downloaded_models: Mapping[str, Path]
     left_symbols: Mapping[str, LeftPart]
     left_footprints: Mapping[str, LeftPart]
     named_footprints: Mapping[str, str]
@@ -449,9 +452,9 @@ def plan_seal(root: Path, level: Level = DEFAULT_LEVEL, name: str = "") -> SealR
     library needs, so the plan is made again without it. A missing sheet doesn't stop the others,
     but then nothing leaves the project, because that sheet may need it.
     """
-    lost = _Lost()
+    lost, downloads = _Lost(), Downloads()
     while True:
-        outcome = _plan_seal(root, level, name, lost)
+        outcome = _plan_seal(root, level, name, lost, downloads)
         if isinstance(outcome, SealResult):
             return outcome
         lost = outcome
@@ -485,7 +488,9 @@ def _named(setup: KicadSetup, name: str, sheets: Iterable[str]) -> KicadSetup:
     return replace(setup, own_prefix=prefix)
 
 
-def _plan_seal(root: Path, level: Level, name: str, lost: _Lost) -> SealResult | _Lost:
+def _plan_seal(
+    root: Path, level: Level, name: str, lost: _Lost, downloads: Downloads
+) -> SealResult | _Lost:
     """A plan that leaves the lost parts alone, or these with others that are lost as well."""
     project, plan = _open_project(root)
     sheets, tree = _read_sheets(project, plan, may_lack_sheets=True)
@@ -497,7 +502,7 @@ def _plan_seal(root: Path, level: Level, name: str, lost: _Lost) -> SealResult |
     stock = _parts_of_kicad(sheets) if level is Level.PORTABLE else None
 
     footprints = FootprintSeal(
-        project.sheet, sheets, plan, setup, stock, lost.footprints, neighbours
+        project.sheet, sheets, plan, setup, stock, lost.footprints, neighbours, downloads
     )
     symbols = SymbolSeal(
         footprints.sheets,
@@ -535,6 +540,7 @@ def _plan_seal(root: Path, level: Level, name: str, lost: _Lost) -> SealResult |
         tuple(sorted(missing_models)),
         tuple(sorted(missing_models & footprints.models.undownloaded)),
         dict(sorted(footprints.models.corrected.items())),
+        dict(sorted(footprints.models.downloaded.items())),
         _with_parts(symbols.left, parts_by_symbol(symbols.sheets, tree.places)),
         _with_parts(footprints.left, parts_by_field(footprints.sheets, "footprint", tree.places)),
         {name: footprints.name_after(full) for name, full in footprints.named.items()},

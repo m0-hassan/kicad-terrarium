@@ -6,6 +6,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from kicad_terrarium.core.discover import footprint_words
+from kicad_terrarium.core.downloads import Downloads
 from kicad_terrarium.core.footprints import (
     board_footprint_ids,
     model_words,
@@ -102,9 +103,9 @@ class FootprintSeal:
     stay as they are. They name no library, or an earlier plan found them ``lost``, for the reason
     that is given there. This one adds more. ``named`` has the full name of each that the design
     names without a library, and ``sheets`` and ``board`` have it already. ``found`` has the files
-    in the project's folder that kt took because no library and no board had the footprint. With
-    ``stock``, the libraries that KiCad itself ships stay outside. ``neighbours`` has what other
-    projects in the folder use.
+    in the project's folder or the ``downloads`` that kt took because no library and no board had
+    the footprint. With ``stock``, the libraries that KiCad itself ships stay outside.
+    ``neighbours`` has what other projects in the folder use.
     """
 
     def __init__(
@@ -116,9 +117,11 @@ class FootprintSeal:
         stock: StockLibraries | None,
         lost: Mapping[str, str],
         neighbours: Neighbours,
+        downloads: Downloads,
     ) -> None:
         self.plan = plan
         self.neighbours = neighbours
+        self.downloads = downloads
         self.project_file = project_file_of(root)
         self.board_file = self.project_file.with_suffix(".kicad_pcb")
         plan.guard(self.board_file)
@@ -131,7 +134,7 @@ class FootprintSeal:
         try:
             own = free_name(OF_THE_BOARD, {*folders, *self.tables.visible.problems})
             self.named = full_names(
-                sheets, self.board, folders, setup.original, self._loose, self.lost, own
+                sheets, self.board, folders, setup.original, self._loose_file, self.lost, own
             )
             self._unnamed = {full for full in self.named.values() if full.startswith(f"{own}:")}
             if self.board is not None:
@@ -153,9 +156,13 @@ class FootprintSeal:
         self.sources = plan_sources(self.tables, self.wanted, stock, boards, drifted, needed)
         kicad = kicad_for_sheets(sheets.values())
         self._stock = stock_libraries(kicad)
-        self.models = SealedModels(Origin(setup), plan, kicad)
+        self.models = SealedModels(Origin(setup), plan, kicad, downloads=downloads)
         self._texts: dict[str, str] = {}
         self._models_on_board: set[str] = set()
+
+    def _loose_file(self, name: str) -> Path | None:
+        """The file of a footprint that is in no library."""
+        return self._loose.get(name) or self.downloads.footprint(name)
 
     def _maybe_meant(self, folders: Mapping[str, Path]) -> set[str]:
         """The libraries that have a footprint which a part names without saying from where.
@@ -406,7 +413,7 @@ class FootprintSeal:
         group: str,
         home: Path | None = None,
     ) -> tuple[str, list[str]] | None:
-        """A footprint that no library here has, from the board or a file in the project's folder.
+        """A footprint that no library here has, from the board or a loose file.
 
         ``libraries`` are those that the project takes it from, and ``whereabouts`` says where
         kt looked for them. It goes into ``home`` if that is a library of the user. The second
@@ -414,7 +421,7 @@ class FootprintSeal:
         is lost.
         """
         footprints = [f"{library}:{name}" for library in libraries]
-        reason = f"{whereabouts}; the board has no copy of it either"
+        reason = ""
         try:
             text = self.copies.library_part(name, footprints)
         except RecoveryError as error:
@@ -423,9 +430,13 @@ class FootprintSeal:
             beside = home or self.tables.project_dir
             text = self._with_portable_models(text, beside, group, stays=home is not None)
             return text, footprints
-        if name in self._loose:
-            self.found |= dict.fromkeys(footprints, self._loose[name])
-            return self._read(self._loose[name], group), []
+        file = self._loose_file(name)
+        if file is not None:
+            self.found |= dict.fromkeys(footprints, file)
+            return self._read(file, group), []
+        reason = reason or (
+            f"{whereabouts}; the board has no copy of it, and {self.downloads.why_not(name)}"
+        )
         self.lost |= dict.fromkeys(footprints, reason)
         return None
 

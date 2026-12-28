@@ -78,9 +78,11 @@ def _show_details(page: Layout, folder: Path, result: SealResult) -> None:
     """What somebody wouldn't expect from a plain copy."""
     libraries = result.libraries
     models: dict[str, list[str]] = {}
-    for path in result.found_models.values():
-        inside = PurePosixPath(path.removeprefix(PROJECT_PREFIX))
-        place = "KiCad" if is_stock_model_path(path) else f"{inside.parent}/"
+    for written, path in result.found_models.items():
+        if written in result.downloaded_models:
+            continue
+        home = PurePosixPath(path.removeprefix(PROJECT_PREFIX)).parent
+        place = "KiCad" if is_stock_model_path(path) else f"{home}/"
         models.setdefault(place, []).append(model_name(path))
 
     def kind(library: SealedLibrary) -> str:
@@ -95,21 +97,30 @@ def _show_details(page: Layout, folder: Path, result: SealResult) -> None:
 
     lost = dict.fromkeys(item.kind for item in libraries if item.recovered)
     different = dict.fromkeys(item.kind for item in libraries if item.different)
-    found = {
-        footprint.partition(":")[2]: path_from(folder, file)
-        for footprint, file in result.found_footprints.items()
-    }
+    loose = {name.partition(":")[2]: file for name, file in result.found_footprints.items()}
+    inside = {name: file for name, file in loose.items() if file.is_relative_to(folder)}
+    downloads = [file for name, file in loose.items() if name not in inside]
     named: dict[str, list[str]] = {}
     for full in result.named_footprints.values():
         library, _colon, footprint = full.partition(":")
-        if full.partition(":")[2] not in found:
+        if footprint not in loose:
             named.setdefault(result.setup.original(library), []).append(footprint)
     for words, rows in (
         (
             "footprints that didn't say which library they are from",
             {library: in_a_row(names) for library, names in named.items()},
         ),
-        ("footprints in no library, but in a folder of the project", found),
+        (
+            "footprints in no library, but in a folder of the project",
+            {name: path_from(folder, file) for name, file in inside.items()},
+        ),
+        (
+            "found only in Downloads",
+            {
+                file.name: short_path(file.parent)
+                for file in (*downloads, *result.downloaded_models.values())
+            },
+        ),
         (
             f"in no library here, so {_taken_from(lost)}",
             _joined(libraries, kind, lambda item: item.recovered),

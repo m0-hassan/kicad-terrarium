@@ -218,7 +218,7 @@ def _show_steps(
         what = "them" if len(titles) == 1 else others
         steps[seal] = f"copies {what} into the project"
     elif codes & {"missing-library", "missing-symbol", "missing-footprint"}:
-        steps[seal] = "looks for lost parts in the project's own sheets and board"
+        steps[seal] = "looks for lost parts in the sheets, on the board and in Downloads"
     elif "misplaced-model" in codes:
         steps[seal] = "links what is there"
     elif "unlisted-library" in codes:

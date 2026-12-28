@@ -25,11 +25,11 @@ The preview names the KiCad version and the file each part comes from. A library
 project but isn't in its library table is only added to the table.
 
 A footprint often keeps the path that its 3D model had on somebody else's computer. If the project
-has a file with the same name, `seal` corrects the path. It also corrects paths that lead to one of
-KiCad's own models in a way that no longer works, such as `:KICAD7_3DMODEL_DIR:` from KiCad 7. Any
-other path stays, and `seal` lists it. Put the file anywhere in the project's folder and run
-`kt seal` again. A model that is still in Git LFS stays out too, until `git lfs pull` has downloaded
-it.
+has a file with the same name, `seal` corrects the path. If only your Downloads folder has one,
+`seal` copies it from there. It also corrects paths that lead to one of KiCad's own models in a way
+that no longer works, such as `:KICAD7_3DMODEL_DIR:` from KiCad 7. Any other path stays, and `seal`
+lists it. Put the file into Downloads or anywhere in the project's folder, and run `kt seal` again.
+A model that is still in Git LFS stays out too, until `git lfs pull` has downloaded it.
 
 ## Parts that no library here has
 
@@ -52,14 +52,19 @@ name the parts that came from there. If KiCad then says that one of them doesn't
 the library, that placement was different from the others before, too. KiCad 11 also says it when a
 line of a turned part is a millionth of a millimetre off, which doesn't matter.
 
-If a footprint isn't on the board either, `seal` looks for its file in the project's folder.
-Downloads from Ultra Librarian, SnapEDA and others often stay there, in no library table. It takes
-the file if there is only one of that name, and says where it was.
+If a footprint isn't on the board either, `seal` looks for its file, first in the project's folder
+and then in your Downloads folder. Parts from Ultra Librarian, SnapEDA and others often stay there,
+in no library table. The name has to be exactly the same. If there are different files of that name,
+`seal` takes none of them, and otherwise it says where the file was.
+
+kt only looks into Downloads if something is lost. On a Mac, the system asks you once whether your
+terminal may read that folder.
 
 Some symbols name a footprint without its library. KiCad then takes the first library that has one
 of that name, which can be another one on every computer. `seal` writes down which one is meant: the
-library that the board names, or the only one that has it. What is only on the board, or only in a
-folder of the project, gets a library of its own, `Terrarium__Board` or `Terrarium__Project`.
+library that the board names, or the only one that has it. What is only on the board gets a library
+of its own, `Terrarium__Board`, and what is only a file in the project's folder or in Downloads goes
+into `Terrarium__Project`.
 
 A symbol or footprint that is nowhere keeps its name, and everything else is sealed. `seal` lists it
 with its parts and the reason, and exits with 1. It treats a footprint in the same way if the board

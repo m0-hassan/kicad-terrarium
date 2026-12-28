@@ -494,7 +494,7 @@ def test_a_footprint_that_is_nowhere_stays_and_everything_else_is_sealed(lost):
     [(name, left)] = result.left_footprints.items()
     assert (name, left.parts) == ("Old:Gone", ("U1",))
     assert left.reason.startswith("Old isn't registered in the project's fp-lib-table")
-    assert left.reason.endswith("; the board has no copy of it either")
+    assert left.reason.endswith("; the board has no copy of it, and Downloads has none either")
     assert [item.recovered for item in result.libraries] == [("Old:Sensor",), ("Old:Pad",)]
     assert (
         '"Old:Gone"' in lost.root.read_text() and '"Terrarium__Old:Pad"' in lost.board.read_text()

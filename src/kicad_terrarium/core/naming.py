@@ -67,7 +67,7 @@ def full_names(
     board: str | None,
     libraries: Mapping[str, Path],
     original: Callable[[str], str],
-    loose: Collection[str] = (),
+    loose: Callable[[str], Path | None] = lambda _name: None,
     keep: Collection[str] = (),
     of_the_board: str = OF_THE_BOARD,
 ) -> dict[str, str]:
@@ -77,10 +77,10 @@ def full_names(
     another one on every computer. The board often still knows where its copy is from. If the part
     isn't there, the only footprint of that name is meant, whether another part has it or one of
     the ``libraries``. A library and the project's own copy of it count as one, and ``original``
-    has the name of the first. If none has it, one of the ``loose`` files in the project's folder
-    is. That and a copy on the board that has no library either belong to libraries of kt's own,
-    ``IN_THE_FOLDER`` and ``of_the_board``. Names that stay unclear are left out, and so are those
-    that would become one of ``keep``.
+    has the name of the first. If none has it, the ``loose`` file of that name is, which lies in the
+    project's folder or in the user's downloads. That and a copy on the board that has no library
+    either belong to libraries of kt's own, ``IN_THE_FOLDER`` and ``of_the_board``. Names that stay
+    unclear are left out, and so are those that would become one of ``keep``.
     """
     written = parts_by_field(sheets, "footprint")
     bare = {name: parts for name, parts in written.items() if name_alone(name) is not None}
@@ -92,7 +92,7 @@ def full_names(
     used = {name for name in (*written, *set().union(*placed.values())) if name_alone(name) is None}
     found: dict[str, str] = {}
     for bare_name, parts in bare.items():
-        name = name_alone(bare_name)
+        name = name_alone(bare_name) or ""
         copies = set().union(*(placed.get(part, ()) for part in parts))
         meant = {copy if name_alone(copy) is None else f"{of_the_board}:{name}" for copy in copies}
         if not copies:
@@ -102,7 +102,7 @@ def full_names(
                 if (folder / f"{name}.kicad_mod").is_file()
             }
             meant -= {first for other in meant if (first := original(other)) != other}
-            if not meant and name in loose:
+            if not meant and loose(name) is not None:
                 meant = {f"{IN_THE_FOLDER}:{name}"}
         if len(meant) != 1:
             continue
