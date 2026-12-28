@@ -1,5 +1,6 @@
 """The links in the documents, and the workflow, run the way GitHub Actions would run it."""
 
+import json
 import os
 import re
 import shutil
@@ -10,15 +11,19 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from typer.main import get_command
 
 from kicad_terrarium import __version__
+from kicad_terrarium.cli import app
 from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.datasheets import read_datasheets
 
 REPO = Path(__file__).parents[1]
 DOCUMENTS = [
     *(REPO / f"{name}.md" for name in ("README", "CONTRIBUTING", "DEVELOPMENT")),
     *sorted((REPO / "docs").glob("*.md")),
 ]
+SKILL = REPO / "skills/kicad-terrarium/SKILL.md"
 ON_GITHUB = (
     "https://github.com/m0-hassan/kicad-terrarium/blob/main/",
     "https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/",
@@ -61,6 +66,36 @@ def test_every_link_into_this_repository_leads_somewhere(document):
         assert not anchor or anchor in _anchors(target), link
         only_here = base is None and path != ""
         assert not (only_here and document.name == "README.md"), f"PyPI can't follow {link}"
+
+
+def test_the_skill_keeps_to_the_limits_of_its_format():
+    """They are in the specification at agentskills.io."""
+    _start, head, page = SKILL.read_text(encoding="utf-8").split("---\n", 2)
+    fields = dict(line.split(": ", 1) for line in head.splitlines())
+    assert fields["name"] == SKILL.parent.name
+    assert 0 < len(fields["description"]) <= 1024
+    assert 0 < len(fields["compatibility"]) <= 500
+    assert len(page.splitlines()) < 500
+
+
+def test_the_skill_names_commands_and_options_that_exist():
+    page = SKILL.read_text(encoding="utf-8")
+    commands = get_command(app).commands
+    lines = re.findall(r"^kt [^\n#|>]+|`kt [^`|>]+", page, re.MULTILINE)
+    assert len(lines) > 6
+    for line in lines:
+        _kt, command, *words = line.strip("`").split()
+        options = {option for parameter in commands[command].params for option in parameter.opts}
+        assert {word for word in words if word.startswith("--")} <= options, line
+    assert "--name" in page and "--name" in {o for p in commands["seal"].params for o in p.opts}
+
+
+def test_kt_reads_the_note_in_the_skill(tmp_path):
+    [note] = re.findall(r"```json\n(.*?)```", SKILL.read_text(encoding="utf-8"), re.DOTALL)
+    (tmp_path / "datasheets").mkdir()
+    (tmp_path / "datasheets/OPA320AIDBVR.json").write_text(note, encoding="utf-8")
+    found, problems = read_datasheets(tmp_path, parts={"OPA320AIDBVR"})
+    assert problems == [] and found["opa320aidbvr"].pins == json.loads(note)["pins"]
 
 
 def _scripts():

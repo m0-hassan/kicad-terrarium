@@ -202,8 +202,11 @@ The notes stay in the project, so every later `kt audit` compares the parts agai
 an agent.
 
 [Use kt from an AI agent](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md)
-lists all tools and the settings for other agents. kt itself sends nothing anywhere. Your agent
-sends what it reads, also names and paths from your project, to the company that runs its model.
+lists all tools and the settings for other agents. It also has [a
+skill](https://github.com/m0-hassan/kicad-terrarium/blob/main/docs/agents.md#give-it-the-skill), a
+page that tells an agent with a terminal how to check a board and what to leave alone. kt itself
+sends nothing anywhere. Your agent sends what it reads, also names and paths from your project, to
+the company that runs its model.
 
 ## Check every push
 

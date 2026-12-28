@@ -36,6 +36,22 @@ If your agent doesn't find `kt`, write the full path that `which kt` prints.
   <img src="connect.webp" width="638" alt="A terminal. One command adds kt to Claude Code. The agent is asked to check a board, finds two op-amps with a wrong footprint, and corrects them. Then kt seal makes the project complete.">
 </p>
 
+## Give it the skill
+
+A skill is a page that an agent opens when a task fits it. [kt's
+skill](../skills/kicad-terrarium/SKILL.md) says how to check a board: follow every connection to
+both ends, compare each chip with its datasheet, find out which side is wrong, and leave the rest
+alone. It works with the `kt` command in the agent's terminal, with or without the server.
+
+For Claude Code, save it here:
+
+```bash
+curl -fsSL --create-dirs -o ~/.claude/skills/kicad-terrarium/SKILL.md \
+  https://raw.githubusercontent.com/m0-hassan/kicad-terrarium/main/skills/kicad-terrarium/SKILL.md
+```
+
+Codex and many other agents look in `~/.agents/skills` instead.
+
 ## Check a board and correct it
 
 Ask for it in your own words:

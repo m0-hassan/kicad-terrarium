@@ -762,6 +762,18 @@ Run `tests/test_kicad_footprints.py` before and after you change one of these li
 - Agents only take in answers up to a certain length. The server leaves out what is over 60,000
   characters and names it, so an agent can ask for it.
 
+## The skill for agents
+
+`skills/kicad-terrarium/SKILL.md` is for agents that use kt in a terminal. It says what kt can't know:
+which side to correct when two things disagree, and what to leave alone.
+
+- Good advice can make an agent worse. So try every change of the page on boards with planted
+  mistakes, against the same model without the page. An earlier version said that only a datasheet
+  proves a mistake. An agent then saw a diode that was the wrong way round, and left it because one
+  datasheet was missing.
+- It keeps agents away from the board file. Without it, some drew pads by hand or wrote the nets of
+  all pads anew, which KiCad does from the schematic.
+
 ## Sizes for resistors and capacitors
 
 `fit` only fills in a footprint where there is none, for resistors and capacitors without polarity

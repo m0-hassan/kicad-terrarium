@@ -86,6 +86,9 @@ It also finishes many more projects:
   to Git by mistake.
 - On a Mac, a project with 3D models from somebody's Linux folders takes seconds, not most of a minute.
 
+There is a skill for agents that work in a terminal. It says how to check a board with kt, how to find
+out which side is wrong, and what to leave alone. `docs/agents.md` says where to put it.
+
 The other commands:
 
 - Projects with several top-level sheets, which KiCad 10 allows, work with every command.
