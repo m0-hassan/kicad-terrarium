@@ -243,6 +243,12 @@ Settings of Flatpak and Snap are found, but nobody has tried kt with either.
   name in it also says which `--name` that needs. The folder is always `library/terrarium`, because
   `seal` has to know its own files there even without a table. There is no way to rename the copies
   later. It would change every sheet, the board, the rules and both tables again, for a word.
+- A seal copies parts as they are, and whoever gets the project builds on them. So `seal` audits the
+  design first, and asks if there is an error (`mistakes_to_seal` in `core/audit.py`). Enter stops,
+  because the mistake is easier to correct before there are copies of it. It never refuses: `audit`
+  can be wrong, and a script has nobody to ask. What the seal repairs or says itself doesn't count
+  (`_LEFT_TO_SEAL`), and without anything to copy there is no audit, because it takes longer than the
+  plan. The plan comes before the question, so a project that can't be sealed asks nothing.
 - Each library has one copy, with only the parts in use and the symbols that they extend, parents
   first.
 - Only the links to these parts change: `lib_id` and the symbols' copies in the sheets, the

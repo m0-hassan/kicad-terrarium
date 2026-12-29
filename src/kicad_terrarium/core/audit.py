@@ -109,6 +109,12 @@ from kicad_terrarium.core.unplaced import (
 )
 
 _ABOUT_PLACED_PADS = {"pin-pad-mismatch", "pad-without-pin"}
+_LEFT_TO_SEAL = {
+    "edited-kicad-part",
+    "external-footprint-library",
+    "external-symbol-library",
+    "missing-path",
+}
 _WITHOUT_PADS = {"Simulation_SPICE", "pspice", "power"}
 _OFTEN_BESIDE_THE_BOARD = re.compile(r"(J|P|CN|CONN?|SW|M|LS|SPK?|MK|MIC|BT|BAT|TC)\d*\??")
 _ROW_OF_PINS = re.compile(r"Pin(Header|Socket)_\d+x\d+", re.IGNORECASE)
@@ -1101,3 +1107,19 @@ def audit_project(root: Path) -> AuditReport:
     report = _Auditor(sheet).run()
     report.findings[:0] = notes
     return report
+
+
+def mistakes_to_seal(root: Path) -> list[Diagnostic]:
+    """What is wrong with a design and still will be once it is sealed, or why nobody knows.
+
+    Some of what ``audit`` finds is left out, because a seal repairs it or says it itself.
+    """
+    try:
+        findings = audit_project(root).findings
+    except (OSError, ValueError) as error:
+        return [Diagnostic("error", f"kt audit stopped: {error}", root, "invalid-project")]
+    return [
+        finding
+        for finding in findings
+        if finding.level == "error" and finding.code not in _LEFT_TO_SEAL
+    ]

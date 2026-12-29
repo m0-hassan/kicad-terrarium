@@ -1,14 +1,18 @@
-"""The only thing that kt asks: what the copied libraries of a project should be called."""
+"""What kt asks: a name for the copied libraries, and whether to seal a design with mistakes."""
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Sequence
 
 import typer
 
 from kicad_terrarium.commands.common import console, fail, runtime
+from kicad_terrarium.commands.findings import show_findings
 from kicad_terrarium.commands.layout import Layout
 from kicad_terrarium.core.managed import USUAL_NAME, USUAL_PREFIX, prefix_for
+from kicad_terrarium.core.models import Diagnostic
+from kicad_terrarium.presentation import ATTENTION
 
 NAME_OPTION = typer.Option(
     None,
@@ -50,3 +54,26 @@ def ask_for_name(copy: str) -> str:
         return str(typer.prompt("  Name", USUAL_NAME, value_proc=_checked_name))
     except typer.Abort:
         fail("stopped; nothing was changed", code=130)
+
+
+def ask_about_mistakes(project: str, mistakes: Sequence[Diagnostic], audit: str) -> None:
+    """Show what is wrong with a design, and stop unless somebody seals it all the same.
+
+    ``audit`` is the command that says more about it. Enter stops.
+    """
+    page = Layout(console())
+    page.headline(project, "has something to fix", ATTENTION)
+    show_findings(page, mistakes)
+    page.gap()
+    page.text("kt seal can't fix this.", "dim")
+    page.steps({audit: "shows everything that it found"})
+    page.show()
+    try:
+        goes_on = typer.confirm("  Seal it anyway?", default=False)
+    except typer.Abort:
+        fail("stopped; nothing was changed", code=130)
+    if not goes_on:
+        page = Layout(console())
+        page.text("Nothing was changed.", "dim")
+        page.show()
+        raise typer.Exit(code=1)

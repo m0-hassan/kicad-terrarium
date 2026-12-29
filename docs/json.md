@@ -73,9 +73,11 @@ project are relative to it.
   `named_footprints` (the new `name` of each `footprint` that didn't say which library it is from),
   `left_symbols` and `left_footprints` (those that kt can't copy, with their `parts` and the
   `reason`; they keep their names), `different` (the same for parts that KiCad has with other pins,
-  pads or holes than the design), `dry_run`, `changes`, and `problems`, which lists what `seal`
-  couldn't fix. In `libraries`, `edited` names the parts that somebody changed in KiCad's own
-  library on this computer, and `no_longer_registered` the libraries that leave the project's table.
+  pads or holes than the design), `dry_run`, `changes`, `problems`, which lists what `seal` couldn't
+  fix, and `audit_problems`, the errors of `audit` that a seal doesn't repair. They don't change
+  `ok`, and the list is empty if there is nothing to seal. In `libraries`, `edited` names the parts
+  that somebody changed in KiCad's own library on this computer, and `no_longer_registered` the
+  libraries that leave the project's table.
 
 Each entry of `changes` has an `action` (`write`, `delete`, or `mkdir`), a `path`, and a
 `description`. With `--dry-run` it is what would happen, without it what happened.

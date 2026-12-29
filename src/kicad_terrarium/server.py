@@ -20,7 +20,7 @@ from mcp.types import ToolAnnotations
 
 from kicad_terrarium import __version__
 from kicad_terrarium.core import report
-from kicad_terrarium.core.audit import audit_project
+from kicad_terrarium.core.audit import audit_project, mistakes_to_seal
 from kicad_terrarium.core.circuit import describe_circuit
 from kicad_terrarium.core.config import Config, load_config, relative_paths
 from kicad_terrarium.core.io import home_path
@@ -283,11 +283,14 @@ def preview_seal(project: str, level: LevelName = "portable") -> Data:
     "missing_sheets" don't exist, so nobody knows which parts are on them.
     "missing_models" are the paths of 3D models that are nowhere here. "git lfs pull" brings those
     of them that are in "undownloaded_models" too.
+    "audit_problems" are mistakes in the design that a seal doesn't repair, so fix them first.
     """
 
     def work() -> tuple[bool, Data]:
         root = _root(project)
-        return True, report.seal_data(root, plan_seal(root, Level(level)), [], dry_run=True)
+        result = plan_seal(root, Level(level))
+        mistakes = mistakes_to_seal(root) if result.plan.changes else []
+        return True, report.seal_data(root, result, [], mistakes, dry_run=True)
 
     return _answer("seal", work)
 

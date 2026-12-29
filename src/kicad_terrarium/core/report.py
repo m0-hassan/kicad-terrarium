@@ -258,7 +258,14 @@ def _taken(result: SealResult, parts: Callable[[SealedLibrary], Iterable[str]]) 
     ]
 
 
-def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry_run: bool) -> Data:
+def seal_data(
+    root: Path,
+    result: SealResult,
+    left: Iterable[Diagnostic],
+    mistakes: Iterable[Diagnostic],
+    *,
+    dry_run: bool,
+) -> Data:
     settings = result.setup.settings
     return {
         "project": str(root),
@@ -309,6 +316,7 @@ def seal_data(root: Path, result: SealResult, left: Iterable[Diagnostic], *, dry
         "different": _taken(result, lambda item: item.different),
         **plan_data(result.plan, root.parent, dry_run=dry_run),
         "problems": diagnostics_data(left, root.parent),
+        "audit_problems": diagnostics_data(mistakes, root.parent),
     }
 
 

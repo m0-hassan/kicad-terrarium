@@ -38,8 +38,14 @@ from kicad_terrarium.commands.garden import can_move, play, with_fern
 from kicad_terrarium.commands.inspect import show_counts
 from kicad_terrarium.commands.layout import INDENT, Layout
 from kicad_terrarium.commands.overview import Explained
-from kicad_terrarium.commands.question import NAME_OPTION, ask_for_name, can_ask
+from kicad_terrarium.commands.question import (
+    NAME_OPTION,
+    ask_about_mistakes,
+    ask_for_name,
+    can_ask,
+)
 from kicad_terrarium.core import report
+from kicad_terrarium.core.audit import mistakes_to_seal
 from kicad_terrarium.core.extract import symbol_definitions
 from kicad_terrarium.core.footprints import is_stock_model_path
 from kicad_terrarium.core.io import PlannedChange
@@ -403,11 +409,14 @@ def seal(
     as_json: bool = JSON_OPTION,
 ) -> None:
     """Copy used symbols, footprints, and 3D models that others don't have into the project."""
-    project = resolve_root(root)
+    project, asks = resolve_root(root), not dry_run and can_ask()
     with fail_on_error():
         result = plan_seal(project, level, name)
+        mistakes = mistakes_to_seal(project) if result.plan.changes else []
+        if mistakes and asks:
+            ask_about_mistakes(project_name(project), mistakes, on_project("kt audit", root))
         is_new = not result.setup.own_prefix
-        if is_new and name is None and not dry_run and can_ask() and (copies := _copies(result)):
+        if is_new and name is None and asks and (copies := _copies(result)):
             result = plan_seal(project, level, ask_for_name(copies[0]))
     page, left = Layout(console()), []
     if dry_run:
@@ -427,19 +436,23 @@ def seal(
         page.title("about KiCad on this computer", "warning")
         for note in result.setup.notes:
             page.text(note)
+    steps = {}
+    if mistakes:
+        steps[on_project("kt audit", root)] = f"shows {counted(len(mistakes), 'thing')} to fix"
     if dry_run:
         page.gap()
         page.text("Nothing is written yet.", "dim")
         lost = counted(len(result.missing_models), "3D model")
         still = f", but {lost} will still be missing" if result.missing_models else ""
         option = result.setup.option if name is not None and _copies(result) else ""
-        written = {on_project("kt seal", root, level) + option: f"writes it{still}"}
-        page.steps(written if result.plan.changes else {})
+        if result.plan.changes:
+            steps[on_project("kt seal", root, level) + option] = f"writes it{still}"
+    page.steps(steps)
     if result.plan.changes and not dry_run and not left:
         _celebrate(page)
     else:
         page.show()
-    emit(report.seal_data(project, result, left, dry_run=dry_run), ok=not left)
+    emit(report.seal_data(project, result, left, mistakes, dry_run=dry_run), ok=not left)
     if left:
         raise typer.Exit(code=1)
 

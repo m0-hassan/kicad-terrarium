@@ -31,6 +31,17 @@ that no longer works, such as `:KICAD7_3DMODEL_DIR:` from KiCad 7. Any other pat
 lists it. Put the file into Downloads or anywhere in the project's folder, and run `kt seal` again.
 A model that is still in Git LFS stays out too, until `git lfs pull` has downloaded it.
 
+## Mistakes in the design
+
+`seal` copies a part as it is, right or wrong. So if there is something to copy, it first checks the
+design like `kt audit`. If it finds an error, you see it and are asked whether to seal the project
+anyway. Enter stops, and then nothing is changed. `seal` never decides that for you, because `audit`
+[can be wrong](commands.md#can-audit-be-wrong). What a seal repairs itself doesn't count, such as a
+part that somebody changed in KiCad's own library.
+
+A script, or an agent without a terminal, gets no question. The project is sealed, and the last line
+says how many things there are to fix. With `--json` they are in `audit_problems`.
+
 ## Parts that no library here has
 
 KiCad renames and removes parts in its own libraries, and a library can lie on a computer that you

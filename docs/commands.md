@@ -45,7 +45,7 @@ They are the same for every command, so scripts and CI can rely on them:
 | Code | Meaning |
 |---|---|
 | 0 | done; there may be warnings |
-| 1 | `verify` or `audit` found a problem, or `seal` finished but left one it can't fix |
+| 1 | `verify` or `audit` found a problem, `seal` left one that it can't fix, or you stopped it because of a [mistake in the design](seal.md#mistakes-in-the-design) |
 | 2 | kt couldn't go on, for example because of a wrong path, a bad setting, or an unsafe change |
 | 130 | stopped with Ctrl-C; a change that wasn't finished is undone |
 
