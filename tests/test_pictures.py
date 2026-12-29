@@ -41,7 +41,8 @@ def sent(shown):
             found[-1] = {**found[-1][0], **keys}, found[-1][1] + data
         else:
             found.append((keys, data))
-    assert shown.count(b"\x1b_G") == shown.count(b"\x1b\\") - shown.count(b"\x1b]")
+    others = re.findall(rb"\x1b\][^\x07\x1b]*\x1b\\", shown)
+    assert shown.count(b"\x1b_G") == shown.count(b"\x1b\\") - len(others)
     return [(keys, b64decode(data, validate=True)) for keys, data in found if keys["a"] != "q"]
 
 
@@ -51,14 +52,17 @@ def kinds(shown):
 
 @pytest.fixture
 def browse(workspace, tmp_path, terminal):
-    """kt browse with two parts and one without a drawing, in a terminal with pictures."""
+    """kt browse with two parts and one without a drawing, in a terminal with pictures.
+
+    The shell gives its place to kt. On Linux it would otherwise end with Ctrl-C in its own way.
+    """
     parts = CHIP, "Empty", ROUND.format(RINGS)
     vault = workspace.library(tmp_path / "vault/sensors.kicad_sym", *parts)
 
     def start(*, code=RUN, line="{}", fern=False, cell=(9, 19), extra=None, answer=None):
         config = tmp_path / "config.json"
         config.write_text(json.dumps({"vault": str(vault.parent), "fern": fern}))
-        command = line.format(shlex.join([sys.executable, "-c", code, "browse"]))
+        command = "exec " + line.format(shlex.join([sys.executable, "-c", code, "browse"]))
         kt = terminal(
             ["/bin/sh", "-c", command],
             workspace.project,
