@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 beta 4 — not released yet
+## 1.0.0 beta 4 — 29 December 2026
 
 `audit` finds more real mistakes and says much less that leads nowhere, symbols look clean in every
 terminal, and kt no longer makes some mistakes that a review found.

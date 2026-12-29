@@ -137,6 +137,9 @@ kt seal --dry-run         # shows what will change, and where each part comes fr
 kt seal
 ```
 
+`kt seal` checks the design first. If `audit` finds a mistake, you see it and decide whether to seal
+the project anyway.
+
 The parts that only you have are now in `library/terrarium/`, and the project uses these copies.
 This includes a footprint that you changed on the board, such as a display with its holes moved, so
 that the next update from KiCad's library can't move them back. A footprint or a 3D model that is
