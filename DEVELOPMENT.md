@@ -447,12 +447,12 @@ else may write, delete or back up a file.
 - It refuses while KiCad has the project open, and tells that by KiCad's lock files. One of them
   often outlives a crash, and stopped kt for months after it. KiCad takes over a lock of the same
   user on the same computer if no other KiCad runs (`locks.py`). kt does the same, and also after a
-  week, because a Mac changes its host name with the network. People commit these files by mistake:
-  7 of the 19 refusals on 400 public projects came from that. In a new clone such a lock looks
-  fresh. Git has written it if its index has the same time, and its log a clone, a pull or another
-  branch within seconds of that. The index alone isn't enough: `git status` gives it the new time of
-  a lock that KiCad has just written on another computer. Only a clone logs its line before it writes
-  the files, so after any other line the lock is KiCad's. If kt can't list the programs, it refuses.
+  week, because a Mac changes its host name with the network. People also commit these files by
+  mistake. In a new clone such a lock looks fresh. Git has written it if its index has the same
+  time, and its log a clone, a pull or another branch within seconds of that. The index alone isn't
+  enough: `git status` gives it the new time of a lock that KiCad has just written on another
+  computer. Only a clone logs its line before it writes the files, so after any other line the lock
+  is KiCad's. If kt can't list the programs, it refuses.
 - It locks these folders against a second kt. The lock is `flock` on the
   folder, so it leaves no file behind. Windows and some network drives don't have it. There a backup
   is never written over, and two identical runs end with the same whole project.
@@ -501,11 +501,10 @@ the same.
 use has references of its own. They are in `instances`, beside the path to the sheet. The field
 `Reference` only has what KiCad showed last. `discover.placed_in` gives each part once for every use
 of its sheet, because each of them is a part of its own on the board. Two uses can even share one
-part: the first has one half of a dual op-amp, and the second has the other. KiCad 6 kept all of that
-in the root sheet, with the value and the footprint of every part, and the fields in the sheets can
-be empty or old. `with_every_use` puts them back into the text as KiCad 7 writes them, so nothing
-after it has to know. With that, kt reads the same footprints as KiCad's netlist for all 62,000 parts
-of 630 public projects.
+part: the first has one half of a dual op-amp, and the second has the other. KiCad 6 kept all of
+that in the root sheet, with the value and the footprint of every part, and the fields in the sheets
+can be empty or old. `with_every_use` puts them back into the text as KiCad 7 writes them, so
+nothing after it has to know. With that, kt reads the same footprints as KiCad's netlist.
 
 ### Without a datasheet
 
@@ -518,16 +517,16 @@ fact in the files that gives it away, and don't leave out the one board.
 
 - A pin of a unit that no sheet has needs no pad, because KiCad connects nothing there either. A
   chip is the exception: it has all of its pins, whichever units the design uses.
-- A pin that leads nowhere needs no pad. `core.marks` works out where each pin ends, because the file
-  doesn't say what is attached to it: a wire, a label, a pin of another symbol, or KiCad's cross. On
-  102,000 pins of 390 public projects it agreed with KiCad's netlist, except for pins that are only
-  stacked on each other. Whether the wire leads to another part, only the netlist says. KiCad can
-  lose a net without a name on its way there (`Netlist.lost`), and such a pin counts as connected.
+- A pin that leads nowhere needs no pad. `core.marks` works out where each pin ends, because the
+  file doesn't say what is attached to it: a wire, a label, a pin of another symbol, or KiCad's
+  cross. It agrees with KiCad's netlist, except for pins that are only stacked on each other.
+  Whether the wire leads to another part, only the netlist says. KiCad can lose a net without a name
+  on its way there (`Netlist.lost`), and such a pin counts as connected.
 - A pin that lies on another one is joined with it in the sheet. If that one has a pad, the first
   needs none, unless the part is a chip.
-- A pin without a pad is only an error if a connection gets lost. It is a question if its net leads to
-  nothing, if it only leads to parts that aren't there although most others are, or if other pins of
-  the part reach it. In the sixth sample, half of the errors that changed nothing were such pins.
+- A pin without a pad is only an error if a connection gets lost. It is a question if its net leads
+  to nothing, if it only leads to parts that aren't there although most others are, or if other pins
+  of the part reach it.
 - That has three exceptions. KiCad's packages have every lead, so a chip on one that is too small is
   on the wrong one, unless it is a module. Nor does it need a lead that nobody uses if its symbol is
   named after another part (`_is_borrowed`). A row of contacts that ends too early is too short if
@@ -589,8 +588,8 @@ fact in the files that gives it away, and don't leave out the one board.
   that somebody connected on the board, doesn't count.
 - Whoever draws a footprint knows which pads the part has, so on one that isn't KiCad's only the
   surface-mounted leads of a chip or a transistor count, and never a thermal pad, a tab or a hole.
-  In 2,505 projects that was the case in ten. Four of them had a serious mistake, such as a MOSFET
-  with three pins on a package with eight leads, or a pinout that somebody had made up.
+  That is rare, but it can be a serious mistake, such as a MOSFET with three pins on a package with
+  eight leads, or a pinout that somebody made up.
 - Which pin of a diode is the cathode, its drawing says (`core.diodes`): the triangle points at it.
   A side of the triangle can consist of several lines. Some symbols contradict the drawing with the
   names of their pins, but hide these names. Whoever wires the part sees the drawing, so it counts.
@@ -653,10 +652,10 @@ looks at KiCad's own footprints, and a datasheet file has the last word.
 
 Two mistakes can cancel each other out. If the pad for the emitter is on ground, although the symbol
 has another pin there, somebody wired the package and not the drawing. The board works, so this is a
-question (`is_wired_to_fit`). So is a diode whose anode is on the pad for the cathode, but whose wires
-suit the footprint (`suits_other_way`). The wires of a P-channel transistor say nothing: its source
-is at the supply in a switch, and its drain where it protects against a reversed battery. In two
-samples of public projects, 63 of them were at a supply, and 31 of these had their drain there.
+question (`is_wired_to_fit`). So is a diode whose anode is on the pad for the cathode, but whose
+wires suit the footprint (`suits_other_way`). The wires of a P-channel transistor say nothing: its
+source is at the supply in a switch, and its drain where it protects against a reversed battery.
+Both are common.
 
 ### What the parts lead to
 
@@ -686,12 +685,12 @@ kinds of parts have their ground on one supply, and no part has it on a real gro
 net. On one public board that was 15 messages.
 
 These rules were tried and dropped, because they mostly accused good boards: pull-ups that are
-missing on I²C, a supply without a capacitor, an LED without a resistor, a coil without a diode, UART
-lines that aren't crossed, 3.3 V chips on 5 V, resistors that meet on a net of their own, a chip that
-is switched off by a pin on ground, a reset that is only pulled down, and a package that isn't among
-KiCad's filters for the symbol. On 1,505 public projects, others found nothing or next to nothing: the
-input and the output of a regulator exchanged, a Zener diode the wrong way round, the pins of an ESP32
-that choose the voltage of its flash, and supply pins that need a capacitor of their own.
+missing on I²C, a supply without a capacitor, an LED without a resistor, a coil without a diode,
+UART lines that aren't crossed, 3.3 V chips on 5 V, resistors that meet on a net of their own, a
+chip that is switched off by a pin on ground, a reset that is only pulled down, and a package that
+isn't among KiCad's filters for the symbol. Others found nothing or next to nothing: the input and
+the output of a regulator exchanged, a Zener diode the wrong way round, the pins of an ESP32 that
+choose the voltage of its flash, and supply pins that need a capacitor of their own.
 
 ### With a datasheet
 
@@ -768,9 +767,9 @@ Run `tests/test_kicad_footprints.py` before and after you change one of these li
   identifier for the root sheet than the sheet has itself. KiCad 10.0.3 then loses every net without a
   name, so the sheet gets the listed one in the copy.
 - If KiCad's netlist doesn't mention a pin at all, not even as an open one, `circuit` says so. In
-  tests with public projects that only happened where `kicad-cli` had lost nets. The pins of a unit
-  that nobody placed aren't there either, which is right. A unit counts as placed if one of the pins
-  that only it has is on a net, because units often share their supply pins.
+  tests that only happened where `kicad-cli` had lost nets. The pins of a unit that nobody placed
+  aren't there either, which is right. A unit counts as placed if one of the pins that only it has
+  is on a net, because units often share their supply pins.
 - KiCad's netlist lists the pins of a symbol once, also if two sheets have different versions of it.
   So a pin's name and type come from the net that it's on.
 - A symbol can have several pins with the same number, on different nets. KiCad's netlist also has
