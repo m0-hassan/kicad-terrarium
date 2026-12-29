@@ -218,7 +218,8 @@ leaves `._board.kicad_pro` beside a file on some disks; `project_files` leaves t
 - OneDrive moves the folder `Documents`, where KiCad keeps the libraries from its Plugin and Content
   Manager. So kt asks Windows for it.
 - Windows doesn't replace a file that another program has open. A virus scanner is through with it in
-  a moment, so kt tries again for about a second.
+  a moment, so kt tries again for about a second. It does the same when it reads a file that another
+  kt is just replacing.
 - Python for Windows has no `curses`. `browse` opens with the package `windows-curses`, but nobody
   has looked at it in a real Windows terminal, so kt doesn't depend on that package yet.
 

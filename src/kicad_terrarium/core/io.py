@@ -20,7 +20,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from itertools import count
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from kicad_terrarium.core.locks import is_left_behind, lock_of
 
@@ -35,6 +35,7 @@ class MutationError(RuntimeError):
 ChangeKind = Literal["write", "delete", "mkdir"]
 _STAGED_NAME = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
 _PAUSES = (0.01, 0.02, 0.05, 0.1, 0.2, 0.4) if os.name == "nt" else ()
+_Result = TypeVar("_Result")
 
 
 def home_path(value: str | Path) -> Path:
@@ -50,8 +51,21 @@ def content_digest(data: bytes | None) -> str | None:
     return hashlib.sha256(data).hexdigest() if data is not None else None
 
 
+def _when_free(action: Callable[[], _Result]) -> _Result:
+    """Read, replace or delete a file. Windows can refuse that while another program has it open.
+
+    A virus scanner, OneDrive or another kt only does for a moment, so it's worth another try.
+    """
+    for pause in _PAUSES:
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(pause)
+    return action()
+
+
 def read_bytes_if_exists(path: Path) -> bytes | None:
-    return path.read_bytes() if path.is_file() else None
+    return _when_free(path.read_bytes) if path.is_file() else None
 
 
 def _decoded(data: bytes, path: Path) -> str:
@@ -185,21 +199,6 @@ def _locked(folders: Iterable[Path]) -> Iterator[bool]:
         for descriptor in held:
             if descriptor is not None:
                 os.close(descriptor)
-
-
-def _when_free(action: Callable[[], None]) -> None:
-    """Replace or delete a file. Windows refuses that while another program has it open.
-
-    A virus scanner or OneDrive only does for a moment, so it's worth another try.
-    """
-    for pause in _PAUSES:
-        try:
-            action()
-        except PermissionError:
-            time.sleep(pause)
-        else:
-            return
-    action()
 
 
 def _remove(file: Path) -> None:

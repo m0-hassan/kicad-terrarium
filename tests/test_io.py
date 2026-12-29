@@ -376,6 +376,23 @@ def test_a_file_that_another_program_has_open_is_tried_again(
         assert _files(root) == {"a": "a0", "b": "b0"}
 
 
+def test_a_file_that_another_kt_is_just_replacing_is_read_again(tmp_path, monkeypatch):
+    """Windows doesn't let anybody open it in that moment."""
+    file, tries = tmp_path / "a", []
+    file.write_text("a0")
+    real_read = Path.read_bytes
+
+    def refuse(path: Path) -> bytes:
+        tries.append(path)
+        if len(tries) <= 2:
+            raise PermissionError("in use")
+        return real_read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    monkeypatch.setattr("kicad_terrarium.core.io._PAUSES", (0, 0))
+    assert io.read_bytes_if_exists(file) == b"a0"
+
+
 def test_rollback_keeps_a_newer_edit_and_says_where_the_old_version_is(tmp_path, monkeypatch):
     root = tmp_path / "project"
     plan = _two_writes(root)
