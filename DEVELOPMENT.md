@@ -791,8 +791,11 @@ which side to correct when two things disagree, and what to leave alone.
   mistakes, against the same model without the page. An earlier version said that only a datasheet
   proves a mistake. An agent then saw a diode that was the wrong way round, and left it because one
   datasheet was missing.
-- It keeps agents away from the board file. Without it, some drew pads by hand or wrote the nets of
-  all pads anew, which KiCad does from the schematic.
+- It says to correct the source before the board. Without that, some agents drew pads by hand or
+  wrote the nets of all pads anew. It doesn't say who does the layout, because that can be the agent
+  too.
+- The steps for the board file name what agents got wrong there: they left the footprint's angle out
+  of its pads, and saved the board with the old copper areas, which then touched the new pads.
 
 ## Sizes for resistors and capacitors
 
